@@ -1,5 +1,5 @@
 import { useState, useCallback, useRef, useLayoutEffect } from "react";
-import { FileCode, Check, Minus, Info, Eye, ArrowUpDown, BookOpenCheck, Columns2 } from "lucide-react";
+import { FileCode, Check, Minus, Info, Eye, ArrowUpDown, BookOpenCheck, Columns2, MessageSquare } from "lucide-react";
 import { cn } from "../lib/utils";
 import { Tooltip } from "./ui/tooltip";
 import type { DiffFileModel, FileMotivation } from "../api/types";
@@ -67,6 +67,8 @@ interface DiffViewerFileListProps {
   isFileFullyChecked: (fi: number) => boolean;
   isFilePartiallyChecked: (fi: number) => boolean;
   toggleFile: (fi: number) => void;
+  /** Review comment count per file path (roots and replies). */
+  commentCounts?: Record<string, number>;
 }
 
 export function DiffViewerFileList({
@@ -89,6 +91,7 @@ export function DiffViewerFileList({
   isFileFullyChecked,
   isFilePartiallyChecked,
   toggleFile,
+  commentCounts,
 }: DiffViewerFileListProps) {
   const [contextFilesOpen, setContextFilesOpen] = useState(false);
 
@@ -154,6 +157,7 @@ export function DiffViewerFileList({
           const filePartial = isFilePartiallyChecked(i);
           const fileMot = fileMotivations[file.path];
           const churn = file.writeCount ?? 0;
+          const commentCount = commentCounts?.[file.path] ?? 0;
           return (
             <div key={i} className="flex flex-col">
               <div
@@ -222,6 +226,15 @@ export function DiffViewerFileList({
                         {churn}×
                       </span>
                     </Tooltip>
+                  )}
+                  {commentCount > 0 && (
+                    <span
+                      className="flex items-center gap-0.5 text-[10px] text-primary shrink-0"
+                      aria-label={`${commentCount} comment${commentCount === 1 ? "" : "s"}`}
+                    >
+                      <MessageSquare size={10} aria-hidden="true" />
+                      {commentCount}
+                    </span>
                   )}
                   <span className={cn("text-xs border rounded px-1 hidden md:inline", STATUS_BADGE[file.status])}>
                     {file.truncated ? "…" : `+${file.additions} -${file.deletions}`}

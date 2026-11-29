@@ -16,6 +16,10 @@ vi.mock("../../api/client", () => ({
   fetchStepDiff: vi.fn(),
   fetchJobTelemetry: vi.fn().mockResolvedValue({}),
   fetchDiffFile: vi.fn(),
+  fetchReviewComments: vi.fn().mockResolvedValue([]),
+  createReviewComment: vi.fn(),
+  updateReviewComment: vi.fn(),
+  deleteReviewComment: vi.fn(),
 }));
 vi.mock("sonner", () => ({ toast: { info: vi.fn(), error: vi.fn(), success: vi.fn() } }));
 vi.mock("../DiffViewerFileList", () => ({

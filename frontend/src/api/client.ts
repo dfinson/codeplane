@@ -84,6 +84,9 @@ import type {
   StoryVersionSummary,
   JobGraphResponse,
   CancelPreviewResponse,
+  ReviewComment,
+  CreateReviewCommentRequest,
+  UpdateReviewCommentRequest,
   SuggestNamesResponse,
   TaskLinkResponse,
 } from "./types";
@@ -530,6 +533,41 @@ export function fetchJobGraph(jobId: string): Promise<JobGraphResponse> {
 /** Active descendants that cancelling this job would also cancel. */
 export function fetchCancelPreview(jobId: string): Promise<CancelPreviewResponse> {
   return request(`/jobs/${encodeURIComponent(jobId)}/cancel-preview`);
+}
+
+/** A root comment anchors to a diff line; a reply carries only its parent and body. */
+export type NewReviewComment =
+  | (Pick<CreateReviewCommentRequest, "filePath" | "hunkKey" | "side" | "line" | "endLine" | "body">)
+  | (Pick<CreateReviewCommentRequest, "parentCommentId" | "body">);
+
+export function fetchReviewComments(jobId: string, filePath?: string): Promise<ReviewComment[]> {
+  const query = filePath ? `?filePath=${encodeURIComponent(filePath)}` : "";
+  return request(`/jobs/${encodeURIComponent(jobId)}/review-comments${query}`);
+}
+
+export function createReviewComment(jobId: string, comment: NewReviewComment): Promise<ReviewComment> {
+  return request(`/jobs/${encodeURIComponent(jobId)}/review-comments`, {
+    method: "POST",
+    body: JSON.stringify(comment),
+  });
+}
+
+export function updateReviewComment(
+  jobId: string,
+  commentId: string,
+  update: UpdateReviewCommentRequest,
+): Promise<ReviewComment> {
+  return request(
+    `/jobs/${encodeURIComponent(jobId)}/review-comments/${encodeURIComponent(commentId)}`,
+    { method: "PATCH", body: JSON.stringify(update) },
+  );
+}
+
+export function deleteReviewComment(jobId: string, commentId: string): Promise<void> {
+  return request(
+    `/jobs/${encodeURIComponent(jobId)}/review-comments/${encodeURIComponent(commentId)}`,
+    { method: "DELETE" },
+  );
 }
 
 export function interruptJob(jobId: string): Promise<void> {

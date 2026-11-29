@@ -22,6 +22,8 @@ import type { DiffFileModel, DiffHunkModel, FileMotivation, HunkMotivation, Step
 import { BottomSheet } from "./ui/bottom-sheet";
 import { DiffViewerFileList } from "./DiffViewerFileList";
 import { STATUS_ICON, STATUS_BADGE, STATUS_ICON_CLASS } from "./diffFileStatus";
+import { ReviewCommentsPanel } from "./ReviewCommentsPanel";
+import { useReviewComments } from "./useReviewComments";
 
 export interface StepFilter {
   /** Relative file paths that belong to this step */
@@ -105,6 +107,17 @@ export default function DiffViewer({ jobId, jobState, onAskSent, stepFilter, onC
 
   // Split (side-by-side) vs unified (single) diff view
   const [splitView, setSplitView] = useState(false);
+
+  // Inline review comments: the "Review lines" view replaces the Monaco editor
+  // because Monaco cannot host accessible per-line controls.
+  const reviewComments = useReviewComments(jobId);
+  const [showComments, setShowComments] = useState(false);
+  // Counts every comment (roots and replies) so the badge reflects thread activity.
+  const commentCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const c of reviewComments.comments) counts[c.filePath] = (counts[c.filePath] ?? 0) + 1;
+    return counts;
+  }, [reviewComments.comments]);
 
 
   // Lazy-loaded truncated file diffs (keyed by file path)
@@ -196,6 +209,10 @@ export default function DiffViewer({ jobId, jobState, onAskSent, stepFilter, onC
     }
     return result;
   }, [allDiffs, stepFilter, isFiltered, stepDiffs, sortByChurn]);
+  // Step diffs carry step-scoped hunks whose keys do not match the job diff that
+  // review comments anchor to, so commenting is only offered on the job diff.
+  const commentsAvailable = !(isFiltered && stepDiffs !== null);
+  const commentsOpen = showComments && commentsAvailable;
 
   // WS7: Mark file as viewed when selected
   useEffect(() => {
@@ -689,6 +706,12 @@ export default function DiffViewer({ jobId, jobState, onAskSent, stepFilter, onC
                 >
                   <Icon size={14} className={cn("shrink-0", STATUS_ICON_CLASS[file.status])} />
                   <span className="flex-1 min-w-0 text-left truncate text-foreground">{file.path}</span>
+                  {(commentCounts[file.path] ?? 0) > 0 && (
+                    <span className="flex items-center gap-0.5 text-xs text-primary shrink-0" aria-label={`${commentCounts[file.path]} comment${commentCounts[file.path] === 1 ? "" : "s"}`}>
+                      <MessageSquare size={11} aria-hidden="true" />
+                      {commentCounts[file.path]}
+                    </span>
+                  )}
                   <span className={cn("text-xs border rounded px-1 shrink-0", STATUS_BADGE[file.status])}>
                     +{file.additions} -{file.deletions}
                   </span>
@@ -718,6 +741,7 @@ export default function DiffViewer({ jobId, jobState, onAskSent, stepFilter, onC
           isFileFullyChecked={isFileFullyChecked}
           isFilePartiallyChecked={isFilePartiallyChecked}
           toggleFile={toggleFile}
+          commentCounts={commentCounts}
         />
 
         {/* Resize handle — desktop only */}
@@ -740,6 +764,20 @@ export default function DiffViewer({ jobId, jobState, onAskSent, stepFilter, onC
             </button>
             <span className="flex-1" />
             <span className="text-[11px] text-[#808080]">{selectedFile?.path}</span>
+            <button
+              type="button"
+              aria-pressed={commentsOpen}
+              disabled={!commentsAvailable}
+              title={commentsAvailable ? undefined : "Show all changes to view and add review comments"}
+              onClick={() => setShowComments((v) => !v)}
+              className={cn(
+                "flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] cursor-pointer select-none disabled:cursor-not-allowed disabled:opacity-50",
+                commentsOpen ? "bg-[#569cd6]/30 text-[#d4d4d4]" : "text-[#a0a0a0] hover:text-[#d4d4d4]",
+              )}
+            >
+              <MessageSquare size={12} aria-hidden="true" />
+              <span>Comments ({selectedFile ? commentCounts[selectedFile.path] ?? 0 : 0})</span>
+            </button>
           </div>
           {loading ? (
             <div className="flex items-center justify-center h-full">
@@ -765,6 +803,11 @@ export default function DiffViewer({ jobId, jobState, onAskSent, stepFilter, onC
             </div>
           ) : selectedFile ? (
             <>
+            {commentsOpen ? (
+              <div className="flex-1 min-h-0">
+                <ReviewCommentsPanel file={selectedFile} api={reviewComments} />
+              </div>
+            ) : (
             <DiffEditor
               original={original}
               modified={modified}
@@ -784,6 +827,7 @@ export default function DiffViewer({ jobId, jobState, onAskSent, stepFilter, onC
                 folding: true,
               }}
             />
+            )}
             {/* Mobile floating file picker button */}
             {isMobile && (
               <button

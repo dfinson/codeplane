@@ -310,6 +310,13 @@ export type JobGraphEdge = components["schemas"]["JobGraphEdge"];
 export type JobGraphResponse = components["schemas"]["JobGraphResponse"];
 export type CancelPreviewResponse = components["schemas"]["CancelPreviewResponse"];
 
+// --- Review comments ---
+
+export type ReviewComment = components["schemas"]["ReviewCommentResponse"];
+export type CreateReviewCommentRequest = components["schemas"]["CreateReviewCommentRequest"];
+export type UpdateReviewCommentRequest = components["schemas"]["UpdateReviewCommentRequest"];
+export type ReviewCommentSide = ReviewComment["side"];
+
 // --- Review signal types ---
 
 export interface TestCoModification {
