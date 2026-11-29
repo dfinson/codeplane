@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from "react";
-import { Link } from "react-router-dom";
 import { Copy, GitFork, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 import { fetchPeerAgents, relayPeerMessage } from "../api/sessionCoordination";
@@ -7,6 +6,7 @@ import type { PeerMessageRequest, PeerMessageResponse, SessionAgentCard, Session
 import type { JobSummary } from "../store";
 import { useSessionCoordination } from "../store/sessionCoordination";
 import { CopilotAccountInfo } from "./CopilotAccountInfo";
+import { JobGraphTree } from "./JobGraphTree";
 
 const actionClass = "rounded px-2 py-1 text-xs text-primary hover:bg-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50";
 
@@ -51,6 +51,7 @@ function SessionIdentityDetails({ job }: { job: JobSummary }) {
   const [content, setContent] = useState("");
   const [sending, setSending] = useState(false);
   const [receipt, setReceipt] = useState<PeerMessageResponse | null>(null);
+  const [graphRefresh, setGraphRefresh] = useState(0);
   const [pendingRequest, setPendingRequest] = useState<{ key: string; request: PeerMessageRequest; revision: number } | null>(null);
   const draftRevision = useRef(0);
   const directory = useSessionCoordination((state) => state.directories[job.id]);
@@ -143,7 +144,7 @@ function SessionIdentityDetails({ job }: { job: JobSummary }) {
         <div className="max-h-[55vh] overflow-y-auto rounded border border-border bg-card p-3 space-y-3">
           <div className="flex items-center justify-between gap-2">
             <h2 className="font-semibold">Session identity</h2>
-            <button type="button" className={actionClass} disabled={loading} onClick={() => void load(job.id, offset)} aria-label="Refresh session details">
+            <button type="button" className={actionClass} disabled={loading} onClick={() => { setGraphRefresh((value) => value + 1); void load(job.id, offset); }} aria-label="Refresh session details">
               <RefreshCw size={14} />
             </button>
           </div>
@@ -158,24 +159,17 @@ function SessionIdentityDetails({ job }: { job: JobSummary }) {
           <p className="text-muted-foreground">Internal links require normal app access. They do not create a share token.</p>
           {loading && <p role="status">Loading session details...</p>}
           {error && <p role="alert" className="text-destructive">{error}. Use refresh to retry.</p>}
+          <nav aria-label="Parent and child jobs" className="space-y-1">
+            <h3 className="font-semibold">Parent and child jobs</h3>
+            <JobGraphTree jobId={job.id} refreshKey={`${job.state}:${graphRefresh}`} />
+            <p className="text-muted-foreground">Cancelling a parent job also cancels its active child jobs.</p>
+          </nav>
           {directory && (
             <>
               <p className="text-muted-foreground">
                 {directory.job.sessionCount} execution(s). The SDK ID identifies the current or most recent session, not every execution.
               </p>
               <CopilotAccountInfo job={directory.job} />
-              <nav aria-label="Parent and child jobs" className="space-y-1">
-                <h3 className="font-semibold">Parent and child jobs</h3>
-                {directory.parent
-                  ? <p>Parent job: <Link className={actionClass} to={`/jobs/${encodeURIComponent(directory.parent.id)}`}>{directory.parent.title || directory.parent.id}</Link></p>
-                  : <p className="text-muted-foreground">No parent job.</p>}
-                {directory.children?.length
-                  ? directory.children.map((child) => (
-                    <p key={child.id}>Child job: <Link className={actionClass} to={`/jobs/${encodeURIComponent(child.id)}`}>{child.title || child.id}</Link> ({child.state})</p>
-                  ))
-                  : <p className="text-muted-foreground">No child jobs on this page.</p>}
-                <p className="text-muted-foreground">Cancelling a parent job also cancels its active child jobs.</p>
-              </nav>
               {directory.job.source === "managed" && (
                 <form className="space-y-2 border-t border-border pt-3" onSubmit={(event) => { event.preventDefault(); void send(); }}>
                   <h3 className="font-semibold">Relay a peer note</h3>

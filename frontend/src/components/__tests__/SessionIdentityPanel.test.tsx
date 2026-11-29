@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { SessionIdentityPanel } from "../SessionIdentityPanel";
 import { useSessionCoordination } from "../../store/sessionCoordination";
 import { fetchPeerAgents, fetchPeerMessages, fetchSessionDirectory, relayPeerMessage } from "../../api/sessionCoordination";
+import { fetchJobGraph } from "../../api/client";
 import type { Job, PeerMessageResponse, SessionAgentDirectoryResponse, SessionDirectoryResponse } from "../../api/types";
 
 vi.mock("../../api/sessionCoordination", () => ({
@@ -13,6 +14,7 @@ vi.mock("../../api/sessionCoordination", () => ({
   relayPeerMessage: vi.fn(),
   fetchPeerAgents: vi.fn(),
 }));
+vi.mock("../../api/client", () => ({ fetchJobGraph: vi.fn() }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 const job: Job = {
@@ -58,6 +60,14 @@ describe("SessionIdentityPanel", () => {
     vi.mocked(fetchSessionDirectory).mockResolvedValue(directory);
     vi.mocked(fetchPeerMessages).mockResolvedValue({ items: [], hasMore: false });
     vi.mocked(fetchPeerAgents).mockImplementation(async (_source, target) => agentMenu(target));
+    vi.mocked(fetchJobGraph).mockResolvedValue({
+      rootJobId: "parent", depthCap: 5, edges: [],
+      nodes: [
+        { id: "parent", title: "Original task", state: "completed", parentJobId: null, chatId: null, depth: 0, childCount: 1 },
+        { id: "job-1", title: "Fix bug", state: "running", parentJobId: "parent", chatId: null, depth: 1, childCount: 1 },
+        { id: "child", title: "Follow-up task", state: "queued", parentJobId: "job-1", chatId: null, depth: 2, childCount: 0 },
+      ],
+    });
   });
 
   it("copies current SDK identity separately from internal job links and navigates parent and child jobs", async () => {
@@ -68,11 +78,11 @@ describe("SessionIdentityPanel", () => {
     expect(writeText).toHaveBeenCalledWith("sdk-new");
     fireEvent.click(screen.getByRole("button", { name: "Copy Internal link" }));
     expect(writeText).toHaveBeenCalledWith(`${window.location.origin}/jobs/job-1`);
-    expect(screen.getByRole("link", { name: "Original task" })).toHaveAttribute("href", "/jobs/parent");
+    expect(await screen.findByRole("link", { name: "Original task" })).toHaveAttribute("href", "/jobs/parent");
     expect(screen.getByRole("link", { name: "Follow-up task" })).toHaveAttribute("href", "/jobs/child");
     const lineage = screen.getByRole("navigation", { name: "Parent and child jobs" });
-    expect(lineage).toHaveTextContent("Parent job: Original task");
-    expect(lineage).toHaveTextContent("Child job: Follow-up task");
+    expect(lineage).toHaveTextContent("Fix bug (this job)");
+    expect(fetchJobGraph).toHaveBeenCalledWith("job-1");
   });
 
   it("reports clipboard rejection instead of claiming success", async () => {
