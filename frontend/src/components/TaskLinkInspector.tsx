@@ -3,6 +3,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { fetchProjectTaskLinks, fetchTaskLinkInspection, startTaskLink } from "../api/client";
 import type { TaskLinkResponse } from "../api/types";
 import { useStore } from "../store";
+import { selectTaskLinkVersion } from "../store/selectors";
 import { Button } from "./ui/button";
 
 function taskLabel(task: Pick<TaskLinkResponse, "id" | "storyNodeId" | "trackerTicketRef">): string {
@@ -99,6 +100,7 @@ function SelectedTaskInspector({ projectId, taskId }: { projectId: string; taskI
   const key = JSON.stringify([projectId, taskId]);
   const inspection = useStore((state) => state.taskLinkInspections[key]);
   const connection = useStore((state) => state.connectionStatus);
+  const taskLinkVersion = useStore(selectTaskLinkVersion(projectId));
   const [refresh, setRefresh] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -119,7 +121,7 @@ function SelectedTaskInspector({ projectId, taskId }: { projectId: string; taskI
     }).catch((cause: unknown) => { if (!disposed) setError(String(cause)); })
       .finally(() => { if (!disposed) setLoading(false); });
     return () => { disposed = true; };
-  }, [projectId, taskId, key, connection, refresh]);
+  }, [projectId, taskId, key, connection, refresh, taskLinkVersion]);
 
   async function start() {
     if (!inspection?.canStart || loading || error || reserved.current) return;
@@ -162,7 +164,7 @@ function SelectedTaskInspector({ projectId, taskId }: { projectId: string; taskI
           </div>
         </div>)}
       </div>
-      <TaskChain projectId={projectId} task={inspection.task} refresh={`${connection}:${refresh}`} />
+      <TaskChain projectId={projectId} task={inspection.task} refresh={`${connection}:${refresh}:${taskLinkVersion}`} />
       <dl className="grid gap-3 text-sm sm:grid-cols-2">
         <div><dt className="text-xs text-muted-foreground">Execution provider / requested model</dt><dd>{inspection.sdk} / {inspection.model ?? "Provider default, not a served-model claim"}</dd></div>
         <div><dt className="text-xs text-muted-foreground">Preset / mode</dt><dd>{inspection.preset} / {inspection.mode}</dd></div>

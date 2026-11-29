@@ -3,7 +3,9 @@ import { Copy, GitFork, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 import { fetchPeerAgents, relayPeerMessage } from "../api/sessionCoordination";
 import type { PeerMessageRequest, PeerMessageResponse, SessionAgentCard, SessionAgentDirectoryResponse } from "../api/types";
+import { useStore } from "../store";
 import type { JobSummary } from "../store";
+import { selectGraphVersion } from "../store/selectors";
 import { useSessionCoordination } from "../store/sessionCoordination";
 import { CopilotAccountInfo } from "./CopilotAccountInfo";
 import { JobGraphTree } from "./JobGraphTree";
@@ -52,6 +54,7 @@ function SessionIdentityDetails({ job }: { job: JobSummary }) {
   const [sending, setSending] = useState(false);
   const [receipt, setReceipt] = useState<PeerMessageResponse | null>(null);
   const [graphRefresh, setGraphRefresh] = useState(0);
+  const graphVersion = useStore(selectGraphVersion(job.id));
   const [pendingRequest, setPendingRequest] = useState<{ key: string; request: PeerMessageRequest; revision: number } | null>(null);
   const draftRevision = useRef(0);
   const directory = useSessionCoordination((state) => state.directories[job.id]);
@@ -161,7 +164,7 @@ function SessionIdentityDetails({ job }: { job: JobSummary }) {
           {error && <p role="alert" className="text-destructive">{error}. Use refresh to retry.</p>}
           <nav aria-label="Parent and child jobs" className="space-y-1">
             <h3 className="font-semibold">Parent and child jobs</h3>
-            <JobGraphTree jobId={job.id} refreshKey={`${job.state}:${graphRefresh}`} />
+            <JobGraphTree jobId={job.id} refreshKey={`${job.state}:${graphRefresh}:${graphVersion}`} />
             <p className="text-muted-foreground">Cancelling a parent job also cancels its active child jobs.</p>
           </nav>
           {directory && (

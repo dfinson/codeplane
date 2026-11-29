@@ -14,7 +14,8 @@ import { create } from "zustand";
 import { fetchSDKs, fetchModels, fetchTrackerOperations, createTerminalSession as apiCreateTerminalSession, deleteTerminalSession as apiDeleteTerminalSession } from "../api/client";
 import { sseHandlers, enrichJob, mergeTrackerOperations } from "./sseHandlers";
 export { enrichJob } from "./sseHandlers";
-import { deriveJobStateFrame } from "./sseNormalize";
+import { deepSnakeToCamel, deriveJobStateFrame } from "./sseNormalize";
+import { isOrchestrationKind, mergeOrchestrationEntries } from "./handlers/orchestrationHandlers";
 import { pathBasename } from "../lib/paths";
 import { mergeTranscriptEntries, removePairedToolStarts } from "../lib/transcriptIdentity";
 
@@ -30,6 +31,7 @@ export type {
   SecondarySession,
   SecondarySessionEntry,
   ContextHandoff,
+  OrchestrationEntry,
   TimelineEntry,
   ActivityTimelineStep,
   ActivityTimelineActivity,
@@ -64,6 +66,10 @@ export {
   selectHoveredPlanItemId,
   selectSecondarySessions,
   selectContextHandoffs,
+  selectOrchestrationEvents,
+  selectGraphVersion,
+  selectChatJobVersion,
+  selectTaskLinkVersion,
 } from "./selectors";
 
 import type {
@@ -77,6 +83,7 @@ import type {
   SecondarySession,
   SecondarySessionEntry,
   ContextHandoff,
+  OrchestrationEntry,
 } from "./types";
 
 function pickDefaultModelId(models: Array<{ value: string; isDefault: boolean }>): string | null {
@@ -88,6 +95,7 @@ type HydratedJobSnapshot = Parameters<AppState["hydrateJob"]>[0];
 type HydratedSecondarySession = NonNullable<HydratedJobSnapshot["secondarySessions"]>[number];
 type HydratedSecondarySessionEntry = NonNullable<HydratedSecondarySession["entries"]>[number];
 type HydratedContextHandoff = NonNullable<HydratedJobSnapshot["contextHandoffs"]>[number];
+type HydratedOrchestrationEvent = NonNullable<HydratedJobSnapshot["orchestrationEvents"]>[number];
 
 function normalizeSecondarySessionEntry(entry: HydratedSecondarySessionEntry): SecondarySessionEntry {
   return {
@@ -141,6 +149,18 @@ function normalizeContextHandoff(jobId: string, handoff: HydratedContextHandoff)
     content: handoff.content ?? null,
     timestamp: handoff.timestamp ?? "",
   };
+}
+
+function orchestrationFromSnapshot(jobId: string, events: HydratedJobSnapshot["orchestrationEvents"]): OrchestrationEntry[] {
+  return (events ?? [])
+    .filter((ev: HydratedOrchestrationEvent) => isOrchestrationKind(ev.kind))
+    .map((ev: HydratedOrchestrationEvent) => ({
+      id: ev.id,
+      jobId,
+      kind: ev.kind as OrchestrationEntry["kind"],
+      timestamp: ev.timestamp,
+      payload: deepSnakeToCamel(ev.payload ?? {}) as Record<string, unknown>,
+    }));
 }
 
 function planStepsFromSnapshot(steps: HydratedJobSnapshot["steps"]): PlanStep[] {
@@ -251,7 +271,7 @@ function touchJob(jobId: string): string[] {
 
 /** Evict per-job data for stale jobs from a state snapshot. */
 function evictStaleJobs(
-  state: Pick<AppState, "logs" | "transcript" | "diffs" | "stories" | "plans" | "timelines" | "activityTimelines" | "secondarySessions" | "streamingMessages" | "streamingToolOutput" | "contextHandoffs">,
+  state: Pick<AppState, "logs" | "transcript" | "diffs" | "stories" | "plans" | "timelines" | "activityTimelines" | "secondarySessions" | "streamingMessages" | "streamingToolOutput" | "contextHandoffs" | "orchestrationEvents">,
   evictIds: string[],
 ): Partial<AppState> | null {
   if (evictIds.length === 0) return null;
@@ -264,6 +284,7 @@ function evictStaleJobs(
   const activityTimelines = { ...state.activityTimelines };
   const secondarySessions = { ...state.secondarySessions };
   const contextHandoffs = { ...state.contextHandoffs };
+  const orchestrationEvents = { ...state.orchestrationEvents };
   let streamingMessages = state.streamingMessages;
   let streamingToolOutput = state.streamingToolOutput;
   let streamingChanged = false;
@@ -278,6 +299,7 @@ function evictStaleJobs(
     delete activityTimelines[id];
     delete secondarySessions[id];
     delete contextHandoffs[id];
+    delete orchestrationEvents[id];
     // Clean streaming messages for evicted jobs
     for (const key of Object.keys(streamingMessages)) {
       if (key.startsWith(`${id}:`)) {
@@ -292,7 +314,7 @@ function evictStaleJobs(
       }
     }
   }
-  return { logs, transcript, diffs, stories, plans, timelines, activityTimelines, secondarySessions, streamingMessages, streamingToolOutput, contextHandoffs };
+  return { logs, transcript, diffs, stories, plans, timelines, activityTimelines, secondarySessions, streamingMessages, streamingToolOutput, contextHandoffs, orchestrationEvents };
 }
 
 /** Rebuild activity timeline state from a flat list of turn summary payloads (hydration). */
@@ -410,6 +432,10 @@ export const useStore = create<AppState>((set, get) => ({
   telemetryVersions: {},
   artifactVersions: {},
   contextHandoffs: {},
+  orchestrationEvents: {},
+  graphVersions: {},
+  chatJobVersions: {},
+  taskLinkVersions: {},
   connectionStatus: "reconnecting",
   reconnectAttempt: 0,
   hoveredPlanItemId: null,
@@ -598,6 +624,11 @@ export const useStore = create<AppState>((set, get) => ({
       const plan = () => planStepsFromSnapshot(snapshot.steps);
       const sessions = () => secondarySessionsFromSnapshot(jobId, snapshot.secondarySessions);
       const handoffs = () => (snapshot.contextHandoffs ?? []).map((handoff) => normalizeContextHandoff(jobId, handoff));
+      // Orchestration events carry ids, so live entries merge with the snapshot in either branch.
+      const orchestration = mergeOrchestrationEntries(
+        orchestrationFromSnapshot(jobId, snapshot.orchestrationEvents),
+        base.orchestrationEvents[jobId] ?? [],
+      );
 
       if (currentJob && isJobReadStale(jobId, readSeq)) {
         // The snapshot may predate an applied event. Keep the live job,
@@ -613,6 +644,7 @@ export const useStore = create<AppState>((set, get) => ({
           plans: { ...base.plans, [jobId]: base.plans[jobId] ?? plan() },
           secondarySessions: { ...base.secondarySessions, [jobId]: base.secondarySessions[jobId] ?? sessions() },
           contextHandoffs: { ...base.contextHandoffs, [jobId]: base.contextHandoffs[jobId] ?? handoffs() },
+          orchestrationEvents: { ...base.orchestrationEvents, [jobId]: orchestration },
           streamingMessages: base.streamingMessages,
           streamingToolOutput: base.streamingToolOutput,
         };
@@ -643,6 +675,7 @@ export const useStore = create<AppState>((set, get) => ({
         // Hydrate secondary sessions (preflight, sidecars, monitors)
         secondarySessions: { ...base.secondarySessions, [jobId]: sessions() },
         contextHandoffs: { ...base.contextHandoffs, [jobId]: handoffs() },
+        orchestrationEvents: { ...base.orchestrationEvents, [jobId]: orchestration },
       };
     });
   },
@@ -655,7 +688,7 @@ export const useStore = create<AppState>((set, get) => ({
       const jobId = payload.jobId;
       set((state) => ({ recipeVersions: { ...state.recipeVersions, [jobId]: (state.recipeVersions[jobId] ?? 0) + 1 } }));
     }
-    if (/^(job|recipe|permission|tracker)\./.test(eventType)) {
+    if (/^(job|recipe|permission|tracker|task_link)\./.test(eventType)) {
       set((state) => ({ projectBoardVersion: state.projectBoardVersion + 1 }));
     }
 

@@ -4,6 +4,7 @@ import { AlertCircle, CheckCircle2, Link2, MessageSquare, Play, Send, Unlink } f
 import { toast } from "sonner";
 import { useShallow } from "zustand/react/shallow";
 import { useStore, beginJobRead } from "../store";
+import { selectChatJobVersion } from "../store/selectors";
 import type { JobSummary } from "../store";
 import {
   attachChatToChain,
@@ -88,10 +89,12 @@ export function ProjectChats() {
     }
   }, []);
 
-  const loadLaunchedJobs = useCallback(async (chat: Chat, request: number) => {
+  const loadLaunchedJobs = useCallback(async (chat: Chat, request: number, quiet = false) => {
     const isCurrent = () => selectionRequest.current === request;
-    setLaunchedJobIds([]);
-    setLaunchedJobsState("loading");
+    if (!quiet) {
+      setLaunchedJobIds([]);
+      setLaunchedJobsState("loading");
+    }
     try {
       const readSeq = beginJobRead();
       const jobs = (await fetchChatJobs(chat.id)).filter((job) => job.chatId === chat.id);
@@ -101,9 +104,20 @@ export function ProjectChats() {
       setLaunchedJobIds(jobs.map((job) => job.id));
       setLaunchedJobsState("ready");
     } catch {
-      if (isCurrent()) setLaunchedJobsState("error");
+      // A background refresh keeps the list it already shows.
+      if (isCurrent() && !quiet) setLaunchedJobsState("error");
     }
   }, []);
+
+  const chatJobVersion = useStore(selectChatJobVersion(selected?.id));
+  const seenChatJobVersion = useRef<{ chatId: string | null; version: number }>({ chatId: null, version: 0 });
+  useEffect(() => {
+    const seen = seenChatJobVersion.current;
+    seenChatJobVersion.current = { chatId: selected?.id ?? null, version: chatJobVersion };
+    // Selecting a Chat already loads its Jobs, so only a version change on the same Chat refetches.
+    if (!selected || seen.chatId !== selected.id || seen.version === chatJobVersion) return;
+    void loadLaunchedJobs(selected, selectionRequest.current, true);
+  }, [chatJobVersion, loadLaunchedJobs, selected]);
 
   const selectChat = useCallback(async (chat: Chat) => {
     const request = ++selectionRequest.current;

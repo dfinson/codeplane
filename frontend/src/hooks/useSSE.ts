@@ -109,6 +109,14 @@ const STORE_EVENT_TYPES = [
   "secondary_session.completed",
   // Context handoff visibility
   "context.handoff",
+  // Orchestration: child jobs, sub-agents, peer notes, chat launches, task links
+  "job.child_created",
+  "agent.spawned",
+  "agent.completed",
+  "agent.failed",
+  "peer.message_sent",
+  "chat.job_launched",
+  "task_link.updated",
   // Bespoke camelCase snapshot frame (not a traceforge event)
   "snapshot",
 ];

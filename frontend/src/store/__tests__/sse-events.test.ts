@@ -17,6 +17,10 @@ import {
   selectContextHandoffs,
   selectArchivedJobs,
   selectArchivedCount,
+  selectOrchestrationEvents,
+  selectGraphVersion,
+  selectChatJobVersion,
+  selectTaskLinkVersion,
 } from "../index";
 import type { DiffFileModel, TrackerOperationResponse } from "../../api/types";
 import { normalizeTFEvent } from "../sseNormalize";
@@ -306,6 +310,10 @@ beforeEach(() => {
     streamingToolOutput: {},
     streamingReasoning: {},
     contextHandoffs: {},
+    orchestrationEvents: {},
+    graphVersions: {},
+    chatJobVersions: {},
+    taskLinkVersions: {},
     telemetryVersions: {},
     artifactVersions: {},
     jobHeartbeats: {},
@@ -1118,5 +1126,64 @@ describe("selector sentinels", () => {
     const a = selectJobDiffs("unknown")(useStore.getState());
     const b = selectJobDiffs("unknown")(useStore.getState());
     expect(a).toBe(b);
+  });
+});
+
+describe("orchestration events", () => {
+  const wire = (id: string, kind: string, jobId: string, payload: Record<string, unknown>, timestamp: string) =>
+    useStore.getState().dispatchSSEEvent(kind, normalizeTFEvent({ id, kind, session_id: jobId, timestamp, payload }));
+
+  it("appends job-scoped kinds to the feed with camelCase payloads and bumps graph versions", () => {
+    wire("ev-child", "job.child_created", "parent", { child_job_id: "child", origin: "task_chain", task_link_id: "tl-1" }, "2026-01-01T00:00:02Z");
+    wire("ev-agent", "agent.spawned", "parent", { agent_id: "a1", parent_agent_id: null, name: "Reviewer", description: "d" }, "2026-01-01T00:00:01Z");
+
+    const state = useStore.getState();
+    const feed = selectOrchestrationEvents("parent")(state);
+    expect(feed.map((entry) => entry.id)).toEqual(["ev-agent", "ev-child"]);
+    expect(feed[1]).toMatchObject({
+      jobId: "parent", kind: "job.child_created", payload: { childJobId: "child", origin: "task_chain", taskLinkId: "tl-1" },
+    });
+    expect(feed[1]!.payload).not.toHaveProperty("jobId");
+    expect(selectGraphVersion("parent")(state)).toBe(1);
+    expect(selectGraphVersion("child")(state)).toBe(1);
+  });
+
+  it("drops a repeated event id", () => {
+    for (let i = 0; i < 2; i++) wire("ev-1", "agent.completed", "job-1", { agent_id: "a1", duration_ms: 5 }, "2026-01-01T00:00:00Z");
+    expect(selectOrchestrationEvents("job-1")(useStore.getState())).toHaveLength(1);
+  });
+
+  it("bumps both ends of a peer note and the launching chat", () => {
+    wire("ev-peer", "peer.message_sent", "a", { message_id: "m", from_job_id: "a", to_job_id: "b", status: "sent" }, "2026-01-01T00:00:00Z");
+    wire("ev-chat", "chat.job_launched", "a", { chat_id: "chat-1", job_id: "a" }, "2026-01-01T00:00:01Z");
+    const state = useStore.getState();
+    expect(selectGraphVersion("a")(state)).toBe(1);
+    expect(selectGraphVersion("b")(state)).toBe(1);
+    expect(selectChatJobVersion("chat-1")(state)).toBe(1);
+    expect(selectOrchestrationEvents("a")(state).map((entry) => entry.kind)).toEqual(["peer.message_sent", "chat.job_launched"]);
+  });
+
+  it("refreshes task links per project without adding a feed entry", () => {
+    useStore.getState().dispatchSSEEvent("task_link.updated", { taskLinkId: "tl", projectId: "proj", jobId: "job-1", status: "done" });
+    const state = useStore.getState();
+    expect(selectTaskLinkVersion("proj")(state)).toBe(1);
+    expect(state.orchestrationEvents).toEqual({});
+  });
+
+  it("merges snapshot events with live ones on hydrate, deduped by id", () => {
+    useStore.setState({ jobs: { "job-1": makeJob() } });
+    wire("ev-live", "agent.failed", "job-1", { agent_id: "a1", error: "boom" }, "2026-01-01T00:00:03Z");
+    wire("ev-shared", "agent.spawned", "job-1", { agent_id: "a1", name: "Live copy" }, "2026-01-01T00:00:01Z");
+    useStore.getState().hydrateJob(makeHydratedSnapshot(makeJob(), {
+      orchestrationEvents: [
+        { id: "ev-old", kind: "job.child_created", timestamp: "2026-01-01T00:00:00Z", payload: { child_job_id: "c", origin: "follow_up", task_link_id: null } },
+        { id: "ev-shared", kind: "agent.spawned", timestamp: "2026-01-01T00:00:01Z", payload: { agent_id: "a1", name: "Snapshot copy" } },
+        { id: "ev-ignored", kind: "task_link.updated", timestamp: "2026-01-01T00:00:02Z", payload: {} },
+      ],
+    }), beginJobRead());
+
+    const feed = selectOrchestrationEvents("job-1")(useStore.getState());
+    expect(feed.map((entry) => entry.id)).toEqual(["ev-old", "ev-shared", "ev-live"]);
+    expect(feed[0]!.payload).toEqual({ childJobId: "c", origin: "follow_up", taskLinkId: null });
   });
 });

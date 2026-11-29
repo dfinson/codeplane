@@ -33,7 +33,7 @@ beforeEach(() => {
   useStore.setState({
     jobs: {}, transcript: {}, approvals: {}, batchApprovals: {}, plans: {},
     streamingMessages: {}, streamingReasoning: {}, streamingToolOutput: {},
-    secondarySessions: {}, contextHandoffs: {},
+    secondarySessions: {}, contextHandoffs: {}, orchestrationEvents: {},
   });
 });
 afterEach(() => vi.restoreAllMocks());

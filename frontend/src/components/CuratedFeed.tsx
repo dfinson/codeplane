@@ -22,7 +22,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { useStore, selectJobTranscript, selectApprovals, selectBatchApprovals, selectJobPlan, selectSecondarySessions, selectContextHandoffs } from "../store";
+import { useStore, selectJobTranscript, selectApprovals, selectBatchApprovals, selectJobPlan, selectSecondarySessions, selectContextHandoffs, selectOrchestrationEvents } from "../store";
 import type { TranscriptEntry, ApprovalRequest, BatchApproval, PlanStep } from "../store";
 import { sendOperatorMessage, continueJob, pauseJob, resolveApproval, resolveBatch, trustJob, ApiError } from "../api/client";
 import { AgentMarkdown } from "./AgentMarkdown";
@@ -35,10 +35,11 @@ import { cn } from "../lib/utils";
 import { isToolOutcome } from "../lib/transcriptIdentity";
 import { trimWorktreePaths } from "./ToolRenderers";
 import type { ActionCluster, AgentTurn, FeedItem } from "./CuratedFeedLogic";
-import { buildFeedItems } from "./CuratedFeedLogic";
+import { buildFeedItems, interleaveFeedExtras } from "./CuratedFeedLogic";
 import { PhaseBox, SubAgentBubble } from "./CuratedFeedPreviews";
 import { SecondarySessionCard } from "./SecondarySessionCard";
 import { HandoffCard } from "./HandoffCard";
+import { OrchestrationEventCard } from "./OrchestrationEventCard";
 
 // ---------------------------------------------------------------------------
 // Search highlight context — provides the active search query to children
@@ -579,56 +580,17 @@ export function CuratedFeed({
   const sessions = useStore(selectSecondarySessions(jobId));
   const sessionList = useMemo(() => Object.values(sessions), [sessions]);
   const handoffs = useStore(selectContextHandoffs(jobId));
+  const orchestration = useStore(selectOrchestrationEvents(jobId));
 
   const baseFeedItems = useMemo(
     () => buildFeedItems(entries, jobApprovals, jobBatchApprovals),
     [entries, jobApprovals, jobBatchApprovals],
   );
 
-  const feedItems = useMemo(() => {
-    if (sessionList.length === 0 && handoffs.length === 0) return baseFeedItems;
-
-    // Interleave secondary sessions and context handoffs by timestamp.
-    const merged: FeedItem[] = [];
-    let sessionIdx = 0;
-    let handoffIdx = 0;
-    const sorted = [...sessionList].sort((a, b) => a.startedAt.localeCompare(b.startedAt));
-
-    for (const item of baseFeedItems) {
-      // Insert any sessions that started before this feed item's timestamp
-      const itemTs = item.type === "turn" || item.type === "condensed"
-        ? item.turn.firstTimestamp
-        : item.type === "operator" || item.type === "divider"
-          ? item.entry.timestamp
-          : item.type === "approval"
-            ? item.approval.requestedAt
-            : item.type === "batch_approval"
-              ? item.batch.requestedAt
-              : "";
-
-      while (sessionIdx < sorted.length && sorted[sessionIdx]!.startedAt <= itemTs) {
-        merged.push({ type: "secondary_session", session: sorted[sessionIdx]! });
-        sessionIdx++;
-      }
-      // Insert handoffs that occurred before this feed item
-      while (handoffIdx < handoffs.length && handoffs[handoffIdx]!.timestamp <= itemTs) {
-        merged.push({ type: "context_handoff", handoff: handoffs[handoffIdx]! });
-        handoffIdx++;
-      }
-      merged.push(item);
-    }
-    // Append remaining sessions at the end
-    while (sessionIdx < sorted.length) {
-      merged.push({ type: "secondary_session", session: sorted[sessionIdx]! });
-      sessionIdx++;
-    }
-    // Append remaining handoffs at the end
-    while (handoffIdx < handoffs.length) {
-      merged.push({ type: "context_handoff", handoff: handoffs[handoffIdx]! });
-      handoffIdx++;
-    }
-    return merged;
-  }, [baseFeedItems, sessionList, handoffs]);
+  const feedItems = useMemo(
+    () => interleaveFeedExtras(baseFeedItems, sessionList, handoffs, orchestration),
+    [baseFeedItems, sessionList, handoffs, orchestration],
+  );
 
   // Virtualizer — auto-scroll only when user is at the bottom.
   const viewportRef = useRef<HTMLDivElement>(null);
@@ -1194,6 +1156,8 @@ const FeedItemRenderer = memo(function FeedItemRenderer({
       return <SecondarySessionCard session={item.session} />;
     case "context_handoff":
       return <HandoffCard handoff={item.handoff} />;
+    case "orchestration":
+      return <OrchestrationEventCard entry={item.entry} agentName={item.agentName} />;
 
     case "divider":
       return <DividerLine entry={item.entry} />;

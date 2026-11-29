@@ -16,6 +16,7 @@ import { transcriptHandlers } from "./handlers/transcriptHandlers";
 import { timelineHandlers } from "./handlers/timelineHandlers";
 import { approvalHandlers } from "./handlers/approvalHandlers";
 import { miscHandlers } from "./handlers/miscHandlers";
+import { orchestrationHandlers } from "./handlers/orchestrationHandlers";
 
 // ---------------------------------------------------------------------------
 // Lookup table
@@ -32,4 +33,5 @@ export const sseHandlers: Record<string, SSEHandler> = {
   ...timelineHandlers,
   ...approvalHandlers,
   ...miscHandlers,
+  ...orchestrationHandlers,
 };

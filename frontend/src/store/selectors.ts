@@ -145,3 +145,16 @@ export const selectSecondarySessions = (jobId: string) => (state: AppState) =>
 const EMPTY_CONTEXT_HANDOFFS: import("./types").ContextHandoff[] = [];
 export const selectContextHandoffs = (jobId: string) => (state: AppState) =>
   state.contextHandoffs[jobId] ?? EMPTY_CONTEXT_HANDOFFS;
+
+const EMPTY_ORCHESTRATION: import("./types").OrchestrationEntry[] = [];
+export const selectOrchestrationEvents = (jobId: string) => (state: AppState) =>
+  state.orchestrationEvents[jobId] ?? EMPTY_ORCHESTRATION;
+
+export const selectGraphVersion = (jobId: string | null | undefined) => (state: AppState) =>
+  (jobId ? state.graphVersions[jobId] : undefined) ?? 0;
+
+export const selectChatJobVersion = (chatId: string | null | undefined) => (state: AppState) =>
+  (chatId ? state.chatJobVersions[chatId] : undefined) ?? 0;
+
+export const selectTaskLinkVersion = (projectId: string | null | undefined) => (state: AppState) =>
+  (projectId ? state.taskLinkVersions[projectId] : undefined) ?? 0;
