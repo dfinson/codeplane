@@ -1393,6 +1393,8 @@ class StoryBlock(CamelModel):
     type: str  # "narrative" | "reference" | "beat" | "heading"
     # Narrative / beat fields
     text: str | None = None
+    # Heading fields
+    level: int | None = None  # heading depth (2 = ##, 3 = ###)
     # Beat fields
     beat_kind: str | None = None  # decide | backtrack | insight | verify
     # Reference fields (coerce int→str for legacy cached payloads)

@@ -165,6 +165,19 @@ class TestStoryRoutes:
         missing = await client.get(f"/api/jobs/{job_id}/story", params={"version": 9})
         assert missing.status_code == 404
 
+    async def test_heading_level_round_trips(
+        self, client: AsyncClient, session_factory: async_sessionmaker[AsyncSession], seed_job: SeedJobFn
+    ) -> None:
+        job_id = await seed_job(state="review")
+        story = {"blocks": [{"type": "heading", "text": "Detail", "level": 3}], "beat_count": 0}
+        async with session_factory() as session:
+            await StoryVersionRepository(session).append(job_id, story, model="test-model")
+            await session.commit()
+
+        block = (await client.get(f"/api/jobs/{job_id}/story")).json()["blocks"][0]
+        assert block["type"] == "heading"
+        assert block["level"] == 3
+
     async def test_pending_without_versions(self, client: AsyncClient, seed_job: SeedJobFn) -> None:
         job_id = await seed_job(state="review")
         body = (await client.get(f"/api/jobs/{job_id}/story")).json()
