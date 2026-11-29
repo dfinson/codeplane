@@ -21,14 +21,17 @@ from sqlalchemy import func, select
 from backend.models.db import StepRow
 from backend.models.events import EventKind, new_event
 from backend.models.session_event import EventMetadata, SessionEvent, ToolMotivation
-from backend.persistence.database import serialized_write
-from backend.persistence.event_repo import EventRepository
 from backend.persistence.step_repo import StepRepository
 from backend.services.events.activity_projection import ActivityProjection
 from backend.services.events.event_bus import EventBus
 from backend.services.events.event_processor import EventProcessor
 from backend.services.events.tool_pairing import ToolPairing
-from backend.services.ingest._base import _advance_prefix, _canonical_record, _NativeIdentity
+from backend.services.ingest._base import (
+    NativeReplayEventWriter,
+    _advance_prefix,
+    _canonical_record,
+    _NativeIdentity,
+)
 from backend.services.ingest.mapping import _path, _timestamp, canonical_record
 from backend.services.steps.persistence import StepPersistenceSubscriber
 from backend.services.steps.tracker import StepTracker
@@ -42,7 +45,6 @@ if TYPE_CHECKING:
     from backend.services.ingest.mapping import NativeMappingDecoder
 
 _RUN_START_TYPES = frozenset({"session.start", "session.resume"})
-_WRITE_BATCH = 500
 
 
 @dataclass(frozen=True)
@@ -195,36 +197,6 @@ def _unparsed_line_event(job_id: str, source_id: str, line: SourceLine, timestam
     )
 
 
-class _EventWriter:
-    """Buffers events and appends them in short transactions.
-
-    Step rows are written by their own repository in separate transactions, so
-    this writer never holds a write transaction open between publishes.
-    """
-
-    def __init__(self, session_factory: async_sessionmaker[AsyncSession]) -> None:
-        self._session_factory = session_factory
-        self._pending: list[SessionEvent] = []
-        self.count = 0
-
-    async def __call__(self, event: SessionEvent) -> None:
-        if event.kind == EventKind.message_delta or not event.session_id:
-            return
-        self._pending.append(event)
-        if len(self._pending) >= _WRITE_BATCH:
-            await self.flush()
-
-    async def flush(self) -> None:
-        if not self._pending:
-            return
-        async with serialized_write(self._session_factory) as session:
-            repo = EventRepository(session)
-            for event in self._pending:
-                await repo.append(event)
-        self.count += len(self._pending)
-        self._pending.clear()
-
-
 class TranscriptDivergedError(RuntimeError):
     """The transcript no longer starts with the records a previous import consumed."""
 
@@ -315,7 +287,7 @@ async def _replay(
     expected_prefix: str | None,
 ) -> TranscriptResult:
     bus = EventBus()
-    writer = _EventWriter(session_factory)
+    writer = NativeReplayEventWriter(session_factory)
     bus.subscribe(writer, required=True)
     bus.subscribe(StepPersistenceSubscriber(StepRepository(session_factory)), required=True)
     tracker = StepTracker(bus, source_timestamps=True)

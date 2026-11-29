@@ -92,6 +92,40 @@ def _verify_source_prefix(path: Path, count: int, expected: str) -> None:
         raise RuntimeError("Native source was truncated or rewritten before its accepted checkpoint")
 
 
+class NativeReplayEventWriter:
+    """Event-bus subscriber that persists replayed native events in short batched transactions.
+
+    Step rows are written by their own repository in separate transactions, so
+    this writer never holds a write transaction open between publishes.
+    """
+
+    def __init__(self, session_factory: async_sessionmaker[AsyncSession], *, batch_size: int = 500) -> None:
+        self._session_factory = session_factory
+        self._batch_size = batch_size
+        self._pending: list[SessionEvent] = []
+        self.count = 0
+
+    async def __call__(self, event: SessionEvent) -> None:
+        if event.kind == EventKind.message_delta or not event.session_id:
+            return
+        self._pending.append(event)
+        if len(self._pending) >= self._batch_size:
+            await self.flush()
+
+    async def flush(self) -> None:
+        if not self._pending:
+            return
+        from backend.persistence.database import serialized_write
+        from backend.persistence.event_repo import EventRepository
+
+        async with serialized_write(self._session_factory) as session:
+            repo = EventRepository(session)
+            for event in self._pending:
+                await repo.append(event)
+        self.count += len(self._pending)
+        self._pending.clear()
+
+
 def repo_basename(repo_path: str) -> str:
     """Return the last path segment for POSIX or Windows-style path strings."""
     return PureWindowsPath(repo_path.rstrip("/\\")).name
