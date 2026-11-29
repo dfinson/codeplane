@@ -728,10 +728,6 @@ export function fetchChatMessages(chatId: string): Promise<ChatMessage[]> {
   return request(`/chats/${encodeURIComponent(chatId)}/messages`);
 }
 
-export function fetchChatJobs(chatId: string): Promise<import("./types").Job[]> {
-  return request(`/chats/${encodeURIComponent(chatId)}/jobs`);
-}
-
 export function launchJobFromChat(
   chatId: string,
   body: import("./types").LaunchJobFromChatRequest,
@@ -1188,18 +1184,19 @@ export function fetchSharedTelemetry(token: string): Promise<Record<string, unkn
 // Job Story
 // ---------------------------------------------------------------------------
 
+/** Fetch a job's story: the latest stored version, a specific `version`, or request a new one with `regenerate`. */
 export function fetchJobStory(
   jobId: string,
-  regenerate = false,
-  version?: number,
+  opts: { regenerate?: boolean; version?: number } = {},
 ): Promise<import("./types").StoryResponse> {
   const params = new URLSearchParams();
-  if (regenerate) params.set("regenerate", "true");
-  if (version !== undefined) params.set("version", String(version));
+  if (opts.regenerate) params.set("regenerate", "true");
+  if (opts.version != null) params.set("version", String(opts.version));
   const qs = params.toString() ? `?${params.toString()}` : "";
   return request(`/jobs/${encodeURIComponent(jobId)}/story${qs}`);
 }
 
+/** List a job's stored story versions, newest first. */
 export function fetchJobStoryVersions(jobId: string): Promise<import("./types").StoryVersionSummary[]> {
   return request(`/jobs/${encodeURIComponent(jobId)}/story/versions`);
 }

@@ -6,10 +6,10 @@
  */
 import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { AlertTriangle, BookOpen, RefreshCw } from "lucide-react";
-import { fetchJobStory } from "../../api/client";
+import { fetchJobStory, fetchJobStoryVersions } from "../../api/client";
 import { useStore } from "../../store";
 import { selectJobStory } from "../../store/selectors";
-import type { StoryBlock } from "../../api/types";
+import type { StoryBlock, StoryResponse, StoryVersionSummary } from "../../api/types";
 import { Spinner } from "../ui/spinner";
 import { cn } from "../../lib/utils";
 
@@ -161,6 +161,14 @@ function StoryTOC({ blocks, onOpenFile }: { blocks: StoryBlock[]; onOpenFile?: (
   );
 }
 
+/** Option label for a stored story version, e.g. "v3 (latest) · 5/2/2026, 10:14 AM · gpt-5". */
+function formatVersionLabel(v: StoryVersionSummary, latest: number | null): string {
+  const parts = [v.version === latest ? `v${v.version} (latest)` : `v${v.version}`];
+  if (v.createdAt) parts.push(new Date(v.createdAt).toLocaleString());
+  if (v.model) parts.push(v.model);
+  return parts.join(" \u00b7 ");
+}
+
 /** Trail-based narrative of the job. */
 function TrailStory({ jobId, onOpenFile }: { jobId: string; onOpenFile?: (path: string) => void }) {
   const setStory = useStore((s) => s.setStory);
@@ -170,16 +178,24 @@ function TrailStory({ jobId, onOpenFile }: { jobId: string; onOpenFile?: (path: 
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const pollTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mounted = useRef(true);
   const scrollRef = useRef<HTMLDivElement | null>(null);
 
   const story = useStore(selectJobStory(jobId));
+  // An older version being viewed; null shows the latest story from the store.
+  const [viewed, setViewed] = useState<StoryResponse | null>(null);
+  const [versions, setVersions] = useState<StoryVersionSummary[] | null>(null);
+  const [versionLoading, setVersionLoading] = useState(false);
+  const latestVersion = story?.version ?? null;
+  const versionCount = story?.versionCount ?? 0;
 
   const fetchStory = useCallback(
     async (regen = false) => {
       setFetching(true);
       setError(null);
       try {
-        const res = await fetchJobStory(jobId, regen);
+        const res = await fetchJobStory(jobId, { regenerate: regen });
+        if (!mounted.current) return;
         if (res.blocks && res.blocks.length > 0) {
           setStory(jobId, res);
           setPending(false);
@@ -190,18 +206,21 @@ function TrailStory({ jobId, onOpenFile }: { jobId: string; onOpenFile?: (path: 
           pollTimer.current = setTimeout(() => fetchStory(), 4000);
         }
       } catch (err: unknown) {
+        if (!mounted.current) return;
         const msg = err instanceof Error ? err.message : "Failed to load story";
         setError(msg);
       } finally {
-        setFetching(false);
+        if (mounted.current) setFetching(false);
       }
     },
     [jobId, setStory],
   );
 
-  // Cleanup poll timer on unmount
+  // Stop polling and ignore in-flight responses after unmount.
   useEffect(() => {
+    mounted.current = true;
     return () => {
+      mounted.current = false;
       if (pollTimer.current) clearTimeout(pollTimer.current);
     };
   }, []);
@@ -213,26 +232,119 @@ function TrailStory({ jobId, onOpenFile }: { jobId: string; onOpenFile?: (path: 
     }
   }, [jobId]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Only the newest version request may update the view.
+  const versionRequest = useRef(0);
+
+  const showLatest = useCallback(() => {
+    versionRequest.current++;
+    setViewed(null);
+    setVersionLoading(false);
+  }, []);
+
+  // A new latest version resets the picker to the latest.
+  useEffect(() => {
+    showLatest();
+    setVersions(null);
+  }, [latestVersion, showLatest]);
+
+  useEffect(() => {
+    if (versionCount < 2) return;
+    let cancelled = false;
+    fetchJobStoryVersions(jobId)
+      .then((list) => {
+        if (!cancelled) setVersions(list);
+      })
+      .catch(() => {
+        // The picker falls back to the latest version alone.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [jobId, latestVersion, versionCount]);
+
+  const handleSelectVersion = useCallback(
+    async (version: number) => {
+      if (version === latestVersion) {
+        showLatest();
+        return;
+      }
+      const request = ++versionRequest.current;
+      setVersionLoading(true);
+      setError(null);
+      try {
+        const res = await fetchJobStory(jobId, { version });
+        if (request === versionRequest.current) setViewed(res);
+      } catch (err: unknown) {
+        if (request === versionRequest.current) {
+          setError(err instanceof Error ? err.message : "Failed to load story version");
+        }
+      } finally {
+        if (request === versionRequest.current) setVersionLoading(false);
+      }
+    },
+    [jobId, latestVersion, showLatest],
+  );
+
   const handleRegenerate = useCallback(() => {
+    showLatest();
     setRegenerating(true);
     setError(null);
-    fetchStory(true).finally(() => setRegenerating(false));
-  }, [fetchStory]);
+    fetchStory(true).finally(() => {
+      if (mounted.current) setRegenerating(false);
+    });
+  }, [fetchStory, showLatest]);
 
+  const shown = viewed ?? story;
   const loading = (fetching || pending) && !story;
-  const hasStory = story && story.blocks.length > 0;
+  const hasStory = shown && shown.blocks.length > 0;
+
+  const versionPicker =
+    versionCount > 1 && shown?.version != null ? (
+      <label className="flex items-center gap-1.5 text-[10px] text-muted-foreground/70">
+        <span>Version</span>
+        <select
+          aria-label="Story version"
+          value={shown.version}
+          disabled={versionLoading}
+          onChange={(e) => void handleSelectVersion(Number(e.target.value))}
+          className="bg-transparent border border-border/40 rounded px-1 py-0.5 text-[10px] text-muted-foreground"
+        >
+          {(versions ?? [{ version: shown.version, createdAt: "", model: null }]).map((v) => (
+            <option key={v.version} value={v.version}>
+              {formatVersionLabel(v, latestVersion)}
+            </option>
+          ))}
+        </select>
+        <span>of {versionCount}</span>
+        {viewed && (
+          <button
+            type="button"
+            onClick={showLatest}
+            className="text-primary/80 hover:text-primary transition-colors"
+          >
+            Show latest
+          </button>
+        )}
+      </label>
+    ) : null;
 
   const controls = (
-    <div className="flex items-center justify-end mt-3 pt-2 border-t border-border/30">
-      <button
-        type="button"
-        disabled={regenerating}
-        onClick={handleRegenerate}
-        className="flex items-center gap-1 text-[10px] text-muted-foreground/60 hover:text-muted-foreground transition-colors"
-      >
-        <RefreshCw size={10} className={cn(regenerating && "animate-spin")} />
-        {regenerating ? "Regenerating\u2026" : "Regenerate"}
-      </button>
+    <div className="flex items-center justify-between gap-2 mt-3 pt-2 border-t border-border/30">
+      <div className="flex items-center gap-2">{versionPicker}</div>
+      <div className="flex items-center gap-2">
+        {pending && story && (
+          <span className="text-[10px] text-muted-foreground/60">Generating a new version…</span>
+        )}
+        <button
+          type="button"
+          disabled={regenerating || pending}
+          onClick={handleRegenerate}
+          className="flex items-center gap-1 text-[10px] text-muted-foreground/60 hover:text-muted-foreground transition-colors"
+        >
+          <RefreshCw size={10} className={cn((regenerating || pending) && "animate-spin")} />
+          {regenerating ? "Regenerating\u2026" : "Regenerate"}
+        </button>
+      </div>
     </div>
   );
 
@@ -285,12 +397,12 @@ function TrailStory({ jobId, onOpenFile }: { jobId: string; onOpenFile?: (path: 
   return (
     <div className="overflow-hidden min-w-0 h-full flex">
       {/* Sidebar — timeline-style navigation */}
-      <StoryTimelineSidebar blocks={story.blocks} scrollRef={scrollRef} />
+      <StoryTimelineSidebar blocks={shown.blocks} scrollRef={scrollRef} />
       {/* Story content */}
       <div ref={scrollRef} className="flex-1 min-w-0 overflow-y-auto px-6 py-4">
-        <StoryTOC blocks={story.blocks} onOpenFile={onOpenFile} />
+        <StoryTOC blocks={shown.blocks} onOpenFile={onOpenFile} />
         <div className="text-sm text-foreground/80 leading-relaxed flex flex-col gap-3 min-w-0 break-words">
-          {story.blocks.map((block: StoryBlock, i: number) => {
+          {shown.blocks.map((block: StoryBlock, i: number) => {
             if (block.type === "heading" && block.text) {
               const level = block.level ?? 2;
               return (
@@ -493,7 +605,7 @@ function StoryTimelineSidebar({
 export function StorySubView({ jobId, onOpenFile }: StorySubViewProps) {
   return (
     <div className="h-full overflow-hidden">
-      <TrailStory jobId={jobId} onOpenFile={onOpenFile} />
+      <TrailStory key={jobId} jobId={jobId} onOpenFile={onOpenFile} />
     </div>
   );
 }

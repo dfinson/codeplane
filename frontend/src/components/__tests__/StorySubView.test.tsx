@@ -1,10 +1,11 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { StoryResponse } from "../../api/types";
 import { useStore } from "../../store";
 
-vi.mock("../../api/client", () => ({ fetchJobStory: vi.fn() }));
+vi.mock("../../api/client", () => ({ fetchJobStory: vi.fn(), fetchJobStoryVersions: vi.fn() }));
 
+import { fetchJobStory, fetchJobStoryVersions } from "../../api/client";
 import { StorySubView } from "../review/StorySubView";
 
 const story: StoryResponse = {
@@ -31,6 +32,8 @@ beforeEach(() => {
     disconnect() {}
     unobserve() {}
   });
+  vi.mocked(fetchJobStory).mockReset();
+  vi.mocked(fetchJobStoryVersions).mockReset();
   useStore.setState({ stories: { "job-1": story } });
 });
 
@@ -62,5 +65,41 @@ describe("StorySubView", () => {
       observerCallbacks[0]!([{ isIntersecting: true, target } as unknown as IntersectionObserverEntry], {} as IntersectionObserver);
     });
     expect(observerCallbacks).toHaveLength(1);
+  });
+
+  it("hides the version picker when only one version exists", () => {
+    useStore.setState({ stories: { "job-1": { ...story, version: 1, versionCount: 1 } } });
+    render(<StorySubView jobId="job-1" />);
+    expect(screen.queryByLabelText("Story version")).not.toBeInTheDocument();
+    expect(fetchJobStoryVersions).not.toHaveBeenCalled();
+  });
+
+  it("shows an older version and returns to the latest", async () => {
+    vi.mocked(fetchJobStoryVersions).mockResolvedValue([
+      { version: 2, createdAt: "2026-05-02T10:00:00Z", model: "gpt-5" },
+      { version: 1, createdAt: "2026-05-01T10:00:00Z", model: null },
+    ]);
+    vi.mocked(fetchJobStory).mockResolvedValue({
+      ...story,
+      version: 1,
+      versionCount: 2,
+      blocks: [{ type: "heading", text: "Earlier draft", level: 2 }],
+    });
+    useStore.setState({ stories: { "job-1": { ...story, version: 2, versionCount: 2 } } });
+    render(<StorySubView jobId="job-1" />);
+
+    const picker = await screen.findByLabelText("Story version");
+    await screen.findByRole("option", { name: /^v1/ });
+    expect(screen.getByText("of 2")).toBeInTheDocument();
+
+    fireEvent.change(picker, { target: { value: "1" } });
+    expect(await screen.findByText("Earlier draft")).toBeInTheDocument();
+    expect(fetchJobStory).toHaveBeenCalledWith("job-1", { version: 1 });
+    expect(screen.queryByText("Overview")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Show latest" }));
+    await waitFor(() => expect(screen.queryByText("Earlier draft")).not.toBeInTheDocument());
+    expect(screen.getAllByText("Overview").length).toBeGreaterThan(0);
+    expect(screen.queryByRole("button", { name: "Show latest" })).not.toBeInTheDocument();
   });
 });
