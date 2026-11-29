@@ -1,4 +1,4 @@
-"""Migrations 0087-0095 migrate existing rows onto the relational model and round-trip."""
+"""Migrations 0086-0094 migrate existing rows onto the relational model and round-trip."""
 
 from __future__ import annotations
 
@@ -113,7 +113,7 @@ _TOUCHED_TABLES = {
     "tracker_links",
     "trail_nodes",
 }
-# Model/migration drift that predates revision 0087 and is outside this change.
+# Model/migration drift that predates revision 0086 and is outside this change.
 _PREEXISTING_DRIFT = {
     ("add_fk", "jobs", "parent_job_id"),
     ("add_fk", "task_links", "tracker_link_id"),
@@ -158,16 +158,16 @@ def test_relational_integrity_migrations_migrate_rows_and_round_trip(tmp_path: P
         command.upgrade(config, "head")
         with engine.connect() as connection:
             _assert_head(connection)
-            # 0088: nullable project ids are nulled, NOT NULL tracker links are deleted.
+            # 0087: nullable project ids are nulled, NOT NULL tracker links are deleted.
             assert _rows(connection, "SELECT id, project_id FROM chats ORDER BY id") == [
                 ("chat-ok", "p1"),
                 ("chat-orphan", None),
             ]
             assert _rows(connection, "SELECT id FROM tracker_links") == []
-            # 0090: dangling step and trail references become NULL.
+            # 0089: dangling step and trail references become NULL.
             assert _rows(connection, "SELECT step_id FROM artifacts") == [(None,)]
             assert _rows(connection, "SELECT parent_id, step_id FROM trail_nodes") == [(None, None)]
-            # 0093: JSON keys become edges; unresolved, self and duplicate keys are dropped.
+            # 0092: JSON keys become edges; unresolved, self and duplicate keys are dropped.
             assert _rows(
                 connection,
                 "SELECT task_link_id, depends_on_task_link_id, project_id, position FROM task_link_dependencies",
@@ -175,12 +175,12 @@ def test_relational_integrity_migrations_migrate_rows_and_round_trip(tmp_path: P
             assert _rows(connection, "SELECT state, epic_id, output_routes FROM task_links WHERE id = 'task-b'") == [
                 ("waiting", None, '["tracker_write"]')
             ]
-            # 0094: a valid cached story becomes version 1; malformed JSON is not carried over.
+            # 0093: a valid cached story becomes version 1; malformed JSON is not carried over.
             assert _rows(connection, "SELECT job_id, version, story_json, model FROM job_story_versions") == [
                 ("job-story", 1, _STORY, None)
             ]
             assert "story_text" not in {column["name"] for column in inspect(connection).get_columns("jobs")}
-            # 0095: only the newest snapshot of an existing job survives.
+            # 0094: only the newest snapshot of an existing job survives.
             assert _rows(connection, "SELECT id FROM diff_snapshots") == [("diff-new",)]
 
         command.downgrade(config, "0085")

@@ -7,8 +7,8 @@ persisted, so it has no single parent table.
 
 from alembic import op
 
-revision = "0089"
-down_revision = "0088"
+revision = "0088"
+down_revision = "0087"
 branch_labels = None
 depends_on = None
 
