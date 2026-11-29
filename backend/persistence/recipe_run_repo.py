@@ -55,6 +55,7 @@ from backend.models.schemas.recipes import (
     RecipeRunListResponse,
     RecipeRunner,
     RecipeRunResponse,
+    RecipeStep,
     RecipeStepInstanceResponse,
 )
 from backend.persistence.repository import BaseRepository
@@ -474,6 +475,57 @@ class RecipeRunRepository(BaseRepository):
             if stored is None or stored.definition != step or stored.parent_step_instance_id != parent_id:
                 raise StateConflictError("A retained block instance differs from the pinned definition.")
 
+    async def ensure_iteration_child(
+        self,
+        parent: RecipeStepInstanceResponse,
+        attempt: RecipeAttemptResponse,
+        index: int,
+        key: str,
+        definition: RecipeStep,
+    ) -> RecipeStepInstanceResponse:
+        """Create or retain one map/loop iteration instance owned by the current parent attempt."""
+        run = await self.get(parent.run_id)
+        if run is None or run.resolved_at is not None or run.cancel_requested_at is not None:
+            raise StateConflictError("The run no longer admits iteration expansion.")
+        current = await self.get_step(parent.id)
+        if (
+            current is None
+            or current.state != "running"
+            or current.current_attempt_id != attempt.id
+            or attempt.result is not None
+            or attempt.runner.kind not in {"map", "loop"}
+        ):
+            raise StateConflictError("Iteration scope is not the current unfinished map or loop attempt.")
+        path = f"{parent.step_path}@{attempt.number}#{index}"
+        now = datetime.now(UTC)
+        await self._session.execute(
+            insert(RecipeStepInstanceRow)
+            .values(
+                id=str(uuid4()),
+                run_id=parent.run_id,
+                parent_step_instance_id=parent.id,
+                iteration_index=index,
+                iteration_key=key,
+                step_path=path,
+                definition_json=definition.model_dump_json(),
+                state="ready",
+                version=1,
+                created_at=now,
+                updated_at=now,
+            )
+            .on_conflict_do_nothing(index_elements=["run_id", "step_path"])
+        )
+        stored = await self.get_step_by_path(parent.run_id, path)
+        if (
+            stored is None
+            or stored.definition != definition
+            or stored.parent_step_instance_id != parent.id
+            or stored.iteration_index != index
+            or stored.iteration_key != key
+        ):
+            raise StateConflictError("A retained iteration instance differs from its pinned template.")
+        return stored
+
     async def resolve_block_scope(
         self, run: RecipeRunResponse, scope: str
     ) -> tuple[RecipeAttemptResponse, RecipeDefinition]:
@@ -817,7 +869,7 @@ class RecipeRunRepository(BaseRepository):
         paused = False
         for row in rows:
             instance = self._step(row)
-            if instance.definition.runner.kind in {"human", "block"} and instance.state == "running":
+            if instance.definition.runner.kind in {"human", "block", "map", "loop"} and instance.state == "running":
                 continue
             if instance.state == "interrupted" and instance.current_attempt_id is not None:
                 retained = await self.get_attempt(instance.current_attempt_id)

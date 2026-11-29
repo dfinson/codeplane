@@ -658,6 +658,28 @@ inheriting completed children. Parameter handoffs retain the caller's exact
 source receipt, including explicitly degraded diagnostic provenance, while
 typed defaults have no fictional producing attempt.
 
+`map` and `loop` runners iterate one nested agent or command template.
+A map runner has `items`, `itemKey`, `step` and `maxIterations`. `items` is a
+literal list or the name of a declared array input. `itemKey` optionally names
+the object field that keys each item. A loop runner has `body`, an
+`until: {output, equals}` condition and `maxIterations`. Both bounds are required
+and must be between 1 and 1000. Templates cannot be human, block, map or loop
+steps. They cannot retry, depend on other steps or bind step outputs, and their
+capabilities must be declared on the parent step. Inside a template, parameter
+bindings named `item` and `index` bind the current element and its zero-based
+position. Map outputs are arrays named after the template's outputs. Loop outputs
+match the body's outputs and come from its last iteration.
+Iterations run sequentially and deterministically, with no concurrency. Each
+iteration is a child step instance scoped to the parent attempt, such as
+`fan@1#2`. It records `parentStepInstanceId`, `iterationIndex` and
+`iterationKey`. The key is the item's `itemKey` value, or otherwise the index
+as a string. A map with more items than `maxIterations` fails before creating
+any child, rather than truncating. Duplicate keys, mistyped items and any
+unsuccessful iteration also fail the map. A loop succeeds when an iteration's
+`until.output` equals `until.equals`. Reaching `maxIterations` without that
+condition fails the loop with an explicit error. Migration 0097 adds the
+iteration columns.
+
 An unfinished agent can resume within its existing attempt only after an
 app-owned confirmed-safe stop receipt. Recovery checks the current execution
 token, instance version, owning Job, cancellation state and workspace lease.

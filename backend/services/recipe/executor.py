@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
@@ -25,6 +26,13 @@ from backend.models.schemas.recipes import (
     RecipeGateProposal,
     RecipeHumanResult,
     RecipeHumanRunner,
+    RecipeLiteralBinding,
+    RecipeLoopResult,
+    RecipeLoopRunner,
+    RecipeMapResult,
+    RecipeMapRunner,
+    RecipeParameterBinding,
+    RecipeRoute,
 )
 from backend.persistence.database import serialized_write
 from backend.persistence.recipe_repo import RecipeRepository
@@ -34,7 +42,7 @@ from backend.services.recipe.command_runner import CommandStepRunner, _settle
 from backend.services.recipe.definition_service import RecipeDefinitionService
 from backend.services.recipe.run_service import RecipeRunService, resolve_command_arguments
 from backend.services.recipe.run_state import completed_run_state, project_cursor
-from backend.services.recipe.validation import content_checksum
+from backend.services.recipe.validation import content_checksum, value_matches
 from backend.services.recipe.workspace import prepare_workspace
 
 if TYPE_CHECKING:
@@ -48,6 +56,7 @@ if TYPE_CHECKING:
         RecipeEvidence,
         RecipeRunResponse,
         RecipeState,
+        RecipeStep,
         RecipeStepInstanceResponse,
     )
     from backend.services.runtime.service import RuntimeService
@@ -188,6 +197,8 @@ class RecipeExecutor:
                         if node.state not in {"running", "needs_decision"} or node.definition.runner.kind not in {
                             "human",
                             "block",
+                            "map",
+                            "loop",
                         }:
                             continue
                         async with self._host._session_factory() as session:
@@ -482,6 +493,10 @@ class RecipeExecutor:
                             ).model_dump(mode="json")
             elif attempt.runner.kind == "human":
                 result, outputs = await self._human(run, instance, attempt)
+            elif attempt.runner.kind == "map":
+                result, outputs = await self._map(run, instance, attempt)
+            elif attempt.runner.kind == "loop":
+                result, outputs = await self._loop(run, instance, attempt)
             else:
                 result, outputs = await self._block(run, instance, attempt)
         except InterruptedAgentError as stopped:
@@ -560,7 +575,7 @@ class RecipeExecutor:
         agent_evidence: RecipeAgentResult | None = None,
     ) -> None:
         if self._host._shutting_down:
-            if attempt.runner.kind in {"human", "block"}:
+            if attempt.runner.kind in {"human", "block", "map", "loop"}:
                 return
             async with serialized_write(self._host._session_factory) as session:
                 await RecipeRunRepository(session).interrupt_attempt(
@@ -615,6 +630,10 @@ class RecipeExecutor:
             )
         elif isinstance(attempt.runner, RecipeBlockRunner):
             evidence = RecipeBlockResult(revision_id=attempt.runner.revision_id, child_attempt_ids=[])
+        elif isinstance(attempt.runner, RecipeMapRunner):
+            evidence = RecipeMapResult(child_attempt_ids=[])
+        elif isinstance(attempt.runner, RecipeLoopRunner):
+            evidence = RecipeLoopResult(child_attempt_ids=[], iterations=0)
         elif isinstance(attempt.runner, RecipeCommandRunner):
             evidence = RecipeCommandResult(
                 argv=resolve_command_arguments(attempt.runner, attempt.inputs),
@@ -789,3 +808,145 @@ class RecipeExecutor:
             reason=None,
             completed_at=datetime.now(UTC),
         ), outputs
+
+    @staticmethod
+    def _iteration_definition(template: RecipeStep, values: dict[str, JsonValue]) -> RecipeStep:
+        """Pin one iteration: bind ``item``/``index`` as literals and end at the iteration itself."""
+        inputs = {
+            name: port.model_copy(update={"binding": RecipeLiteralBinding(value=values[port.binding.parameter])})
+            if isinstance(port.binding, RecipeParameterBinding) and port.binding.parameter in values
+            else port
+            for name, port in template.inputs.items()
+        }
+        routes = {"succeeded": RecipeRoute(terminal="succeeded"), "failed": RecipeRoute(terminal="failed")}
+        return template.model_copy(update={"inputs": inputs, "routes": routes})
+
+    async def _run_iteration(
+        self,
+        run: RecipeRunResponse,
+        instance: RecipeStepInstanceResponse,
+        attempt: RecipeAttemptResponse,
+        index: int,
+        key: str,
+        definition: RecipeStep,
+    ) -> tuple[RecipeStepInstanceResponse, RecipeAttemptResponse | None]:
+        """Run one iteration child to a recorded outcome, retaining any prior child of this attempt."""
+        while True:
+            if self._host._shutting_down:
+                raise asyncio.CancelledError
+            self._wake.clear()
+            async with serialized_write(self._host._session_factory) as session:
+                repository = RecipeRunRepository(session)
+                current_run = await repository.get(run.id)
+                if current_run is None or current_run.cancel_requested_at is not None:
+                    raise asyncio.CancelledError
+                child = await repository.ensure_iteration_child(instance, attempt, index, key, definition)
+                retained = await repository.get_attempt(child.current_attempt_id) if child.current_attempt_id else None
+            if child.state in {"succeeded", "failed", "canceled", "skipped", "blocked"}:
+                return child, retained
+            if child.state == "interrupted":
+                await self._wake.wait()
+                continue
+            await self._step(run, child, retained, attempt)
+
+    async def _map(
+        self,
+        run: RecipeRunResponse,
+        instance: RecipeStepInstanceResponse,
+        attempt: RecipeAttemptResponse,
+    ) -> tuple[RecipeAttemptResult, dict[str, JsonValue]]:
+        runner = attempt.runner
+        if not isinstance(runner, RecipeMapRunner):
+            raise StateConflictError("Map execution requires a pinned map runner.")
+        children: list[str] = []
+
+        def result(
+            outcome: str, reason: str | None, outputs: dict[str, JsonValue] | None = None
+        ) -> tuple[RecipeAttemptResult, dict[str, JsonValue]]:
+            return RecipeAttemptResult(
+                outcome=outcome,
+                evidence=RecipeMapResult(child_attempt_ids=children),
+                reason=reason,
+                completed_at=datetime.now(UTC),
+            ), outputs or {}
+
+        if isinstance(runner.items, list):
+            items: JsonValue = runner.items
+        else:
+            received = attempt.inputs.get(runner.items)
+            items = received.value if received is not None and received.present else None
+        if not isinstance(items, list):
+            return result("failed", f"Map items input '{runner.items}' did not resolve to a list.")
+        if len(items) > runner.max_iterations:
+            return result("failed", f"Map has {len(items)} items, exceeding maxIterations {runner.max_iterations}.")
+        keys = [
+            str(item[runner.item_key])
+            if runner.item_key is not None and isinstance(item, dict) and runner.item_key in item
+            else str(index)
+            for index, item in enumerate(items)
+        ]
+        duplicate = next((key for index, key in enumerate(keys) if key in keys[:index]), None)
+        if duplicate is not None:
+            return result("failed", f"Map items share the iteration key '{duplicate}'.")
+        collected: dict[str, list[JsonValue]] = {name: [] for name in instance.definition.outputs}
+        for index, (item, key) in enumerate(zip(items, keys, strict=True)):
+            for name, port in runner.step.inputs.items():
+                if (
+                    isinstance(port.binding, RecipeParameterBinding)
+                    and port.binding.parameter == "item"
+                    and not value_matches(item, port.type)
+                ):
+                    return result("failed", f"Map item {index} (key '{key}') is not a {port.type} for input '{name}'.")
+            definition = self._iteration_definition(runner.step, {"item": item, "index": index})
+            child, producer = await self._run_iteration(run, instance, attempt, index, key, definition)
+            if child.current_attempt_id:
+                children.append(child.current_attempt_id)
+            if child.state != "succeeded" or producer is None:
+                outcome = "canceled" if child.state == "canceled" else "failed"
+                return result(outcome, f"Map iteration {index} (key '{key}') ended {child.state}.")
+            values = {output.name: output.value for output in producer.outputs}
+            for name, column in collected.items():
+                if name in values:
+                    column.append(values[name])
+        return result("succeeded", None, dict(collected))
+
+    async def _loop(
+        self,
+        run: RecipeRunResponse,
+        instance: RecipeStepInstanceResponse,
+        attempt: RecipeAttemptResponse,
+    ) -> tuple[RecipeAttemptResult, dict[str, JsonValue]]:
+        runner = attempt.runner
+        if not isinstance(runner, RecipeLoopRunner):
+            raise StateConflictError("Loop execution requires a pinned loop runner.")
+        children: list[str] = []
+
+        def result(
+            outcome: str, reason: str | None, iterations: int, outputs: dict[str, JsonValue] | None = None
+        ) -> tuple[RecipeAttemptResult, dict[str, JsonValue]]:
+            return RecipeAttemptResult(
+                outcome=outcome,
+                evidence=RecipeLoopResult(child_attempt_ids=children, iterations=iterations),
+                reason=reason,
+                completed_at=datetime.now(UTC),
+            ), outputs or {}
+
+        expected = content_checksum(runner.until.equals)
+        for index in range(runner.max_iterations):
+            definition = self._iteration_definition(runner.body, {"index": index})
+            child, producer = await self._run_iteration(run, instance, attempt, index, str(index), definition)
+            if child.current_attempt_id:
+                children.append(child.current_attempt_id)
+            if child.state != "succeeded" or producer is None:
+                outcome = "canceled" if child.state == "canceled" else "failed"
+                return result(outcome, f"Loop iteration {index} ended {child.state}.", index + 1)
+            values = {output.name: output.value for output in producer.outputs}
+            if runner.until.output in values and content_checksum(values[runner.until.output]) == expected:
+                outputs = {name: values[name] for name in instance.definition.outputs if name in values}
+                return result("succeeded", None, index + 1, outputs)
+        return result(
+            "failed",
+            f"Loop reached maxIterations {runner.max_iterations} without until condition "
+            f"({runner.until.output} == {json.dumps(runner.until.equals)}).",
+            runner.max_iterations,
+        )

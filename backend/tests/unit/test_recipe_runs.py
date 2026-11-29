@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 import pytest
@@ -45,10 +46,11 @@ from backend.persistence.recipe_run_repo import RecipeRunRepository
 from backend.services.job.approval_service import ApprovalService
 from backend.services.project.repo_membership import normalize_repo_path
 from backend.services.recipe.definition_service import RecipeDefinitionService
+from backend.services.recipe.executor import RecipeExecutor
 from backend.services.recipe.run_service import RecipeRunService, resolve_command_arguments
 from backend.services.recipe.run_state import can_retry, completed_route, completed_run_state, project_cursor
 from backend.services.recipe.validation import content_checksum, validate_definition
-from backend.tests.unit.test_recipe_definitions import agent, received
+from backend.tests.unit.test_recipe_definitions import agent, loop_step, map_step, received
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
@@ -725,3 +727,114 @@ async def test_human_output_is_typed_handoff_and_requires_the_exact_approval(ses
         consumer = await ready_attempt(session, run, "implement")
         assert consumer.inputs["authority"].producing_attempt_id == attempt.id
         assert consumer.inputs["authority"].value == "approved"
+
+
+def iteration_executor(sessions, monkeypatch, produce):
+    """An executor whose iteration children finish immediately with ``produce(child)`` as their result."""
+
+    async def publish(_event):
+        return None
+
+    host = SimpleNamespace(
+        _session_factory=sessions, _event_bus=SimpleNamespace(publish=publish), _shutting_down=False, execution_epoch=1
+    )
+    executor = RecipeExecutor(host, SimpleNamespace(id="job"), None, contract_pin=None)
+    seen = []
+
+    async def step(run, child, _retained, _attempt):
+        seen.append(child.step_path)
+        async with sessions() as session:
+            claimed = await ready_attempt(session, run, child.step_path)
+            await RecipeRunRepository(session).finish_attempt(claimed.id, agent_result(), {"result": produce(claimed)})
+            await session.commit()
+
+    monkeypatch.setattr(executor, "_step", step)
+    return executor, seen
+
+
+def iterated_definition(step):
+    definition = RecipeDefinition(name="Iterated", entry_steps=[step.id], steps=[step])
+    assert validate_definition(definition).valid, validate_definition(definition).issues
+    return definition
+
+
+def map_definition(items, max_iterations):
+    return iterated_definition(map_step(items, max_iterations=max_iterations))
+
+
+def loop_definition(max_iterations):
+    return iterated_definition(loop_step(max_iterations=max_iterations))
+
+
+async def run_iterated(sessions, executor, definition, step_id, method):
+    run = await create_run(sessions, definition)
+    async with sessions() as session:
+        attempt = await ready_attempt(session, run, step_id)
+        parent = await RecipeRunRepository(session).get_step_by_path(run.id, step_id)
+    result, outputs = await getattr(executor, method)(run, parent, attempt)
+    async with sessions() as session:
+        repo = RecipeRunRepository(session)
+        finished = await repo.finish_attempt(attempt.id, result, outputs)
+        await session.commit()
+        children = sorted(
+            (child for child in await repo.list_steps(run.id) if child.parent_step_instance_id == parent.id),
+            key=lambda child: child.iteration_index,
+        )
+    return parent, finished, children
+
+
+async def test_map_runs_the_template_once_per_item_with_iteration_identity(sessions, monkeypatch):
+    executor, seen = iteration_executor(
+        sessions, monkeypatch, lambda attempt: f"{attempt.inputs['item'].value}:{attempt.inputs['position'].value}"
+    )
+    parent, finished, children = await run_iterated(
+        sessions, executor, map_definition(["a", "b", "c"], 3), "fan", "_map"
+    )
+    assert seen == ["fan@1#0", "fan@1#1", "fan@1#2"]
+    assert [(child.iteration_index, child.iteration_key) for child in children] == [(0, "0"), (1, "1"), (2, "2")]
+    assert {child.parent_step_instance_id for child in children} == {parent.id}
+    assert all(child.state == "succeeded" and child.definition.inputs["item"].binding.value for child in children)
+    assert finished.result.outcome == "succeeded"
+    assert finished.result.evidence.kind == "map"
+    assert finished.result.evidence.child_attempt_ids == [child.current_attempt_id for child in children]
+    assert [output.value for output in finished.outputs] == [["a:0", "b:1", "c:2"]]
+
+
+async def test_map_with_more_items_than_its_bound_fails_without_truncating(sessions, monkeypatch):
+    executor, seen = iteration_executor(sessions, monkeypatch, lambda attempt: "unused")
+    fan = map_step("names", max_iterations=2)
+    fan.inputs["names"] = RecipeInput(type="array", binding=RecipeParameterBinding(parameter="names"))
+    definition = RecipeDefinition(
+        name="Iterated",
+        parameters={"names": RecipeParameter(type="array", required=False, default=["a", "b", "c"])},
+        entry_steps=["fan"],
+        steps=[fan],
+    )
+    assert validate_definition(definition).valid, validate_definition(definition).issues
+    _parent, finished, children = await run_iterated(sessions, executor, definition, "fan", "_map")
+    assert finished.result.outcome == "failed"
+    assert finished.result.reason == "Map has 3 items, exceeding maxIterations 2."
+    assert seen == [] and children == []
+
+
+async def test_loop_stops_when_its_until_condition_holds(sessions, monkeypatch):
+    executor, seen = iteration_executor(
+        sessions, monkeypatch, lambda attempt: "done" if attempt.inputs["round"].value == 1 else "again"
+    )
+    parent, finished, children = await run_iterated(sessions, executor, loop_definition(5), "repeat", "_loop")
+    assert seen == ["repeat@1#0", "repeat@1#1"]
+    assert [(child.iteration_index, child.iteration_key) for child in children] == [(0, "0"), (1, "1")]
+    assert {child.parent_step_instance_id for child in children} == {parent.id}
+    assert finished.result.outcome == "succeeded"
+    assert finished.result.evidence.iterations == 2
+    assert [(output.name, output.value) for output in finished.outputs] == [("result", "done")]
+
+
+async def test_loop_that_reaches_its_bound_without_the_condition_fails(sessions, monkeypatch):
+    executor, seen = iteration_executor(sessions, monkeypatch, lambda attempt: "again")
+    _parent, finished, children = await run_iterated(sessions, executor, loop_definition(3), "repeat", "_loop")
+    assert len(seen) == len(children) == 3
+    assert finished.result.outcome == "failed"
+    assert finished.result.reason == 'Loop reached maxIterations 3 without until condition (result == "done").'
+    assert finished.result.evidence.iterations == 3
+    assert finished.outputs == []
