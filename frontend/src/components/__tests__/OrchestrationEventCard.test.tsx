@@ -37,8 +37,8 @@ describe("OrchestrationEventCard", () => {
   });
 
   it("phrases a peer note from the sender's side", () => {
-    expect(renderCard(entry("peer.message_sent", { fromJobId: "job-self", toJobId: "job-peer", status: "delivered" })))
-      .toHaveTextContent("Sent a peer note to job-peer (delivered)");
+    expect(renderCard(entry("peer.message_sent", { fromJobId: "job-self", toJobId: "job-peer", status: "accepted" })))
+      .toHaveTextContent("Sent a peer note to job-peer (accepted)");
     expect(screen.getByRole("link", { name: "job-peer" })).toHaveAttribute("href", "/jobs/job-peer");
   });
 
@@ -51,5 +51,11 @@ describe("OrchestrationEventCard", () => {
     expect(renderCard(entry("chat.job_launched", { chatId: "chat-1", jobId: "job-self" })))
       .toHaveTextContent("Launched from chat chat-1");
     expect(screen.getByRole("link", { name: "chat-1" })).toHaveAttribute("href", "/chats/chat-1");
+  });
+
+  it("still renders a kind it does not recognise", () => {
+    const card = renderCard(entry("future.kind" as OrchestrationEntry["kind"], {}));
+    expect(card).toHaveAttribute("data-kind", "future.kind");
+    expect(card).toHaveTextContent("future.kind");
   });
 });

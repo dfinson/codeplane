@@ -31,7 +31,12 @@ export function mergeOrchestrationEntries(...lists: OrchestrationEntry[][]): Orc
       if (!byId.has(entry.id)) byId.set(entry.id, entry);
     }
   }
-  return [...byId.values()].sort((a, b) => a.timestamp.localeCompare(b.timestamp));
+  return [...byId.values()].sort((a, b) => timeOf(a.timestamp) - timeOf(b.timestamp));
+}
+
+function timeOf(timestamp: string): number {
+  const ms = Date.parse(timestamp);
+  return Number.isNaN(ms) ? 0 : ms;
 }
 
 function bump(versions: Record<string, number>, ...keys: unknown[]): Record<string, number> {
@@ -51,6 +56,8 @@ function appendEntry(state: AppState, payload: Record<string, unknown>, kind: Or
   for (const [key, value] of Object.entries(payload)) {
     if (!ENVELOPE_KEYS.has(key)) body[key] = value;
   }
+  // chat.job_launched names its job in the event body too, as snapshot payloads do.
+  if (kind === "chat.job_launched") body.jobId = jobId;
   const entry: OrchestrationEntry = { id, jobId, kind, timestamp, payload: body };
   return {
     orchestrationEvents: {

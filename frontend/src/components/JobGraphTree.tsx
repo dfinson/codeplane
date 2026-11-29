@@ -28,6 +28,7 @@ function label(node: JobGraphNode | undefined, id: string) {
 export function JobGraphTree({ jobId, refreshKey }: JobGraphTreeProps) {
   const [graph, setGraph] = useState<JobGraphResponse | null>(null);
   const [error, setError] = useState(false);
+  const [retry, setRetry] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -37,7 +38,7 @@ export function JobGraphTree({ jobId, refreshKey }: JobGraphTreeProps) {
       () => { if (!cancelled) setError(true); },
     );
     return () => { cancelled = true; };
-  }, [jobId, refreshKey]);
+  }, [jobId, refreshKey, retry]);
 
   const { byId, children, relations } = useMemo(() => {
     const byId = new Map<string, JobGraphNode>();
@@ -61,13 +62,26 @@ export function JobGraphTree({ jobId, refreshKey }: JobGraphTreeProps) {
     return { byId, children, relations: [...grouped.values()] };
   }, [graph]);
 
+  const retryButton = (
+    <button type="button" className={`${linkClass} ml-2`} onClick={() => setRetry((value) => value + 1)}>Retry</button>
+  );
   if (error && !graph) {
-    return <p role="alert" className="text-destructive">Couldn't load the job tree. Use refresh to retry.</p>;
+    return <p role="alert" className="text-destructive">Couldn't load the job tree.{retryButton}</p>;
   }
   if (!graph) return <p role="status">Loading job tree...</p>;
 
+  const refreshError = error && (
+    <p role="alert" className="text-destructive">Couldn't refresh. Showing the last loaded tree.{retryButton}</p>
+  );
   const root = byId.get(graph.rootJobId);
-  if (!root) return null;
+  if (!root) {
+    return (
+      <div className="space-y-2">
+        {refreshError}
+        <p className="text-muted-foreground">The first job in this tree is no longer available.</p>
+      </div>
+    );
+  }
   const alone = graph.nodes.length === 1;
 
   const renderNode = (node: JobGraphNode) => {
@@ -85,6 +99,9 @@ export function JobGraphTree({ jobId, refreshKey }: JobGraphTreeProps) {
               <MessageSquare size={11} aria-hidden /> Source chat
             </Link>
           )}
+          {node.depth >= graph.depthCap && (
+            <span className="shrink-0 text-xs text-muted-foreground">Depth limit reached, no further child jobs</span>
+          )}
         </div>
         {kids.length > 0 && (
           <ul className="ml-3 space-y-1 border-l border-border pl-3">
@@ -97,6 +114,7 @@ export function JobGraphTree({ jobId, refreshKey }: JobGraphTreeProps) {
 
   return (
     <div className="space-y-2">
+      {refreshError}
       {alone
         ? <p className="text-muted-foreground">This job has no parent or child jobs.</p>
         : <ul aria-label="Job tree" className="space-y-1">{renderNode(root)}</ul>}

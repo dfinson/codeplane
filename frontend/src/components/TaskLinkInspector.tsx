@@ -112,9 +112,15 @@ function SelectedTaskInspector({ projectId, taskId }: { projectId: string; taskI
     active.current = true;
     return () => { active.current = false; };
   }, []);
+  const loaded = useRef(inspection !== undefined);
+  loaded.current = inspection !== undefined;
+  const lastRefresh = useRef(refresh);
   useEffect(() => {
     let disposed = false;
-    setLoading(true);
+    // Live task-link updates refetch in the background so an already loaded inspection keeps Start usable.
+    const explicit = lastRefresh.current !== refresh;
+    lastRefresh.current = refresh;
+    if (explicit || !loaded.current) setLoading(true);
     setError(null);
     fetchTaskLinkInspection(projectId, taskId).then((value) => {
       if (!disposed) useStore.setState((state) => ({ taskLinkInspections: { ...state.taskLinkInspections, [key]: value } }));

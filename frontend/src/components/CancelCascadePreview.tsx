@@ -19,7 +19,10 @@ export function CancelCascadePreview({ jobId, open }: CancelCascadePreviewProps)
   const [state, setState] = useState<PreviewState>({ status: "loading" });
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setState({ status: "loading" });
+      return;
+    }
     let cancelled = false;
     setState({ status: "loading" });
     fetchCancelPreview(jobId)

@@ -86,6 +86,12 @@ function describe(entry: OrchestrationEntry, agentName: string): { icon: typeof 
         body: <>Launched from chat {chat ? <Link className="text-primary underline" to={`/chats/${encodeURIComponent(chat)}`}>{shortId(chat)}</Link> : "(unknown)"}</>,
       };
     }
+    default:
+      return {
+        icon: GitBranch,
+        tone: "text-muted-foreground border-border",
+        body: <>{String(entry.kind)}</>,
+      };
   }
 }
 

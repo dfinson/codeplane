@@ -98,7 +98,7 @@ export function ReviewCommentsPanel({ file, api }: ReviewCommentsPanelProps) {
         outdatedRoots.push(c);
       }
     }
-    const byCreated = (a: ReviewComment, b: ReviewComment) => a.createdAt.localeCompare(b.createdAt);
+    const byCreated = (a: ReviewComment, b: ReviewComment) => Date.parse(a.createdAt) - Date.parse(b.createdAt);
     byRoot.forEach((list) => list.sort(byCreated));
     inlineMap.forEach((list) => list.sort(byCreated));
     outdatedRoots.sort(byCreated);
@@ -185,7 +185,7 @@ export function ReviewCommentsPanel({ file, api }: ReviewCommentsPanelProps) {
                       aria-label={`Comment on ${sideLabel} ${row.line}`}
                       aria-expanded={composerFor === key}
                       onClick={() => setComposerFor(composerFor === key ? null : key)}
-                      className="rounded text-primary opacity-0 hover:bg-primary/20 focus:opacity-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary group-hover:opacity-100 aria-expanded:opacity-100"
+                      className="rounded text-primary opacity-0 hover:bg-primary/20 focus:opacity-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary group-hover:opacity-100 group-focus-within:opacity-100 aria-expanded:opacity-100 [@media(pointer:coarse)]:opacity-100"
                     >
                       <MessageSquarePlus size={12} />
                     </button>

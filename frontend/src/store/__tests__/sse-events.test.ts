@@ -420,6 +420,37 @@ describe("REST read ordering against SSE events", () => {
     expect(selectJobTranscript(jobId)(state)).toEqual([staleTranscript, ...current.transcript[jobId]!]);
   });
 
+  it("adds unseen approvals from a stale hydrate while the live job waits for approval", () => {
+    const resolved: ApprovalRequest = {
+      id: "approval-resolved", jobId, description: "Resolved live", proposedAction: null,
+      requestedAt: "2025-01-01T00:00:05Z", resolvedAt: "2025-01-01T00:00:06Z", resolution: "approved",
+      requiresExplicitApproval: false, notes: null,
+    };
+    useStore.setState({
+      jobs: { [jobId]: makeJob({ id: jobId, state: "running" }) },
+      approvals: { [resolved.id]: resolved },
+    });
+    const readSeq = beginJobRead();
+    // An unrelated SSE event lands while the read is in flight.
+    useStore.getState().dispatchSSEEvent("snapshot", {
+      jobs: [makeJob({ id: jobId, state: "waiting_for_approval" })],
+      pendingApprovals: [],
+    });
+
+    const pending: ApprovalRequest = { ...resolved, id: "approval-pending", resolvedAt: null, resolution: null };
+    useStore.getState().hydrateJob(
+      snapshotOf({ state: "waiting_for_approval" }, {
+        approvals: [pending, { ...resolved, resolvedAt: null, resolution: null }],
+      }),
+      readSeq,
+    );
+
+    const approvals = selectApprovals(useStore.getState());
+    expect(approvals["approval-pending"]).toEqual(pending);
+    // A live entry the store already holds is not overwritten by the older read.
+    expect(approvals["approval-resolved"]).toEqual(resolved);
+  });
+
   it("orders reads after session.resumed and merge.completed", () => {
     useStore.setState({ jobs: { [jobId]: makeJob({ id: jobId, state: "completed", mergeStatus: null }) } });
     const beforeResume = beginJobRead();
@@ -1154,13 +1185,20 @@ describe("orchestration events", () => {
   });
 
   it("bumps both ends of a peer note and the launching chat", () => {
-    wire("ev-peer", "peer.message_sent", "a", { message_id: "m", from_job_id: "a", to_job_id: "b", status: "sent" }, "2026-01-01T00:00:00Z");
+    wire("ev-peer", "peer.message_sent", "a", { message_id: "m", from_job_id: "a", to_job_id: "b", status: "accepted" }, "2026-01-01T00:00:00Z");
     wire("ev-chat", "chat.job_launched", "a", { chat_id: "chat-1", job_id: "a" }, "2026-01-01T00:00:01Z");
     const state = useStore.getState();
     expect(selectGraphVersion("a")(state)).toBe(1);
     expect(selectGraphVersion("b")(state)).toBe(1);
     expect(selectChatJobVersion("chat-1")(state)).toBe(1);
     expect(selectOrchestrationEvents("a")(state).map((entry) => entry.kind)).toEqual(["peer.message_sent", "chat.job_launched"]);
+    expect(selectOrchestrationEvents("a")(state)[1]!.payload).toEqual({ chatId: "chat-1", jobId: "a" });
+  });
+
+  it("orders entries by instant, not by timestamp text", () => {
+    wire("ev-late", "agent.spawned", "job-1", { agent_id: "a1" }, "2026-01-01T01:00:00+01:00");
+    wire("ev-early", "agent.spawned", "job-1", { agent_id: "a2" }, "2026-01-01T00:30:00Z");
+    expect(selectOrchestrationEvents("job-1")(useStore.getState()).map((entry) => entry.id)).toEqual(["ev-late", "ev-early"]);
   });
 
   it("refreshes task links per project without adding a feed entry", () => {

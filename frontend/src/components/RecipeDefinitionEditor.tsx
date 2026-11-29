@@ -96,9 +96,20 @@ function nestedStepProblem(value: unknown): string | null {
     return "The nested step needs a string id.";
   if (typeof step.title !== "string" || !step.title)
     return "The nested step needs a title.";
-  if (typeof step.runner !== "object" || step.runner === null)
+  if (typeof step.runner !== "object" || step.runner === null || Array.isArray(step.runner))
     return "The nested step needs a runner object.";
+  const kind = (step.runner as Record<string, unknown>).kind;
+  if (typeof kind !== "string" || !runnerKinds.includes(kind as RecipeRunner["kind"]))
+    return `The nested step runner kind must be one of: ${runnerKinds.join(", ")}.`;
   return null;
+}
+
+const runnerKinds: RecipeRunner["kind"][] = ["agent", "command", "human", "block", "map", "loop"];
+
+function iterationLimitProblem(value: number): string | null {
+  return Number.isInteger(value) && value >= 1 && value <= 1000
+    ? null
+    : "Maximum iterations must be a whole number from 1 to 1000.";
 }
 
 function newStep(id: string, title: string): RecipeStep {
@@ -531,6 +542,45 @@ export function RecipeDefinitionEditor() {
       Object.fromEntries(
         Object.entries(values).filter(([key]) => !matches(key)),
       ),
+    );
+  }
+
+  function setFieldProblem(key: string, problem: string | null) {
+    setJsonErrors((values) => {
+      if (!problem) {
+        if (!(key in values)) return values;
+        const next = { ...values };
+        delete next[key];
+        return next;
+      }
+      return { ...values, [key]: problem };
+    });
+  }
+
+  function iterationLimitField(
+    step: RecipeStep & { runner: { maxIterations: number } },
+  ) {
+    const key = `${step.id}.iteration.maxIterations`;
+    return (
+      <div>
+        <Input
+          aria-label="Maximum iterations"
+          type="number"
+          min={1}
+          max={1000}
+          value={step.runner.maxIterations}
+          onChange={(event) => {
+            const value = Number(event.target.value);
+            setFieldProblem(key, iterationLimitProblem(value));
+            updateStep({ ...step, runner: { ...step.runner, maxIterations: value } } as RecipeStep);
+          }}
+        />
+        {jsonErrors[key] && (
+          <p role="alert" className="text-xs text-red-500">
+            {jsonErrors[key]}
+          </p>
+        )}
+      </div>
     );
   }
 
@@ -1340,23 +1390,9 @@ export function RecipeDefinitionEditor() {
                           });
                       }}
                     />
-                    <Input
-                      aria-label="Maximum iterations"
-                      type="number"
-                      min={1}
-                      max={1000}
-                      value={selected.runner.maxIterations}
-                      onChange={(event) => {
-                        if (selected.runner.kind === "map")
-                          updateStep({
-                            ...selected,
-                            runner: {
-                              ...selected.runner,
-                              maxIterations: Number(event.target.value),
-                            },
-                          });
-                      }}
-                    />
+                    {iterationLimitField(
+                      selected as RecipeStep & { runner: { maxIterations: number } },
+                    )}
                     {jsonField(
                       `${selected.id}.iteration.step`,
                       selected.runner.step,
@@ -1418,23 +1454,9 @@ export function RecipeDefinitionEditor() {
                       value, or the iteration limit is reached. A parameter
                       binding named index receives the zero-based iteration.
                     </p>
-                    <Input
-                      aria-label="Maximum iterations"
-                      type="number"
-                      min={1}
-                      max={1000}
-                      value={selected.runner.maxIterations}
-                      onChange={(event) => {
-                        if (selected.runner.kind === "loop")
-                          updateStep({
-                            ...selected,
-                            runner: {
-                              ...selected.runner,
-                              maxIterations: Number(event.target.value),
-                            },
-                          });
-                      }}
-                    />
+                    {iterationLimitField(
+                      selected as RecipeStep & { runner: { maxIterations: number } },
+                    )}
                     {jsonField(
                       `${selected.id}.iteration.body`,
                       selected.runner.body,

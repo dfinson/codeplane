@@ -51,4 +51,15 @@ describe("CancelCascadePreview", () => {
     render(<CancelCascadePreview jobId="root" open={false} />);
     expect(fetchCancelPreview).not.toHaveBeenCalled();
   });
+
+  it("does not flash the previous tree when the dialog reopens", async () => {
+    vi.mocked(fetchCancelPreview).mockResolvedValueOnce({ rootJobId: "root", depthCap: 5, cascade: [node("a", "Old child", 1)] });
+    const { rerender } = render(<CancelCascadePreview jobId="root" open />);
+    expect(await screen.findByText("Old child")).toBeInTheDocument();
+    rerender(<CancelCascadePreview jobId="root" open={false} />);
+    vi.mocked(fetchCancelPreview).mockReturnValueOnce(new Promise(() => {}));
+    rerender(<CancelCascadePreview jobId="root" open />);
+    expect(screen.queryByText("Old child")).not.toBeInTheDocument();
+    expect(screen.getByText("Checking for active child jobs…")).toBeInTheDocument();
+  });
 });

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useParams } from "react-router-dom";
 import { beforeEach, expect, it, vi } from "vitest";
 import type { TaskLinkInspection, TaskLinkResponse } from "../../api/types";
@@ -53,7 +53,7 @@ function InspectorFromParams() {
 
 beforeEach(() => {
   vi.resetAllMocks();
-  useStore.setState({ taskLinkInspections: {}, connectionStatus: "connected" });
+  useStore.setState({ taskLinkInspections: {}, taskLinkVersions: {}, connectionStatus: "connected" });
   vi.mocked(fetchProjectTaskLinks).mockResolvedValue({ items: links });
   vi.mocked(fetchTaskLinkInspection).mockImplementation(async (_project, taskId) =>
     inspection(links.find((value) => value.id === taskId)!));
@@ -99,4 +99,31 @@ it("reports a chain read failure without hiding the inspection", async () => {
   renderInspector("left");
   expect(await screen.findByText(/Unable to read the task chain: Error: chain offline/)).toBeInTheDocument();
   expect(screen.getByText("Prompt for left")).toBeInTheDocument();
+});
+
+it("keeps Start usable while a live task-link update refetches in the background", async () => {
+  const startable = { ...inspection(links[3]!), canStart: true };
+  let resolveRefetch: (value: TaskLinkInspection) => void = () => {};
+  vi.mocked(fetchTaskLinkInspection)
+    .mockResolvedValueOnce(startable)
+    .mockImplementationOnce(() => new Promise((resolve) => { resolveRefetch = resolve; }));
+  renderInspector("root");
+  const start = await screen.findByRole("button", { name: "Start inspected task" });
+  await waitFor(() => expect(start).toBeEnabled());
+  act(() => useStore.setState({ taskLinkVersions: { "project-1": 1 } }));
+  await waitFor(() => expect(fetchTaskLinkInspection).toHaveBeenCalledTimes(2));
+  expect(start).toBeEnabled();
+  expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  await act(async () => resolveRefetch(startable));
+});
+
+it("shows loading again for an explicit eligibility refresh", async () => {
+  vi.mocked(fetchTaskLinkInspection)
+    .mockResolvedValueOnce({ ...inspection(links[3]!), canStart: true })
+    .mockImplementationOnce(() => new Promise(() => {}));
+  renderInspector("root");
+  await waitFor(() => expect(screen.getByRole("button", { name: "Start inspected task" })).toBeEnabled());
+  fireEvent.click(screen.getByRole("button", { name: "Refresh eligibility" }));
+  expect(await screen.findByRole("status")).toHaveTextContent("Reading exact task and Start eligibility");
+  expect(screen.getByRole("button", { name: "Start inspected task" })).toBeDisabled();
 });

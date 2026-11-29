@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { JobGraphTree } from "../JobGraphTree";
 import { fetchJobGraph } from "../../api/client";
@@ -75,6 +75,42 @@ describe("JobGraphTree", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't load the job tree");
     rerender(<MemoryRouter><JobGraphTree jobId="b" refreshKey={1} /></MemoryRouter>);
     expect(await screen.findByText("This job has no parent or child jobs.")).toBeInTheDocument();
+  });
+
+  it("retries a failed load from its own Retry button", async () => {
+    vi.mocked(fetchJobGraph).mockRejectedValueOnce(new Error("boom"))
+      .mockResolvedValueOnce({ rootJobId: "b", depthCap: 5, edges: [], nodes: [node("b", null)] });
+    renderTree();
+    fireEvent.click(within(await screen.findByRole("alert")).getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("This job has no parent or child jobs.")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("keeps the last tree and says so when a refresh fails", async () => {
+    vi.mocked(fetchJobGraph)
+      .mockResolvedValueOnce({ rootJobId: "a", depthCap: 5, edges: [], nodes: [node("a", null), node("b", "a", { depth: 1 })] })
+      .mockRejectedValueOnce(new Error("boom"));
+    const { rerender } = renderTree("b", 0);
+    await screen.findByRole("list", { name: "Job tree" });
+    rerender(<MemoryRouter><JobGraphTree jobId="b" refreshKey={1} /></MemoryRouter>);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't refresh. Showing the last loaded tree.");
+    expect(screen.getByRole("list", { name: "Job tree" })).toBeInTheDocument();
+  });
+
+  it("explains a graph whose root is missing instead of rendering nothing", async () => {
+    vi.mocked(fetchJobGraph).mockResolvedValue({ rootJobId: "gone", depthCap: 5, edges: [], nodes: [node("b", "gone", { depth: 1 })] });
+    renderTree();
+    expect(await screen.findByText("The first job in this tree is no longer available.")).toBeInTheDocument();
+  });
+
+  it("marks jobs at the depth cap as unable to start children", async () => {
+    vi.mocked(fetchJobGraph).mockResolvedValue({
+      rootJobId: "a", depthCap: 1, edges: [], nodes: [node("a", null), node("b", "a", { depth: 1 })],
+    });
+    renderTree();
+    const tree = await screen.findByRole("list", { name: "Job tree" });
+    expect(within(tree).getAllByText("Depth limit reached, no further child jobs")).toHaveLength(1);
+    expect(within(tree).getByText("Task b (this job)").closest("li")).toHaveTextContent("Depth limit reached");
   });
 
   it("ignores a response for a job the panel has moved away from", async () => {

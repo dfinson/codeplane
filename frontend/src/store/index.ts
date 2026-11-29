@@ -271,7 +271,7 @@ function touchJob(jobId: string): string[] {
 
 /** Evict per-job data for stale jobs from a state snapshot. */
 function evictStaleJobs(
-  state: Pick<AppState, "logs" | "transcript" | "diffs" | "stories" | "plans" | "timelines" | "activityTimelines" | "secondarySessions" | "streamingMessages" | "streamingToolOutput" | "contextHandoffs" | "orchestrationEvents">,
+  state: Pick<AppState, "logs" | "transcript" | "diffs" | "stories" | "plans" | "timelines" | "activityTimelines" | "secondarySessions" | "streamingMessages" | "streamingToolOutput" | "contextHandoffs" | "orchestrationEvents" | "graphVersions">,
   evictIds: string[],
 ): Partial<AppState> | null {
   if (evictIds.length === 0) return null;
@@ -285,6 +285,7 @@ function evictStaleJobs(
   const secondarySessions = { ...state.secondarySessions };
   const contextHandoffs = { ...state.contextHandoffs };
   const orchestrationEvents = { ...state.orchestrationEvents };
+  const graphVersions = { ...state.graphVersions };
   let streamingMessages = state.streamingMessages;
   let streamingToolOutput = state.streamingToolOutput;
   let streamingChanged = false;
@@ -300,6 +301,7 @@ function evictStaleJobs(
     delete secondarySessions[id];
     delete contextHandoffs[id];
     delete orchestrationEvents[id];
+    delete graphVersions[id];
     // Clean streaming messages for evicted jobs
     for (const key of Object.keys(streamingMessages)) {
       if (key.startsWith(`${id}:`)) {
@@ -314,7 +316,7 @@ function evictStaleJobs(
       }
     }
   }
-  return { logs, transcript, diffs, stories, plans, timelines, activityTimelines, secondarySessions, streamingMessages, streamingToolOutput, contextHandoffs, orchestrationEvents };
+  return { logs, transcript, diffs, stories, plans, timelines, activityTimelines, secondarySessions, streamingMessages, streamingToolOutput, contextHandoffs, orchestrationEvents, graphVersions };
 }
 
 /** Rebuild activity timeline state from a flat list of turn summary payloads (hydration). */
@@ -633,7 +635,15 @@ export const useStore = create<AppState>((set, get) => ({
       if (currentJob && isJobReadStale(jobId, readSeq)) {
         // The snapshot may predate an applied event. Keep the live job,
         // approvals and streaming state, and fill only slices never loaded.
+        // Approvals the store has never seen are still added while the live
+        // job waits for one, so an unrelated event cannot hide a pending request.
+        const unseenApprovals = currentJob.state === "waiting_for_approval"
+          ? (snapshot.approvals ?? []).filter((a) => !s.approvals[a.id])
+          : [];
         return {
+          ...(unseenApprovals.length > 0 && {
+            approvals: { ...s.approvals, ...Object.fromEntries(unseenApprovals.map((a) => [a.id, a])) },
+          }),
           logs: { ...base.logs, [jobId]: base.logs[jobId] ?? snapshot.logs },
           transcript: { ...base.transcript, [jobId]: transcript },
           diffs: { ...base.diffs, [jobId]: base.diffs[jobId] ?? snapshot.diff },

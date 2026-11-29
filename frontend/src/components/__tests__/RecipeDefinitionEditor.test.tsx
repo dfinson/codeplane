@@ -355,6 +355,26 @@ describe("RecipeDefinitionEditor", () => {
     expect(publishRecipe).not.toHaveBeenCalled();
   });
 
+  it("blocks saving an out-of-range iteration limit or an unknown nested runner kind", async () => {
+    renderEditor();
+    await screen.findByRole("heading", { name: "Step definition" });
+    fireEvent.change(screen.getByLabelText("Runner kind"), { target: { value: "map" } });
+    const limit = screen.getByLabelText("Maximum iterations");
+    fireEvent.change(limit, { target: { value: "1001" } });
+    const alerts = screen.getAllByRole("alert").map((node) => node.textContent);
+    expect(alerts).toContain("Maximum iterations must be a whole number from 1 to 1000.");
+    expect(alerts.some((text) => text?.includes("iteration.maxIterations"))).toBe(true);
+    expect(screen.getByRole("button", { name: "Save draft" })).toBeDisabled();
+    fireEvent.change(limit, { target: { value: "5" } });
+    expect(screen.queryByText(/Maximum iterations must be/)).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Nested step template"), {
+      target: { value: JSON.stringify({ id: "x", title: "X", runner: { kind: "shell" } }) },
+    });
+    expect(screen.getAllByText(/The nested step runner kind must be one of/).length).toBeGreaterThan(0);
+    expect(screen.getByRole("button", { name: "Save draft" })).toBeDisabled();
+    expect(createRecipeDraft).not.toHaveBeenCalled();
+  });
+
   it("inserts a real pinned block revision and exposes its unbound parameters", async () => {
     const block: RecipeDraft = {
       id: "verification",

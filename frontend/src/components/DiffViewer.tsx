@@ -244,6 +244,8 @@ export default function DiffViewer({ jobId, jobState, onAskSent, stepFilter, onC
       setSelectedIdx(index);
       const path = diffs[index]!.path;
       setPendingReveal(focusFile.anchor ? { path, anchor: focusFile.anchor } : null);
+      // An anchored jump means "show me these lines", so bring the code back into view.
+      if (focusFile.anchor) setShowComments(false);
       finish();
     } else if (ambiguous) {
       toast.info(`${focusFile.path} matches several files in the diff`);
@@ -455,6 +457,19 @@ export default function DiffViewer({ jobId, jobState, onAskSent, stepFilter, onC
   // Scroll to and highlight a story anchor once its file is in the editor.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const anchorDecorationRef = useRef<{ editor: any; ids: string[]; path: string } | null>(null);
+  // The DiffEditor unmounts while loading, behind the large-file placeholder and
+  // under the comments panel. Forget the disposed instance so effects wait for the
+  // next mount instead of driving a dead editor.
+  const editorShown = !loading && !!selectedFile && !commentsOpen
+    && !(selectedFile.truncated && !loadedTruncatedFiles[selectedFile.path]);
+  useEffect(() => {
+    if (editorShown) return;
+    diffEditorRef.current = null;
+    monacoRef.current = null;
+    decorationIdsRef.current = [];
+    anchorDecorationRef.current = null;
+    setEditorReady(false);
+  }, [editorShown]);
   useEffect(() => {
     const m = monacoRef.current;
     if (!pendingReveal || !editorReady || !m || !selectedFile || selectedFile.path !== pendingReveal.path) return;
@@ -463,9 +478,9 @@ export default function DiffViewer({ jobId, jobState, onAskSent, stepFilter, onC
       setPendingReveal(null);
       return;
     }
-    const apply = () => {
+    const apply = (): boolean => {
       const diffEditor = diffEditorRef.current;
-      if (!diffEditor) return;
+      if (!diffEditor) return false;
       const ed = reveal.editor === "original" ? diffEditor.getOriginalEditor() : diffEditor.getModifiedEditor();
       const prev = anchorDecorationRef.current;
       if (prev && prev.editor !== ed) prev.editor.deltaDecorations(prev.ids, []);
@@ -475,10 +490,12 @@ export default function DiffViewer({ jobId, jobState, onAskSent, stepFilter, onC
         options: { className: "story-anchor-line", marginClassName: "story-anchor-line-margin", isWholeLine: true },
       }]);
       anchorDecorationRef.current = { editor: ed, ids, path: selectedFile.path };
+      return true;
     };
     // Monaco may not have processed the new model yet; apply again after a tick.
+    // Keep the request pending until a reveal lands so a remounted editor can retry it.
     apply();
-    const timer = setTimeout(() => { apply(); setPendingReveal(null); }, 100);
+    const timer = setTimeout(() => { if (apply()) setPendingReveal(null); }, 100);
     return () => clearTimeout(timer);
   }, [pendingReveal, editorReady, selectedFile, modified, splitView, isMobile]);
   // Drop the anchor highlight when the user moves to another file.
