@@ -140,6 +140,10 @@ class StateConflictError(CodePlaneError):
     """Raised when a job action conflicts with its current state."""
 
 
+class ChildDepthExceededError(StateConflictError):
+    """Raised when an automated spawn would exceed ``runtime.max_child_depth``."""
+
+
 class RepoNotAllowedError(CodePlaneError):
     """Raised when a repo path is not in the allowlist."""
 

@@ -495,6 +495,105 @@ class TestJobsCrud:
         resp = await client.post("/api/jobs/ghost/cancel")
         assert resp.status_code == 404
 
+    # ── Hierarchy: graph, cancel preview and cascade ──
+
+    async def _seed_tree(self, seed_job: SeedJobFn) -> None:
+        await seed_job(state="running", job_id="tree-root")
+        await seed_job(state="running", job_id="tree-a", parent_job_id="tree-root")
+        await seed_job(state="completed", job_id="tree-b", parent_job_id="tree-root")
+        await seed_job(state="queued", job_id="tree-a1", parent_job_id="tree-a")
+
+    async def test_graph_returns_whole_tree_with_relation_edges(
+        self,
+        client: AsyncClient,
+        seed_job: SeedJobFn,
+        session_factory: async_sessionmaker[AsyncSession],
+    ) -> None:
+        from backend.models.db import PeerMessageRow, TaskLinkDependencyRow, TaskLinkRow
+
+        await self._seed_tree(seed_job)
+        now = datetime.now(UTC)
+        async with session_factory() as session:
+            session.add(
+                PeerMessageRow(
+                    message_id="msg-1",
+                    sender_job_id="tree-a",
+                    recipient_job_id="tree-b",
+                    origin="agent",
+                    content="hi",
+                    status="accepted",
+                    detail="",
+                    created_at=now,
+                )
+            )
+            for link_id, job_id in (("tl-pre", "tree-a"), ("tl-dep", "tree-a1")):
+                session.add(
+                    TaskLinkRow(
+                        id=link_id,
+                        project_id="proj-default",
+                        repo_path="/test/repo",
+                        state="running",
+                        job_id=job_id,
+                        created_at=now,
+                        updated_at=now,
+                    )
+                )
+            await session.flush()
+            session.add(
+                TaskLinkDependencyRow(
+                    task_link_id="tl-dep", depends_on_task_link_id="tl-pre", project_id="proj-default", position=0
+                )
+            )
+            await session.commit()
+
+        resp = await client.get("/api/jobs/tree-a1/graph")
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["rootJobId"] == "tree-root"
+        assert data["depthCap"] == 5
+        nodes = {n["id"]: n for n in data["nodes"]}
+        assert set(nodes) == {"tree-root", "tree-a", "tree-b", "tree-a1"}
+        assert (nodes["tree-root"]["depth"], nodes["tree-root"]["childCount"]) == (0, 2)
+        assert (nodes["tree-a"]["depth"], nodes["tree-a"]["childCount"]) == (1, 1)
+        assert (nodes["tree-a1"]["depth"], nodes["tree-a1"]["parentJobId"]) == (2, "tree-a")
+        edges = {(e["kind"], e["sourceJobId"], e["targetJobId"], e["ref"]) for e in data["edges"]}
+        assert edges == {
+            ("parent", "tree-root", "tree-a", None),
+            ("parent", "tree-root", "tree-b", None),
+            ("parent", "tree-a", "tree-a1", None),
+            ("peer_message", "tree-a", "tree-b", "msg-1"),
+            ("task_dependency", "tree-a", "tree-a1", "tl-dep"),
+        }
+
+    async def test_graph_not_found(self, client: AsyncClient) -> None:
+        resp = await client.get("/api/jobs/ghost/graph")
+        assert resp.status_code == 404
+
+    async def test_cancel_preview_lists_only_active_descendants(self, client: AsyncClient, seed_job: SeedJobFn) -> None:
+        await self._seed_tree(seed_job)
+        resp = await client.get("/api/jobs/tree-root/cancel-preview")
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["rootJobId"] == "tree-root"
+        assert [(n["id"], n["depth"]) for n in data["cascade"]] == [("tree-a", 1), ("tree-a1", 2)]
+
+    async def test_cancel_cascades_to_active_descendants(
+        self,
+        client: AsyncClient,
+        seed_job: SeedJobFn,
+    ) -> None:
+        await self._seed_tree(seed_job)
+        resp = await client.post("/api/jobs/tree-root/cancel")
+        assert resp.status_code == 200
+        states = {
+            jid: (await client.get(f"/api/jobs/{jid}")).json()["state"] for jid in ("tree-a", "tree-b", "tree-a1")
+        }
+        assert states == {"tree-a": "canceled", "tree-b": "completed", "tree-a1": "canceled"}
+
+    async def test_event_schema_catalog_is_published(self, client: AsyncClient) -> None:
+        resp = await client.get("/api/events/schema")
+        assert resp.status_code == 200
+
     # ── Rerun ──
 
     async def test_rerun_job(

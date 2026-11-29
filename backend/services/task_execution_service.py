@@ -20,6 +20,7 @@ from backend.models.api_schemas import TaskDependencyStatus, TaskLinkInspectionR
 from backend.models.domain import (
     Approval,
     ApprovalResolution,
+    ChildDepthExceededError,
     Job,
     JobSpec,
     JobState,
@@ -30,6 +31,7 @@ from backend.models.domain import (
     TaskLinkNotFoundError,
     TaskLinkState,
 )
+from backend.models.events import EventKind, new_event
 from backend.persistence.approval_repo import ApprovalRepository
 from backend.persistence.chat_repo import ChatRepository
 from backend.persistence.database import serialized_write
@@ -46,6 +48,7 @@ if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
     from backend.config import CPLConfig
+    from backend.services.events.event_bus import EventBus
     from backend.services.git.git_service import GitService
     from backend.services.job.approval_service import ApprovalService
     from backend.services.tracker_write_service import TrackerWriteService
@@ -191,16 +194,52 @@ class TaskExecutionService:
         git_service: GitService | None = None,
         approval_service: ApprovalService | None = None,
         tracker_write_service: TrackerWriteService | None = None,
+        event_bus: EventBus | None = None,
     ) -> None:
         self._session_factory = session_factory
         self._config = config
         self._git = git_service
         self._approvals = approval_service
         self._tracker = tracker_write_service
+        self._event_bus = event_bus
         self._task_locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
         # A synchronous reservation coalesces gate provisioning without holding
         # a lock across ApprovalService's independently committed transaction.
         self._gates_inflight: dict[str, asyncio.Event] = {}
+
+    async def _publish_task_link(self, task: TaskLink | None) -> None:
+        """Announce a committed TaskLink state; best effort, never inside a transaction."""
+        if self._event_bus is None or task is None:
+            return
+        try:
+            await self._event_bus.publish(
+                new_event(
+                    task.job_id or "",
+                    EventKind.task_link_updated,
+                    {
+                        "task_link_id": task.id,
+                        "project_id": task.project_id,
+                        "job_id": task.job_id,
+                        "status": task.state.value,
+                    },
+                )
+            )
+        except Exception:
+            log.warning("task_link_event_publish_failed", task_link_id=task.id, exc_info=True)
+
+    async def _publish_started(self, task: TaskLink, job: Job) -> None:
+        if self._event_bus is not None and job.parent_job_id is not None:
+            try:
+                await self._event_bus.publish(
+                    new_event(
+                        job.parent_job_id,
+                        EventKind.job_child_created,
+                        {"child_job_id": job.id, "origin": "task_chain", "task_link_id": task.id},
+                    )
+                )
+            except Exception:
+                log.warning("child_created_publish_failed", job_id=job.id, exc_info=True)
+        await self._publish_task_link(task)
 
     def _lock(self, task_id: str) -> asyncio.Lock:
         lock = self._task_locks.get(task_id)
@@ -389,6 +428,7 @@ class TaskExecutionService:
         recovery: bool = False,
     ) -> tuple[TaskLink, Job] | None:
         gate: tuple[TaskLink, Job] | None = None
+        started: tuple[TaskLink, Job] | None = None
         async with self._lock(task_id):
             if task_id in self._gates_inflight:
                 if mode == "direct":
@@ -428,11 +468,21 @@ class TaskExecutionService:
                         prompt=RecipeService._derive_prompt(before.task),
                         parent_job_id=actual_parent,
                     )
-                    prepared = await JobService.from_session(
-                        session,
-                        self._config,
-                        git_service=self._git,
-                    ).prepare_job(spec)
+                    service = JobService.from_session(session, self._config, git_service=self._git)
+                    if actual_parent is not None:
+                        try:
+                            await service.check_child_depth(actual_parent)
+                        except ChildDepthExceededError:
+                            if mode == "direct":
+                                raise
+                            log.warning(
+                                "child_depth_exceeded",
+                                task_link_id=task_id,
+                                parent_job_id=actual_parent,
+                                max_child_depth=self._config.runtime.max_child_depth,
+                            )
+                            return None
+                    prepared = await service.prepare_job(spec)
             if gate is not None:
                 self._gates_inflight[task_id] = asyncio.Event()
             else:
@@ -486,7 +536,10 @@ class TaskExecutionService:
                     )
                     if attached is None:
                         raise StateConflictError(f"TaskLink '{task_id}' lost its uncommitted start.")
-                return attached, job
+                started = attached, job
+        if started is not None:
+            await self._publish_started(*started)
+            return started
         # No task lock, database session, or writer transaction survives here.
         assert gate is not None and self._approvals is not None
         task, parent = gate
@@ -624,23 +677,26 @@ class TaskExecutionService:
             if task is None or job is None or job.state != JobState.completed:
                 return []
             success = _successful(job)
-            await repo.compare_and_set_state(
+            finished = await repo.compare_and_set_state(
                 task.id,
                 TaskLinkState.completed if success else TaskLinkState.failed,
                 expected_state=task.state,
                 expected_job_id=job_id,
             )
-            if not success or resolution not in _SUCCESSFUL_RESOLUTIONS:
-                return []
-            if not recovery:
-                try:
-                    enqueued = await self._enqueue_tracker(session, task, job)
-                except TrackerResolutionError:
-                    log.warning("tracker_write_skipped", task_link_id=task.id, reason="invalid_tracker_target")
-            project_links = await self._refresh(session, await repo.list_by_project(task.project_id))
-            candidates = [
-                candidate for candidate in project_links if candidate.job_id is None and task.id in candidate.depends_on
-            ]
+            candidates: list[TaskLink] = []
+            if success and resolution in _SUCCESSFUL_RESOLUTIONS:
+                if not recovery:
+                    try:
+                        enqueued = await self._enqueue_tracker(session, task, job)
+                    except TrackerResolutionError:
+                        log.warning("tracker_write_skipped", task_link_id=task.id, reason="invalid_tracker_target")
+                project_links = await self._refresh(session, await repo.list_by_project(task.project_id))
+                candidates = [
+                    candidate
+                    for candidate in project_links
+                    if candidate.job_id is None and task.id in candidate.depends_on
+                ]
+        await self._publish_task_link(finished)
         if enqueued and self._tracker is not None:
             self._tracker.wake()
         spawned: list[Job] = []
@@ -660,17 +716,19 @@ class TaskExecutionService:
         return spawned
 
     async def handle_job_failed(self, job_id: str) -> None:
+        failed: TaskLink | None = None
         async with serialized_write(self._session_factory) as session:
             repo = TaskLinkRepository(session)
             task = await repo.get_by_job_id(job_id)
             job = await JobRepository(session).get(job_id)
             if task is not None and job is not None and job.state in {JobState.failed, JobState.canceled}:
-                await repo.compare_and_set_state(
+                failed = await repo.compare_and_set_state(
                     task.id,
                     TaskLinkState.failed,
                     expected_state=task.state,
                     expected_job_id=job_id,
                 )
+        await self._publish_task_link(failed)
 
     async def recover_on_startup(self) -> None:
         """Repair legacy claims and missed successors before runtime admission.

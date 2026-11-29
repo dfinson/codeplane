@@ -141,6 +141,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/jobs/{job_id}/graph": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Job Graph
+         * @description Return the full parent/child job tree that contains ``job_id`` with its relation edges.
+         */
+        get: operations["get_job_graph_api_jobs__job_id__graph_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/jobs/{job_id}/cancel-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Cancel Preview
+         * @description List the active descendants that canceling ``job_id`` would also cancel.
+         */
+        get: operations["get_cancel_preview_api_jobs__job_id__cancel_preview_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/jobs/{job_id}/interrupt": {
         parameters: {
             query?: never;
@@ -706,7 +746,11 @@ export interface paths {
         };
         /**
          * Get Job Motivations
-         * @description Return all motivation annotations for a job's changed files.
+         * @description Return motivation annotations for a job's changed files.
+         *
+         *     ``hunkMotivations`` is keyed by ``<filePath>#<hunkKey>`` against the job's
+         *     current diff. Edits that match no hunk are kept as the file's
+         *     ``unmatchedEdits``.
          */
         get: operations["get_job_motivations_api_jobs__job_id__motivations_get"];
         put?: never;
@@ -778,6 +822,26 @@ export interface paths {
          * @description Release a pre-warmed session the user didn't use.
          */
         delete: operations["release_utility_session_api_utility_sessions__token__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/events/schema": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Event Payload Schemas
+         * @description Type-only endpoint publishing orchestration SSE payload shapes to OpenAPI.
+         */
+        get: operations["event_payload_schemas_api_events_schema_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -2021,33 +2085,33 @@ export interface paths {
          * Preview Proxy
          * @description Reverse-proxy a request to a local development server.
          */
-        get: operations["preview_proxy_api_preview__port___path__head"];
+        get: operations["preview_proxy_api_preview__port___path__delete"];
         /**
          * Preview Proxy
          * @description Reverse-proxy a request to a local development server.
          */
-        put: operations["preview_proxy_api_preview__port___path__head"];
+        put: operations["preview_proxy_api_preview__port___path__delete"];
         /**
          * Preview Proxy
          * @description Reverse-proxy a request to a local development server.
          */
-        post: operations["preview_proxy_api_preview__port___path__head"];
+        post: operations["preview_proxy_api_preview__port___path__delete"];
         /**
          * Preview Proxy
          * @description Reverse-proxy a request to a local development server.
          */
-        delete: operations["preview_proxy_api_preview__port___path__head"];
+        delete: operations["preview_proxy_api_preview__port___path__delete"];
         options?: never;
         /**
          * Preview Proxy
          * @description Reverse-proxy a request to a local development server.
          */
-        head: operations["preview_proxy_api_preview__port___path__head"];
+        head: operations["preview_proxy_api_preview__port___path__delete"];
         /**
          * Preview Proxy
          * @description Reverse-proxy a request to a local development server.
          */
-        patch: operations["preview_proxy_api_preview__port___path__head"];
+        patch: operations["preview_proxy_api_preview__port___path__delete"];
         trace?: never;
     };
     "/api/jobs/{job_id}/share": {
@@ -3876,6 +3940,34 @@ export interface components {
             /** Content */
             content: string;
         };
+        /** AgentCompletedPayload */
+        AgentCompletedPayload: {
+            /** Agentid */
+            agentId: string;
+            /** Durationms */
+            durationMs?: number | null;
+        };
+        /** AgentFailedPayload */
+        AgentFailedPayload: {
+            /** Agentid */
+            agentId: string;
+            /** Error */
+            error?: string | null;
+        };
+        /**
+         * AgentSpawnedPayload
+         * @description ``agent.spawned``: an SDK sub-agent started inside a job's session.
+         */
+        AgentSpawnedPayload: {
+            /** Agentid */
+            agentId: string;
+            /** Parentagentid */
+            parentAgentId?: string | null;
+            /** Name */
+            name?: string | null;
+            /** Description */
+            description?: string | null;
+        };
         /** AnalyticsJobsResponse */
         AnalyticsJobsResponse: {
             /** Period */
@@ -4194,6 +4286,15 @@ export interface components {
              */
             jobCount: number;
         };
+        /** CancelPreviewResponse */
+        CancelPreviewResponse: {
+            /** Rootjobid */
+            rootJobId: string;
+            /** Depthcap */
+            depthCap: number;
+            /** Cascade */
+            cascade: components["schemas"]["JobGraphNode"][];
+        };
         /** CanonicalSessionEvent */
         CanonicalSessionEvent: {
             /** Id */
@@ -4232,6 +4333,16 @@ export interface components {
             jobId: string | null;
             /** Jobstate */
             jobState: string | null;
+        };
+        /**
+         * ChatJobLaunchedPayload
+         * @description ``chat.job_launched``: published on the launched job's stream.
+         */
+        ChatJobLaunchedPayload: {
+            /** Chatid */
+            chatId: string;
+            /** Jobid */
+            jobId: string;
         };
         /** ChatListResponse */
         ChatListResponse: {
@@ -4712,6 +4823,11 @@ export interface components {
             newLines: number;
             /** Lines */
             lines: components["schemas"]["DiffLineModel"][];
+            /**
+             * Hunkkey
+             * @default
+             */
+            hunkKey: string;
         };
         /** DiffLineModel */
         DiffLineModel: {
@@ -5281,6 +5397,9 @@ export interface components {
         /**
          * HunkMotivation
          * @description Per-hunk motivation annotation.
+         *
+         *     In ``hunk_motivations`` maps the key is ``<filePath>#<hunkKey>``, matching
+         *     ``DiffHunkModel.hunk_key``. ``hunk_key`` is empty for unmatched edits.
          */
         HunkMotivation: {
             /** Editkey */
@@ -5289,6 +5408,16 @@ export interface components {
             title: string;
             /** Why */
             why: string;
+            /**
+             * Filepath
+             * @default
+             */
+            filePath: string;
+            /**
+             * Hunkkey
+             * @default
+             */
+            hunkKey: string;
         };
         /** IntegrationDependencyReadiness */
         IntegrationDependencyReadiness: {
@@ -5413,6 +5542,21 @@ export interface components {
              */
             header: string;
         };
+        /**
+         * JobChildCreatedPayload
+         * @description ``job.child_created``: published on the parent job's stream.
+         */
+        JobChildCreatedPayload: {
+            /** Childjobid */
+            childJobId: string;
+            /**
+             * Origin
+             * @enum {string}
+             */
+            origin: "task_chain" | "follow_up";
+            /** Tasklinkid */
+            taskLinkId?: string | null;
+        };
         /** JobContextFlag */
         JobContextFlag: {
             /** Type */
@@ -5492,6 +5636,50 @@ export interface components {
              * @default []
              */
             flags: components["schemas"]["JobContextFlag"][];
+        };
+        /** JobGraphEdge */
+        JobGraphEdge: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "parent" | "peer_message" | "task_dependency";
+            /** Sourcejobid */
+            sourceJobId: string;
+            /** Targetjobid */
+            targetJobId: string;
+            /** Ref */
+            ref?: string | null;
+        };
+        /** JobGraphNode */
+        JobGraphNode: {
+            /** Id */
+            id: string;
+            /** Title */
+            title: string | null;
+            /** State */
+            state: string;
+            /** Parentjobid */
+            parentJobId: string | null;
+            /** Chatid */
+            chatId: string | null;
+            /** Depth */
+            depth: number;
+            /** Childcount */
+            childCount: number;
+            /** Totalcostusd */
+            totalCostUsd?: number | null;
+        };
+        /** JobGraphResponse */
+        JobGraphResponse: {
+            /** Rootjobid */
+            rootJobId: string;
+            /** Depthcap */
+            depthCap: number;
+            /** Nodes */
+            nodes: components["schemas"]["JobGraphNode"][];
+            /** Edges */
+            edges?: components["schemas"]["JobGraphEdge"][];
         };
         /** JobListResponse */
         JobListResponse: {
@@ -6486,6 +6674,23 @@ export interface components {
             exportedSpans: number;
         };
         /**
+         * OrchestrationEventSchemas
+         * @description Catalog of orchestration SSE payloads, keyed by event kind.
+         *
+         *     Exists so the payload shapes reach the OpenAPI schema and generated
+         *     frontend types. Payload keys arrive snake_case on the wire and are
+         *     camelized by the frontend ingestion adapter.
+         */
+        OrchestrationEventSchemas: {
+            jobChildCreated?: components["schemas"]["JobChildCreatedPayload"] | null;
+            agentSpawned?: components["schemas"]["AgentSpawnedPayload"] | null;
+            agentCompleted?: components["schemas"]["AgentCompletedPayload"] | null;
+            agentFailed?: components["schemas"]["AgentFailedPayload"] | null;
+            peerMessageSent?: components["schemas"]["PeerMessageSentPayload"] | null;
+            chatJobLaunched?: components["schemas"]["ChatJobLaunchedPayload"] | null;
+            taskLinkUpdated?: components["schemas"]["TaskLinkUpdatedPayload"] | null;
+        };
+        /**
          * OtlpExportResponse
          * @description Empty successful OTLP ExportTraceServiceResponse (no partial acceptance).
          */
@@ -6599,6 +6804,23 @@ export interface components {
              * Format: date-time
              */
             createdAt: string;
+        };
+        /**
+         * PeerMessageSentPayload
+         * @description ``peer.message_sent``: published on the sender job's stream.
+         */
+        PeerMessageSentPayload: {
+            /** Messageid */
+            messageId: string;
+            /** Fromjobid */
+            fromJobId: string;
+            /** Tojobid */
+            toJobId: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "accepted" | "unknown";
         };
         /** PhaseSegment */
         PhaseSegment: {
@@ -9012,6 +9234,29 @@ export interface components {
             items: components["schemas"]["PlanStepPayload"][];
         };
         /**
+         * StoryAnchor
+         * @description Where a story reference lands in the job's current diff.
+         *
+         *     ``hunk_key`` is None for a file-level anchor (the reference could not be
+         *     narrowed to a hunk). Lines are on ``side`` ("new" or "old").
+         */
+        StoryAnchor: {
+            /** Filepath */
+            filePath: string;
+            /** Hunkkey */
+            hunkKey?: string | null;
+            /**
+             * Side
+             * @default new
+             * @enum {string}
+             */
+            side: "new" | "old";
+            /** Startline */
+            startLine?: number | null;
+            /** Endline */
+            endLine?: number | null;
+        };
+        /**
          * StoryBlock
          * @description A single block in a structured code-review story.
          *
@@ -9048,6 +9293,8 @@ export interface components {
             snippet?: string | null;
             /** Action */
             action?: string | null;
+            /** Anchors */
+            anchors?: components["schemas"]["StoryAnchor"][] | null;
         };
         /**
          * StoryResponse
@@ -9242,6 +9489,20 @@ export interface components {
              * Format: date-time
              */
             updatedAt: string;
+        };
+        /**
+         * TaskLinkUpdatedPayload
+         * @description ``task_link.updated``: broadcast (no job scope) on task-chain progress.
+         */
+        TaskLinkUpdatedPayload: {
+            /** Tasklinkid */
+            taskLinkId: string;
+            /** Projectid */
+            projectId: string;
+            /** Jobid */
+            jobId?: string | null;
+            /** Status */
+            status: string;
         };
         /** TelemetryCostBucket */
         TelemetryCostBucket: {
@@ -10814,6 +11075,68 @@ export interface operations {
             };
         };
     };
+    get_job_graph_api_jobs__job_id__graph_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobGraphResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_cancel_preview_api_jobs__job_id__cancel_preview_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CancelPreviewResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     interrupt_job_api_jobs__job_id__interrupt_post: {
         parameters: {
             query?: never;
@@ -11807,6 +12130,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    event_payload_schemas_api_events_schema_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrchestrationEventSchemas"];
                 };
             };
         };
@@ -13709,7 +14052,7 @@ export interface operations {
             };
         };
     };
-    preview_proxy_api_preview__port___path__head: {
+    preview_proxy_api_preview__port___path__delete: {
         parameters: {
             query?: never;
             header?: never;
@@ -13739,7 +14082,7 @@ export interface operations {
             };
         };
     };
-    preview_proxy_api_preview__port___path__head: {
+    preview_proxy_api_preview__port___path__delete: {
         parameters: {
             query?: never;
             header?: never;
@@ -13769,7 +14112,7 @@ export interface operations {
             };
         };
     };
-    preview_proxy_api_preview__port___path__head: {
+    preview_proxy_api_preview__port___path__delete: {
         parameters: {
             query?: never;
             header?: never;
@@ -13799,7 +14142,7 @@ export interface operations {
             };
         };
     };
-    preview_proxy_api_preview__port___path__head: {
+    preview_proxy_api_preview__port___path__delete: {
         parameters: {
             query?: never;
             header?: never;
@@ -13829,7 +14172,7 @@ export interface operations {
             };
         };
     };
-    preview_proxy_api_preview__port___path__head: {
+    preview_proxy_api_preview__port___path__delete: {
         parameters: {
             query?: never;
             header?: never;
@@ -13859,7 +14202,7 @@ export interface operations {
             };
         };
     };
-    preview_proxy_api_preview__port___path__head: {
+    preview_proxy_api_preview__port___path__delete: {
         parameters: {
             query?: never;
             header?: never;

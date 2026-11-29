@@ -318,4 +318,18 @@ class SessionCoordination:
                     },
                 )
             )
+        if receipt.status != "rejected":
+            await self._runtime.publish_peer_note(
+                new_event(
+                    session_id=sender.id,
+                    timestamp=receipt.created_at,
+                    kind=EventKind.peer_message_sent,
+                    payload={
+                        "message_id": receipt.message_id,
+                        "from_job_id": sender.id,
+                        "to_job_id": recipient.id,
+                        "status": receipt.status,
+                    },
+                )
+            )
         return receipt

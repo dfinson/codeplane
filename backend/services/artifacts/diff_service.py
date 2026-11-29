@@ -20,6 +20,7 @@ from backend.models.api_schemas import (
     DiffLineType,
     DiffUpdatePayload,
 )
+from backend.models.domain import JobState
 from backend.models.events import EventKind, new_event
 from backend.persistence.database import serialized_write
 from backend.persistence.diff_snapshot_repo import DiffSnapshotRepository
@@ -28,9 +29,11 @@ from backend.services.git.git_service import GitError
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+    from backend.models.domain import Job
     from backend.models.session_event import EventMetadata
     from backend.services.events.event_bus import EventBus
     from backend.services.git.git_service import GitService
+    from backend.services.job.job_service import JobService
 
 log = structlog.get_logger()
 
@@ -130,6 +133,42 @@ class DiffService:
             return None
         async with self._session_factory() as session:
             return await DiffSnapshotRepository(session).get(job_id)
+
+    async def job_diff(self, job: Job, job_svc: JobService) -> list[DiffFileModel]:
+        """Return a job's current diff with full hunks.
+
+        Active jobs get a live diff from the worktree. Otherwise the stored final
+        diff is used, then the last ``diff_updated`` event for jobs that never
+        finalized.
+        """
+        if (
+            not job.observation_only
+            and job.state in (JobState.running, JobState.waiting_for_approval)
+            and job.worktree_path
+            and job.base_ref
+        ):
+            try:
+                files = await self.calculate_diff(job.worktree_path, job.base_ref)
+            except (GitError, OSError):
+                log.warning(
+                    "job_diff_live_failed",
+                    job_id=job.id,
+                    worktree_path=str(job.worktree_path),
+                    base_ref=job.base_ref,
+                    exc_info=True,
+                )
+            else:
+                if files:
+                    return files
+
+        recorded = await self.recorded_diff(job.id)
+        if recorded is not None:
+            return recorded
+        events = await job_svc.list_events_by_job(job.id, [EventKind.diff_updated])
+        if not events:
+            return []
+        raw_files = events[-1].payload.get("changed_files", [])
+        return [DiffFileModel.model_validate(f) for f in raw_files if isinstance(f, dict)]
 
     def cleanup(self, job_id: str) -> None:
         """Remove throttle tracking for a completed/failed job."""

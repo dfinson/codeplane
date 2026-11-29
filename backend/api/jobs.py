@@ -12,9 +12,13 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from backend.config import CPLConfig
 from backend.di import CachedModelsBySdk
 from backend.models.api_schemas import (
+    CancelPreviewResponse,
     ContinueJobRequest,
     CreateJobRequest,
     CreateJobResponse,
+    JobGraphEdge,
+    JobGraphNode,
+    JobGraphResponse,
     JobListResponse,
     JobResponse,
     ModelInfoResponse,
@@ -343,6 +347,61 @@ async def cancel_job(
         ) from exc
 
     return job_to_response(job)
+
+
+async def _graph_nodes(session: AsyncSession, rows: list[tuple[Job, int, int]]) -> list[JobGraphNode]:
+    from backend.persistence.telemetry_summary_repo import TelemetrySummaryRepository
+
+    costs = await TelemetrySummaryRepository(session).batch_cost_tokens([job.id for job, _, _ in rows])
+    return [
+        JobGraphNode(
+            id=job.id,
+            title=job.title,
+            state=job.state.value,
+            parent_job_id=job.parent_job_id,
+            chat_id=job.chat_id,
+            depth=depth,
+            child_count=child_count,
+            total_cost_usd=costs.get(job.id, {}).get("total_cost_usd"),
+        )
+        for job, depth, child_count in rows
+    ]
+
+
+@router.get("/jobs/{job_id}/graph", response_model=JobGraphResponse)
+async def get_job_graph(
+    job_id: str,
+    svc: FromDishka[JobService],
+    session: FromDishka[AsyncSession],
+    config: FromDishka[CPLConfig],
+) -> JobGraphResponse:
+    """Return the full parent/child job tree that contains ``job_id`` with its relation edges."""
+    root_id, rows, edges = await svc.job_graph(job_id)
+    return JobGraphResponse(
+        root_job_id=root_id,
+        depth_cap=config.runtime.max_child_depth,
+        nodes=await _graph_nodes(session, rows),
+        edges=[
+            JobGraphEdge(kind=kind, source_job_id=source, target_job_id=target, ref=ref)
+            for kind, source, target, ref in edges
+        ],
+    )
+
+
+@router.get("/jobs/{job_id}/cancel-preview", response_model=CancelPreviewResponse)
+async def get_cancel_preview(
+    job_id: str,
+    svc: FromDishka[JobService],
+    session: FromDishka[AsyncSession],
+    config: FromDishka[CPLConfig],
+) -> CancelPreviewResponse:
+    """List the active descendants that canceling ``job_id`` would also cancel."""
+    rows = await svc.cancel_cascade_preview(job_id)
+    return CancelPreviewResponse(
+        root_job_id=job_id,
+        depth_cap=config.runtime.max_child_depth,
+        cascade=await _graph_nodes(session, rows),
+    )
 
 
 @router.post("/jobs/{job_id}/interrupt", status_code=204)

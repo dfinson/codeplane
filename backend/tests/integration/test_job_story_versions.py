@@ -10,7 +10,9 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 
 from backend.models.db import JobRow, JobStoryVersionRow, TrailNodeRow
+from backend.persistence.diff_snapshot_repo import DiffSnapshotRepository
 from backend.persistence.story_version_repo import StoryVersionRepository
+from backend.services.artifacts.diff_service import DiffService
 
 if TYPE_CHECKING:
     from httpx import AsyncClient
@@ -213,3 +215,38 @@ class TestStoryRoutes:
 
     async def test_unknown_job_is_404(self, client: AsyncClient) -> None:
         assert (await client.get("/api/jobs/nope/story/versions")).status_code == 404
+
+    async def test_reference_blocks_carry_hunk_anchors(
+        self, client: AsyncClient, session_factory: async_sessionmaker[AsyncSession], seed_job: SeedJobFn
+    ) -> None:
+        job_id = await seed_job(state="review")
+        diff = DiffService._parse_unified_diff(
+            "diff --git a/app.py b/app.py\n--- a/app.py\n+++ b/app.py\n"
+            "@@ -1,2 +1,2 @@\n ctx\n-old_a\n+new_a\n"
+            "@@ -20,2 +20,3 @@\n ctx2\n+added_b\n+added_c\n"
+        )
+        story = {
+            "blocks": [
+                {"type": "narrative", "text": "intro"},
+                {"type": "reference", "text": "b", "file": "app.py", "snippet": "+ added_b\n+ added_c"},
+                {"type": "reference", "text": "gone", "file": "removed.py"},
+            ],
+            "beat_count": 1,
+        }
+        async with session_factory() as session:
+            await DiffSnapshotRepository(session).save(job_id, diff)
+            await StoryVersionRepository(session).append(job_id, story, model="test-model")
+            await session.commit()
+
+        blocks = (await client.get(f"/api/jobs/{job_id}/story")).json()["blocks"]
+        assert blocks[0]["anchors"] is None
+        assert blocks[1]["anchors"] == [
+            {
+                "filePath": "app.py",
+                "hunkKey": diff[0].hunks[1].hunk_key,
+                "side": "new",
+                "startLine": 20,
+                "endLine": 22,
+            }
+        ]
+        assert blocks[2]["anchors"] == []

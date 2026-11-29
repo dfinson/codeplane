@@ -7,6 +7,7 @@ result. This router must never import ``GitService``.
 from __future__ import annotations
 
 import asyncio
+from datetime import UTC, datetime
 
 import structlog
 from dishka.integrations.fastapi import DishkaRoute, FromDishka
@@ -27,7 +28,9 @@ from backend.models.api_schemas import (
     LaunchJobFromChatRequest,
 )
 from backend.models.domain import Chat, ChatMessage, Job, JobState
+from backend.models.events import EventKind, new_event
 from backend.services.chat.chat_service import ChatService
+from backend.services.events.event_bus import EventBus
 from backend.services.job.job_service import JobService
 from backend.services.runtime import RuntimeService
 
@@ -167,6 +170,7 @@ async def launch_job_from_chat(
     job_service: FromDishka[JobService],
     runtime_service: FromDishka[RuntimeService],
     session: FromDishka[AsyncSession],
+    event_bus: FromDishka[EventBus],
 ) -> CreateJobResponse:
     """Launch a new Job from this Chat, seeded from its transcript (CAP-12/AD-12).
 
@@ -188,6 +192,14 @@ async def launch_job_from_chat(
 
     # Commit so the job row is visible to the background setup task (separate session).
     await session.commit()
+    await event_bus.publish(
+        new_event(
+            session_id=job.id,
+            timestamp=datetime.now(UTC),
+            kind=EventKind.chat_job_launched,
+            payload={"chat_id": chat_id, "job_id": job.id},
+        )
+    )
 
     if job.state != JobState.failed:
 

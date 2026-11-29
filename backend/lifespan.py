@@ -662,6 +662,7 @@ async def _wire_core_services(
         git_service=git_service,
         approval_service=approval_service,
         tracker_write_service=tracker_write_service,
+        event_bus=event_bus,
     )
 
     # Wire the preflight curator

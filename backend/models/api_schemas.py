@@ -7,6 +7,7 @@ sub-modules for navigability. Everything is re-exported here so existing
 
 from __future__ import annotations
 
+import hashlib
 from datetime import datetime  # noqa: TC003 — Pydantic resolves annotations at runtime
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -460,6 +461,37 @@ class JobListResponse(CamelModel):
     has_more: bool
 
 
+class JobGraphNode(CamelModel):
+    id: str
+    title: str | None
+    state: str
+    parent_job_id: str | None
+    chat_id: str | None
+    depth: int  # graph: distance from lineage root; cancel-preview: distance from the canceled job
+    child_count: int
+    total_cost_usd: float | None = None
+
+
+class JobGraphEdge(CamelModel):
+    kind: Literal["parent", "peer_message", "task_dependency"]
+    source_job_id: str
+    target_job_id: str
+    ref: str | None = None  # peer message id or dependent task link id
+
+
+class JobGraphResponse(CamelModel):
+    root_job_id: str
+    depth_cap: int
+    nodes: list[JobGraphNode]
+    edges: list[JobGraphEdge] = Field(default_factory=list)
+
+
+class CancelPreviewResponse(CamelModel):
+    root_job_id: str
+    depth_cap: int
+    cascade: list[JobGraphNode]
+
+
 class SendMessageResponse(CamelModel):
     seq: int
     timestamp: datetime
@@ -886,12 +918,24 @@ class DiffLineModel(CamelModel):
     content: str
 
 
+_DIFF_LINE_PREFIX = {"addition": "+", "deletion": "-", "context": " "}
+
+
+def hunk_content_hash(lines: list[DiffLineModel]) -> str:
+    """Content hash of a hunk body, independent of its line numbers."""
+    body = "\n".join(f"{_DIFF_LINE_PREFIX.get(str(ln.type), '?')}{ln.content}" for ln in lines)
+    return hashlib.sha256(body.encode("utf-8")).hexdigest()[:16]
+
+
 class DiffHunkModel(CamelModel):
     old_start: int
     old_lines: int
     new_start: int
     new_lines: int
     lines: list[DiffLineModel]
+    # Stable anchor: content hash of the hunk body, suffixed "-2", "-3"... for
+    # identical bodies within one file. Survives line shifts from other hunks.
+    hunk_key: str = ""
 
 
 class DiffFileModel(CamelModel):
@@ -904,6 +948,16 @@ class DiffFileModel(CamelModel):
     raw_size: int | None = None
     write_count: int | None = None
     retry_count: int | None = None
+
+    @model_validator(mode="after")
+    def _assign_hunk_keys(self) -> DiffFileModel:
+        seen: dict[str, int] = {}
+        for hunk in self.hunks:
+            base = hunk.hunk_key.split("-", 1)[0] if hunk.hunk_key else hunk_content_hash(hunk.lines)
+            count = seen.get(base, 0) + 1
+            seen[base] = count
+            hunk.hunk_key = base if count == 1 else f"{base}-{count}"
+        return self
 
 
 class JobStateChangedPayload(CamelModel):
@@ -1099,6 +1153,75 @@ class ContextHandoffPayload(CamelModel):
     summary: str = ""
     content: str | None = None
     timestamp: datetime = datetime.min
+
+
+class JobChildCreatedPayload(CamelModel):
+    """``job.child_created``: published on the parent job's stream."""
+
+    child_job_id: str
+    origin: Literal["task_chain", "follow_up"]
+    task_link_id: str | None = None
+
+
+class AgentSpawnedPayload(CamelModel):
+    """``agent.spawned``: an SDK sub-agent started inside a job's session."""
+
+    agent_id: str
+    parent_agent_id: str | None = None
+    name: str | None = None
+    description: str | None = None
+
+
+class AgentCompletedPayload(CamelModel):
+    agent_id: str
+    duration_ms: int | None = None
+
+
+class AgentFailedPayload(CamelModel):
+    agent_id: str
+    error: str | None = None
+
+
+class PeerMessageSentPayload(CamelModel):
+    """``peer.message_sent``: published on the sender job's stream."""
+
+    message_id: str
+    from_job_id: str
+    to_job_id: str
+    status: Literal["accepted", "unknown"]
+
+
+class ChatJobLaunchedPayload(CamelModel):
+    """``chat.job_launched``: published on the launched job's stream."""
+
+    chat_id: str
+    job_id: str
+
+
+class TaskLinkUpdatedPayload(CamelModel):
+    """``task_link.updated``: broadcast (no job scope) on task-chain progress."""
+
+    task_link_id: str
+    project_id: str
+    job_id: str | None = None
+    status: str
+
+
+class OrchestrationEventSchemas(CamelModel):
+    """Catalog of orchestration SSE payloads, keyed by event kind.
+
+    Exists so the payload shapes reach the OpenAPI schema and generated
+    frontend types. Payload keys arrive snake_case on the wire and are
+    camelized by the frontend ingestion adapter.
+    """
+
+    job_child_created: JobChildCreatedPayload | None = None
+    agent_spawned: AgentSpawnedPayload | None = None
+    agent_completed: AgentCompletedPayload | None = None
+    agent_failed: AgentFailedPayload | None = None
+    peer_message_sent: PeerMessageSentPayload | None = None
+    chat_job_launched: ChatJobLaunchedPayload | None = None
+    task_link_updated: TaskLinkUpdatedPayload | None = None
 
 
 class SnapshotPayload(CamelModel):
@@ -1330,11 +1453,17 @@ class TurnSummaryPayload(CamelModel):
 
 
 class HunkMotivation(CamelModel):
-    """Per-hunk motivation annotation."""
+    """Per-hunk motivation annotation.
+
+    In ``hunk_motivations`` maps the key is ``<filePath>#<hunkKey>``, matching
+    ``DiffHunkModel.hunk_key``. ``hunk_key`` is empty for unmatched edits.
+    """
 
     edit_key: str
     title: str
     why: str
+    file_path: str = ""
+    hunk_key: str = ""
 
 
 class FileMotivation(CamelModel):
@@ -1381,6 +1510,20 @@ class RestoreRequest(CamelModel):
     sha: str
 
 
+class StoryAnchor(CamelModel):
+    """Where a story reference lands in the job's current diff.
+
+    ``hunk_key`` is None for a file-level anchor (the reference could not be
+    narrowed to a hunk). Lines are on ``side`` ("new" or "old").
+    """
+
+    file_path: str
+    hunk_key: str | None = None
+    side: Literal["new", "old"] = "new"
+    start_line: int | None = None
+    end_line: int | None = None
+
+
 class StoryBlock(CamelModel):
     """A single block in a structured code-review story.
 
@@ -1416,6 +1559,9 @@ class StoryBlock(CamelModel):
     edit_count: int | None = None
     snippet: str | None = None
     action: str | None = None  # "created" | "modified" | "read"
+    # Hunk anchors in the job's current diff, computed when served. None for
+    # non-reference blocks and for references that changed no file.
+    anchors: list[StoryAnchor] | None = None
 
 
 class StoryResponse(CamelModel):

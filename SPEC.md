@@ -2890,6 +2890,15 @@ After reaching `review`, the job enters a resolution lifecycle managed by `POST 
 
 Rerunning a job creates a new job record. The original job is not mutated. The new job copies the original's `repo`, `prompt`, and `base_ref`.
 
+### 12.4 Job Hierarchy
+
+`jobs.parent_job_id` links a child Job to the Job that produced it: a follow-up (`origin: follow_up`), an approved spawn, or a task-chain successor (`origin: task_chain`). Lineage depth counts `parent_job_id` hops from the topmost ancestor, which has depth 0.
+
+- **Depth cap.** Automated task-chain spawns refuse to create a child deeper than `runtime.max_child_depth` (default 5). The TaskLink then fails instead of starting a Job.
+- **Cancel cascade.** `POST /api/jobs/{id}/cancel` also cancels every non-terminal descendant. `GET /api/jobs/{id}/cancel-preview` lists those descendants with their depth below the canceled Job, so the UI can confirm before canceling.
+- **Graph.** `GET /api/jobs/{id}/graph` returns the whole tree containing the Job, rooted at its topmost ancestor. Each node carries its depth, child count and aggregate cost. `edges` lists `parent` links, `peer_message` edges from durable peer receipts and `task_dependency` edges from predecessor task Jobs to dependent task Jobs, limited to Jobs in the tree.
+- **Events.** Creating a child emits `job.child_created` on the parent's stream. SDK sub-agents inside a Job emit `agent.spawned`, `agent.completed` and `agent.failed`. Peer delivery emits `peer.message_sent`, launching a Job from a Chat emits `chat.job_launched` and TaskLink state changes emit `task_link.updated`. `GET /api/events/schema` publishes each payload's shape so frontend types are generated.
+
 ---
 
 ## 13. Execution Phases

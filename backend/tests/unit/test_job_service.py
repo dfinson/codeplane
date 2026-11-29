@@ -506,6 +506,36 @@ class TestJobService:
         assert len(jobs) == 2
 
     @pytest.mark.asyncio
+    async def test_check_child_depth_enforces_configured_cap(
+        self,
+        job_service: JobService,
+        session: AsyncSession,
+    ) -> None:
+        from backend.models.domain import ChildDepthExceededError
+        from backend.tests.unit.conftest import make_job
+
+        repo = JobRepository(session)
+        parent: str | None = None
+        for index in range(3):
+            await repo.create(make_job(id=f"depth-{index}", project_id="proj-default", parent_job_id=parent))
+            parent = f"depth-{index}"
+        await session.commit()
+        job_service._config.runtime.max_child_depth = 3
+
+        assert await job_service.check_child_depth("depth-1") == 2
+        assert await job_service.check_child_depth("depth-2") == 3
+        job_service._config.runtime.max_child_depth = 2
+        with pytest.raises(ChildDepthExceededError):
+            await job_service.check_child_depth("depth-2")
+
+    @pytest.mark.parametrize("value", [0, True, "3"])
+    def test_max_child_depth_config_validation(self, value: object) -> None:
+        from backend.config import RuntimeConfig
+
+        with pytest.raises(ValueError, match="max_child_depth"):
+            RuntimeConfig(max_child_depth=value)  # type: ignore[arg-type]
+
+    @pytest.mark.asyncio
     async def test_cancel_running_job(
         self,
         job_service: JobService,

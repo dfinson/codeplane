@@ -662,6 +662,14 @@ async def create_followup_job(host: RuntimeService, job_id: str, instruction: st
                 },
             )
         )
+        await host._event_bus.publish(
+            new_event(
+                session_id=original.id,
+                timestamp=datetime.now(UTC),
+                kind=EventKind.job_child_created,
+                payload={"child_job_id": followup.id, "origin": "follow_up", "task_link_id": None},
+            )
+        )
 
         async with host._session_factory() as session:
             followup = await host._make_job_service(session).get_job(followup.id)

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Annotated, Any, cast
+from typing import Annotated, Any
 
 import structlog
 from dishka.integrations.fastapi import DishkaRoute, FromDishka
@@ -18,8 +18,6 @@ from backend.api.jobs import (
 from backend.models.api_schemas import (
     DiffFileModel,
     DiffListResponse,
-    FileMotivation,
-    HunkMotivation,
     JobMotivationsResponse,
     JobSnapshotResponse,
     LogLinePayload,
@@ -49,8 +47,10 @@ from backend.persistence.event_repo import EventRepository
 from backend.persistence.story_version_repo import StoryVersionRepository
 from backend.persistence.telemetry_spans_repo import TelemetrySpansRepository
 from backend.services.artifacts.diff_service import DiffService
+from backend.services.artifacts.motivation_anchors import build_job_motivations
+from backend.services.artifacts.story_anchors import anchor_story_blocks
 from backend.services.events.event_bus import EventBus
-from backend.services.git.git_service import GitError, GitService
+from backend.services.git.git_service import GitService
 from backend.services.job.job_service import JobService
 from backend.services.merge_service import MergeService
 from backend.services.runtime import RuntimeService
@@ -124,39 +124,7 @@ async def get_job_diff(
     For running jobs, calculates a fresh diff from the worktree.
     For completed/archived jobs, returns the last stored diff snapshot.
     """
-    job = await svc.get_job(job_id)
-
-    files: list[DiffFileModel] = []
-
-    # For active jobs with a worktree, calculate a fresh diff
-    if (
-        not job.observation_only
-        and job.state in (JobState.running, JobState.waiting_for_approval)
-        and job.worktree_path
-        and job.base_ref
-    ):
-        try:
-            files = await diff_service.calculate_diff(job.worktree_path, job.base_ref)
-        except (GitError, OSError):
-            log.warning(
-                "get_job_diff_live_failed",
-                job_id=job_id,
-                worktree_path=str(job.worktree_path),
-                base_ref=job.base_ref,
-                exc_info=True,
-            )
-
-    if not files:
-        recorded = await diff_service.recorded_diff(job_id)
-        if recorded is not None:
-            files = recorded
-        else:
-            # Jobs that never finalized have only the live diff_updated events.
-            events = await svc.list_events_by_job(job_id, [EventKind.diff_updated])
-            if not events:
-                return DiffListResponse(items=[])
-            raw_files = cast("list[dict[str, Any]]", events[-1].payload.get("changed_files", []))
-            files = [DiffFileModel.model_validate(f) for f in raw_files]
+    files = await diff_service.job_diff(await svc.get_job(job_id), svc)
 
     # Enrich with per-file write/retry churn data
     churn_rows = await spans_repo.file_write_churn(job_id)
@@ -182,30 +150,8 @@ async def get_job_diff_file(
 
     Used by the frontend to lazily load large file diffs on demand.
     """
-    job = await svc.get_job(job_id)
-
-    file: DiffFileModel | None = None
-
-    if (
-        not job.observation_only
-        and job.state in (JobState.running, JobState.waiting_for_approval)
-        and job.worktree_path
-        and job.base_ref
-    ):
-        try:
-            file = await diff_service.calculate_diff_single_file(job.worktree_path, job.base_ref, path)
-        except (GitError, OSError):
-            log.warning("get_job_diff_file_failed", job_id=job_id, path=path, exc_info=True)
-
-    if file is None:
-        recorded = await diff_service.recorded_diff(job_id)
-        if recorded is None:
-            # Jobs that never finalized have only the live diff_updated events.
-            events = await svc.list_events_by_job(job_id, [EventKind.diff_updated])
-            raw_files = cast("list[dict[str, Any]]", events[-1].payload.get("changed_files", [])) if events else []
-            recorded = [DiffFileModel.model_validate(raw) for raw in raw_files]
-        file = next((candidate for candidate in recorded if candidate.path == path), None)
-
+    files = await diff_service.job_diff(await svc.get_job(job_id), svc)
+    file = next((f for f in files if f.path == path), None)
     if file is None:
         raise HTTPException(status_code=404, detail=f"File not found in diff: {path}")
 
@@ -413,8 +359,6 @@ async def restore_to_sha(
     """
     from fastapi import HTTPException
 
-    from backend.models.domain import JobState
-
     job = await svc.get_job(job_id)
     if job.state in (JobState.running, JobState.waiting_for_approval):
         raise HTTPException(
@@ -592,6 +536,7 @@ async def get_job_story(
     svc: FromDishka[JobService],
     repo: FromDishka[StoryVersionRepository],
     session: FromDishka[AsyncSession],
+    diff_service: FromDishka[DiffService],
     regenerate: bool = False,
     version: Annotated[int | None, Query(ge=1, description="Story version; latest when omitted")] = None,
 ) -> StoryResponse:
@@ -627,9 +572,13 @@ async def get_job_story(
             return StoryResponse(job_id=job_id, pending=True)
 
     payload = stored.story
+    blocks = [StoryBlock(**b) for b in payload.get("blocks", [])]
+    if any(b.type == "reference" and b.file for b in blocks):
+        job = await svc.get_job(job_id)
+        anchor_story_blocks(blocks, {f.path: f for f in await diff_service.job_diff(job, svc)})
     return StoryResponse(
         job_id=job_id,
-        blocks=[StoryBlock(**b) for b in payload.get("blocks", [])],
+        blocks=blocks,
         cached=True,
         beat_count=payload.get("beat_count", 0),
         has_decisions=payload.get("has_decisions", False),
@@ -662,69 +611,22 @@ async def list_job_story_versions(
 async def get_job_motivations(
     job_id: str,
     svc: FromDishka[JobService],
+    diff_service: FromDishka[DiffService],
     spans_repo: FromDishka[TelemetrySpansRepository],
 ) -> JobMotivationsResponse:
-    """Return all motivation annotations for a job's changed files."""
+    """Return motivation annotations for a job's changed files.
+
+    ``hunkMotivations`` is keyed by ``<filePath>#<hunkKey>`` against the job's
+    current diff. Edits that match no hunk are kept as the file's
+    ``unmatchedEdits``.
+    """
     job = await svc.get_job(job_id)
-
-    # Telemetry stores absolute paths; the diff API uses repo-relative paths.
-    # Compute the prefix to strip so keys align with the diff contract.
-    wt_prefix = ((job.worktree_path or job.repo or "") + "/").replace("//", "/")
-    repo_prefix = ((job.repo or "") + "/").replace("//", "/")
-
-    spans = await spans_repo.motivated_spans_for_job(job_id=job_id)
-    file_motivations: dict[str, FileMotivation] = {}
-    hunk_motivations: dict[str, HunkMotivation] = {}
-
-    for span in spans:
-        target = span.get("tool_target", "")
-        summary = span.get("motivation_summary", "")
-        if not target or not summary:
-            continue
-
-        # Normalize to relative path — spans created before the worktree existed
-        # store repo-absolute paths, so try both prefixes.
-        if target.startswith(wt_prefix):
-            rel_target = target[len(wt_prefix) :]
-        elif target.startswith(repo_prefix):
-            rel_target = target[len(repo_prefix) :]
-        else:
-            rel_target = target
-
-        # Parse motivation_summary as "Title: rest" or just use as why
-        if ": " in summary and len(summary.split(": ", 1)[0]) < 80:
-            title, why = summary.split(": ", 1)
-        else:
-            title = ""
-            why = summary
-
-        file_motivations[rel_target] = FileMotivation(title=title, why=why)
-
-        # Parse edit_motivations JSON if present
-        edit_motivations_raw = span.get("edit_motivations")
-        if edit_motivations_raw:
-            import json as _json
-
-            try:
-                edits = (
-                    _json.loads(edit_motivations_raw) if isinstance(edit_motivations_raw, str) else edit_motivations_raw
-                )
-                for i, edit in enumerate(edits if isinstance(edits, list) else []):
-                    key = f"{rel_target}:{i}"
-                    # The stored JSON uses "summary" (not "title"/"why").
-                    # Split first line as title, remainder as why.
-                    em_summary = edit.get("summary", "")
-                    em_lines = em_summary.strip().split("\n", 1)
-                    em_title = em_lines[0].strip()
-                    em_why = em_lines[1].strip() if len(em_lines) > 1 else em_summary
-                    hunk_motivations[key] = HunkMotivation(
-                        edit_key=edit.get("edit_key", key),
-                        title=em_title,
-                        why=em_why,
-                    )
-            except (ValueError, TypeError):
-                pass
-
+    files_by_path = {f.path: f for f in await diff_service.job_diff(job, svc)}
+    file_motivations, hunk_motivations = build_job_motivations(
+        await spans_repo.motivated_spans_for_job(job_id=job_id),
+        files_by_path,
+        path_prefixes=(job.worktree_path, job.repo),
+    )
     return JobMotivationsResponse(
         job_id=job_id,
         file_motivations=file_motivations,
