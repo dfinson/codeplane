@@ -12,6 +12,7 @@ import { Tooltip } from "./ui/tooltip";
 import { Button } from "./ui/button";
 import { cn } from "../lib/utils";
 import { diffPathsMatch, findDiffPath } from "../lib/paths";
+import { editorHunkRanges } from "../lib/diffEditorLines";
 import { MicButton } from "./VoiceButton";
 
 import { useDrag } from "../hooks/useDrag";
@@ -259,12 +260,12 @@ export default function DiffViewer({ jobId, jobState, onAskSent, stepFilter, onC
   const isTerminal = ["completed", "failed", "canceled"].includes(jobState ?? "");
   const needsResume = isReview || isTerminal;
 
-  const hunkKey = (fi: number, hi: number) => `${fi}:${hi}`;
+  const selectionKey = (fi: number, hi: number) => `${fi}:${hi}`;
 
   const isFileFullyChecked = useCallback(
     (fi: number) => {
       const f = diffs[fi];
-      return f != null && f.hunks.length > 0 && f.hunks.every((_, hi) => checkedHunks.has(hunkKey(fi, hi)));
+      return f != null && f.hunks.length > 0 && f.hunks.every((_, hi) => checkedHunks.has(selectionKey(fi, hi)));
     },
     [diffs, checkedHunks],
   );
@@ -273,7 +274,7 @@ export default function DiffViewer({ jobId, jobState, onAskSent, stepFilter, onC
     (fi: number) => {
       const f = diffs[fi];
       if (!f) return false;
-      const n = f.hunks.filter((_, hi) => checkedHunks.has(hunkKey(fi, hi))).length;
+      const n = f.hunks.filter((_, hi) => checkedHunks.has(selectionKey(fi, hi))).length;
       return n > 0 && n < f.hunks.length;
     },
     [diffs, checkedHunks],
@@ -315,22 +316,16 @@ export default function DiffViewer({ jobId, jobState, onAskSent, stepFilter, onC
 
     const modifiedParts: string[] = [];
     const originalParts: string[] = [];
-    const ranges: { startLine: number; endLine: number }[] = [];
-    let lineOffset = 1;
 
     for (const h of selectedFile.hunks) {
       const lines = h.lines ?? [];
-      const nonDel = lines.filter((l) => l.type !== "deletion");
-      const nonAdd = lines.filter((l) => l.type !== "addition");
-      ranges.push({ startLine: lineOffset, endLine: lineOffset + Math.max(nonDel.length - 1, 0) });
-      lineOffset += nonDel.length;
-      modifiedParts.push(...nonDel.map((l) => l.content));
-      originalParts.push(...nonAdd.map((l) => l.content));
+      modifiedParts.push(...lines.filter((l) => l.type !== "deletion").map((l) => l.content));
+      originalParts.push(...lines.filter((l) => l.type !== "addition").map((l) => l.content));
     }
 
     setOriginal(originalParts.join("\n"));
     setModified(modifiedParts.join("\n"));
-    setHunkLineRanges(ranges);
+    setHunkLineRanges(editorHunkRanges(selectedFile));
     setLoading(false);
   }, [selectedFile]);
 
@@ -340,9 +335,9 @@ export default function DiffViewer({ jobId, jobState, onAskSent, stepFilter, onC
         const next = new Set(prev);
         const f = diffs[fi];
         if (!f) return next;
-        const full = f.hunks.every((_, hi) => next.has(hunkKey(fi, hi)));
+        const full = f.hunks.every((_, hi) => next.has(selectionKey(fi, hi)));
         f.hunks.forEach((_, hi) => {
-          const k = hunkKey(fi, hi);
+          const k = selectionKey(fi, hi);
           if (full) next.delete(k);
           else next.add(k);
         });
@@ -355,7 +350,7 @@ export default function DiffViewer({ jobId, jobState, onAskSent, stepFilter, onC
   const toggleHunk = useCallback((fi: number, hi: number) => {
     setCheckedHunks((prev) => {
       const next = new Set(prev);
-      const k = hunkKey(fi, hi);
+      const k = selectionKey(fi, hi);
       if (next.has(k)) next.delete(k);
       else next.add(k);
       return next;
@@ -401,7 +396,7 @@ export default function DiffViewer({ jobId, jobState, onAskSent, stepFilter, onC
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const newDecorations: any[] = [];
       hunkLineRanges.forEach((range, hi) => {
-        const checked = checkedHunks.has(hunkKey(selectedIdx, hi));
+        const checked = checkedHunks.has(selectionKey(selectedIdx, hi));
         // Glyph checkbox on the first line of each hunk
         newDecorations.push({
           range: new m.Range(range.startLine, 1, range.startLine, 1),

@@ -8,6 +8,7 @@
 import { useEffect, useRef, useState } from "react";
 import { fetchJobMotivations } from "../api/client";
 import type { DiffFileModel, FileMotivation, HunkMotivation, JobMotivationsResponse } from "../api/types";
+import { editorHunkRanges } from "../lib/diffEditorLines";
 
 /** Escape HTML special characters to prevent XSS when inserting into innerHTML. */
 function escapeHtml(str: string): string {
@@ -93,25 +94,30 @@ export function useMotivationLayers({
       const filePath = file.path;
       const zones: { afterLine: number; title: string; why: string }[] = [];
 
-      // File-level motivation — place AFTER the last line of the first hunk
+      // Editor lines, not file lines: the editor model is the hunks concatenated.
+      const ranges = editorHunkRanges(file);
+
+      // File-level motivation — place after the last line of the last hunk
       const fileMot = fileMots[filePath];
       if (fileMot && fileMot.why) {
-        const lastHunk = file.hunks[file.hunks.length - 1];
-        if (lastHunk) {
+        const lastRange = ranges[ranges.length - 1];
+        if (lastRange) {
           zones.push({
-            afterLine: lastHunk.newStart + lastHunk.newLines - 1,
+            afterLine: lastRange.endLine,
             title: fileMot.title || "Why this changed",
             why: fileMot.why,
           });
         }
       }
 
-      // Hunk-level motivations — place AFTER the hunk's last added line
+      // Hunk-level motivations, keyed "<filePath>#<hunkKey>" — place after the hunk
       file.hunks.forEach((hunk, hi) => {
-        const mot = hunkMots[`${filePath}:${hi}`];
+        const range = ranges[hi];
+        if (!hunk.hunkKey || !range) return;
+        const mot = hunkMots[`${filePath}#${hunk.hunkKey}`];
         if (mot && mot.why) {
           zones.push({
-            afterLine: hunk.newStart + hunk.newLines - 1,
+            afterLine: range.endLine,
             title: mot.title || "Why this changed",
             why: mot.why,
           });
