@@ -316,6 +316,45 @@ describe("RecipeDefinitionEditor", () => {
     });
   });
 
+  it("edits map and loop runners and rejects malformed items and nested steps", async () => {
+    renderEditor();
+    await screen.findByRole("heading", { name: "Step definition" });
+    fireEvent.change(screen.getByLabelText("Runner kind"), { target: { value: "map" } });
+    const items = screen.getByLabelText("Map items");
+    fireEvent.change(items, { target: { value: '{"not": "an array"}' } });
+    expect(screen.getAllByText(/Map items must be a JSON array/).length).toBeGreaterThan(0);
+    expect(screen.getByRole("button", { name: "Save draft" })).toBeDisabled();
+    fireEvent.change(items, { target: { value: '"files"' } });
+    fireEvent.change(screen.getByLabelText("Map item key field"), { target: { value: "path" } });
+    fireEvent.change(screen.getByLabelText("Maximum iterations"), { target: { value: "25" } });
+    const nested = screen.getByLabelText("Nested step template");
+    fireEvent.change(nested, { target: { value: '{"id": "lint"}' } });
+    expect(screen.getAllByText("The nested step needs a title.").length).toBeGreaterThan(0);
+    expect(screen.getByRole("button", { name: "Save draft" })).toBeDisabled();
+    const template = { id: "lint", title: "Lint one file", instructions: "", runner: { kind: "command", argv: ["true"], timeoutSeconds: 60 } };
+    fireEvent.change(nested, { target: { value: JSON.stringify(template) } });
+    expect(screen.getByRole("button", { name: "Save draft" })).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+    await waitFor(() => expect(createRecipeDraft).toHaveBeenCalledOnce());
+    expect(vi.mocked(createRecipeDraft).mock.calls[0]?.[0].steps?.[0]?.runner).toEqual({
+      kind: "map", items: "files", itemKey: "path", maxIterations: 25, step: template,
+    });
+    await screen.findByText("Draft version 1");
+    fireEvent.change(screen.getByLabelText("Runner kind"), { target: { value: "loop" } });
+    expect(screen.queryByLabelText("Map items")).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Loop stop output"), { target: { value: "passed" } });
+    fireEvent.change(screen.getByLabelText("Loop stop value"), { target: { value: "false" } });
+    fireEvent.change(screen.getByLabelText("Loop body step"), { target: { value: "[]" } });
+    expect(screen.getAllByText("The nested step must be a JSON object.").length).toBeGreaterThan(0);
+    expect(screen.getByRole("button", { name: "Save draft" })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("Loop body step"), { target: { value: JSON.stringify(template) } });
+    fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+    await waitFor(() => expect(saveRecipeDraft).toHaveBeenCalledOnce());
+    const runner = vi.mocked(saveRecipeDraft).mock.calls[0]?.[2].steps?.[0]?.runner;
+    expect(runner).toMatchObject({ kind: "loop", until: { output: "passed", equals: false }, body: template });
+    expect(publishRecipe).not.toHaveBeenCalled();
+  });
+
   it("inserts a real pinned block revision and exposes its unbound parameters", async () => {
     const block: RecipeDraft = {
       id: "verification",
