@@ -48,7 +48,7 @@ def _rows(connection: Connection, sql: str) -> list[tuple[Any, ...]]:
     return [tuple(row) for row in connection.exec_driver_sql(sql).all()]
 
 
-def _seed_0086(connection: Connection) -> None:
+def _seed_0085(connection: Connection) -> None:
     _insert(connection, "projects", id="p1", name="Project", repo_paths='["/repo"]', created_at=_NOW, updated_at=_NOW)
     _insert(connection, "chats", id="chat-ok", project_id="p1", title="Kept", created_at=_NOW, last_message_at=_NOW)
     _insert(connection, "chats", id="chat-orphan", project_id="gone", title="Orphan")
@@ -113,7 +113,7 @@ _TOUCHED_TABLES = {
     "tracker_links",
     "trail_nodes",
 }
-# Model/migration drift that predates revision 0086 and is outside this change.
+# Model/migration drift that predates revision 0087 and is outside this change.
 _PREEXISTING_DRIFT = {
     ("add_fk", "jobs", "parent_job_id"),
     ("add_fk", "task_links", "tracker_link_id"),
@@ -149,11 +149,11 @@ def test_relational_integrity_migrations_migrate_rows_and_round_trip(tmp_path: P
     config = Config()
     config.set_main_option("script_location", "alembic")
     config.set_main_option("sqlalchemy.url", f"sqlite:///{tmp_path / 'migration.db'}")
-    command.upgrade(config, "0086")
+    command.upgrade(config, "0085")
     engine = create_engine(config.get_main_option("sqlalchemy.url"))
     try:
         with engine.begin() as connection:
-            _seed_0086(connection)
+            _seed_0085(connection)
 
         command.upgrade(config, "head")
         with engine.connect() as connection:
@@ -183,7 +183,7 @@ def test_relational_integrity_migrations_migrate_rows_and_round_trip(tmp_path: P
             # 0095: only the newest snapshot of an existing job survives.
             assert _rows(connection, "SELECT id FROM diff_snapshots") == [("diff-new",)]
 
-        command.downgrade(config, "0086")
+        command.downgrade(config, "0085")
         with engine.connect() as connection:
             table_names = set(inspect(connection).get_table_names())
             assert {"task_link_dependencies", "job_story_versions"}.isdisjoint(table_names)
