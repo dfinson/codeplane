@@ -13,6 +13,7 @@ import re
 import sqlite3
 import stat
 import subprocess
+import urllib.parse
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -164,7 +165,13 @@ def strip_extended_prefix(text: str) -> str:
 
 def read_only_uri(path: Path) -> str:
     resolved = path.resolve()
-    return f"{type(resolved)(strip_extended_prefix(str(resolved))).as_uri()}?mode=ro"
+    text = strip_extended_prefix(str(resolved))
+    if text.startswith("\\\\"):
+        # ``as_uri`` puts a UNC server in the URI authority, which sqlite rejects; an empty
+        # authority with the server in the path (``file:////server/share/...``) opens it.
+        unc = urllib.parse.quote(text[2:].replace("\\", "/"), safe="/:")
+        return f"file:////{unc}?mode=ro"
+    return f"{type(resolved)(text).as_uri()}?mode=ro"
 
 
 def connect_read_only(path: Path) -> sqlite3.Connection:

@@ -3,13 +3,19 @@
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 import sys
 from pathlib import Path
 
 import pytest
 
-from backend.services.ingest.copilot_app_source import connect_read_only, session_start_cwd, strip_extended_prefix
+from backend.services.ingest.copilot_app_source import (
+    connect_read_only,
+    read_only_uri,
+    session_start_cwd,
+    strip_extended_prefix,
+)
 
 
 def _start(cwd: object) -> bytes:
@@ -65,5 +71,25 @@ def test_connect_read_only_accepts_an_extended_length_path(tmp_path: Path) -> No
         assert connection.execute("SELECT v FROM t").fetchall() == [("x",)]
         with pytest.raises(sqlite3.OperationalError):
             connection.execute("INSERT INTO t VALUES ('y')")
+    finally:
+        connection.close()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="UNC paths are Windows-only")
+def test_connect_read_only_opens_a_unc_path(tmp_path: Path) -> None:
+    db = (tmp_path / "app.db").resolve()
+    writer = sqlite3.connect(db)
+    writer.execute("CREATE TABLE t (v TEXT)")
+    writer.execute("INSERT INTO t VALUES ('x')")
+    writer.commit()
+    writer.close()
+    unc = Path(f"\\\\{os.environ.get('COMPUTERNAME', 'localhost')}\\{db.drive[0]}$" + str(db)[2:])
+    if not unc.exists():
+        pytest.skip("administrative share is not reachable")
+
+    assert read_only_uri(unc).startswith("file:////")
+    connection = connect_read_only(unc)
+    try:
+        assert connection.execute("SELECT v FROM t").fetchall() == [("x",)]
     finally:
         connection.close()

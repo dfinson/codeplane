@@ -459,6 +459,36 @@ def test_scoped_plan_reproduces_the_stage_while_the_source_moves_on(tmp_path):
     }
 
 
+def test_reserved_ids_keep_later_same_titled_jobs_stable(tmp_path):
+    source = Source(tmp_path)
+    for sid in ("a", "b"):
+        source.session(sid, title="Same work")
+        source.workspace(sid)
+    baseline = TargetState(frozenset(), (), {})
+
+    def plan_with(scope: StageScope | None = None, reserved: frozenset[str] = frozenset()):
+        return build_plan(
+            source.snapshot(),
+            baseline,
+            cutoff=default_cutoff(NOW),
+            git=FakeGit(),
+            paths=source.paths,
+            turns_for=lambda sid: [],
+            scope=scope,
+            reserved_ids=reserved,
+        )
+
+    staged = {job.source_id: job.job_id for job in plan_with().jobs}
+    assert sorted(staged.values()) == ["same-work", "same-work-2"]
+    first = next(sid for sid, job_id in staged.items() if job_id == "same-work")
+    survivor = next(sid for sid in staged if sid != first)
+    scope = StageScope(frozenset({survivor}), {}, {})
+
+    assert {job.job_id for job in plan_with(scope).jobs} == {"same-work"}
+    kept = plan_with(scope, frozenset({"same-work"}))
+    assert {job.source_id: job.job_id for job in kept.jobs} == {survivor: staged[survivor]}
+
+
 async def test_chat_streams_in_batches_and_resumes_after_the_recorded_prefix(factory, tmp_path, monkeypatch):
     monkeypatch.setattr(copilot_app_import, "_CHAT_BATCH", 2)
     source = Source(tmp_path)

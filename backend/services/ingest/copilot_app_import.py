@@ -249,6 +249,7 @@ class _Planner:
         git: LocalGit,
         paths: SourcePaths,
         scope: StageScope | None = None,
+        reserved_ids: frozenset[str] = frozenset(),
     ) -> None:
         self.snapshot = snapshot
         self.target = target
@@ -272,7 +273,7 @@ class _Planner:
         for app_project in snapshot.projects.values():
             if app_project.slug:
                 self.slug_repo.setdefault(app_project.slug, _key(app_project.repo_path))
-        self.used_ids = set(target.job_ids)
+        self.used_ids = set(target.job_ids) | reserved_ids
         self.transcripts: dict[str, tuple[Path | None, str | None]] = {}
         self.synthesized: dict[str, tuple[str, str]] = {}
 
@@ -463,12 +464,14 @@ def build_plan(
     paths: SourcePaths,
     turns_for: Callable[[str], list[StoreTurn]] | None = None,
     scope: StageScope | None = None,
+    reserved_ids: frozenset[str] = frozenset(),
 ) -> ImportPlan:
     """Decide every project, job, chat and parent link without writing anything.
 
     With ``scope``, re-plan exactly the sessions an earlier stage imported (see ``StageScope``).
+    ``reserved_ids`` are job ids new jobs must not take, as if they already existed in the target.
     """
-    planner = _Planner(snapshot, target, cutoff, git, paths, scope)
+    planner = _Planner(snapshot, target, cutoff, git, paths, scope, reserved_ids)
     plan = planner.plan
     turns_for = turns_for or (lambda sid: load_turns(paths, sid))
     jobs: dict[str, PlannedJob] = {}

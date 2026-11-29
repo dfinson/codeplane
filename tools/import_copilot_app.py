@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Iterable, Iterator
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -38,6 +38,7 @@ from backend.persistence.database import create_engine, create_session_factory, 
 from backend.persistence.governance_ownership import GovernanceRuntimeLease
 from backend.persistence.source_session_link_repo import RollbackRefusedError
 from backend.services.ingest.copilot_app_import import (
+    SOURCE_SYSTEM,
     ImportPlan,
     StageScope,
     build_plan,
@@ -220,6 +221,7 @@ async def plan_against(
     captured_at: datetime,
     cutoff: datetime,
     scope: StageScope | None = None,
+    reserved_ids: frozenset[str] = frozenset(),
 ) -> ImportPlan:
     engine = create_engine(db_path)
     try:
@@ -227,7 +229,9 @@ async def plan_against(
     finally:
         await engine.dispose()
     snapshot = load_snapshot(paths, captured_at=captured_at)
-    return build_plan(snapshot, target, cutoff=cutoff, git=SubprocessGit(), paths=paths, scope=scope)
+    return build_plan(
+        snapshot, target, cutoff=cutoff, git=SubprocessGit(), paths=paths, scope=scope, reserved_ids=reserved_ids
+    )
 
 
 async def stage_into(db_path: Path, plan: ImportPlan, paths: SourcePaths, run_id: str) -> dict[str, Any]:
@@ -388,6 +392,56 @@ def _job_ids(path: Path) -> dict[str, str]:
         connection.close()
 
 
+def _linked_sources(path: Path, kind: str) -> set[str]:
+    """Source session ids linked to a target of ``kind``, from any run."""
+    connection = sqlite3.connect(read_only_uri(path), uri=True)
+    try:
+        rows = connection.execute(
+            "SELECT source_id FROM source_session_links WHERE source_system = ? AND target_kind = ?",
+            (SOURCE_SYSTEM, kind),
+        )
+        return {row[0] for row in rows}
+    finally:
+        connection.close()
+
+
+def _job_titles(path: Path, job_ids: Iterable[str]) -> dict[str, str]:
+    connection = sqlite3.connect(read_only_uri(path), uri=True)
+    try:
+        titles: dict[str, str] = {}
+        for job_id in job_ids:
+            row = connection.execute("SELECT title FROM jobs WHERE id = ?", (job_id,)).fetchone()
+            if row is not None:
+                titles[job_id] = row[0]
+        return titles
+    finally:
+        connection.close()
+
+
+def changed_since_stage(
+    staged_jobs: dict[str, str], staged_titles: dict[str, str], scope: StageScope, current: ImportPlan
+) -> dict[str, str]:
+    """Staged sessions the source has since changed in a way that alters planning.
+
+    A fresh plan of a changed session would differ from the stage for reasons outside the
+    planner (the session is gone, now skipped, became a chat or a job, or was renamed), so the
+    determinism check leaves these sessions out instead of reporting them as mismatches.
+    """
+    current_jobs = {job.source_id: job for job in current.jobs}
+    current_chats = {chat.source_id for chat in current.chats}
+    changed: dict[str, str] = {}
+    for sid in sorted(scope.planned):
+        if sid in staged_jobs:
+            job = current_jobs.get(sid)
+            if job is None:
+                changed[sid] = "now_chat" if sid in current_chats else "no_longer_planned"
+            elif staged_titles.get(staged_jobs[sid]) != job.title:
+                changed[sid] = "renamed"
+        elif sid not in current_chats:
+            changed[sid] = "now_job" if sid in current_jobs else "no_longer_planned"
+    return changed
+
+
 async def cmd_verify(args: argparse.Namespace) -> dict[str, Any]:
     run = Run(args.runs, args.run_id)
     manifest = run.manifest()
@@ -421,20 +475,31 @@ async def cmd_verify(args: argparse.Namespace) -> dict[str, Any]:
     }
     result["rerun"]["integrity"] = integrity_problems(rerun)
 
-    # Determinism: a second stage from the same baseline yields the same job identities.
+    # Determinism: a second stage from the same baseline yields the same job identities. Sessions
+    # the source changed since the stage are left out of it, with their staged ids reserved so the
+    # ids of later same-titled jobs do not shift, and reported instead of compared.
+    staged_jobs: dict[str, str] = manifest["jobs"]
+    changed = changed_since_stage(staged_jobs, _job_titles(run.db("stage"), staged_jobs.values()), scope, plan)
     second = run.db("verify-second")
     if second.parent.exists():
         shutil.rmtree(second.parent)
     second.parent.mkdir(parents=True)
     shutil.copyfile(run.db("baseline-migrated"), second)
-    plan = await plan_against(second, paths, captured_at=captured_at, cutoff=cutoff, scope=scope)
-    await stage_into(second, plan, paths, run.run_id)
-    first_ids, second_ids = _job_ids(run.db("stage")), _job_ids(second)
+    unchanged = scope.planned - changed.keys()
+    second_scope = StageScope(unchanged, scope.skipped, scope.unresolved)
+    reserved = frozenset(staged_jobs[sid] for sid in changed if sid in staged_jobs)
+    second_plan = await plan_against(
+        second, paths, captured_at=captured_at, cutoff=cutoff, scope=second_scope, reserved_ids=reserved
+    )
+    await stage_into(second, second_plan, paths, run.run_id)
+    second_ids = _job_ids(second)
+    staged_chats = {sid for sid in unchanged if sid not in staged_jobs}
     result["determinism"] = {
         "job_id_mismatches": sorted(
-            sid for sid in first_ids.keys() | second_ids.keys() if first_ids.get(sid) != second_ids.get(sid)
+            sid for sid in unchanged if sid in staged_jobs and second_ids.get(sid) != staged_jobs[sid]
         ),
-        "chats": [_count(run.db("stage"), "SELECT COUNT(*) FROM chats"), _count(second, "SELECT COUNT(*) FROM chats")],
+        "chat_mismatches": sorted(staged_chats ^ (_linked_sources(second, "chat") & unchanged)),
+        "source_changed": changed,
     }
     stage = result["stage"]
     result["ok"] = (
@@ -450,7 +515,7 @@ async def cmd_verify(args: argparse.Namespace) -> dict[str, Any]:
         == result["rerun"]["chats_created"]
         == 0
         and not result["determinism"]["job_id_mismatches"]
-        and result["determinism"]["chats"][0] == result["determinism"]["chats"][1]
+        and not result["determinism"]["chat_mismatches"]
     )
     run.write("verify.json", result)
     return result

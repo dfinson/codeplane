@@ -181,3 +181,29 @@ def test_verify_refuses_a_run_staged_before_scoped_verification(tmp_path: Path) 
         asyncio.run(tool.cmd_verify(args))
 
     assert not (run.root / "home").exists()
+
+
+def test_changed_since_stage_names_sessions_whose_planning_inputs_moved() -> None:
+    from types import SimpleNamespace
+
+    from backend.services.ingest.copilot_app_import import StageScope
+
+    staged_jobs = {"same": "same-job", "renamed": "old-title", "gone": "gone-job", "to-chat": "chat-job"}
+    titles = {"same-job": "Same", "old-title": "Old", "gone-job": "Gone", "chat-job": "Chat"}
+    scope = StageScope(frozenset({*staged_jobs, "hub", "to-job", "chat-gone"}), {}, {})
+    current = SimpleNamespace(
+        jobs=[
+            SimpleNamespace(source_id="same", title="Same"),
+            SimpleNamespace(source_id="renamed", title="New"),
+            SimpleNamespace(source_id="to-job", title="Job"),
+        ],
+        chats=[SimpleNamespace(source_id="hub"), SimpleNamespace(source_id="to-chat")],
+    )
+
+    assert tool.changed_since_stage(staged_jobs, titles, scope, current) == {
+        "chat-gone": "no_longer_planned",
+        "gone": "no_longer_planned",
+        "renamed": "renamed",
+        "to-chat": "now_chat",
+        "to-job": "now_job",
+    }
