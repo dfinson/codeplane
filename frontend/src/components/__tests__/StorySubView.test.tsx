@@ -46,9 +46,37 @@ describe("StorySubView", () => {
     expect(links).toHaveLength(2);
     for (const link of links) fireEvent.click(link);
     expect(onOpenFile).toHaveBeenCalledTimes(2);
-    expect(onOpenFile).toHaveBeenCalledWith("src/app.ts");
+    expect(onOpenFile).toHaveBeenCalledWith("src/app.ts", undefined);
     expect(screen.queryByRole("button", { name: "src/read.ts" })).not.toBeInTheDocument();
     expect(screen.getAllByText("src/read.ts").length).toBeGreaterThan(0);
+  });
+
+  it("reveals a reference's anchored lines and marks files missing from the diff", () => {
+    const anchor = { filePath: "src/app.ts", hunkKey: "abc123", side: "new" as const, startLine: 12, endLine: 18 };
+    useStore.setState({
+      stories: {
+        "job-1": {
+          ...story,
+          blocks: [
+            { type: "reference", file: "src/app.ts", snippet: "+const a = 1;", action: "modified", anchors: [anchor] },
+            { type: "reference", file: "src/gone.ts", snippet: "+x", action: "modified", anchors: [] },
+          ],
+        },
+      },
+    });
+    const onOpenFile = vi.fn();
+    render(<StorySubView jobId="job-1" onOpenFile={onOpenFile} />);
+
+    const links = screen.getAllByRole("button", { name: "src/app.ts" });
+    expect(links[0]).toHaveAttribute("title", "Open src/app.ts at L12-18 in Changes");
+    for (const link of links) fireEvent.click(link);
+    expect(onOpenFile).toHaveBeenCalledTimes(2);
+    expect(onOpenFile).toHaveBeenNthCalledWith(1, "src/app.ts", anchor);
+    expect(onOpenFile).toHaveBeenNthCalledWith(2, "src/app.ts", anchor);
+    expect(screen.getByText("L12-18")).toBeInTheDocument();
+
+    expect(screen.queryByRole("button", { name: "src/gone.ts" })).not.toBeInTheDocument();
+    expect(screen.getByText("not in current diff")).toBeInTheDocument();
   });
 
   it("renders file names without links when the job has no diff", () => {

@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
 
 const diffViewerProps = vi.fn();
+const ANCHOR = { filePath: "src/c.ts", hunkKey: "abc", side: "new", startLine: 3, endLine: 4 };
 
 vi.mock("../DiffViewer", () => ({
   default: (props: { jobId: string; focusFile?: { path: string; nonce: number } | null; onFocusHandled?: () => void }) => {
@@ -15,8 +16,11 @@ vi.mock("../DiffViewer", () => ({
   },
 }));
 vi.mock("../review/StorySubView", () => ({
-  StorySubView: ({ onOpenFile }: { onOpenFile?: (path: string) => void }) => (
-    <button onClick={() => onOpenFile?.("src/b.ts")}>open src/b.ts</button>
+  StorySubView: ({ onOpenFile }: { onOpenFile?: (path: string, anchor?: unknown) => void }) => (
+    <>
+      <button onClick={() => onOpenFile?.("src/b.ts")}>open src/b.ts</button>
+      <button onClick={() => onOpenFile?.("src/c.ts", ANCHOR)}>open src/c.ts anchored</button>
+    </>
   ),
 }));
 vi.mock("../RecipeReviewPanel", () => ({ RecipeReviewPanel: () => null }));
@@ -47,5 +51,15 @@ describe("ReviewDashboard story to diff focus", () => {
     rerender(<ReviewDashboard jobId="job-2" hasChanges />);
     expect(await screen.findByTestId("focus")).toHaveTextContent("none");
     expect(diffViewerProps).toHaveBeenLastCalledWith(expect.objectContaining({ jobId: "job-2", focusFile: null }));
+  });
+
+  it("passes a story reference's anchor through to the diff", async () => {
+    render(<ReviewDashboard jobId="job-1" hasChanges />);
+    fireEvent.click(screen.getByRole("button", { name: "Story" }));
+    fireEvent.click(screen.getByRole("button", { name: "open src/c.ts anchored" }));
+    expect(await screen.findByTestId("focus")).toHaveTextContent("src/c.ts#1");
+    expect(diffViewerProps).toHaveBeenLastCalledWith(expect.objectContaining({
+      focusFile: expect.objectContaining({ path: "src/c.ts", anchor: ANCHOR }),
+    }));
   });
 });

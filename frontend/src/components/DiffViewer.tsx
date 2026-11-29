@@ -12,13 +12,13 @@ import { Tooltip } from "./ui/tooltip";
 import { Button } from "./ui/button";
 import { cn } from "../lib/utils";
 import { diffPathsMatch, findDiffPath } from "../lib/paths";
-import { editorHunkRanges } from "../lib/diffEditorLines";
+import { editorHunkRanges, resolveAnchorReveal } from "../lib/diffEditorLines";
 import { MicButton } from "./VoiceButton";
 
 import { useDrag } from "../hooks/useDrag";
 import { useMotivationLayers } from "../hooks/useMotivationLayers";
 import { useLayeredDiffStyles } from "../hooks/useLayeredDiffStyles";
-import type { DiffFileModel, DiffHunkModel, FileMotivation, HunkMotivation, StepDiffResponse } from "../api/types";
+import type { DiffFileModel, DiffHunkModel, FileMotivation, HunkMotivation, StepDiffResponse, StoryAnchor } from "../api/types";
 import { BottomSheet } from "./ui/bottom-sheet";
 import { DiffViewerFileList } from "./DiffViewerFileList";
 import { STATUS_ICON, STATUS_BADGE, STATUS_ICON_CLASS } from "./diffFileStatus";
@@ -43,8 +43,11 @@ interface DiffViewerProps {
   stepFilter?: StepFilter | null;
   onClearStepFilter?: () => void;
   onNavigateToStep?: (seq: number, turnId?: string) => void;
-  /** Externally-requested file to select. `nonce` lets the same file be requested again. */
-  focusFile?: { path: string; nonce: number } | null;
+  /**
+   * Externally-requested file to select, scrolled to `anchor` when given.
+   * `nonce` lets the same file be requested again.
+   */
+  focusFile?: { path: string; nonce: number; anchor?: StoryAnchor } | null;
   /** Called once the focus request has been applied or rejected. */
   onFocusHandled?: () => void;
 }
@@ -211,6 +214,8 @@ export default function DiffViewer({ jobId, jobState, onAskSent, stepFilter, onC
   // Select an externally-requested file. Declared after the reset above so it wins when both fire.
   // If a step filter hides the file, widen to all changes and retry on the next render.
   const handledFocusNonce = useRef<number | null>(null);
+  // Anchor to scroll to once the focused file is loaded in the editor.
+  const [pendingReveal, setPendingReveal] = useState<{ path: string; anchor: StoryAnchor } | null>(null);
   useEffect(() => {
     if (!focusFile || handledFocusNonce.current === focusFile.nonce) return;
     const { index, ambiguous } = findDiffPath(diffs.map((f) => f.path), focusFile.path);
@@ -220,6 +225,8 @@ export default function DiffViewer({ jobId, jobState, onAskSent, stepFilter, onC
     };
     if (index >= 0) {
       setSelectedIdx(index);
+      const path = diffs[index]!.path;
+      setPendingReveal(focusFile.anchor ? { path, anchor: focusFile.anchor } : null);
       finish();
     } else if (ambiguous) {
       toast.info(`${focusFile.path} matches several files in the diff`);
@@ -373,6 +380,8 @@ export default function DiffViewer({ jobId, jobState, onAskSent, stepFilter, onC
       "}",
       ".hunk-selected-line { background: rgba(14,99,156,0.12) !important; }",
       ".hunk-selected-line-margin { border-left: 3px solid rgba(14,99,156,0.7) !important; }",
+      ".story-anchor-line { background: rgba(234,179,8,0.14) !important; }",
+      ".story-anchor-line-margin { border-left: 3px solid rgba(234,179,8,0.8) !important; }",
     ].join("\n");
     document.head.appendChild(style);
     return () => { style.remove(); };
@@ -425,6 +434,44 @@ export default function DiffViewer({ jobId, jobState, onAskSent, stepFilter, onC
     const timer = setTimeout(applyDecorations, 100);
     return () => clearTimeout(timer);
   }, [selectedIdx, checkedHunks, hunkLineRanges, canAsk, modified, editorReady]);
+
+  // Scroll to and highlight a story anchor once its file is in the editor.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const anchorDecorationRef = useRef<{ editor: any; ids: string[]; path: string } | null>(null);
+  useEffect(() => {
+    const m = monacoRef.current;
+    if (!pendingReveal || !editorReady || !m || !selectedFile || selectedFile.path !== pendingReveal.path) return;
+    const reveal = resolveAnchorReveal(selectedFile, pendingReveal.anchor, splitView && !isMobile);
+    if (!reveal) {
+      setPendingReveal(null);
+      return;
+    }
+    const apply = () => {
+      const diffEditor = diffEditorRef.current;
+      if (!diffEditor) return;
+      const ed = reveal.editor === "original" ? diffEditor.getOriginalEditor() : diffEditor.getModifiedEditor();
+      const prev = anchorDecorationRef.current;
+      if (prev && prev.editor !== ed) prev.editor.deltaDecorations(prev.ids, []);
+      ed.revealLinesInCenter(reveal.startLine, reveal.endLine);
+      const ids = ed.deltaDecorations(prev && prev.editor === ed ? prev.ids : [], [{
+        range: new m.Range(reveal.startLine, 1, reveal.endLine, 1),
+        options: { className: "story-anchor-line", marginClassName: "story-anchor-line-margin", isWholeLine: true },
+      }]);
+      anchorDecorationRef.current = { editor: ed, ids, path: selectedFile.path };
+    };
+    // Monaco may not have processed the new model yet; apply again after a tick.
+    apply();
+    const timer = setTimeout(() => { apply(); setPendingReveal(null); }, 100);
+    return () => clearTimeout(timer);
+  }, [pendingReveal, editorReady, selectedFile, modified, splitView, isMobile]);
+  // Drop the anchor highlight when the user moves to another file.
+  const selectedPath = selectedFile?.path;
+  useEffect(() => {
+    const prev = anchorDecorationRef.current;
+    if (!prev || prev.path === selectedPath) return;
+    prev.editor.deltaDecorations(prev.ids, []);
+    anchorDecorationRef.current = null;
+  }, [selectedPath]);
 
   // V8: Inject layered diff CSS
   useLayeredDiffStyles();

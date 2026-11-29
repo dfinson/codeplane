@@ -9,14 +9,38 @@ import { AlertTriangle, BookOpen, RefreshCw } from "lucide-react";
 import { fetchJobStory, fetchJobStoryVersions } from "../../api/client";
 import { useStore } from "../../store";
 import { selectJobStory } from "../../store/selectors";
-import type { StoryBlock, StoryResponse, StoryVersionSummary } from "../../api/types";
+import type { StoryAnchor, StoryBlock, StoryResponse, StoryVersionSummary } from "../../api/types";
 import { Spinner } from "../ui/spinner";
 import { cn } from "../../lib/utils";
 
 interface StorySubViewProps {
   jobId: string;
-  /** Open a file in the Changes view. Omitted when the job has no diff. */
-  onOpenFile?: (path: string) => void;
+  /** Open a file in the Changes view, revealing `anchor` when given. Omitted when the job has no diff. */
+  onOpenFile?: OpenFileHandler;
+}
+
+export type OpenFileHandler = (path: string, anchor?: StoryAnchor) => void;
+
+/** The anchor to reveal for a reference: its first hunk-level anchor, if any. */
+function revealAnchor(anchors: StoryAnchor[] | null | undefined): StoryAnchor | undefined {
+  return anchors?.find((a) => a.hunkKey) ?? undefined;
+}
+
+/** `anchors: []` means the backend checked and the file is not in the current diff. */
+function notInDiff(anchors: StoryAnchor[] | null | undefined): boolean {
+  return Array.isArray(anchors) && anchors.length === 0;
+}
+
+/** e.g. "L12-18" or "old L40". Null when the anchor names a hunk but no lines. */
+function lineLabel(anchor: StoryAnchor | undefined): string | null {
+  if (anchor?.startLine == null) return null;
+  const end = anchor.endLine != null && anchor.endLine !== anchor.startLine ? `-${anchor.endLine}` : "";
+  return `${anchor.side === "old" ? "old " : ""}L${anchor.startLine}${end}`;
+}
+
+function openTitle(file: string, anchor: StoryAnchor | undefined): string {
+  const label = lineLabel(anchor);
+  return label ? `Open ${file} at ${label} in Changes` : `Open ${file} in Changes`;
 }
 
 const FILE_LINK_CLASS =
@@ -49,7 +73,19 @@ function renderParagraphs(text: string, keyPrefix: string): React.ReactNode[] {
 }
 
 /** Render a unified diff snippet with add/remove line highlighting. */
-function DiffCard({ file, snippet, onOpenFile }: { file: string; snippet: string; onOpenFile?: (path: string) => void }) {
+function DiffCard({
+  file,
+  snippet,
+  anchors,
+  onOpenFile,
+}: {
+  file: string;
+  snippet: string;
+  anchors?: StoryAnchor[] | null;
+  onOpenFile?: OpenFileHandler;
+}) {
+  const anchor = revealAnchor(anchors);
+  const missing = notInDiff(anchors);
   // Strip the "diff --git" header and "---/+++" lines, keep only hunks
   const lines = snippet.split("\n");
   const hunkLines: string[] = [];
@@ -67,17 +103,25 @@ function DiffCard({ file, snippet, onOpenFile }: { file: string; snippet: string
   return (
     <div className="rounded border border-border/50 bg-muted/20 overflow-hidden my-2">
       <div className="flex items-center gap-2 px-3 py-1.5 bg-muted/30 border-b border-border/30 min-w-0">
-        {onOpenFile ? (
+        {onOpenFile && !missing ? (
           <button
             type="button"
-            onClick={() => onOpenFile(file)}
+            onClick={() => onOpenFile(file, anchor)}
             className={cn("font-mono text-[11px] text-primary/80 truncate min-w-0", FILE_LINK_CLASS)}
-            title={`Open ${file} in Changes`}
+            title={openTitle(file, anchor)}
           >
             {file}
           </button>
         ) : (
           <span className="font-mono text-[11px] text-primary/80 truncate min-w-0">{file}</span>
+        )}
+        {lineLabel(anchor) && !missing && (
+          <span className="font-mono text-[10px] text-muted-foreground shrink-0">{lineLabel(anchor)}</span>
+        )}
+        {missing && onOpenFile && (
+          <span className="text-[10px] text-muted-foreground shrink-0" title="This file is not in the job's current diff">
+            not in current diff
+          </span>
         )}
       </div>
       <pre className="px-0 py-1 font-mono text-[11px] overflow-x-auto whitespace-pre m-0">
@@ -98,7 +142,7 @@ function DiffCard({ file, snippet, onOpenFile }: { file: string; snippet: string
 }
 
 /** Build a categorized file overview from story blocks. */
-function StoryTOC({ blocks, onOpenFile }: { blocks: StoryBlock[]; onOpenFile?: (path: string) => void }) {
+function StoryTOC({ blocks, onOpenFile }: { blocks: StoryBlock[]; onOpenFile?: OpenFileHandler }) {
   const refs = blocks.filter(
     (b): b is StoryBlock & { file: string } => b.type === "reference" && !!b.file,
   );
@@ -106,11 +150,16 @@ function StoryTOC({ blocks, onOpenFile }: { blocks: StoryBlock[]; onOpenFile?: (
 
   // Deduplicate: keep first occurrence of each file
   const seen = new Set<string>();
-  const unique: Array<{ file: string; action: "created" | "modified" | "read" }> = [];
+  const unique: Array<{
+    file: string;
+    action: "created" | "modified" | "read";
+    anchor?: StoryAnchor;
+    missing: boolean;
+  }> = [];
   for (const r of refs) {
     if (!seen.has(r.file)) {
       seen.add(r.file);
-      unique.push({ file: r.file, action: r.action ?? "modified" });
+      unique.push({ file: r.file, action: r.action ?? "modified", anchor: revealAnchor(r.anchors), missing: notInDiff(r.anchors) });
     }
   }
 
@@ -128,13 +177,13 @@ function StoryTOC({ blocks, onOpenFile }: { blocks: StoryBlock[]; onOpenFile?: (
         </span>
         <div className="flex flex-wrap gap-x-2 gap-y-1 min-w-0">
           {items.map((u) =>
-            linkable && onOpenFile ? (
+            linkable && onOpenFile && !u.missing ? (
               <button
                 key={u.file}
                 type="button"
-                onClick={() => onOpenFile(u.file)}
+                onClick={() => onOpenFile(u.file, u.anchor)}
                 className={cn(chipClass, FILE_LINK_CLASS, "hover:bg-muted/50")}
-                title={`Open ${u.file} in Changes`}
+                title={openTitle(u.file, u.anchor)}
               >
                 {u.file}
               </button>
@@ -170,7 +219,7 @@ function formatVersionLabel(v: StoryVersionSummary, latest: number | null): stri
 }
 
 /** Trail-based narrative of the job. */
-function TrailStory({ jobId, onOpenFile }: { jobId: string; onOpenFile?: (path: string) => void }) {
+function TrailStory({ jobId, onOpenFile }: { jobId: string; onOpenFile?: OpenFileHandler }) {
   const setStory = useStore((s) => s.setStory);
 
   const [regenerating, setRegenerating] = useState(false);
@@ -441,7 +490,7 @@ function TrailStory({ jobId, onOpenFile }: { jobId: string; onOpenFile?: (path: 
               );
             }
             if (block.type === "reference" && block.file && block.snippet) {
-              return <DiffCard key={`r-${i}`} file={block.file} snippet={block.snippet} onOpenFile={block.action === "read" ? undefined : onOpenFile} />;
+              return <DiffCard key={`r-${i}`} file={block.file} snippet={block.snippet} anchors={block.anchors} onOpenFile={block.action === "read" ? undefined : onOpenFile} />;
             }
             return null;
           })}

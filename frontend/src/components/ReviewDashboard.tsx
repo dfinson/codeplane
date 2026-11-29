@@ -12,6 +12,7 @@ import { StorySubView } from "./review/StorySubView";
 import { lazyRetry } from "../lib/lazyRetry";
 import type { StepFilter } from "./DiffViewer";
 import { RecipeReviewPanel } from "./RecipeReviewPanel";
+import type { StoryAnchor } from "../api/types";
 
 const DiffViewer = lazyRetry(() => import("./DiffViewer"));
 
@@ -60,12 +61,12 @@ export function ReviewDashboard({
 
   // A one-shot request to select a file in Changes. Scoped to the job so it
   // never carries over when this dashboard is reused for another job.
-  const [focusRequest, setFocusRequest] = useState<{ jobId: string; path: string; nonce: number } | null>(null);
+  const [focusRequest, setFocusRequest] = useState<{ jobId: string; path: string; nonce: number; anchor?: StoryAnchor } | null>(null);
   const focusFile = focusRequest?.jobId === jobId ? focusRequest : null;
   const focusNonce = useRef(0);
-  const openFileInChanges = useCallback((path: string) => {
+  const openFileInChanges = useCallback((path: string, anchor?: StoryAnchor) => {
     focusNonce.current += 1;
-    setFocusRequest({ jobId, path, nonce: focusNonce.current });
+    setFocusRequest({ jobId, path, nonce: focusNonce.current, anchor });
     setSubView("changes");
   }, [jobId]);
   const clearFocusFile = useCallback(() => setFocusRequest(null), []);
