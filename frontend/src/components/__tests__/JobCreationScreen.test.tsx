@@ -113,6 +113,8 @@ async function renderScreen(route = "/jobs/new") {
 }
 
 async function selectRepository() {
+  // fetchProjects resolves asynchronously; a change event before the option exists selects nothing.
+  await screen.findByRole("option", { name: "My Project · my-app" });
   await act(async () => {
     fireEvent.change(screen.getByTestId("combo-Repository"), {
       target: { value: "/repos/my-app" },
@@ -184,7 +186,7 @@ describe("JobCreationScreen", () => {
     }] });
     vi.mocked(createJob).mockResolvedValue({ id: "selected-job" } as any);
     await renderScreen();
-    selectRepository();
+    await selectRepository();
     await screen.findByRole("option", { name: "Personal inference" });
     fireEvent.change(screen.getByLabelText("Copilot inference account"), { target: { value: "account-a" } });
     await waitFor(() => expect(fetchModels).toHaveBeenCalledWith("copilot", "account-a"));
@@ -201,7 +203,7 @@ describe("JobCreationScreen", () => {
       createdAt: "2026-01-01", email: null, requiresEmailUpdate: false,
     }] });
     await renderScreen();
-    selectRepository();
+    await selectRepository();
     vi.mocked(fetchModels).mockRejectedValueOnce(new Error("revoked"));
     await screen.findByRole("option", { name: "Unavailable" });
     fireEvent.change(screen.getByLabelText("Copilot inference account"), { target: { value: "account-a" } });

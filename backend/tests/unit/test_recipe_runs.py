@@ -778,7 +778,7 @@ async def run_iterated(sessions, executor, definition, step_id, method):
         await session.commit()
         children = sorted(
             (child for child in await repo.list_steps(run.id) if child.parent_step_instance_id == parent.id),
-            key=lambda child: child.iteration_index,
+            key=lambda child: child.iteration_index if child.iteration_index is not None else -1,
         )
     return parent, finished, children
 
