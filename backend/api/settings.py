@@ -186,6 +186,7 @@ async def get_repo_summary(
                         completed_at=r.completed_at,
                         total_cost_usd=None,  # cost lives in spans, not job row
                         model=r.model,
+                        parent_job_id=r.parent_job_id,
                     )
                 )
             active_count_result = await session.execute(

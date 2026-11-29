@@ -336,6 +336,45 @@ class TestGetRepoDetail:
         assert resp.status_code == 404
 
     @pytest.mark.asyncio
+    async def test_summary_recent_jobs_carry_parent_job_id(
+        self,
+        client: AsyncClient,
+        tmp_path: Path,
+        session_factory: async_sessionmaker[AsyncSession],
+    ) -> None:
+        created = await client.post(
+            "/api/settings/projects",
+            json={"name": "Lineage", "repoPaths": [str(tmp_path)]},
+        )
+        assert created.status_code == 201
+        project_id = created.json()["id"]
+        repo_path = created.json()["repoPaths"][0]
+        async with session_factory() as session:
+            now = datetime.now(UTC)
+            for job_id, parent in (("job-parent", None), ("job-child", "job-parent")):
+                session.add(
+                    JobRow(
+                        id=job_id,
+                        repo=repo_path,
+                        project_id=project_id,
+                        prompt="Lineage",
+                        state="running",
+                        base_ref="main",
+                        parent_job_id=parent,
+                        created_at=now,
+                        updated_at=now,
+                    )
+                )
+                await session.flush()
+            await session.commit()
+
+        resp = await client.get(f"/api/settings/repos/{quote(repo_path, safe='')}/summary")
+
+        assert resp.status_code == 200
+        parents = {j["id"]: j["parentJobId"] for j in resp.json()["recentJobs"]}
+        assert parents == {"job-parent": None, "job-child": "job-parent"}
+
+    @pytest.mark.asyncio
     async def test_detached_head_returns_head_string(
         self, client: AsyncClient, app: FastAPI, mock_git_service: AsyncMock, detail_repo_path: str
     ) -> None:

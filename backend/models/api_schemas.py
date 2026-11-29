@@ -611,6 +611,7 @@ class RepoJobSummary(CamelModel):
     completed_at: datetime | None = None
     total_cost_usd: float | None = None
     model: str | None = None
+    parent_job_id: str | None = None
 
 
 class RepoCostSummary(CamelModel):

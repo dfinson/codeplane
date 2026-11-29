@@ -475,6 +475,8 @@ class TelemetrySummaryRow(TypedDict, total=False):
     # Latency attribution fields
     parallelism_ratio: float
     idle_ms: int
+    # Joined from jobs by TelemetryAnalyticsRepository.query()
+    parent_job_id: str | None
 
 
 # -- Analytics aggregation TypedDicts -----------------------------------------
