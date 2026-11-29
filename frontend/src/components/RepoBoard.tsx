@@ -95,7 +95,7 @@ function WorkCard({ item, projectId, boardJobs }: { item: ProjectBoardItem; proj
     {job && <div className="space-y-1">
       <p className="text-xs">Job: {job.state}{job.resolution ? ` / delivery: ${job.resolution}` : ""}{job.archivedAt ? " / archived" : ""}</p>
       <p className="break-all text-xs text-muted-foreground">{job.repo} {job.branch ? `/ ${job.branch}` : ""}</p>
-      <JobLineage jobId={job.id} parentJobId={job.parentJobId} related={boardJobs} linkParent />
+      <JobLineage jobId={job.id} parentJobId={job.parentJobId} related={boardJobs} interactive />
       {job.failureReason && <p className="text-xs text-destructive">{job.failureReason}</p>}
     </div>}
     {item.hasFailure && <p className="text-xs text-destructive">Recorded failure: inspect the task and Job outcomes.</p>}

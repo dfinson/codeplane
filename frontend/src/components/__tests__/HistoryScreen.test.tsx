@@ -155,6 +155,6 @@ describe("HistoryScreen paging and lineage", () => {
     );
 
     const lineage = await screen.findAllByTestId("job-lineage");
-    expect(lineage.map((node) => node.textContent)).toEqual(expect.arrayContaining(["1 child job", expect.stringMatching(/^Parent job:/)]));
+    expect(lineage.map((node) => node.textContent)).toEqual(expect.arrayContaining([expect.stringMatching(/^1 child job started from this job/), expect.stringMatching(/^Parent job:/)]));
   });
 });

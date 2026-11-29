@@ -140,7 +140,7 @@ export function RepoJobs() {
                     >
                       {job.title || job.job_id.slice(0, 8)}
                     </Link>
-                    <JobLineage jobId={job.job_id} parentJobId={job.parent_job_id} related={lineageJobs} linkParent />
+                    <JobLineage jobId={job.job_id} parentJobId={job.parent_job_id} related={lineageJobs} interactive />
                   </td>
                   <td className="px-4 py-2.5">
                     <span className={cn("text-xs font-medium", stateColor(job.status))}>

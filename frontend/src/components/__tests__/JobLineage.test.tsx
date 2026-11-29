@@ -23,7 +23,7 @@ describe("JobLineage", () => {
     const sibling = makeJob({ id: "child-2", parentJobId: "parent" });
     useStore.setState({ jobs: { parent, child, "child-2": sibling } });
 
-    const { rerender } = render(<MemoryRouter><JobLineage jobId="child" parentJobId="parent" linkParent /></MemoryRouter>);
+    const { rerender } = render(<MemoryRouter><JobLineage jobId="child" parentJobId="parent" interactive /></MemoryRouter>);
     expect(screen.getByTestId("job-lineage")).toHaveTextContent("Parent job: Plan the migration");
     expect(screen.getByRole("link", { name: "Plan the migration" })).toHaveAttribute("href", "/jobs/parent");
 
@@ -34,12 +34,26 @@ describe("JobLineage", () => {
   it("explains the child count to keyboard users on focus", async () => {
     useStore.setState({ jobs: { parent: makeJob({ id: "parent" }), child: makeJob({ id: "child", parentJobId: "parent" }) } });
     vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
-    render(<MemoryRouter><JobLineage jobId="parent" /></MemoryRouter>);
+    render(<MemoryRouter><JobLineage jobId="parent" interactive /></MemoryRouter>);
 
     const badge = screen.getByText("1 child job");
     expect(badge).toHaveAttribute("tabindex", "0");
     act(() => badge.focus());
     expect(await screen.findByRole("tooltip")).toHaveTextContent("Child jobs started from this job that are loaded in this view");
+  });
+
+  it("adds no focus stop or link inside an interactive row and keeps the hint in the accessible name", () => {
+    useStore.setState({ jobs: { parent: makeJob({ id: "parent" }), child: makeJob({ id: "child", parentJobId: "parent" }) } });
+    const { container } = render(
+      <MemoryRouter>
+        <button type="button"><JobLineage jobId="parent" /></button>
+        <button type="button"><JobLineage jobId="child" parentJobId="parent" /></button>
+      </MemoryRouter>,
+    );
+
+    expect(container.querySelector("button [tabindex]")).toBeNull();
+    expect(container.querySelector("button a")).toBeNull();
+    expect(screen.getByRole("button", { name: /1 child job started from this job and loaded in this view/ })).toBeInTheDocument();
   });
 
   it("resolves lineage from caller-loaded jobs without double counting store children", () => {
