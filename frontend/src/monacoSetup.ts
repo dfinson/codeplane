@@ -2,8 +2,9 @@
  * Configure @monaco-editor/react to use the locally-installed monaco-editor
  * package via Vite's ?worker imports, instead of fetching from CDN.
  *
- * This file MUST be imported before any component that uses <Editor> or
- * <DiffEditor> — importing it once at the top of main.tsx is sufficient.
+ * Every module that renders <Editor> or <DiffEditor> imports this first. Those
+ * modules are lazy-loaded, so the multi-megabyte Monaco chunk is fetched only
+ * when an editor is shown, not on initial page load.
  */
 
 import { loader } from "@monaco-editor/react";

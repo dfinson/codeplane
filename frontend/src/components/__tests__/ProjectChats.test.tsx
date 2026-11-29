@@ -46,6 +46,7 @@ function renderChats() {
     <MemoryRouter initialEntries={["/projects/id/project-1/chats/chat-1"]}>
       <Routes>
         <Route path="/projects/id/:projectId/chats/:chatId" element={<ProjectChats />} />
+        <Route path="/jobs/:jobId" element={<div data-testid="job-route" />} />
       </Routes>
     </MemoryRouter>,
   );
@@ -57,6 +58,7 @@ function renderChatsAt(path: string) {
       <Routes>
         <Route path="/chats/:chatId" element={<ProjectChats />} />
         <Route path="/projects/id/:projectId/chats/:chatId" element={<ProjectChats />} />
+        <Route path="/jobs/:jobId" element={<div data-testid="job-route" />} />
       </Routes>
     </MemoryRouter>,
   );
@@ -272,6 +274,7 @@ describe("ProjectChats", () => {
     await waitFor(() => {
       expect(launchJobFromChat).toHaveBeenCalledWith("chat-1", { repo: "/repo/payments" });
     });
+    expect(await screen.findByTestId("job-route")).toBeInTheDocument();
   });
 
   it("attaches and detaches the selected Task Recipe chain", async () => {
@@ -315,6 +318,7 @@ describe("ProjectChats", () => {
         repo: "/repo/payments",
       }),
     );
+    expect(await screen.findByTestId("job-route")).toBeInTheDocument();
   });
 
   it("ignores a stale message fetch after selecting another Chat", async () => {

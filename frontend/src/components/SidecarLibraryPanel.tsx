@@ -12,7 +12,7 @@ import { SidecarDefinitionForm, type SidecarDefinitionFormData } from "./Sidecar
 import { SidecarDetailModal } from "./SidecarDetailModal";
 import { Button } from "./ui/button";
 import { Badge } from "./ui/badge";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "./ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "./ui/dialog";
 import { ConfirmDialog } from "./ui/confirm-dialog";
 import { Tooltip } from "./ui/tooltip";
 
@@ -240,6 +240,7 @@ export function SidecarLibraryPanel() {
         <DialogContent className="max-w-2xl">
           <DialogHeader>
             <DialogTitle>New Sidecar Template</DialogTitle>
+            <DialogDescription>Define a reusable sidecar template for the library.</DialogDescription>
           </DialogHeader>
           <div className="px-5 pb-5">
             <SidecarDefinitionForm
@@ -258,6 +259,7 @@ export function SidecarLibraryPanel() {
         <DialogContent className="max-w-2xl">
           <DialogHeader>
             <DialogTitle>Edit Template</DialogTitle>
+            <DialogDescription>Update this library template's definition.</DialogDescription>
           </DialogHeader>
           <div className="px-5 pb-5">
             {editingDefn && (

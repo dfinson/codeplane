@@ -5,7 +5,7 @@
  * - Changes: code diff viewer (was a top-level tab)
  * - Story: trail-based narrative
  */
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useState } from "react";
 import { Spinner } from "./ui/spinner";
 import { ReviewSubTabs, type ReviewSubView } from "./review/ReviewSubTabs";
 import { StorySubView } from "./review/StorySubView";
@@ -58,6 +58,12 @@ export function ReviewDashboard({
     }
   }, [requestedSubView, onSubViewHandled]);
 
+  const [focusFile, setFocusFile] = useState<{ path: string; nonce: number } | null>(null);
+  const openFileInChanges = useCallback((path: string) => {
+    setFocusFile((prev) => ({ path, nonce: (prev?.nonce ?? 0) + 1 }));
+    setSubView("changes");
+  }, []);
+
   return (
     <div className="flex flex-col h-full">
       {/* Sub-view tabs */}
@@ -81,11 +87,12 @@ export function ReviewDashboard({
               stepFilter={stepFilter}
               onClearStepFilter={onClearStepFilter}
               onNavigateToStep={onNavigateToStep}
+              focusFile={focusFile}
             />
           </Suspense>
         )}
         {subView === "story" && (
-          <StorySubView jobId={jobId} />
+          <StorySubView jobId={jobId} onOpenFile={hasChanges ? openFileInChanges : undefined} />
         )}
         </div>
         <RecipeReviewPanel jobId={jobId} />

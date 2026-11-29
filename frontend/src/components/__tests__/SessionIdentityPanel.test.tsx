@@ -248,7 +248,7 @@ describe("SessionIdentityPanel", () => {
     const sendNote = async () => {
       await selectRecipient();
       fireEvent.change(screen.getByLabelText("Note"), { target: { value: "API ready" } });
-      fireEvent.click(screen.getByRole("button", { name: "Send peer note" }));
+      await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Send peer note" })); });
     };
     await sendNote();
     await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1));

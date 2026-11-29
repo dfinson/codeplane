@@ -163,7 +163,7 @@ export function SidecarDefinitionForm({
     } finally {
       setGenerating(false);
     }
-  }, [nlInput]);
+  }, [nlInput, hideJobScope]);
 
   const handleSave = useCallback(() => {
     if (!name.trim()) {

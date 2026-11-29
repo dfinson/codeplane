@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo, useCallback } from "react";
 import { useNavigate, useMatch } from "react-router-dom";
 import { useHotkeys } from "react-hotkeys-hook";
-import { Dialog, DialogContent, DialogTitle } from "./ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "./ui/dialog";
 import { useStore } from "../store";
 import { formatJobTerminalLabel } from "../lib/terminalLabels";
 import {
@@ -201,6 +201,7 @@ export function CommandPalette() {
     >
       <DialogContent className="max-w-lg p-0 gap-0 overflow-hidden">
         <DialogTitle className="sr-only">Command palette</DialogTitle>
+        <DialogDescription className="sr-only">Search jobs or jump to a page.</DialogDescription>
         <div className="flex items-center border-b border-border px-3 sm:pr-14">
           <Search className="h-4 w-4 text-muted-foreground shrink-0" />
           <input

@@ -1,3 +1,4 @@
+import "../monacoSetup";
 import { Suspense, useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { Folder, FolderOpen, FileCode, FilePlus2, FileEdit, FileMinus2, FileSymlink, ChevronRight, ChevronDown, ArrowLeft } from "lucide-react";
 import Editor from "@monaco-editor/react";

@@ -14,6 +14,8 @@ export function BottomSheet({ open, onClose, title, children }: BottomSheetProps
       <DialogPrimitive.Portal>
         <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/60 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0" />
         <DialogPrimitive.Content
+          // Generic container: the title names it and the children carry their own semantics.
+          aria-describedby={undefined}
           className="fixed inset-x-0 bottom-0 z-50 max-h-[85dvh] rounded-t-xl border-t border-border bg-card shadow-xl flex flex-col data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:slide-out-to-bottom data-[state=open]:slide-in-from-bottom duration-200"
         >
           {/* Drag handle */}
