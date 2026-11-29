@@ -17,6 +17,7 @@ import { Button } from "./ui/button";
 import { Spinner } from "./ui/spinner";
 import { JobDetailSkeleton } from "./JobDetailSkeleton";
 import { ConfirmDialog } from "./ui/confirm-dialog";
+import { CancelCascadePreview } from "./CancelCascadePreview";
 import { cn } from "../lib/utils";
 import type { StepFilter } from "./DiffViewer";
 import type { ReviewSubView } from "./review/ReviewSubTabs";
@@ -869,9 +870,11 @@ export function JobDetailScreen() {
         onClose={() => setCancelOpen(false)}
         onConfirm={doCancelJob}
         title="Cancel & Clean Up?"
-        description="This will stop the running agent, archive the job, and remove the worktree and branch."
+        description="This will stop the running agent, archive the job, and remove the worktree and branch. Active child jobs are canceled too."
         confirmLabel="Cancel & Clean Up"
-      />
+      >
+        {jobId && <CancelCascadePreview jobId={jobId} open={cancelOpen} />}
+      </ConfirmDialog>
 
       <ConfirmDialog
         open={discardOpen}
