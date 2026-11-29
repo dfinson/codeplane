@@ -18,6 +18,7 @@ from backend.models.api_schemas import (
     DiffFileModel,
     JobSnapshotResponse,
     LogLinePayload,
+    OrchestrationEventEntry,
     PlanStepPayload,
     ProgressHeadlinePayload,
     SecondarySessionEntryResponse,
@@ -46,6 +47,16 @@ EVENT_QUERY_CEILING = 5000
 # Progress headlines are short one-line status updates — 200 covers even
 # long sessions while keeping the snapshot response compact.
 HEADLINE_QUERY_LIMIT = 200
+# Job-scoped orchestration kinds replayed after the SSE replay window expires.
+# ``task_link.updated`` is unscoped and therefore not part of a job snapshot.
+ORCHESTRATION_SNAPSHOT_KINDS = (
+    EventKind.job_child_created,
+    EventKind.agent_spawned,
+    EventKind.agent_completed,
+    EventKind.agent_failed,
+    EventKind.peer_message_sent,
+    EventKind.chat_job_launched,
+)
 
 
 # ── internal helpers ────────────────────────────────────────────────────────
@@ -389,6 +400,7 @@ async def assemble_snapshot(
         reassign_events,
         turn_summary_events,
         handoff_events,
+        orchestration_events,
     ) = await asyncio.gather(
         svc.list_events_by_job(job_id, [EventKind.log_line_emitted], limit=EVENT_QUERY_DEFAULT),
         svc.list_events_by_job(job_id, list(TRANSCRIPT_KINDS), limit=EVENT_QUERY_DEFAULT),
@@ -398,6 +410,7 @@ async def assemble_snapshot(
         svc.list_events_by_job(job_id, [EventKind.step_entries_reassigned], limit=EVENT_QUERY_CEILING),
         svc.list_events_by_job(job_id, [EventKind.turn_summary], limit=EVENT_QUERY_CEILING),
         svc.list_events_by_job(job_id, [EventKind.context_handoff], limit=EVENT_QUERY_CEILING),
+        svc.list_events_by_job(job_id, list(ORCHESTRATION_SNAPSHOT_KINDS), limit=EVENT_QUERY_CEILING),
     )
 
     logs = _build_logs(log_events)
@@ -506,4 +519,12 @@ async def assemble_snapshot(
             )
             for e in handoff_events
         ],
+        orchestration_events=_build_orchestration_events(orchestration_events),
     )
+
+
+def _build_orchestration_events(events: list[Any]) -> list[OrchestrationEventEntry]:
+    return [
+        OrchestrationEventEntry(id=e.id, kind=str(e.kind), timestamp=e.timestamp, payload=dict(e.payload))
+        for e in events
+    ]

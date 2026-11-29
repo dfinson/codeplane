@@ -5967,6 +5967,11 @@ export interface components {
              * @default []
              */
             verificationResults: components["schemas"]["VerificationResultResponse"][];
+            /**
+             * Orchestrationevents
+             * @default []
+             */
+            orchestrationEvents: components["schemas"]["OrchestrationEventEntry"][];
         };
         /**
          * JobState
@@ -6742,6 +6747,27 @@ export interface components {
              * @default 0
              */
             exportedSpans: number;
+        };
+        /**
+         * OrchestrationEventEntry
+         * @description A persisted job-scoped orchestration event replayed in the job snapshot.
+         *
+         *     ``payload`` is the raw snake_case wire payload, matching the SSE frame.
+         */
+        OrchestrationEventEntry: {
+            /** Id */
+            id: string;
+            /** Kind */
+            kind: string;
+            /**
+             * Timestamp
+             * Format: date-time
+             */
+            timestamp: string;
+            /** Payload */
+            payload: {
+                [key: string]: unknown;
+            };
         };
         /**
          * OrchestrationEventSchemas

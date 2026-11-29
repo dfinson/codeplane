@@ -16,6 +16,7 @@ from backend.services.artifacts.snapshot_helpers import (
     _apply_reassignments,
     _build_approvals,
     _build_logs,
+    _build_orchestration_events,
     _build_timeline,
     _build_transcript,
     _build_turn_summaries,
@@ -415,3 +416,18 @@ class TestApplyReassignments:
         ]
         _apply_reassignments([entry], reassign_events)
         assert entry.step_id == "old-step"
+
+
+def test_orchestration_events_keep_event_identity_and_raw_snake_case_payload() -> None:
+    event = _event(
+        event_id="evt-child",
+        kind=EventKind.job_child_created,
+        child_job_id="job-2",
+        origin="follow_up",
+        task_link_id=None,
+    )
+    [entry] = _build_orchestration_events([event])
+    wire = entry.model_dump(mode="json", by_alias=True)
+    assert wire["id"] == "evt-child"
+    assert wire["kind"] == "job.child_created"
+    assert wire["payload"] == {"child_job_id": "job-2", "origin": "follow_up", "task_link_id": None}

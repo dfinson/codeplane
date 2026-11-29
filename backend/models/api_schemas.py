@@ -1224,6 +1224,18 @@ class OrchestrationEventSchemas(CamelModel):
     task_link_updated: TaskLinkUpdatedPayload | None = None
 
 
+class OrchestrationEventEntry(CamelModel):
+    """A persisted job-scoped orchestration event replayed in the job snapshot.
+
+    ``payload`` is the raw snake_case wire payload, matching the SSE frame.
+    """
+
+    id: str
+    kind: str
+    timestamp: datetime
+    payload: dict[str, Any]
+
+
 class SnapshotPayload(CamelModel):
     jobs: list[JobResponse]
     pending_approvals: list[ApprovalResponse]
@@ -1285,6 +1297,7 @@ class JobSnapshotResponse(CamelModel):
     secondary_sessions: list[SecondarySessionResponse] = []
     context_handoffs: list[ContextHandoffPayload] = []
     verification_results: list[VerificationResultResponse] = []
+    orchestration_events: list[OrchestrationEventEntry] = []
 
 
 class SDKInfoResponse(CamelModel):
