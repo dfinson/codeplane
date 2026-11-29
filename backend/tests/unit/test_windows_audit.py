@@ -6,11 +6,12 @@ import pytest
 from backend.persistence.governance_repo import GovernanceLedger
 from backend.services.action_policy.audit import GovernanceAudit
 from backend.services.action_policy.windows_audit import protect
+from backend.tests.governance_db import application_db
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Native Windows DPAPI and DACL qualification")
 async def test_native_user_protected_key_restart_rotation_and_signed_delivery(tmp_path):
-    ledger = GovernanceLedger(tmp_path / "governance.db", application_database=tmp_path / "data.db")
+    ledger = GovernanceLedger(application_db(tmp_path, "job"), legacy_source=tmp_path / "governance.db")
     await ledger.initialize()
     directory = tmp_path / "audit"
     audit = GovernanceAudit(directory, ledger)

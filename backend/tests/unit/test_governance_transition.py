@@ -9,28 +9,56 @@ from types import SimpleNamespace
 
 import pytest
 from click.testing import CliRunner
+from sqlalchemy import create_engine, insert
 
 from backend import config as backend_config
 from backend.cli import cli
+from backend.models.db import JobTelemetrySummaryRow
 from backend.models.domain import StateConflictError
 from backend.persistence.governance_ownership import GovernanceRuntimeLease
 from backend.persistence.governance_repo import GovernanceLedger
 from backend.persistence.legacy_governance_repo import LEGACY_POLICY, LegacyGovernanceRepository
 from backend.services.action_policy.classifier import Preset
+from backend.tests.governance_db import application_db, insert_jobs
 from backend.tests.legacy_fixtures import seed_legacy_store
 from backend.tests.unit.test_approval_service import session_factory as session_factory
 
 
+def add_telemetry(path, job_id, session_kind, cost):
+    moment = datetime(2026, 1, 1, tzinfo=UTC)
+    engine = create_engine(f"sqlite:///{path}")
+    try:
+        with engine.begin() as connection:
+            connection.execute(
+                insert(JobTelemetrySummaryRow.__table__).values(
+                    job_id=job_id,
+                    session_kind=session_kind,
+                    sdk="copilot",
+                    created_at=moment,
+                    updated_at=moment,
+                    total_cost_usd=cost,
+                )
+            )
+    finally:
+        engine.dispose()
+
+
+def allow_null_estimates(path):
+    # The migrated column is NOT NULL; the importer still guards a NULL estimate.
+    with sqlite3.connect(path) as database:
+        database.executescript("""
+            CREATE TABLE nullable_telemetry(job_id TEXT, session_kind TEXT, total_cost_usd REAL);
+            INSERT INTO nullable_telemetry SELECT job_id,session_kind,total_cost_usd FROM job_telemetry_summary;
+            DROP TABLE job_telemetry_summary;
+            ALTER TABLE nullable_telemetry RENAME TO job_telemetry_summary;
+        """)
+
+
 @pytest.fixture
 def populated(tmp_path):
-    with sqlite3.connect(tmp_path / "data.db") as app:
-        app.executescript("""
-            CREATE TABLE jobs(id TEXT PRIMARY KEY, observation_only INTEGER);
-            INSERT INTO jobs VALUES('legacy-job',0);
-            CREATE TABLE job_telemetry_summary(job_id TEXT, session_kind TEXT, total_cost_usd REAL);
-            INSERT INTO job_telemetry_summary VALUES('legacy-job','job',1.25);
-            INSERT INTO job_telemetry_summary VALUES('legacy-job','sidecar',100.0);
-        """)
+    application = application_db(tmp_path, "legacy-job")
+    add_telemetry(application, "legacy-job", "job", 1.25)
+    add_telemetry(application, "legacy-job", "sidecar", 100.0)
     decider = seed_legacy_store(tmp_path / "governance.db")
     try:
         yield tmp_path, decider
@@ -57,21 +85,24 @@ def test_captured_retained_data_import_compares_provenance_and_retains_read_only
     with sqlite3.connect(backup.as_uri() + "?mode=ro", uri=True) as retained:
         assert retained.execute("SELECT session_meta_json FROM processed_events").fetchone()[0] == original
     importer(directory).require_verified()
-    with sqlite3.connect(directory / "governance.db") as current:
+    with sqlite3.connect(directory / "data.db") as application:
         assert (
-            current.execute("SELECT COUNT(*) FROM cp_legacy_rows WHERE table_name='processed_events'").fetchone()[0]
+            application.execute("SELECT COUNT(*) FROM cp_legacy_rows WHERE table_name='processed_events'").fetchone()[0]
             == 1
         )
-        grant = current.execute("SELECT policy_id,reason_key FROM cp_legacy_grants").fetchone()
+        grant = application.execute("SELECT policy_id,reason_key FROM cp_legacy_grants").fetchone()
         assert grant == (LEGACY_POLICY, "readonly_shell_locked")
+    with sqlite3.connect(directory / "governance.db") as current:
         assert current.execute("SELECT session_meta_json FROM processed_events").fetchone()[0] == original
+        assert current.execute("SELECT name FROM sqlite_master WHERE name LIKE 'cp_%'").fetchall() == []
 
 
 async def test_imported_budget_unknown_currency_and_policy_scope_do_not_become_new_receipts(populated):
     directory, _ = populated
+    insert_jobs(directory / "data.db", "new-job")
     with GovernanceRuntimeLease(directory, exclusive=True) as lease:
         importer(directory).import_original(lease)
-    ledger = GovernanceLedger(directory / "governance.db", application_database=directory / "data.db")
+    ledger = GovernanceLedger(directory / "data.db", legacy_source=directory / "governance.db")
     await ledger.initialize()
     try:
         totals = await ledger.job_totals("legacy-job")
@@ -108,7 +139,7 @@ async def test_imported_budget_unknown_currency_and_policy_scope_do_not_become_n
         with GovernanceRuntimeLease(directory, exclusive=True) as lease:
             assert importer(directory).import_original(lease)["status"] == "already_imported"
         assert (await ledger.job_totals("new-job")).executed_calls == 1
-        with sqlite3.connect(directory / "governance.db") as database:
+        with sqlite3.connect(directory / "data.db") as database:
             assert database.execute("SELECT COUNT(*) FROM cp_executed_tools").fetchone()[0] == 1
     finally:
         await ledger.close()
@@ -128,8 +159,8 @@ def test_unmappable_originals_require_reconciliation_without_partial_import(popu
             database.execute("UPDATE trust_grants SET key='hard_gate'")
     with GovernanceRuntimeLease(directory, exclusive=True) as lease, pytest.raises(StateConflictError):
         importer(directory).import_original(lease)
-    with sqlite3.connect(directory / "governance.db") as database:
-        assert database.execute("SELECT name FROM sqlite_master WHERE name='cp_legacy_import'").fetchone() is None
+    with sqlite3.connect(directory / "data.db") as database:
+        assert database.execute("SELECT COUNT(*) FROM cp_legacy_import").fetchone()[0] == 0
 
 
 def test_expiry_is_strict_without_extending_or_rewriting_original_grants(populated):
@@ -142,7 +173,7 @@ def test_expiry_is_strict_without_extending_or_rewriting_original_grants(populat
     with GovernanceRuntimeLease(directory, exclusive=True) as lease:
         result = importer(directory).import_original(lease, now=now)
     assert result["active_scoped_grants"] == 0
-    with sqlite3.connect(directory / "governance.db") as database:
+    with sqlite3.connect(directory / "data.db") as database:
         assert database.execute("SELECT COUNT(*) FROM cp_legacy_grants").fetchone()[0] == 0
         assert (
             database.execute("SELECT COUNT(*) FROM cp_legacy_rows WHERE table_name='trust_grants'").fetchone()[0] == 1
@@ -153,7 +184,7 @@ def test_original_and_projection_changes_prevent_writer_activation(populated):
     directory, _ = populated
     with GovernanceRuntimeLease(directory, exclusive=True) as lease:
         importer(directory).import_original(lease)
-    with sqlite3.connect(directory / "governance.db") as database:
+    with sqlite3.connect(directory / "data.db") as database:
         database.execute("UPDATE cp_legacy_budget SET executed_calls=9")
     with pytest.raises(StateConflictError, match="projections changed"):
         importer(directory).require_verified()
@@ -173,6 +204,7 @@ def test_import_evidence_never_becomes_pristine_when_original_tables_disappear(p
 
 @pytest.mark.parametrize("source", ["missing", "empty-sqlite", "empty-tf"])
 def test_fresh_unimported_source_does_not_require_a_fabricated_import(tmp_path, source):
+    application_db(tmp_path)
     database = tmp_path / "governance.db"
     if source == "empty-sqlite":
         with sqlite3.connect(database):
@@ -198,13 +230,12 @@ async def test_actual_authority_abstains_from_unknown_usd_but_retains_execution_
 
     authority, pin, ledger, audit, approvals, events, provider = await _services(tmp_path, session_factory)
     try:
-        with sqlite3.connect(tmp_path / "data.db") as application:
-            application.executescript("""
-                CREATE TABLE jobs(id TEXT PRIMARY KEY, observation_only INTEGER);
-                INSERT INTO jobs VALUES('job-1',0);
-                CREATE TABLE job_telemetry_summary(job_id TEXT, session_kind TEXT, total_cost_usd REAL);
-            """)
-            application.execute("INSERT INTO job_telemetry_summary VALUES('job-1','job',?)", (estimate,))
+        if estimate is None:
+            allow_null_estimates(tmp_path / "data.db")
+            with sqlite3.connect(tmp_path / "data.db") as application:
+                application.execute("INSERT INTO job_telemetry_summary VALUES('job-1','job',NULL)")
+        else:
+            add_telemetry(tmp_path / "data.db", "job-1", "job", estimate)
         retained = seed_legacy_store(tmp_path / "governance.db", job_id="job-1", grants=False)
         retained.close()
         with GovernanceRuntimeLease(tmp_path, exclusive=True) as lease:
@@ -263,8 +294,8 @@ def test_failed_comparison_rolls_back_import_but_retains_original_recovery_backu
     ):
         repository.import_original(lease)
     assert decider._store.connection.execute("SELECT * FROM processed_events").fetchall() == before
-    with sqlite3.connect(directory / "governance.db") as database:
-        assert database.execute("SELECT name FROM sqlite_master WHERE name='cp_legacy_import'").fetchone() is None
+    with sqlite3.connect(directory / "data.db") as database:
+        assert database.execute("SELECT COUNT(*) FROM cp_legacy_import").fetchone()[0] == 0
     (backup,) = (directory / "governance-backups").glob("original-*.db")
     assert stat.S_IMODE(backup.stat().st_mode) & 0o222 == 0
     with GovernanceRuntimeLease(directory, exclusive=True) as lease:
@@ -273,7 +304,7 @@ def test_failed_comparison_rolls_back_import_but_retains_original_recovery_backu
 
 async def test_existing_replacement_outcomes_require_reconciliation_instead_of_double_count(populated):
     directory, _ = populated
-    ledger = GovernanceLedger(directory / "governance.db", application_database=directory / "data.db")
+    ledger = GovernanceLedger(directory / "data.db", legacy_source=directory / "governance.db")
     await ledger.initialize()
     try:
         await ledger.record_completion(
@@ -300,6 +331,8 @@ async def test_existing_replacement_outcomes_require_reconciliation_instead_of_d
 @pytest.mark.parametrize("missing", [False, True])
 async def test_absent_or_null_legacy_spend_remains_unknown(populated, missing):
     directory, _ = populated
+    if not missing:
+        allow_null_estimates(directory / "data.db")
     with sqlite3.connect(directory / "data.db") as database:
         if missing:
             database.execute("DELETE FROM job_telemetry_summary WHERE session_kind='job'")
@@ -307,7 +340,7 @@ async def test_absent_or_null_legacy_spend_remains_unknown(populated, missing):
             database.execute("UPDATE job_telemetry_summary SET total_cost_usd=NULL WHERE session_kind='job'")
     with GovernanceRuntimeLease(directory, exclusive=True) as lease:
         importer(directory).import_original(lease)
-    ledger = GovernanceLedger(directory / "governance.db", application_database=directory / "data.db")
+    ledger = GovernanceLedger(directory / "data.db", legacy_source=directory / "governance.db")
     await ledger.initialize()
     try:
         totals = await ledger.job_totals("legacy-job")

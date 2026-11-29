@@ -1,4 +1,5 @@
 import asyncio
+import sqlite3
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
@@ -8,6 +9,39 @@ import pytest
 from backend.models.domain import StateConflictError
 from backend.models.usage import UsageAmount
 from backend.persistence.governance_repo import GovernanceLedger
+from backend.tests.governance_db import application_db
+
+JOBS = ("job", "other-job", "existing-job")
+
+PRE_MIGRATION_LEDGER = """
+    CREATE TABLE cp_governance_totals (
+        job_id TEXT NOT NULL, epoch TEXT NOT NULL,
+        executed_calls INTEGER NOT NULL DEFAULT 0,
+        destructive_calls INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY(job_id, epoch)
+    );
+    CREATE TABLE cp_unaccounted_tools (
+        job_id TEXT NOT NULL, epoch TEXT NOT NULL, event_id TEXT NOT NULL, reason TEXT NOT NULL,
+        PRIMARY KEY(job_id, epoch, event_id)
+    );
+    INSERT INTO cp_governance_totals VALUES('job','old-epoch',3,1);
+    INSERT INTO cp_unaccounted_tools VALUES('ghost-job','old-epoch','lost-event','Job was deleted');
+"""
+
+
+def pre_migration_governance(path):
+    with sqlite3.connect(path) as connection:
+        connection.executescript(PRE_MIGRATION_LEDGER)
+    connection.close()
+    return path
+
+
+def rows(path, query):
+    connection = sqlite3.connect(path)
+    try:
+        return connection.execute(query).fetchall()
+    finally:
+        connection.close()
 
 
 def pause_grant_write(monkeypatch, ledger):
@@ -27,7 +61,7 @@ def pause_grant_write(monkeypatch, ledger):
 
 @pytest.mark.parametrize("cancel", [False, True])
 async def test_failed_grant_issuance_preserves_prior_and_concurrent_same_source_grants(tmp_path, monkeypatch, cancel):
-    ledger = GovernanceLedger(tmp_path / "governance.db", application_database=tmp_path / "data.db")
+    ledger = GovernanceLedger(application_db(tmp_path, *JOBS), legacy_source=tmp_path / "governance.db")
     await ledger.initialize()
     await ledger.grant_reasons("job", "policy", frozenset({"cp_usd_ceiling"}), epoch="epoch", source_id="same-source")
     before = await ledger.reason_grants("job", "policy")
@@ -87,12 +121,12 @@ async def test_failed_grant_issuance_preserves_prior_and_concurrent_same_source_
 async def test_reason_grants_preserve_job_policy_scope_and_24_hour_expiry_across_restart(tmp_path):
     from datetime import UTC, datetime, timedelta
 
-    path = tmp_path / "governance.db"
-    ledger = GovernanceLedger(path, application_database=tmp_path / "data.db")
+    path = application_db(tmp_path, *JOBS)
+    ledger = GovernanceLedger(path, legacy_source=tmp_path / "governance.db")
     await ledger.initialize()
     await ledger.grant_reasons("job", "policy", frozenset({"cp_usd_ceiling"}), epoch="epoch", source_id="human")
     await ledger.close()
-    restored = GovernanceLedger(path, application_database=tmp_path / "data.db")
+    restored = GovernanceLedger(path, legacy_source=tmp_path / "governance.db")
     try:
         assert await restored.active_reason_grants("job", "policy") == {"cp_usd_ceiling"}
         assert not await restored.active_reason_grants("other-job", "policy")
@@ -112,7 +146,7 @@ async def test_reason_grants_preserve_job_policy_scope_and_24_hour_expiry_across
 
 
 async def test_executed_failure_accrues_once_but_rejection_never_does(tmp_path) -> None:
-    ledger = GovernanceLedger(tmp_path / "governance.db", application_database=tmp_path / "data.db")
+    ledger = GovernanceLedger(application_db(tmp_path, *JOBS), legacy_source=tmp_path / "governance.db")
     await ledger.initialize()
     arguments = dict(
         job_id="job",
@@ -136,8 +170,8 @@ async def test_executed_failure_accrues_once_but_rejection_never_does(tmp_path) 
 
 
 async def test_missing_tool_identity_marks_budget_unaccountable_across_restart(tmp_path) -> None:
-    path = tmp_path / "governance.db"
-    ledger = GovernanceLedger(path, application_database=tmp_path / "data.db")
+    path = application_db(tmp_path, *JOBS)
+    ledger = GovernanceLedger(path, legacy_source=tmp_path / "governance.db")
     await ledger.initialize()
     await ledger.record_completion(
         job_id="job",
@@ -150,14 +184,14 @@ async def test_missing_tool_identity_marks_budget_unaccountable_across_restart(t
         succeeded=True,
         destructive=False,
     )
-    restored = GovernanceLedger(path, application_database=tmp_path / "data.db")
+    restored = GovernanceLedger(path, legacy_source=tmp_path / "governance.db")
     totals = await restored.totals("job", "epoch")
     assert totals.executed_calls == 0
     assert totals.unaccounted == 1 and not totals.budget_accountable
 
 
 async def test_only_verified_usd_accrues_and_zero_is_present(tmp_path) -> None:
-    ledger = GovernanceLedger(tmp_path / "governance.db", application_database=tmp_path / "data.db")
+    ledger = GovernanceLedger(application_db(tmp_path, *JOBS), legacy_source=tmp_path / "governance.db")
     await ledger.initialize()
     usage = UsageAmount(
         amount=Decimal("50"),
@@ -179,19 +213,65 @@ async def test_only_verified_usd_accrues_and_zero_is_present(tmp_path) -> None:
     assert totals.verified_usd == 0 and totals.verified_usd_present
 
 
-def test_governance_never_uses_application_database_or_its_alias(tmp_path) -> None:
-    path = tmp_path / "data.db"
-    path.touch()
-    with pytest.raises(ValueError):
-        GovernanceLedger(path, application_database=path)
+def test_legacy_source_must_be_separate_from_the_application_database_or_its_alias(tmp_path) -> None:
+    path = application_db(tmp_path)
+    with pytest.raises(ValueError, match="separate"):
+        GovernanceLedger(path, legacy_source=path)
     alias = tmp_path / "alias.db"
     alias.hardlink_to(path)
-    with pytest.raises(ValueError):
-        GovernanceLedger(alias, application_database=path)
+    with pytest.raises(ValueError, match="separate"):
+        GovernanceLedger(path, legacy_source=alias)
+
+
+async def test_ledger_rows_live_in_the_application_database_and_are_bound_to_jobs(tmp_path) -> None:
+    path = application_db(tmp_path, "job")
+    legacy = tmp_path / "governance.db"
+    ledger = GovernanceLedger(path, legacy_source=legacy)
+    await ledger.initialize()
+    await ledger.enqueue_decision(
+        decision_id="decision", job_id="job", epoch="epoch", action_digest="digest", decision="allow", metadata={}
+    )
+    assert rows(path, "SELECT id, job_id FROM cp_decision_outbox") == [("decision", "job")]
+    assert not legacy.exists()
+    with pytest.raises(sqlite3.IntegrityError):
+        await ledger.record_uncertainty("unknown-job", "epoch", "event", "No such Job")
+    assert rows(path, "SELECT * FROM cp_unaccounted_tools") == []
+
+
+async def test_initialize_refuses_an_application_database_without_the_ledger_migration(tmp_path) -> None:
+    missing = GovernanceLedger(tmp_path / "data.db", legacy_source=tmp_path / "governance.db")
+    with pytest.raises(StateConflictError, match="must be migrated"):
+        await missing.initialize()
+    sqlite3.connect(tmp_path / "data.db").close()
+    with pytest.raises(StateConflictError, match="predates"):
+        await missing.initialize()
+
+
+async def test_legacy_ledger_merges_once_keeps_orphans_and_rejects_later_changes(tmp_path) -> None:
+    path = application_db(tmp_path, "job")
+    legacy = pre_migration_governance(tmp_path / "governance.db")
+    ledger = GovernanceLedger(path, legacy_source=legacy)
+    await ledger.initialize()
+    merged = await ledger.job_totals("job")
+    assert merged.executed_calls == 3 and merged.destructive_calls == 1
+    orphans = rows(path, "SELECT table_name, job_id FROM cp_governance_orphans")
+    assert orphans == [("cp_unaccounted_tools", "ghost-job")]
+    assert rows(path, "SELECT merged_rows, orphaned_rows FROM cp_governance_merge") == [(1, 1)]
+
+    await GovernanceLedger(path, legacy_source=legacy).initialize()
+    assert (await ledger.job_totals("job")).executed_calls == 3
+    assert len(rows(path, "SELECT * FROM cp_governance_orphans")) == 1
+
+    with sqlite3.connect(legacy) as connection:
+        connection.execute("INSERT INTO cp_governance_totals VALUES('job','later-epoch',1,0)")
+    connection.close()
+    with pytest.raises(StateConflictError, match="changed after"):
+        await GovernanceLedger(path, legacy_source=legacy).initialize()
+    assert (await ledger.job_totals("job")).executed_calls == 3
 
 
 async def test_sibling_vendor_call_ids_are_distinct_and_each_replay_is_deduplicated(tmp_path) -> None:
-    ledger = GovernanceLedger(tmp_path / "governance.db", application_database=tmp_path / "data.db")
+    ledger = GovernanceLedger(application_db(tmp_path, *JOBS), legacy_source=tmp_path / "governance.db")
     await ledger.initialize()
     for source in ("attempt-first", "attempt-second"):
         arguments = dict(
@@ -212,8 +292,8 @@ async def test_sibling_vendor_call_ids_are_distinct_and_each_replay_is_deduplica
 
 
 async def test_job_budget_retains_prior_epochs_and_uncertainty_after_restart(tmp_path) -> None:
-    path = tmp_path / "governance.db"
-    ledger = GovernanceLedger(path, application_database=tmp_path / "data.db")
+    path = application_db(tmp_path, *JOBS)
+    ledger = GovernanceLedger(path, legacy_source=tmp_path / "governance.db")
     await ledger.initialize()
     for job_id, epoch, call_id in (
         ("job", "first-process", "first"),
@@ -247,7 +327,7 @@ async def test_job_budget_retains_prior_epochs_and_uncertainty_after_restart(tmp
                 execution_epoch=epoch,
             ),
         )
-    restored = GovernanceLedger(path, application_database=tmp_path / "data.db")
+    restored = GovernanceLedger(path, legacy_source=tmp_path / "governance.db")
     carried = await restored.job_totals("job")
     assert carried.executed_calls == carried.destructive_calls == 2
     assert carried.verified_usd == Decimal("0.375") and carried.verified_usd_present
@@ -260,15 +340,15 @@ async def test_job_budget_retains_prior_epochs_and_uncertainty_after_restart(tmp
 
 
 async def test_admission_fence_survives_restart_and_cannot_be_released_by_a_stale_writer(tmp_path) -> None:
-    path = tmp_path / "governance.db"
-    ledger = GovernanceLedger(path, application_database=tmp_path / "data.db")
+    path = application_db(tmp_path, *JOBS)
+    ledger = GovernanceLedger(path, legacy_source=tmp_path / "governance.db")
     await ledger.initialize()
     await ledger.require_admission()
     initial = await ledger.admission_state()
     blocked = await ledger.set_admission_control(
         expected_generation=initial.generation, blocked=True, reason="Provider transition is draining"
     )
-    restored = GovernanceLedger(path, application_database=tmp_path / "data.db")
+    restored = GovernanceLedger(path, legacy_source=tmp_path / "governance.db")
     await restored.initialize()
     with pytest.raises(StateConflictError, match="draining"):
         await restored.require_admission()
@@ -297,7 +377,7 @@ async def test_admission_fence_survives_restart_and_cannot_be_released_by_a_stal
 
 async def test_uninitialized_admission_fence_does_not_create_or_assume_an_open_gate(tmp_path) -> None:
     path = tmp_path / "missing.db"
-    ledger = GovernanceLedger(path, application_database=tmp_path / "data.db")
+    ledger = GovernanceLedger(path, legacy_source=tmp_path / "governance.db")
     with pytest.raises(StateConflictError, match="not been initialized"):
         await ledger.require_admission()
     assert not path.exists()
@@ -306,7 +386,7 @@ async def test_uninitialized_admission_fence_does_not_create_or_assume_an_open_g
 async def test_native_callback_can_read_and_write_ledger_with_one_default_executor_worker(tmp_path) -> None:
     loop = asyncio.get_running_loop()
     loop.set_default_executor(ThreadPoolExecutor(max_workers=1))
-    ledger = GovernanceLedger(tmp_path / "governance.db", application_database=tmp_path / "data.db")
+    ledger = GovernanceLedger(application_db(tmp_path, *JOBS), legacy_source=tmp_path / "governance.db")
     await ledger.initialize()
 
     async def policy_work() -> int:
@@ -324,8 +404,8 @@ async def test_native_callback_can_read_and_write_ledger_with_one_default_execut
 
 
 async def test_cancelled_waiter_and_close_drain_the_actual_sql_write_and_join_worker(tmp_path, monkeypatch) -> None:
-    path = tmp_path / "governance.db"
-    ledger = GovernanceLedger(path, application_database=tmp_path / "data.db")
+    path = application_db(tmp_path, *JOBS)
+    ledger = GovernanceLedger(path, legacy_source=tmp_path / "governance.db")
     await ledger.initialize()
     entered, release = threading.Event(), threading.Event()
     worker_ids: list[int] = []
@@ -358,7 +438,7 @@ async def test_cancelled_waiter_and_close_drain_the_actual_sql_write_and_join_wo
         with pytest.raises(asyncio.CancelledError):
             await closing
     assert not any(thread.ident in worker_ids and thread.is_alive() for thread in threading.enumerate())
-    restored = GovernanceLedger(path, application_database=tmp_path / "data.db")
+    restored = GovernanceLedger(path, legacy_source=tmp_path / "governance.db")
     try:
         assert (await restored.job_totals("job")).unaccounted == 1
     finally:

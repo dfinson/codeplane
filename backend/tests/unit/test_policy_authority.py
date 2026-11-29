@@ -20,6 +20,7 @@ from backend.services.adapters.contracts import ExecutionIdentity
 from backend.services.events.event_bus import EventBus
 from backend.services.job.approval_service import ApprovalService
 from backend.services.runtime.execution_contracts import ExecutionContracts
+from backend.tests.governance_db import application_db
 from backend.tests.unit.test_approval_service import session_factory as session_factory
 
 
@@ -38,7 +39,9 @@ async def _services(tmp_path, session_factory):
         selected_for_new=contract.id,
     )
     pin = await contracts.fresh("job-1", "admission")
-    ledger = GovernanceLedger(tmp_path / "governance.db", application_database=tmp_path / "data.db")
+    ledger = GovernanceLedger(
+        application_db(tmp_path, "job-1", "job-2", state="running"), legacy_source=tmp_path / "governance.db"
+    )
     await ledger.initialize()
     audit = GovernanceAudit(tmp_path / "audit", ledger)
     await audit.initialize()
