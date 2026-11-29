@@ -6,7 +6,7 @@ import { useStore, selectJobs, enrichJob, selectJobDiffs } from "../store";
 import type { JobSummary } from "../store";
 import { useSSE } from "../hooks/useSSE";
 import { formatJobTerminalLabel } from "../lib/terminalLabels";
-import { fetchJob, cancelJob, fetchJobTranscript, fetchJobDiff, fetchApprovals, resolveJob, fetchArtifacts, resumeJob, archiveJob, fetchJobSnapshot, fetchProject, fetchProjectTaskLinks } from "../api/client";
+import { fetchJob, cancelJob, fetchJobTranscript, fetchJobDiff, fetchApprovals, resolveJob, fetchArtifacts, resumeJob, archiveJob, fetchJobSnapshot, fetchProject, fetchProjectTaskLinks, fetchChat } from "../api/client";
 import { CuratedFeed } from "./CuratedFeed";
 import { ActivityTimeline } from "./ActivityTimeline";
 import { lazyRetry } from "../lib/lazyRetry";
@@ -148,6 +148,28 @@ export function JobDetailScreen() {
     return () => { ignore = true; };
   }, [parentJobId, storedParentTitle]);
   const parentJobLabel = storedParentTitle || fetchedParentTitle || parentJobId;
+
+  const sourceChatId = job?.chatId ?? null;
+  const [sourceChat, setSourceChat] = useState<{ id: string; title: string; projectId: string | null } | null>(null);
+  useEffect(() => {
+    setSourceChat(null);
+    if (!sourceChatId) return;
+    let ignore = false;
+    fetchChat(sourceChatId)
+      .then((chat) => {
+        if (!ignore && chat.id === sourceChatId) {
+          setSourceChat({ id: chat.id, title: chat.title, projectId: chat.projectId ?? null });
+        }
+      })
+      .catch(() => {});
+    return () => { ignore = true; };
+  }, [sourceChatId]);
+  const sourceChatUrl = sourceChatId
+    ? sourceChat?.projectId
+      ? `/projects/id/${encodeURIComponent(sourceChat.projectId)}/chats/${encodeURIComponent(sourceChatId)}`
+      : `/chats/${encodeURIComponent(sourceChatId)}`
+    : null;
+  const sourceChatLabel = sourceChat?.title || sourceChatId;
 
   // Map a transcript turnId to the nearest activity-timeline step turnId.
   // Many transcript turns have no corresponding step in the activity timeline;
@@ -601,6 +623,19 @@ export function JobDetailScreen() {
             <Link to="/projects" className="hover:text-foreground">Projects</Link>
             <span>/</span>
             <span>Original project is unavailable</span>
+            <span>/</span>
+          </>
+        )}
+        {sourceChatUrl && (
+          <>
+            <Link
+              to={sourceChatUrl}
+              className="hover:text-foreground truncate max-w-[16rem]"
+              title={`From chat: ${sourceChatLabel}`}
+              aria-label={`From chat: ${sourceChatLabel}`}
+            >
+              From chat: {sourceChatLabel}
+            </Link>
             <span>/</span>
           </>
         )}

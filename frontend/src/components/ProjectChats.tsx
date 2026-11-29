@@ -6,6 +6,7 @@ import {
   attachChatToChain,
   createChat,
   detachChatFromChain,
+  fetchChatJobs,
   fetchChatMessages,
   fetchChats,
   fetchProjectTaskLinks,
@@ -13,7 +14,7 @@ import {
   launchJobFromChat,
   sendChatTurn,
 } from "../api/client";
-import type { Chat, ChatMessage, ProjectResponse, TaskLinkResponse } from "../api/types";
+import type { Chat, ChatMessage, Job, ProjectResponse, TaskLinkResponse } from "../api/types";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { Spinner } from "./ui/spinner";
@@ -37,6 +38,8 @@ export function ProjectChats() {
   const [reload, setReload] = useState(0);
   const [messagesLoading, setMessagesLoading] = useState(false);
   const [messagesError, setMessagesError] = useState<string | null>(null);
+  const [launchedJobs, setLaunchedJobs] = useState<Job[]>([]);
+  const [launchedJobsState, setLaunchedJobsState] = useState<"loading" | "ready" | "error">("loading");
   const [sendState, setSendState] = useState<SendState>("idle");
   const [sendError, setSendError] = useState<string | null>(null);
   const [launchRepo, setLaunchRepo] = useState("");
@@ -81,6 +84,20 @@ export function ProjectChats() {
     }
   }, []);
 
+  const loadLaunchedJobs = useCallback(async (chat: Chat, request: number) => {
+    const isCurrent = () => selectionRequest.current === request;
+    setLaunchedJobs([]);
+    setLaunchedJobsState("loading");
+    try {
+      const jobs = await fetchChatJobs(chat.id);
+      if (!isCurrent()) return;
+      setLaunchedJobs(jobs.filter((job) => job.chatId === chat.id));
+      setLaunchedJobsState("ready");
+    } catch {
+      if (isCurrent()) setLaunchedJobsState("error");
+    }
+  }, []);
+
   const selectChat = useCallback(async (chat: Chat) => {
     const request = ++selectionRequest.current;
     activeChatId.current = chat.id;
@@ -96,8 +113,8 @@ export function ProjectChats() {
     setChainTaskLinkId(chat.taskLinkId ?? "");
     setActionError(null);
     setChatAction("idle");
-    await loadMessages(chat, request);
-  }, [loadMessages]);
+    await Promise.all([loadMessages(chat, request), loadLaunchedJobs(chat, request)]);
+  }, [loadLaunchedJobs, loadMessages]);
 
   useEffect(() => {
     let cancelled = false;
@@ -109,6 +126,7 @@ export function ProjectChats() {
     setProjects([]);
     setSelected(null);
     setMessages([]);
+    setLaunchedJobs([]);
     setTaskLinks([]);
     Promise.all([fetchChats(projectId), fetchProjects()])
       .then(([chatResponse, projectResponse]) => {
@@ -485,6 +503,32 @@ export function ProjectChats() {
                     <p role="alert" className="text-xs text-red-500">{actionError}</p>
                   )}
                 </div>
+              <section aria-label="Jobs launched from this chat" className="mt-4">
+                <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Jobs launched from this chat</h3>
+                {launchedJobsState === "loading" ? (
+                  <p role="status" className="mt-1 text-xs text-muted-foreground">Loading jobs...</p>
+                ) : launchedJobsState === "error" ? (
+                  <div role="alert" className="mt-1 flex items-center gap-2 text-xs text-red-500">
+                    <span>Failed to load jobs launched from this chat.</span>
+                    <Button size="sm" variant="secondary" onClick={() => void loadLaunchedJobs(selected, selectionRequest.current)}>
+                      Retry
+                    </Button>
+                  </div>
+                ) : launchedJobs.length === 0 ? (
+                  <p className="mt-1 text-xs text-muted-foreground">No jobs launched from this chat yet.</p>
+                ) : (
+                  <ul className="mt-1 space-y-1">
+                    {launchedJobs.map((job) => (
+                      <li key={job.id} className="flex items-center justify-between gap-2 text-sm">
+                        <Link to={`/jobs/${encodeURIComponent(job.id)}`} className="truncate hover:underline">
+                          {job.title || job.id}
+                        </Link>
+                        <span className="shrink-0 text-xs text-muted-foreground">{job.state}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
               <div className="mt-4 space-y-2 max-h-80 overflow-y-auto" aria-live="polite">
                 {messagesLoading ? (
                   <p role="status" className="text-sm text-muted-foreground">Loading messages...</p>

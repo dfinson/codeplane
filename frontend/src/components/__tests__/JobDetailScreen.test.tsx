@@ -32,6 +32,7 @@ vi.mock("../../api/client", () => ({
   fetchCurrentRecipeRun: vi.fn().mockResolvedValue({ run: null }),
   fetchJobPendingDecisions: vi.fn().mockResolvedValue({ items: [], nextCursor: null }),
   fetchReviewHistory: vi.fn().mockResolvedValue({ items: [], nextCursor: null, highWater: 0 }),
+  fetchChat: vi.fn(),
 }));
 
 vi.mock("../../hooks/useSSE", () => ({
@@ -78,6 +79,7 @@ vi.mock("../ui/confirm-dialog", () => ({
 import { toast } from "sonner";
 import {
   fetchArtifacts,
+  fetchChat,
   fetchJob,
   fetchJobDiff,
   fetchProject,
@@ -270,6 +272,42 @@ describe("JobDetailScreen", () => {
 
     await waitFor(() => expect(fetchJob).toHaveBeenCalledWith("parent-1"));
     expect(await screen.findByRole("link", { name: "Parent job: parent-1" })).toHaveAttribute("href", "/jobs/parent-1");
+  });
+
+  it("links a chat-launched job back to its project chat", async () => {
+    useStore.setState({ jobs: { "job-1": makeJob({ chatId: "chat-1" }) } });
+    vi.mocked(fetchJob).mockResolvedValue(makeJob({ chatId: "chat-1" }) as any);
+    vi.mocked(fetchChat).mockResolvedValue({ id: "chat-1", title: "Architecture", projectId: "project-1" } as any);
+
+    render(
+      <MemoryRouter initialEntries={["/jobs/job-1"]}>
+        <Routes>
+          <Route path="/jobs/:jobId" element={<JobDetailScreen />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByRole("link", { name: "From chat: Architecture" })).toHaveAttribute(
+      "href",
+      "/projects/id/project-1/chats/chat-1",
+    );
+  });
+
+  it("falls back to the unscoped chat route when the chat cannot be fetched", async () => {
+    useStore.setState({ jobs: { "job-1": makeJob({ chatId: "chat-1" }) } });
+    vi.mocked(fetchJob).mockResolvedValue(makeJob({ chatId: "chat-1" }) as any);
+    vi.mocked(fetchChat).mockRejectedValue(new Error("not found"));
+
+    render(
+      <MemoryRouter initialEntries={["/jobs/job-1"]}>
+        <Routes>
+          <Route path="/jobs/:jobId" element={<JobDetailScreen />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => expect(fetchChat).toHaveBeenCalledWith("chat-1"));
+    expect(await screen.findByRole("link", { name: "From chat: chat-1" })).toHaveAttribute("href", "/chats/chat-1");
   });
 
   it("keeps the Artifacts tab visible and refetches after artifacts.updated", async () => {

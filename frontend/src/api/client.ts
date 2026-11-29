@@ -728,6 +728,10 @@ export function fetchChatMessages(chatId: string): Promise<ChatMessage[]> {
   return request(`/chats/${encodeURIComponent(chatId)}/messages`);
 }
 
+export function fetchChatJobs(chatId: string): Promise<Job[]> {
+  return request(`/chats/${encodeURIComponent(chatId)}/jobs`);
+}
+
 export function launchJobFromChat(
   chatId: string,
   body: import("./types").LaunchJobFromChatRequest,

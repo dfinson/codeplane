@@ -1,12 +1,13 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 
 vi.mock("../../api/client", () => ({
   attachChatToChain: vi.fn(),
   createChat: vi.fn(),
   detachChatFromChain: vi.fn(),
+  fetchChatJobs: vi.fn(),
   fetchChatMessages: vi.fn(),
   fetchChats: vi.fn(),
   fetchProjectTaskLinks: vi.fn(),
@@ -22,6 +23,7 @@ vi.mock("sonner", () => ({
 import {
   attachChatToChain,
   detachChatFromChain,
+  fetchChatJobs,
   fetchChatMessages,
   fetchChats,
   fetchProjectTaskLinks,
@@ -71,6 +73,7 @@ beforeEach(() => {
     items: [{ id: "project-1", name: "Payments", repoPaths: ["/repo/payments"] }],
   } as any);
   vi.mocked(fetchChatMessages).mockResolvedValue([]);
+  vi.mocked(fetchChatJobs).mockResolvedValue([]);
   vi.mocked(fetchProjectTaskLinks).mockResolvedValue({
     items: [{
       id: "task-1",
@@ -91,6 +94,28 @@ beforeEach(() => {
 });
 
 describe("ProjectChats", () => {
+  it("lists jobs launched from the selected chat and links to them", async () => {
+    vi.mocked(fetchChatJobs).mockResolvedValue([
+      { id: "job-9", title: "Implement launch", state: "running", chatId: "chat-1" },
+      { id: "job-x", title: "Foreign job", state: "running", chatId: "chat-2" },
+    ] as any);
+    renderChats();
+    const section = await screen.findByRole("region", { name: "Jobs launched from this chat" });
+    const link = await within(section).findByRole("link", { name: "Implement launch" });
+    expect(link).toHaveAttribute("href", "/jobs/job-9");
+    expect(within(section).getByText("running")).toBeInTheDocument();
+    expect(within(section).queryByText("Foreign job")).not.toBeInTheDocument();
+    expect(fetchChatJobs).toHaveBeenCalledWith("chat-1");
+  });
+
+  it("shows an empty state and retries after a launched-jobs load failure", async () => {
+    vi.mocked(fetchChatJobs).mockRejectedValueOnce(new Error("boom")).mockResolvedValueOnce([]);
+    renderChats();
+    const section = await screen.findByRole("region", { name: "Jobs launched from this chat" });
+    await within(section).findByText("Failed to load jobs launched from this chat.");
+    fireEvent.click(within(section).getByRole("button", { name: "Retry" }));
+    expect(await within(section).findByText("No jobs launched from this chat yet.")).toBeInTheDocument();
+  });
   it.each([false, true])("reconciles a submitted draft after returning before completion, newer edit=%s", async (newerEdit) => {
     const other = { ...chat, id: "chat-2", title: "Other conversation" };
     vi.mocked(fetchChats).mockResolvedValue({ items: [chat, other] });
