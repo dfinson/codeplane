@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import { useShallow } from "zustand/react/shallow";
@@ -58,8 +58,13 @@ export function HistoryScreen() {
     return () => { cancelled = true; };
   }, []);
 
+  // The ref guards clicks that land before React re-renders the disabled button.
+  const loadingMoreRef = useRef(false);
+  const [loadingMore, setLoadingMore] = useState(false);
   const loadMore = useCallback(async () => {
-    if (!cursor) return;
+    if (!cursor || loadingMoreRef.current) return;
+    loadingMoreRef.current = true;
+    setLoadingMore(true);
     try {
       const result = await fetchJobs({ state: HISTORY_STATES, limit: 50, cursor, archived: true });
       useStore.setState((state) => {
@@ -71,6 +76,9 @@ export function HistoryScreen() {
       setHasMore(result.hasMore);
     } catch (err) {
       toast.error(`Could not load more job history: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      loadingMoreRef.current = false;
+      setLoadingMore(false);
     }
   }, [cursor]);
 
@@ -149,8 +157,8 @@ export function HistoryScreen() {
             <HistoryRow key={job.id} job={job} onNavigate={() => navigate(`/jobs/${job.id}`)} />
           ))}
           {hasMore && (
-            <Button variant="ghost" className="w-full" onClick={loadMore}>
-              Load more
+            <Button variant="ghost" className="w-full" onClick={loadMore} disabled={loadingMore}>
+              {loadingMore ? "Loading..." : "Load more"}
             </Button>
           )}
         </div>

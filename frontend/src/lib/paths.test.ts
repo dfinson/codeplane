@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { diffPathsMatch } from "./paths";
+import { diffPathsMatch, findDiffPath } from "./paths";
 
 describe("diffPathsMatch", () => {
   it("matches identical paths and Windows separators", () => {
@@ -15,5 +15,17 @@ describe("diffPathsMatch", () => {
   it("requires a path boundary", () => {
     expect(diffPathsMatch("src/myapp.ts", "app.ts")).toBe(false);
     expect(diffPathsMatch("src/app.ts", "src/app.tsx")).toBe(false);
+  });
+});
+
+describe("findDiffPath", () => {
+  it("prefers an exact match over partial matches", () => {
+    expect(findDiffPath(["pkg/a/index.ts", "index.ts", "pkg/b/index.ts"], "index.ts")).toEqual({ index: 1, ambiguous: false });
+  });
+
+  it("accepts a partial match only when it is unique", () => {
+    expect(findDiffPath(["src/app.ts", "src/util.ts"], "/repo/src/app.ts")).toEqual({ index: 0, ambiguous: false });
+    expect(findDiffPath(["pkg/a/index.ts", "pkg/b/index.ts"], "index.ts")).toEqual({ index: -1, ambiguous: true });
+    expect(findDiffPath(["src/app.ts"], "src/other.ts")).toEqual({ index: -1, ambiguous: false });
   });
 });

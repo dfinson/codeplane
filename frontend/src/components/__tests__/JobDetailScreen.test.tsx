@@ -231,6 +231,47 @@ describe("JobDetailScreen", () => {
     );
   });
 
+  it("uses a parent title already in the store without fetching the parent", async () => {
+    useStore.setState({
+      jobs: {
+        "job-1": makeJob({ parentJobId: "parent-1" }),
+        "parent-1": makeJob({ id: "parent-1", title: "Stored parent" }),
+      },
+    });
+    vi.mocked(fetchJob).mockResolvedValue(makeJob({ parentJobId: "parent-1" }) as any);
+
+    render(
+      <MemoryRouter initialEntries={["/jobs/job-1"]}>
+        <Routes>
+          <Route path="/jobs/:jobId" element={<JobDetailScreen />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByRole("link", { name: "Parent job: Stored parent" })).toBeInTheDocument();
+    await waitFor(() => expect(fetchJob).toHaveBeenCalledWith("job-1"));
+    expect(fetchJob).not.toHaveBeenCalledWith("parent-1");
+  });
+
+  it("falls back to the parent id when the parent cannot be fetched", async () => {
+    useStore.setState({ jobs: { "job-1": makeJob({ parentJobId: "parent-1" }) } });
+    vi.mocked(fetchJob).mockImplementation(async (id: string) => {
+      if (id === "parent-1") throw new Error("not found");
+      return makeJob({ parentJobId: "parent-1" }) as any;
+    });
+
+    render(
+      <MemoryRouter initialEntries={["/jobs/job-1"]}>
+        <Routes>
+          <Route path="/jobs/:jobId" element={<JobDetailScreen />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => expect(fetchJob).toHaveBeenCalledWith("parent-1"));
+    expect(await screen.findByRole("link", { name: "Parent job: parent-1" })).toHaveAttribute("href", "/jobs/parent-1");
+  });
+
   it("keeps the Artifacts tab visible and refetches after artifacts.updated", async () => {
     useStore.setState({ jobs: { "job-1": makeJob() } });
     vi.mocked(fetchJob).mockResolvedValueOnce(makeJob() as any);

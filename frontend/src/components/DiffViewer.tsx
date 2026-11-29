@@ -11,7 +11,7 @@ import { Spinner } from "./ui/spinner";
 import { Tooltip } from "./ui/tooltip";
 import { Button } from "./ui/button";
 import { cn } from "../lib/utils";
-import { diffPathsMatch } from "../lib/paths";
+import { diffPathsMatch, findDiffPath } from "../lib/paths";
 import { MicButton } from "./VoiceButton";
 
 import { useDrag } from "../hooks/useDrag";
@@ -44,6 +44,8 @@ interface DiffViewerProps {
   onNavigateToStep?: (seq: number, turnId?: string) => void;
   /** Externally-requested file to select. `nonce` lets the same file be requested again. */
   focusFile?: { path: string; nonce: number } | null;
+  /** Called once the focus request has been applied or rejected. */
+  onFocusHandled?: () => void;
 }
 
 function guessLanguage(path: string): string {
@@ -69,7 +71,7 @@ function fileSpanRef(file: DiffFileModel): string {
   return `${file.path}:${spans.join(",")}`;
 }
 
-export default function DiffViewer({ jobId, jobState, onAskSent, stepFilter, onClearStepFilter, onNavigateToStep, focusFile }: DiffViewerProps) {
+export default function DiffViewer({ jobId, jobState, onAskSent, stepFilter, onClearStepFilter, onNavigateToStep, focusFile, onFocusHandled }: DiffViewerProps) {
   const navigate = useNavigate();
   const recipeRun = useStore((state) => state.recipeCurrentRuns[jobId]);
   const allDiffs = useStore(selectJobDiffs(jobId));
@@ -182,11 +184,7 @@ export default function DiffViewer({ jobId, jobState, onAskSent, stepFilter, onC
     } else if (stepDiffs !== null) {
       result = stepDiffs;
     } else {
-      const filterPaths = new Set(stepFilter.filePaths);
-      result = allDiffs.filter((f) =>
-        filterPaths.has(f.path) ||
-        stepFilter.filePaths.some((fp) => f.path.endsWith(fp) || fp.endsWith(f.path)),
-      );
+      result = allDiffs.filter((f) => stepFilter.filePaths.some((fp) => diffPathsMatch(f.path, fp)));
     }
     // WS1: optionally sort by churn (write_count descending)
     if (sortByChurn) {
@@ -214,17 +212,24 @@ export default function DiffViewer({ jobId, jobState, onAskSent, stepFilter, onC
   const handledFocusNonce = useRef<number | null>(null);
   useEffect(() => {
     if (!focusFile || handledFocusNonce.current === focusFile.nonce) return;
-    const idx = diffs.findIndex((f) => diffPathsMatch(f.path, focusFile.path));
-    if (idx >= 0) {
+    const { index, ambiguous } = findDiffPath(diffs.map((f) => f.path), focusFile.path);
+    const finish = () => {
       handledFocusNonce.current = focusFile.nonce;
-      setSelectedIdx(idx);
+      onFocusHandled?.();
+    };
+    if (index >= 0) {
+      setSelectedIdx(index);
+      finish();
+    } else if (ambiguous) {
+      toast.info(`${focusFile.path} matches several files in the diff`);
+      finish();
     } else if (isFiltered) {
       setShowAllChanges(true);
     } else if (diffs.length > 0) {
-      handledFocusNonce.current = focusFile.nonce;
       toast.info(`${focusFile.path} is not in the current diff`);
+      finish();
     }
-  }, [focusFile, diffs, isFiltered]);
+  }, [focusFile, diffs, isFiltered, onFocusHandled]);
   // Reset toggle when filter is cleared externally
   useEffect(() => { if (!stepFilter) { setShowAllChanges(false); setStepDiffs(null); setStepContext(null); setFileMotivations({}); setHunkMotivations({}); } }, [stepFilter]);
 

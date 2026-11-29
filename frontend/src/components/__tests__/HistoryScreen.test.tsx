@@ -91,6 +91,29 @@ describe("HistoryScreen paging and lineage", () => {
     expect(await screen.findByText("Older archived task")).toBeInTheDocument();
   });
 
+  it("ignores a second Load more click while the first page is loading", async () => {
+    let resolvePage: (value: any) => void = () => {};
+    vi.mocked(fetchJobs)
+      .mockResolvedValueOnce({ items: [makeJob()], cursor: "next-page", hasMore: true } as any)
+      .mockImplementationOnce(() => new Promise((resolve) => { resolvePage = resolve; }));
+
+    render(
+      <MemoryRouter>
+        <HistoryScreen />
+      </MemoryRouter>,
+    );
+
+    const button = await screen.findByRole("button", { name: "Load more" });
+    fireEvent.click(button);
+    fireEvent.click(button);
+
+    expect(fetchJobs).toHaveBeenCalledTimes(2);
+    expect(await screen.findByRole("button", { name: "Loading..." })).toBeDisabled();
+
+    await act(async () => { resolvePage({ items: [], cursor: null, hasMore: false }); });
+    expect(fetchJobs).toHaveBeenCalledTimes(2);
+  });
+
   it("shows the parent job of an archived child job", async () => {
     vi.mocked(fetchJobs).mockResolvedValueOnce({
       items: [makeJob(), makeJob({ id: "job-child", prompt: "Child task", parentJobId: "job-1", title: "Child title" })],

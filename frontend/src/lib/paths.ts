@@ -15,6 +15,22 @@ export function diffPathsMatch(a: string, b: string): boolean {
   return na === nb || na.endsWith(`/${nb}`) || nb.endsWith(`/${na}`);
 }
 
+/**
+ * Find `target` among diff paths. An exact match wins; otherwise a partial-path
+ * match is used only when exactly one path matches.
+ */
+export function findDiffPath(paths: readonly string[], target: string): { index: number; ambiguous: boolean } {
+  const nt = target.replace(/\\/g, "/");
+  const exact = paths.findIndex((p) => p.replace(/\\/g, "/") === nt);
+  if (exact >= 0) return { index: exact, ambiguous: false };
+  const matches: number[] = [];
+  paths.forEach((p, i) => {
+    if (diffPathsMatch(p, target)) matches.push(i);
+  });
+  if (matches.length === 1) return { index: matches[0]!, ambiguous: false };
+  return { index: -1, ambiguous: matches.length > 1 };
+}
+
 /** Return the final path segment, splitting on both "/" and "\". */
 export function pathBasename(path: string | null | undefined): string {
   if (!path) return "";

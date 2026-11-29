@@ -58,11 +58,15 @@ export function ReviewDashboard({
     }
   }, [requestedSubView, onSubViewHandled]);
 
-  const [focusFile, setFocusFile] = useState<{ path: string; nonce: number } | null>(null);
+  // A one-shot request to select a file in Changes. Scoped to the job so it
+  // never carries over when this dashboard is reused for another job.
+  const [focusRequest, setFocusRequest] = useState<{ jobId: string; path: string; nonce: number } | null>(null);
+  const focusFile = focusRequest?.jobId === jobId ? focusRequest : null;
   const openFileInChanges = useCallback((path: string) => {
-    setFocusFile((prev) => ({ path, nonce: (prev?.nonce ?? 0) + 1 }));
+    setFocusRequest((prev) => ({ jobId, path, nonce: (prev?.nonce ?? 0) + 1 }));
     setSubView("changes");
-  }, []);
+  }, [jobId]);
+  const clearFocusFile = useCallback(() => setFocusRequest(null), []);
 
   return (
     <div className="flex flex-col h-full">
@@ -88,6 +92,7 @@ export function ReviewDashboard({
               onClearStepFilter={onClearStepFilter}
               onNavigateToStep={onNavigateToStep}
               focusFile={focusFile}
+              onFocusHandled={clearFocusFile}
             />
           </Suspense>
         )}
