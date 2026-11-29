@@ -16,19 +16,29 @@ export function diffPathsMatch(a: string, b: string): boolean {
 }
 
 /**
- * Find `target` among diff paths. An exact match wins; otherwise a partial-path
- * match is used only when exactly one path matches.
+ * Find `target` among diff paths. An exact match wins; otherwise the partial
+ * match covering the most of the path wins, and a tie at the top is ambiguous.
  */
 export function findDiffPath(paths: readonly string[], target: string): { index: number; ambiguous: boolean } {
   const nt = target.replace(/\\/g, "/");
   const exact = paths.findIndex((p) => p.replace(/\\/g, "/") === nt);
   if (exact >= 0) return { index: exact, ambiguous: false };
-  const matches: number[] = [];
+  let best = -1;
+  let bestScore = -1;
+  let tied = false;
   paths.forEach((p, i) => {
-    if (diffPathsMatch(p, target)) matches.push(i);
+    if (!diffPathsMatch(p, target)) return;
+    const score = Math.min(p.replace(/\\/g, "/").length, nt.length);
+    if (score > bestScore) {
+      best = i;
+      bestScore = score;
+      tied = false;
+    } else if (score === bestScore) {
+      tied = true;
+    }
   });
-  if (matches.length === 1) return { index: matches[0]!, ambiguous: false };
-  return { index: -1, ambiguous: matches.length > 1 };
+  if (best < 0) return { index: -1, ambiguous: false };
+  return tied ? { index: -1, ambiguous: true } : { index: best, ambiguous: false };
 }
 
 /** Return the final path segment, splitting on both "/" and "\". */

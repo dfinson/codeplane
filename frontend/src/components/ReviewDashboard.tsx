@@ -5,7 +5,7 @@
  * - Changes: code diff viewer (was a top-level tab)
  * - Story: trail-based narrative
  */
-import { Suspense, useCallback, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { Spinner } from "./ui/spinner";
 import { ReviewSubTabs, type ReviewSubView } from "./review/ReviewSubTabs";
 import { StorySubView } from "./review/StorySubView";
@@ -62,8 +62,10 @@ export function ReviewDashboard({
   // never carries over when this dashboard is reused for another job.
   const [focusRequest, setFocusRequest] = useState<{ jobId: string; path: string; nonce: number } | null>(null);
   const focusFile = focusRequest?.jobId === jobId ? focusRequest : null;
+  const focusNonce = useRef(0);
   const openFileInChanges = useCallback((path: string) => {
-    setFocusRequest((prev) => ({ jobId, path, nonce: (prev?.nonce ?? 0) + 1 }));
+    focusNonce.current += 1;
+    setFocusRequest({ jobId, path, nonce: focusNonce.current });
     setSubView("changes");
   }, [jobId]);
   const clearFocusFile = useCallback(() => setFocusRequest(null), []);

@@ -28,4 +28,9 @@ describe("findDiffPath", () => {
     expect(findDiffPath(["pkg/a/index.ts", "pkg/b/index.ts"], "index.ts")).toEqual({ index: -1, ambiguous: true });
     expect(findDiffPath(["src/app.ts"], "src/other.ts")).toEqual({ index: -1, ambiguous: false });
   });
+
+  it("prefers the partial match covering the most of an absolute path", () => {
+    expect(findDiffPath(["package.json", "frontend/package.json"], "/work/job-1/frontend/package.json")).toEqual({ index: 1, ambiguous: false });
+    expect(findDiffPath(["src/app.ts", "lib/app.ts"], "app.ts")).toEqual({ index: -1, ambiguous: true });
+  });
 });
