@@ -69,7 +69,10 @@ function SelectedTaskInspector({ projectId, taskId }: { projectId: string; taskI
           <p className="break-all font-medium">{dependency.storyNodeId ?? dependency.trackerTicketRef ?? dependency.taskLinkId}</p>
           <p className="break-all text-xs text-muted-foreground">{dependency.repoPath}</p>
           <p>{dependency.satisfied ? "Satisfied" : "Not satisfied"} / {dependency.jobState ?? "No Job"} / {dependency.resolution ?? "No delivery resolution"}</p>
-          {dependency.jobId && <Link className="text-primary underline" to={`/jobs/${encodeURIComponent(dependency.jobId)}`}>Open predecessor Job</Link>}
+          <div className="flex flex-wrap gap-3">
+            <Link className="text-primary underline" to={`/projects/id/${encodeURIComponent(projectId)}/board/task/${encodeURIComponent(dependency.taskLinkId)}`}>Inspect predecessor task</Link>
+            {dependency.jobId && <Link className="text-primary underline" to={`/jobs/${encodeURIComponent(dependency.jobId)}`}>Open predecessor Job</Link>}
+          </div>
         </div>)}
       </div>
       <dl className="grid gap-3 text-sm sm:grid-cols-2">

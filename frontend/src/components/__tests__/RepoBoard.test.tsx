@@ -160,6 +160,24 @@ it("opens the complete task instruction with the same disabled Start eligibility
   expect(startTaskLink).not.toHaveBeenCalled();
 });
 
+it("lets a predecessor dependency open its own task inspector and Job", async () => {
+  const value = inspection();
+  value.dependencies = [{
+    taskLinkId: "task-pre", repoPath: "/current/repo", storyNodeId: "story-pre", trackerTicketRef: null,
+    jobId: "pre-job", jobState: "succeeded", resolution: "merged", satisfied: true,
+  }];
+  vi.mocked(fetchTaskLinkInspection).mockImplementation(async (_project, taskId) => taskId === "task-pre"
+    ? { ...inspection(), task: { ...inspection().task, id: "task-pre", storyNodeId: "story-pre" }, prompt: "Predecessor prompt" }
+    : value);
+  renderBoard("/projects/id/project-1/board/task/task-a");
+  await screen.findByText("story-pre");
+  expect(screen.getByText(/Satisfied \/ succeeded \/ merged/)).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Open predecessor Job" })).toHaveAttribute("href", "/jobs/pre-job");
+  fireEvent.click(screen.getByRole("link", { name: "Inspect predecessor task" }));
+  await screen.findByText("Predecessor prompt");
+  expect(fetchTaskLinkInspection).toHaveBeenLastCalledWith("project-1", "task-pre");
+});
+
 it("preserves explicit saved-task Start without introducing an importer", async () => {
   const value = inspection(true);
   vi.mocked(fetchTaskLinkInspection).mockResolvedValue(value);
