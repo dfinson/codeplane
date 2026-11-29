@@ -1111,6 +1111,33 @@ class ChatMessageRow(Base):
     __table_args__ = (Index("ix_chat_messages_chat_id", "chat_id"),)
 
 
+class SourceSessionLinkRow(Base):
+    """Maps an external agent session (for example a Copilot app session) to the
+    CodePlane job, chat or parent link it produced, so a rerun is idempotent and a
+    run can be rolled back by ``run_id``."""
+
+    __tablename__ = "source_session_links"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    source_system: Mapped[str] = mapped_column(String, nullable=False)
+    source_id: Mapped[str] = mapped_column(String, nullable=False)
+    target_kind: Mapped[str] = mapped_column(String, nullable=False)  # job | chat | project | lost_parent | chat_parent
+    target_id: Mapped[str] = mapped_column(String, nullable=False)
+    job_id: Mapped[str | None] = mapped_column(String, ForeignKey("jobs.id", ondelete="CASCADE"), nullable=True)
+    run_id: Mapped[str] = mapped_column(String, nullable=False)
+    source_updated_at: Mapped[datetime | None] = mapped_column(TZDateTime, nullable=True)
+    transcript_records: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    transcript_prefix_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    detail: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(TZDateTime, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint("source_system", "source_id", "target_kind", name="uq_source_session_links_source"),
+        Index("ix_source_session_links_job_id", "job_id"),
+        Index("ix_source_session_links_run_id", "run_id"),
+    )
+
+
 class SecondarySessionEntryRow(Base):
     __tablename__ = "secondary_session_entries"
 
