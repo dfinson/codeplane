@@ -105,6 +105,8 @@ class RecipeRunRepository(BaseRepository):
                 "id": row.id,
                 "run_id": row.run_id,
                 "parent_step_instance_id": row.parent_step_instance_id,
+                "iteration_index": row.iteration_index,
+                "iteration_key": row.iteration_key,
                 "step_path": row.step_path,
                 "definition": json.loads(row.definition_json),
                 "state": row.state,

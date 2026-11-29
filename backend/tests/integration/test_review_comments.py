@@ -106,6 +106,7 @@ class TestReviewComments:
         resolved = (await client.patch(f"{url}/{root['id']}", json={"resolved": True})).json()
         assert resolved["resolved"] is True
         assert resolved["resolvedAt"] is not None
+        assert resolved["updatedAt"] == root["updatedAt"]
         reopened = (await client.patch(f"{url}/{root['id']}", json={"resolved": False})).json()
         assert reopened["resolved"] is False
         assert reopened["resolvedAt"] is None

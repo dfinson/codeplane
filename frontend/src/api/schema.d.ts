@@ -2085,33 +2085,33 @@ export interface paths {
          * Preview Proxy
          * @description Reverse-proxy a request to a local development server.
          */
-        get: operations["preview_proxy_api_preview__port___path__head"];
+        get: operations["preview_proxy_api_preview__port___path__patch"];
         /**
          * Preview Proxy
          * @description Reverse-proxy a request to a local development server.
          */
-        put: operations["preview_proxy_api_preview__port___path__head"];
+        put: operations["preview_proxy_api_preview__port___path__patch"];
         /**
          * Preview Proxy
          * @description Reverse-proxy a request to a local development server.
          */
-        post: operations["preview_proxy_api_preview__port___path__head"];
+        post: operations["preview_proxy_api_preview__port___path__patch"];
         /**
          * Preview Proxy
          * @description Reverse-proxy a request to a local development server.
          */
-        delete: operations["preview_proxy_api_preview__port___path__head"];
+        delete: operations["preview_proxy_api_preview__port___path__patch"];
         options?: never;
         /**
          * Preview Proxy
          * @description Reverse-proxy a request to a local development server.
          */
-        head: operations["preview_proxy_api_preview__port___path__head"];
+        head: operations["preview_proxy_api_preview__port___path__patch"];
         /**
          * Preview Proxy
          * @description Reverse-proxy a request to a local development server.
          */
-        patch: operations["preview_proxy_api_preview__port___path__head"];
+        patch: operations["preview_proxy_api_preview__port___path__patch"];
         trace?: never;
     };
     "/api/jobs/{job_id}/share": {
@@ -7400,7 +7400,7 @@ export interface components {
                 [key: string]: components["schemas"]["RecipeInputReceipt"];
             };
             /** Runner */
-            runner: components["schemas"]["RecipeAgentRunner"] | components["schemas"]["RecipeCommandRunner"] | components["schemas"]["RecipeHumanRunner"] | components["schemas"]["RecipeBlockRunner"];
+            runner: components["schemas"]["RecipeAgentRunner"] | components["schemas"]["RecipeCommandRunner"] | components["schemas"]["RecipeHumanRunner"] | components["schemas"]["RecipeBlockRunner"] | components["schemas"]["RecipeMapRunner"] | components["schemas"]["RecipeLoopRunner"];
             /** Capabilities */
             capabilities: ("read" | "write" | "shell" | "delegate" | "external_access")[];
             workspace: components["schemas"]["RecipeResolvedWorkspace"];
@@ -7420,7 +7420,7 @@ export interface components {
             /** Outcome */
             outcome: string;
             /** Evidence */
-            evidence: components["schemas"]["RecipeCommandResult"] | components["schemas"]["RecipeAgentResult"] | components["schemas"]["RecipeHumanResult"] | components["schemas"]["RecipeBlockResult"];
+            evidence: components["schemas"]["RecipeCommandResult"] | components["schemas"]["RecipeAgentResult"] | components["schemas"]["RecipeHumanResult"] | components["schemas"]["RecipeBlockResult"] | components["schemas"]["RecipeMapResult"] | components["schemas"]["RecipeLoopResult"];
             /** Reason */
             reason: string | null;
             /**
@@ -7795,6 +7795,73 @@ export interface components {
              */
             source: "literal";
             value: components["schemas"]["JsonValue"];
+        };
+        /** RecipeLoopCondition */
+        RecipeLoopCondition: {
+            /** Output */
+            output: string;
+            equals: components["schemas"]["JsonValue"];
+        };
+        /** RecipeLoopResult */
+        RecipeLoopResult: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "loop";
+            /** Childattemptids */
+            childAttemptIds: string[];
+            /** Iterations */
+            iterations: number;
+        };
+        /**
+         * RecipeLoopRunner
+         * @description Run a nested body step sequentially until its output meets ``until``.
+         *
+         *     Inside the body, a parameter binding named ``index`` binds the zero-based iteration.
+         */
+        RecipeLoopRunner: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "loop";
+            body: components["schemas"]["RecipeStep"];
+            until: components["schemas"]["RecipeLoopCondition"];
+            /** Maxiterations */
+            maxIterations: number;
+        };
+        /** RecipeMapResult */
+        RecipeMapResult: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "map";
+            /** Childattemptids */
+            childAttemptIds: string[];
+        };
+        /**
+         * RecipeMapRunner
+         * @description Run one nested step template sequentially for each item of a list.
+         *
+         *     ``items`` is either a literal list or the name of a declared array input.
+         *     Inside the template, parameter bindings named ``item`` and ``index`` bind
+         *     the current element and its zero-based position.
+         */
+        RecipeMapRunner: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "map";
+            /** Items */
+            items: components["schemas"]["JsonValue"][] | string;
+            /** Itemkey */
+            itemKey?: string | null;
+            step: components["schemas"]["RecipeStep"];
+            /** Maxiterations */
+            maxIterations: number;
         };
         /** RecipeMessageReceipt */
         RecipeMessageReceipt: {
@@ -8197,7 +8264,7 @@ export interface components {
              */
             instructions: string;
             /** Runner */
-            runner: components["schemas"]["RecipeAgentRunner"] | components["schemas"]["RecipeCommandRunner"] | components["schemas"]["RecipeHumanRunner"] | components["schemas"]["RecipeBlockRunner"];
+            runner: components["schemas"]["RecipeAgentRunner"] | components["schemas"]["RecipeCommandRunner"] | components["schemas"]["RecipeHumanRunner"] | components["schemas"]["RecipeBlockRunner"] | components["schemas"]["RecipeMapRunner"] | components["schemas"]["RecipeLoopRunner"];
             /** Capabilities */
             capabilities?: ("read" | "write" | "shell" | "delegate" | "external_access")[];
             workspace?: components["schemas"]["RecipeWorkspacePolicy"];
@@ -8235,6 +8302,10 @@ export interface components {
             runId: string;
             /** Parentstepinstanceid */
             parentStepInstanceId?: string | null;
+            /** Iterationindex */
+            iterationIndex?: number | null;
+            /** Iterationkey */
+            iterationKey?: string | null;
             /** Steppath */
             stepPath: string;
             definition: components["schemas"]["RecipeStep"];
@@ -14207,7 +14278,7 @@ export interface operations {
             };
         };
     };
-    preview_proxy_api_preview__port___path__head: {
+    preview_proxy_api_preview__port___path__patch: {
         parameters: {
             query?: never;
             header?: never;
@@ -14237,7 +14308,7 @@ export interface operations {
             };
         };
     };
-    preview_proxy_api_preview__port___path__head: {
+    preview_proxy_api_preview__port___path__patch: {
         parameters: {
             query?: never;
             header?: never;
@@ -14267,7 +14338,7 @@ export interface operations {
             };
         };
     };
-    preview_proxy_api_preview__port___path__head: {
+    preview_proxy_api_preview__port___path__patch: {
         parameters: {
             query?: never;
             header?: never;
@@ -14297,7 +14368,7 @@ export interface operations {
             };
         };
     };
-    preview_proxy_api_preview__port___path__head: {
+    preview_proxy_api_preview__port___path__patch: {
         parameters: {
             query?: never;
             header?: never;
@@ -14327,7 +14398,7 @@ export interface operations {
             };
         };
     };
-    preview_proxy_api_preview__port___path__head: {
+    preview_proxy_api_preview__port___path__patch: {
         parameters: {
             query?: never;
             header?: never;
@@ -14357,7 +14428,7 @@ export interface operations {
             };
         };
     };
-    preview_proxy_api_preview__port___path__head: {
+    preview_proxy_api_preview__port___path__patch: {
         parameters: {
             query?: never;
             header?: never;

@@ -93,12 +93,13 @@ class ReviewCommentRepository(BaseRepository):
         if row is None:
             return None
         now = datetime.now(UTC)
-        if body is not None:
+        # updated_at tracks body edits only; resolved_at already records resolution.
+        if body is not None and body != row.body:
             row.body = body
+            row.updated_at = now
         if resolved is not None and resolved != row.resolved:
             row.resolved = resolved
             row.resolved_at = now if resolved else None
-        row.updated_at = now
         await self._session.flush()
         return self._to_domain(row)
 
