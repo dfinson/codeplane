@@ -211,6 +211,26 @@ describe("JobDetailScreen", () => {
     );
   });
 
+  it("links a child job to its parent job in the breadcrumb", async () => {
+    useStore.setState({ jobs: { "job-1": makeJob({ parentJobId: "parent-1" }) } });
+    vi.mocked(fetchJob).mockImplementation(async (id: string) =>
+      (id === "parent-1" ? makeJob({ id: "parent-1", title: "Plan the migration" }) : makeJob({ parentJobId: "parent-1" })) as any,
+    );
+
+    render(
+      <MemoryRouter initialEntries={["/jobs/job-1"]}>
+        <Routes>
+          <Route path="/jobs/:jobId" element={<JobDetailScreen />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByRole("link", { name: "Parent job: Plan the migration" })).toHaveAttribute(
+      "href",
+      "/jobs/parent-1",
+    );
+  });
+
   it("keeps the Artifacts tab visible and refetches after artifacts.updated", async () => {
     useStore.setState({ jobs: { "job-1": makeJob() } });
     vi.mocked(fetchJob).mockResolvedValueOnce(makeJob() as any);

@@ -4,7 +4,7 @@
  * Stories are pre-generated in the background. This component polls
  * until the story is ready, then renders it.
  */
-import React, { useState, useEffect, useCallback, useRef } from "react";
+import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { AlertTriangle, BookOpen, RefreshCw } from "lucide-react";
 import { fetchJobStory } from "../../api/client";
 import { useStore } from "../../store";
@@ -15,7 +15,12 @@ import { cn } from "../../lib/utils";
 
 interface StorySubViewProps {
   jobId: string;
+  /** Open a file in the Changes view. Omitted when the job has no diff. */
+  onOpenFile?: (path: string) => void;
 }
+
+const FILE_LINK_CLASS =
+  "hover:underline underline-offset-2 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring rounded-sm text-left";
 
 /** Split text on `backtick` spans and render inline <code> elements. */
 function renderInlineCode(text: string): React.ReactNode[] {
@@ -44,7 +49,7 @@ function renderParagraphs(text: string, keyPrefix: string): React.ReactNode[] {
 }
 
 /** Render a unified diff snippet with add/remove line highlighting. */
-function DiffCard({ file, snippet }: { file: string; snippet: string }) {
+function DiffCard({ file, snippet, onOpenFile }: { file: string; snippet: string; onOpenFile?: (path: string) => void }) {
   // Strip the "diff --git" header and "---/+++" lines, keep only hunks
   const lines = snippet.split("\n");
   const hunkLines: string[] = [];
@@ -62,7 +67,18 @@ function DiffCard({ file, snippet }: { file: string; snippet: string }) {
   return (
     <div className="rounded border border-border/50 bg-muted/20 overflow-hidden my-2">
       <div className="flex items-center gap-2 px-3 py-1.5 bg-muted/30 border-b border-border/30 min-w-0">
-        <span className="font-mono text-[11px] text-primary/80 truncate min-w-0">{file}</span>
+        {onOpenFile ? (
+          <button
+            type="button"
+            onClick={() => onOpenFile(file)}
+            className={cn("font-mono text-[11px] text-primary/80 truncate min-w-0", FILE_LINK_CLASS)}
+            title={`Open ${file} in Changes`}
+          >
+            {file}
+          </button>
+        ) : (
+          <span className="font-mono text-[11px] text-primary/80 truncate min-w-0">{file}</span>
+        )}
       </div>
       <pre className="px-0 py-1 font-mono text-[11px] overflow-x-auto whitespace-pre m-0">
         {displayLines.map((line, i) => {
@@ -82,7 +98,7 @@ function DiffCard({ file, snippet }: { file: string; snippet: string }) {
 }
 
 /** Build a categorized file overview from story blocks. */
-function StoryTOC({ blocks }: { blocks: StoryBlock[] }) {
+function StoryTOC({ blocks, onOpenFile }: { blocks: StoryBlock[]; onOpenFile?: (path: string) => void }) {
   const refs = blocks.filter(
     (b): b is StoryBlock & { file: string } => b.type === "reference" && !!b.file,
   );
@@ -102,22 +118,32 @@ function StoryTOC({ blocks }: { blocks: StoryBlock[] }) {
   const modified = unique.filter((u) => u.action === "modified");
   const read = unique.filter((u) => u.action === "read");
 
-  const FileList = ({ items, label, color }: { items: typeof unique; label: string; color: string }) => {
+  const FileList = ({ items, label, color, linkable }: { items: typeof unique; label: string; color: string; linkable: boolean }) => {
     if (items.length === 0) return null;
+    const chipClass = "font-mono text-[11px] text-primary/70 bg-muted/30 px-1.5 py-0.5 rounded break-all";
     return (
       <div className="flex items-start gap-2 min-w-0">
         <span className={`text-[10px] font-semibold uppercase tracking-wider shrink-0 mt-px ${color}`}>
           {label}
         </span>
         <div className="flex flex-wrap gap-x-2 gap-y-1 min-w-0">
-          {items.map((u) => (
-            <span
-              key={u.file}
-              className="font-mono text-[11px] text-primary/70 bg-muted/30 px-1.5 py-0.5 rounded break-all"
-            >
-              {u.file}
-            </span>
-          ))}
+          {items.map((u) =>
+            linkable && onOpenFile ? (
+              <button
+                key={u.file}
+                type="button"
+                onClick={() => onOpenFile(u.file)}
+                className={cn(chipClass, FILE_LINK_CLASS, "hover:bg-muted/50")}
+                title={`Open ${u.file} in Changes`}
+              >
+                {u.file}
+              </button>
+            ) : (
+              <span key={u.file} className={chipClass}>
+                {u.file}
+              </span>
+            ),
+          )}
         </div>
       </div>
     );
@@ -128,15 +154,15 @@ function StoryTOC({ blocks }: { blocks: StoryBlock[] }) {
       <span className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider">
         Files &middot; {unique.length}
       </span>
-      <FileList items={modified} label="Modified" color="text-yellow-500/80" />
-      <FileList items={created} label="Created" color="text-green-500/80" />
-      <FileList items={read} label="Read" color="text-blue-500/80" />
+      <FileList items={modified} label="Modified" color="text-yellow-500/80" linkable />
+      <FileList items={created} label="Created" color="text-green-500/80" linkable />
+      <FileList items={read} label="Read" color="text-blue-500/80" linkable={false} />
     </div>
   );
 }
 
 /** Trail-based narrative of the job. */
-function TrailStory({ jobId }: { jobId: string }) {
+function TrailStory({ jobId, onOpenFile }: { jobId: string; onOpenFile?: (path: string) => void }) {
   const setStory = useStore((s) => s.setStory);
 
   const [regenerating, setRegenerating] = useState(false);
@@ -262,7 +288,7 @@ function TrailStory({ jobId }: { jobId: string }) {
       <StoryTimelineSidebar blocks={story.blocks} scrollRef={scrollRef} />
       {/* Story content */}
       <div ref={scrollRef} className="flex-1 min-w-0 overflow-y-auto px-6 py-4">
-        <StoryTOC blocks={story.blocks} />
+        <StoryTOC blocks={story.blocks} onOpenFile={onOpenFile} />
         <div className="text-sm text-foreground/80 leading-relaxed flex flex-col gap-3 min-w-0 break-words">
           {story.blocks.map((block: StoryBlock, i: number) => {
             if (block.type === "heading" && block.text) {
@@ -294,7 +320,7 @@ function TrailStory({ jobId }: { jobId: string }) {
               );
             }
             if (block.type === "reference" && block.file && block.snippet) {
-              return <DiffCard key={`r-${i}`} file={block.file} snippet={block.snippet} />;
+              return <DiffCard key={`r-${i}`} file={block.file} snippet={block.snippet} onOpenFile={block.action === "read" ? undefined : onOpenFile} />;
             }
             return null;
           })}
@@ -313,23 +339,27 @@ function StoryTimelineSidebar({
   blocks: StoryBlock[];
   scrollRef: React.RefObject<HTMLDivElement | null>;
 }) {
-  // Build hierarchy: ## sections with ### children
-  const sections: Array<{
-    idx: number;
-    text: string;
-    children: Array<{ idx: number; text: string }>;
-  }> = [];
-  for (const [i, b] of blocks.entries()) {
-    if (b.type !== "heading" || !b.text) continue;
-    const text = b.text;
-    const level = b.level ?? 2;
-    if (level <= 2) {
-      sections.push({ idx: i, text, children: [] });
-    } else {
-      const last = sections[sections.length - 1];
-      if (last) last.children.push({ idx: i, text });
+  // Build hierarchy: ## sections with ### children. Memoized so the observer below
+  // is not torn down and rebuilt on every activeIdx change.
+  const sections = useMemo(() => {
+    const out: Array<{
+      idx: number;
+      text: string;
+      children: Array<{ idx: number; text: string }>;
+    }> = [];
+    for (const [i, b] of blocks.entries()) {
+      if (b.type !== "heading" || !b.text) continue;
+      const text = b.text;
+      const level = b.level ?? 2;
+      if (level <= 2) {
+        out.push({ idx: i, text, children: [] });
+      } else {
+        const last = out[out.length - 1];
+        if (last) last.children.push({ idx: i, text });
+      }
     }
-  }
+    return out;
+  }, [blocks]);
 
   const [activeIdx, setActiveIdx] = useState<number | null>(null);
 
@@ -460,10 +490,10 @@ function StoryTimelineSidebar({
   );
 }
 
-export function StorySubView({ jobId }: StorySubViewProps) {
+export function StorySubView({ jobId, onOpenFile }: StorySubViewProps) {
   return (
     <div className="h-full overflow-hidden">
-      <TrailStory jobId={jobId} />
+      <TrailStory jobId={jobId} onOpenFile={onOpenFile} />
     </div>
   );
 }

@@ -200,3 +200,17 @@ it("refreshes persisted reads after a canonical permission event without executi
   await waitFor(() => expect(fetchProjectBoard).toHaveBeenCalledTimes(2));
   expect(startTaskLink).not.toHaveBeenCalled();
 });
+
+it("shows parent and child job lineage across board columns", async () => {
+  const value = board();
+  const child = item("task-child", true);
+  child.id = "job:child";
+  child.column = "in_progress";
+  child.job = { ...child.job!, id: "job-child", title: "Child work", parentJobId: "job-1" };
+  value.columns.in_progress = { items: [child], nextCursor: null };
+  vi.mocked(fetchProjectBoard).mockResolvedValue(value);
+  renderBoard();
+  const childCard = await screen.findByLabelText("Work item: task-child");
+  expect(within(childCard).getByRole("link", { name: "Linked work" })).toHaveAttribute("href", "/jobs/job-1");
+  expect(within(screen.getByLabelText("Work item: task-linked")).getByText("1 child job")).toBeInTheDocument();
+});

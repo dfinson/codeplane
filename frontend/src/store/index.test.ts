@@ -7,6 +7,7 @@ import {
   selectJobLogs,
   selectJobTranscript,
   selectTrackerOperationsForProject,
+  selectChildJobIndex,
 } from "./index";
 import type { JobSummary, ApprovalRequest } from "./index";
 import type { TrackerOperationResponse } from "../api/types";
@@ -479,6 +480,24 @@ describe("AppStore", () => {
       expect(
         selectJobTranscript("unknown")(useStore.getState())
       ).toEqual([]);
+    });
+
+    it("selectChildJobIndex groups children newest first and is stable until jobs change", () => {
+      useStore.setState({
+        jobs: {
+          parent: makeJob({ id: "parent" }),
+          older: makeJob({ id: "older", parentJobId: "parent", createdAt: "2025-01-01T00:00:00Z" }),
+          newer: makeJob({ id: "newer", parentJobId: "parent", createdAt: "2025-01-02T00:00:00Z" }),
+        },
+      });
+      const first = selectChildJobIndex(useStore.getState());
+      expect(first.parent?.map((j) => j.id)).toEqual(["newer", "older"]);
+      expect(selectChildJobIndex(useStore.getState())).toBe(first);
+
+      useStore.setState({ jobs: { ...useStore.getState().jobs, extra: makeJob({ id: "extra", parentJobId: "older" }) } });
+      const second = selectChildJobIndex(useStore.getState());
+      expect(second).not.toBe(first);
+      expect(second.older?.map((j) => j.id)).toEqual(["extra"]);
     });
   });
 });

@@ -174,12 +174,12 @@ cheaper and the reason to watch an agent work at all.
 CodePlane's web UI has full control parity on a phone. This is a product invariant, not a
 current state available to be traded away.
 
-Parity is enforced structurally rather than by policy. Only three phone-specific components
-exist: `MobileJobList`, `JobDetailMobile` (which exports `MobileBottomNav` and
-`MobileFooterActions`), and `MobileSyntaxView`. They are not a separate application.
-`MobileJobList` renders alongside `KanbanBoard` inside the shared `DashboardScreen`
-(:83-84), and `JobDetailMobile`'s exports are imported directly into the shared
-`JobDetailScreen` (:29). Every other screen, 56 components including
+Parity is enforced structurally rather than by policy. Only two phone-specific components
+exist: `JobDetailMobile` (which exports `MobileBottomNav` and `MobileFooterActions`)
+and `MobileSyntaxView`. They are not a separate application. `JobDetailMobile`'s exports
+are imported directly into the shared `JobDetailScreen`. The former `DashboardScreen`,
+`KanbanBoard` and `MobileJobList` were removed when the UI became project-first, and the
+project `RepoBoard` is responsive on its own. Every other screen, 56 components including
 `AddRepoModal`, `IntegrationsSettings`, `PolicySettingsPanel`, `RepoSettings`,
 `SidecarDefinitionForm`, `TerminalDrawer`, and `TriggerPipelineEditor`, carries responsive
 breakpoints and renders on a phone today.

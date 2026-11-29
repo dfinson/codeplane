@@ -162,6 +162,11 @@ function RecipeContinuation({ jobId, run, recovery }: { jobId: string; run: Reci
   </section>;
 }
 
+/** Nesting depth of a step inside block invocations, e.g. "review@1/lint" is 1. */
+function stepPathDepth(stepPath: string): number {
+  return stepPath.split("/").length - 1;
+}
+
 function RunSteps({ jobId, run, initialStepId, initialAttemptId }: { jobId: string; run: RecipeRun; initialStepId?: string; initialAttemptId?: string }) {
   const [after, setAfter] = useState("");
   const [selectedStepId, setSelectedStepId] = useState<string | null>(initialStepId ?? null);
@@ -183,10 +188,10 @@ function RunSteps({ jobId, run, initialStepId, initialAttemptId }: { jobId: stri
   return <div className="grid items-start gap-4 lg:grid-cols-[270px_minmax(0,1fr)]">
     <aside aria-label="Recipe steps" className="space-y-2">
       <p className="text-xs text-muted-foreground">{run.resolvedAt ? "Retained steps" : "Live step state"} / up to 30 per page</p>
-      {page?.items.map((step) => <button key={step.id} type="button" aria-current={step.id === stepId ? "step" : undefined} onClick={() => setSelectedStepId(step.id)} className={cn("w-full rounded-lg border p-3 text-left text-sm", step.id === stepId ? "border-primary/40 bg-primary/10" : "border-border bg-card")}>
+      {page?.items.map((step) => { const depth = stepPathDepth(step.stepPath); return <button key={step.id} type="button" aria-current={step.id === stepId ? "step" : undefined} data-step-depth={depth} onClick={() => setSelectedStepId(step.id)} style={depth > 0 ? { marginLeft: `${Math.min(depth, 4) * 12}px`, width: `calc(100% - ${Math.min(depth, 4) * 12}px)` } : undefined} className={cn("w-full rounded-lg border p-3 text-left text-sm", depth > 0 && "border-l-4 border-l-primary/30", step.id === stepId ? "border-primary/40 bg-primary/10" : "border-border bg-card")}>
         <span className="block font-medium">{step.definition.title}</span><span className="block text-xs text-muted-foreground">{step.definition.runner.kind} / {step.state.replace(/_/g, " ")}</span><span className="block break-all text-xs text-muted-foreground">{step.stepPath}</span>
         <span className="mt-1 block text-xs text-muted-foreground">{step.definition.dependsOn?.length ? `Depends on ${step.definition.dependsOn.map((item) => item.stepId).join(", ")}` : "Entry step"} / {Object.keys(step.definition.inputs ?? {}).length} inputs</span>
-      </button>)}
+      </button>; })}
       {page?.items.length === 0 && <p className="text-sm text-muted-foreground">No step instances on this page.</p>}
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       <div className="flex flex-wrap gap-2">

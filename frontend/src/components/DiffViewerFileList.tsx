@@ -1,31 +1,9 @@
 import { useState, useCallback, useRef, useLayoutEffect } from "react";
-import { type LucideIcon, FileCode, FilePlus, FileMinus, FileEdit, Check, Minus, Info, Eye, ArrowUpDown, BookOpenCheck, Columns2 } from "lucide-react";
+import { FileCode, Check, Minus, Info, Eye, ArrowUpDown, BookOpenCheck, Columns2 } from "lucide-react";
 import { cn } from "../lib/utils";
 import { Tooltip } from "./ui/tooltip";
 import type { DiffFileModel, FileMotivation } from "../api/types";
-
-const STATUS_ICON: Record<string, LucideIcon> = {
-  added: FilePlus,
-  deleted: FileMinus,
-  modified: FileEdit,
-  renamed: FileEdit,
-};
-
-const STATUS_BADGE: Record<string, string> = {
-  added: "text-green-400 border-green-800",
-  deleted: "text-red-400 border-red-800",
-  modified: "text-blue-400 border-blue-800",
-  renamed: "text-yellow-400 border-yellow-800",
-};
-
-export const STATUS_ICON_CLASS: Record<string, string> = {
-  added: "text-green-400",
-  deleted: "text-red-400",
-  modified: "text-blue-400",
-  renamed: "text-yellow-400",
-};
-
-export { STATUS_ICON, STATUS_BADGE };
+import { STATUS_ICON, STATUS_BADGE, STATUS_ICON_CLASS } from "./diffFileStatus";
 
 /**
  * Displays a file path truncated from the left by path segment when it overflows.

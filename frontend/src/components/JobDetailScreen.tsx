@@ -135,6 +135,20 @@ export function JobDetailScreen() {
     return () => { ignore = true; };
   }, [jobId, owningProject]);
 
+  const parentJobId = job?.parentJobId ?? null;
+  const storedParentTitle = parentJobId ? jobs[parentJobId]?.title ?? null : null;
+  const [fetchedParentTitle, setFetchedParentTitle] = useState<string | null>(null);
+  useEffect(() => {
+    setFetchedParentTitle(null);
+    if (!parentJobId || storedParentTitle) return;
+    let ignore = false;
+    fetchJob(parentJobId)
+      .then((parent) => { if (!ignore) setFetchedParentTitle(parent.title ?? null); })
+      .catch(() => {});
+    return () => { ignore = true; };
+  }, [parentJobId, storedParentTitle]);
+  const parentJobLabel = storedParentTitle || fetchedParentTitle || parentJobId;
+
   // Map a transcript turnId to the nearest activity-timeline step turnId.
   // Many transcript turns have no corresponding step in the activity timeline;
   // walking backward through the transcript finds the closest preceding step.
@@ -587,6 +601,19 @@ export function JobDetailScreen() {
             <Link to="/projects" className="hover:text-foreground">Projects</Link>
             <span>/</span>
             <span>Original project is unavailable</span>
+            <span>/</span>
+          </>
+        )}
+        {parentJobId && (
+          <>
+            <Link
+              to={`/jobs/${encodeURIComponent(parentJobId)}`}
+              className="hover:text-foreground truncate max-w-[16rem]"
+              title={`Parent job: ${parentJobLabel}`}
+              aria-label={`Parent job: ${parentJobLabel}`}
+            >
+              Parent job: {parentJobLabel}
+            </Link>
             <span>/</span>
           </>
         )}

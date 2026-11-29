@@ -1,3 +1,4 @@
+import "../monacoSetup";
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { FileCode, MessageSquare, Send, Lock, Filter, X, Lightbulb, FolderOpen, Download } from "lucide-react";
@@ -10,6 +11,7 @@ import { Spinner } from "./ui/spinner";
 import { Tooltip } from "./ui/tooltip";
 import { Button } from "./ui/button";
 import { cn } from "../lib/utils";
+import { diffPathsMatch } from "../lib/paths";
 import { MicButton } from "./VoiceButton";
 
 import { useDrag } from "../hooks/useDrag";
@@ -17,7 +19,8 @@ import { useMotivationLayers } from "../hooks/useMotivationLayers";
 import { useLayeredDiffStyles } from "../hooks/useLayeredDiffStyles";
 import type { DiffFileModel, DiffHunkModel, FileMotivation, HunkMotivation, StepDiffResponse } from "../api/types";
 import { BottomSheet } from "./ui/bottom-sheet";
-import { DiffViewerFileList, STATUS_ICON, STATUS_BADGE, STATUS_ICON_CLASS } from "./DiffViewerFileList";
+import { DiffViewerFileList } from "./DiffViewerFileList";
+import { STATUS_ICON, STATUS_BADGE, STATUS_ICON_CLASS } from "./diffFileStatus";
 
 export interface StepFilter {
   /** Relative file paths that belong to this step */
@@ -39,6 +42,8 @@ interface DiffViewerProps {
   stepFilter?: StepFilter | null;
   onClearStepFilter?: () => void;
   onNavigateToStep?: (seq: number, turnId?: string) => void;
+  /** Externally-requested file to select. `nonce` lets the same file be requested again. */
+  focusFile?: { path: string; nonce: number } | null;
 }
 
 function guessLanguage(path: string): string {
@@ -64,7 +69,7 @@ function fileSpanRef(file: DiffFileModel): string {
   return `${file.path}:${spans.join(",")}`;
 }
 
-export default function DiffViewer({ jobId, jobState, onAskSent, stepFilter, onClearStepFilter, onNavigateToStep }: DiffViewerProps) {
+export default function DiffViewer({ jobId, jobState, onAskSent, stepFilter, onClearStepFilter, onNavigateToStep, focusFile }: DiffViewerProps) {
   const navigate = useNavigate();
   const recipeRun = useStore((state) => state.recipeCurrentRuns[jobId]);
   const allDiffs = useStore(selectJobDiffs(jobId));
@@ -204,6 +209,22 @@ export default function DiffViewer({ jobId, jobState, onAskSent, stepFilter, onC
 
   // Reset selection when filter changes
   useEffect(() => { setSelectedIdx(0); }, [isFiltered, stepFilter]);
+  // Select an externally-requested file. Declared after the reset above so it wins when both fire.
+  // If a step filter hides the file, widen to all changes and retry on the next render.
+  const handledFocusNonce = useRef<number | null>(null);
+  useEffect(() => {
+    if (!focusFile || handledFocusNonce.current === focusFile.nonce) return;
+    const idx = diffs.findIndex((f) => diffPathsMatch(f.path, focusFile.path));
+    if (idx >= 0) {
+      handledFocusNonce.current = focusFile.nonce;
+      setSelectedIdx(idx);
+    } else if (isFiltered) {
+      setShowAllChanges(true);
+    } else if (diffs.length > 0) {
+      handledFocusNonce.current = focusFile.nonce;
+      toast.info(`${focusFile.path} is not in the current diff`);
+    }
+  }, [focusFile, diffs, isFiltered]);
   // Reset toggle when filter is cleared externally
   useEffect(() => { if (!stepFilter) { setShowAllChanges(false); setStepDiffs(null); setStepContext(null); setFileMotivations({}); setHunkMotivations({}); } }, [stepFilter]);
 

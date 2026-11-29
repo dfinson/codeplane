@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
+import { toast } from "sonner";
 import { useShallow } from "zustand/react/shallow";
 import { ArrowLeft, Search } from "lucide-react";
 import { useStore, selectArchivedJobs, enrichJob } from "../store";
@@ -11,6 +12,9 @@ import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { Spinner } from "./ui/spinner";
 import { pathBasename } from "../lib/paths";
+import { JobLineage } from "./JobLineage";
+
+const HISTORY_STATES = "review,completed,failed,canceled";
 
 const RESOLUTION_FILTERS = [
   { value: "all", label: "All" },
@@ -34,7 +38,7 @@ export function HistoryScreen() {
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
-    fetchJobs({ state: "review,completed,failed,canceled", limit: 100, archived: true } as Parameters<typeof fetchJobs>[0])
+    fetchJobs({ state: HISTORY_STATES, limit: 100, archived: true })
       .then((result) => {
         if (cancelled) return;
         useStore.setState((state) => {
@@ -57,7 +61,7 @@ export function HistoryScreen() {
   const loadMore = useCallback(async () => {
     if (!cursor) return;
     try {
-      const result = await fetchJobs({ state: "succeeded,failed,canceled", limit: 50, cursor, archived: true } as Parameters<typeof fetchJobs>[0]);
+      const result = await fetchJobs({ state: HISTORY_STATES, limit: 50, cursor, archived: true });
       useStore.setState((state) => {
         const updated = { ...state.jobs };
         for (const job of result.items) updated[job.id] = enrichJob(job as JobSummary);
@@ -65,7 +69,9 @@ export function HistoryScreen() {
       });
       setCursor(result.cursor);
       setHasMore(result.hasMore);
-    } catch { /* user can retry */ }
+    } catch (err) {
+      toast.error(`Could not load more job history: ${err instanceof Error ? err.message : String(err)}`);
+    }
   }, [cursor]);
 
   const filtered = useMemo(() => {
@@ -92,9 +98,9 @@ export function HistoryScreen() {
 
   return (
     <div className="max-w-4xl mx-auto">
-      <Button variant="ghost" size="sm" onClick={() => navigate("/")} className="mb-4">
+      <Button variant="ghost" size="sm" onClick={() => navigate("/projects")} className="mb-4">
         <ArrowLeft size={14} />
-        Dashboard
+        Projects
       </Button>
 
       <h3 className="text-lg font-semibold text-foreground mb-4">Job History</h3>
@@ -184,6 +190,7 @@ function HistoryRow({ job, onNavigate }: { job: JobSummary; onNavigate: () => vo
         <Tooltip content={job.prompt}>
           <p className="text-xs text-foreground/60 truncate mt-0.5">{job.prompt}</p>
         </Tooltip>
+        <JobLineage jobId={job.id} parentJobId={job.parentJobId} />
       </div>
     </button>
   );

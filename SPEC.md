@@ -1100,48 +1100,46 @@ An LRU eviction policy keeps at most 30 jobs' per-job data (logs, transcript, di
 
 ### 3.4 Component Hierarchy
 
+The UI is project-first. `/` redirects to `/projects`, and every job, chat and board view is reached through its owning Project.
+
 ```
-App
+App (useSSE: single global SSE connection and event dispatcher)
 ├── Router
-│   ├── DashboardScreen
-│   │   ├── KanbanBoard (desktop)
-│   │   │   ├── KanbanColumn [Active]
-│   │   │   ├── KanbanColumn [Sign-off]
-│   │   │   ├── KanbanColumn [Failed]
-│   │   │   └── KanbanColumn [History]
-│   │   └── JobList (mobile)
-│   ├── JobDetailScreen
-│   │   ├── JobMetadataHeader
-│   │   ├── ApprovalBanner
-│   │   ├── TranscriptPanel
-│   │   ├── LogsPanel
-│   │   ├── DiffViewer
+│   ├── /projects → RepoLayout (project switcher)
+│   │   ├── RepoOverview (/projects, /projects/id/:projectId)
+│   │   ├── RepoBoard (/projects/id/:projectId/board[/task/:taskLinkId])
+│   │   │   ├── BoardColumn → WorkCard → JobLineage (parent link, child count)
+│   │   │   └── TaskLinkInspector
+│   │   ├── ProjectChats (/projects/id/:projectId/chats[/:chatId])
+│   │   ├── RepoSettings (/projects/id/:projectId[/repos/:repoPath]/settings)
+│   │   ├── RepoJobs (/projects/id/:projectId/repos/:repoPath/jobs)
+│   │   └── RepoCost (/projects/id/:projectId/repos/:repoPath/cost)
+│   ├── JobDetailScreen (/jobs/:jobId)
+│   │   ├── Parent job breadcrumb
+│   │   ├── JobHeaderCard
+│   │   ├── CuratedFeed / ActivityTimeline / ActivityPanel
+│   │   ├── RecipeRunPanel (recipe step tree, nested steps indented)
+│   │   ├── ReviewDashboard
+│   │   │   ├── StorySubView (story blocks can open their files in Changes)
+│   │   │   └── DiffViewer (Monaco, lazy-loaded)
 │   │   ├── WorkspaceBrowser
 │   │   ├── ArtifactViewer
-│   │   ├── ExecutionTimeline
-│   │   └── TerminalPanel (inline pane, job-scoped)
-│   │       └── AssistPanel (optional sidecar)
-│   ├── JobCreationScreen
-│   │   ├── RepoSelector
-│   │   ├── PromptInput
-│   │   ├── VoiceInputButton
-│   │   └── AdvancedOptions
-│   └── SettingsScreen
-│       ├── RepoManager
-│       │   ├── AddRepoForm
-│       │   └── RepoList
-│       ├── RepoDetailView
-│       │   ├── RepoHeader
-│       │   ├── MCPConfigTable
-│       │   ├── RepoConfigPanel
-│       │   └── RepoJobList
-│       ├── GlobalConfigEditor
-│       └── RepoConfigList
+│   │   └── MetricsPanel
+│   ├── JobCreationScreen (/jobs/new)
+│   │   ├── PromptWithVoice
+│   │   ├── RecipeLaunchPicker
+│   │   └── SidecarPicker
+│   ├── HistoryScreen (/history; HistoryRow → JobLineage)
+│   ├── ProjectChats (/chats[/:chatId])
+│   ├── RecipeDefinitionEditor (/recipes/:definitionId?)
+│   ├── AnalyticsScreen (/analytics)
+│   ├── SettingsScreen (/settings)
+│   └── SharedJobView (/shared/:token)
 ├── TerminalDrawer (global, persists across navigation)
-│   ├── TerminalPanel (per tab)
-│   └── AssistPanel (optional sidecar)
-└── SSEProvider (global)
+└── CommandPalette (global)
 ```
+
+Legacy repo-path routes under `/projects/:repoPath` redirect to the Project-identity routes above.
 
 ### 3.5 SSE Client
 
