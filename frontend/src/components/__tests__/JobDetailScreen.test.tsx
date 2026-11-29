@@ -33,6 +33,11 @@ vi.mock("../../api/client", () => ({
   fetchJobPendingDecisions: vi.fn().mockResolvedValue({ items: [], nextCursor: null }),
   fetchReviewHistory: vi.fn().mockResolvedValue({ items: [], nextCursor: null, highWater: 0 }),
   fetchChat: vi.fn(),
+  ApiError: class ApiError extends Error {
+    constructor(public status: number, public detail: string) {
+      super(detail);
+    }
+  },
 }));
 
 vi.mock("../../hooks/useSSE", () => ({
@@ -78,6 +83,7 @@ vi.mock("../ui/confirm-dialog", () => ({
 
 import { toast } from "sonner";
 import {
+  ApiError,
   fetchArtifacts,
   fetchChat,
   fetchJob,
@@ -293,10 +299,10 @@ describe("JobDetailScreen", () => {
     );
   });
 
-  it("falls back to the unscoped chat route when the chat cannot be fetched", async () => {
+  it("keeps a generic chat link when the chat cannot be fetched", async () => {
     useStore.setState({ jobs: { "job-1": makeJob({ chatId: "chat-1" }) } });
     vi.mocked(fetchJob).mockResolvedValue(makeJob({ chatId: "chat-1" }) as any);
-    vi.mocked(fetchChat).mockRejectedValue(new Error("not found"));
+    vi.mocked(fetchChat).mockRejectedValue(new Error("network down"));
 
     render(
       <MemoryRouter initialEntries={["/jobs/job-1"]}>
@@ -307,7 +313,25 @@ describe("JobDetailScreen", () => {
     );
 
     await waitFor(() => expect(fetchChat).toHaveBeenCalledWith("chat-1"));
-    expect(await screen.findByRole("link", { name: "From chat: chat-1" })).toHaveAttribute("href", "/chats/chat-1");
+    expect(await screen.findByRole("link", { name: "From chat: Chat" })).toHaveAttribute("href", "/chats/chat-1");
+    expect(screen.queryByText(/chat-1/)).not.toBeInTheDocument();
+  });
+
+  it("shows a deleted source chat as plain text", async () => {
+    useStore.setState({ jobs: { "job-1": makeJob({ chatId: "chat-1" }) } });
+    vi.mocked(fetchJob).mockResolvedValue(makeJob({ chatId: "chat-1" }) as any);
+    vi.mocked(fetchChat).mockRejectedValue(new ApiError(404, "Chat not found"));
+
+    render(
+      <MemoryRouter initialEntries={["/jobs/job-1"]}>
+        <Routes>
+          <Route path="/jobs/:jobId" element={<JobDetailScreen />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText("From a deleted chat")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /From chat/ })).not.toBeInTheDocument();
   });
 
   it("keeps the Artifacts tab visible and refetches after artifacts.updated", async () => {

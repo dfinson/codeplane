@@ -32,6 +32,7 @@ import {
   sendChatTurn,
 } from "../../api/client";
 import { ProjectChats } from "../ProjectChats";
+import { useStore } from "../../store";
 
 const chat = {
   id: "chat-1",
@@ -68,6 +69,7 @@ function renderChatsAt(path: string) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  useStore.setState({ jobs: {} });
   vi.mocked(fetchChats).mockResolvedValue({ items: [chat] } as any);
   vi.mocked(fetchProjects).mockResolvedValue({
     items: [{ id: "project-1", name: "Payments", repoPaths: ["/repo/payments"] }],
@@ -115,6 +117,46 @@ describe("ProjectChats", () => {
     await within(section).findByText("Failed to load jobs launched from this chat.");
     fireEvent.click(within(section).getByRole("button", { name: "Retry" }));
     expect(await within(section).findByText("No jobs launched from this chat yet.")).toBeInTheDocument();
+  });
+
+  it("shows live job state from the store for launched jobs", async () => {
+    vi.mocked(fetchChatJobs).mockResolvedValue([
+      { id: "job-9", title: "Implement launch", state: "running", chatId: "chat-1", updatedAt: "2026-08-17T10:00:00Z" },
+    ] as any);
+    renderChats();
+    const section = await screen.findByRole("region", { name: "Jobs launched from this chat" });
+    await within(section).findByText("running");
+    act(() => {
+      useStore.setState((state) => ({
+        jobs: { ...state.jobs, "job-9": { ...state.jobs["job-9"]!, state: "completed", updatedAt: "2026-08-17T10:05:00Z" } },
+      }));
+    });
+    expect(await within(section).findByText("completed")).toBeInTheDocument();
+    expect(within(section).queryByText("running")).not.toBeInTheDocument();
+  });
+
+  it("ignores a launched-jobs response for a Chat that is no longer selected", async () => {
+    const other = { ...chat, id: "chat-2", title: "Other conversation" };
+    vi.mocked(fetchChats).mockResolvedValue({ items: [chat, other] } as any);
+    let resolveFirst!: (jobs: any[]) => void;
+    let resolveSecond!: (jobs: any[]) => void;
+    vi.mocked(fetchChatJobs).mockImplementation((id) => new Promise((resolve) => {
+      if (id === "chat-1") resolveFirst = resolve;
+      else resolveSecond = resolve;
+    }) as any);
+    renderChats();
+    await waitFor(() => expect(fetchChatJobs).toHaveBeenCalledWith("chat-1"));
+    fireEvent.click(await screen.findByRole("link", { name: /Other conversation/i }));
+    await waitFor(() => expect(fetchChatJobs).toHaveBeenCalledWith("chat-2"));
+    await act(async () => {
+      resolveSecond([{ id: "job-b", title: "Second chat job", state: "running", chatId: "chat-2" }]);
+    });
+    await act(async () => {
+      resolveFirst([{ id: "job-a", title: "First chat job", state: "running", chatId: "chat-1" }]);
+    });
+    const section = screen.getByRole("region", { name: "Jobs launched from this chat" });
+    expect(within(section).getByRole("link", { name: "Second chat job" })).toBeInTheDocument();
+    expect(within(section).queryByText("First chat job")).not.toBeInTheDocument();
   });
   it.each([false, true])("reconciles a submitted draft after returning before completion, newer edit=%s", async (newerEdit) => {
     const other = { ...chat, id: "chat-2", title: "Other conversation" };

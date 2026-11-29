@@ -6,7 +6,7 @@ import { useStore, selectJobs, enrichJob, selectJobDiffs } from "../store";
 import type { JobSummary } from "../store";
 import { useSSE } from "../hooks/useSSE";
 import { formatJobTerminalLabel } from "../lib/terminalLabels";
-import { fetchJob, cancelJob, fetchJobTranscript, fetchJobDiff, fetchApprovals, resolveJob, fetchArtifacts, resumeJob, archiveJob, fetchJobSnapshot, fetchProject, fetchProjectTaskLinks, fetchChat } from "../api/client";
+import { fetchJob, cancelJob, fetchJobTranscript, fetchJobDiff, fetchApprovals, resolveJob, fetchArtifacts, resumeJob, archiveJob, fetchJobSnapshot, fetchProject, fetchProjectTaskLinks, fetchChat, ApiError } from "../api/client";
 import { CuratedFeed } from "./CuratedFeed";
 import { ActivityTimeline } from "./ActivityTimeline";
 import { lazyRetry } from "../lib/lazyRetry";
@@ -151,25 +151,37 @@ export function JobDetailScreen() {
 
   const sourceChatId = job?.chatId ?? null;
   const [sourceChat, setSourceChat] = useState<{ id: string; title: string; projectId: string | null } | null>(null);
+  const [sourceChatStatus, setSourceChatStatus] = useState<"loading" | "ready" | "missing" | "error">("loading");
   useEffect(() => {
     setSourceChat(null);
+    setSourceChatStatus("loading");
     if (!sourceChatId) return;
     let ignore = false;
     fetchChat(sourceChatId)
       .then((chat) => {
-        if (!ignore && chat.id === sourceChatId) {
-          setSourceChat({ id: chat.id, title: chat.title, projectId: chat.projectId ?? null });
+        if (ignore) return;
+        if (chat.id !== sourceChatId) {
+          setSourceChatStatus("error");
+          return;
         }
+        setSourceChat({ id: chat.id, title: chat.title, projectId: chat.projectId ?? null });
+        setSourceChatStatus("ready");
       })
-      .catch(() => {});
+      .catch((error: unknown) => {
+        if (!ignore) setSourceChatStatus(error instanceof ApiError && error.status === 404 ? "missing" : "error");
+      });
     return () => { ignore = true; };
   }, [sourceChatId]);
-  const sourceChatUrl = sourceChatId
+  const sourceChatUrl = sourceChatId && sourceChatStatus !== "missing"
     ? sourceChat?.projectId
       ? `/projects/id/${encodeURIComponent(sourceChat.projectId)}/chats/${encodeURIComponent(sourceChatId)}`
       : `/chats/${encodeURIComponent(sourceChatId)}`
     : null;
-  const sourceChatLabel = sourceChat?.title || sourceChatId;
+  const sourceChatLabel = sourceChatStatus === "ready" && sourceChat?.title
+    ? sourceChat.title
+    : sourceChatStatus === "loading"
+      ? "Loading chat..."
+      : "Chat";
 
   // Map a transcript turnId to the nearest activity-timeline step turnId.
   // Many transcript turns have no corresponding step in the activity timeline;
@@ -623,6 +635,12 @@ export function JobDetailScreen() {
             <Link to="/projects" className="hover:text-foreground">Projects</Link>
             <span>/</span>
             <span>Original project is unavailable</span>
+            <span>/</span>
+          </>
+        )}
+        {sourceChatId && sourceChatStatus === "missing" && (
+          <>
+            <span title="The chat that launched this job no longer exists">From a deleted chat</span>
             <span>/</span>
           </>
         )}

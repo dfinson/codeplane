@@ -2,6 +2,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { AlertCircle, CheckCircle2, Link2, MessageSquare, Play, Send, Unlink } from "lucide-react";
 import { toast } from "sonner";
+import { useShallow } from "zustand/react/shallow";
+import { useStore, enrichJob } from "../store";
+import type { JobSummary } from "../store";
 import {
   attachChatToChain,
   createChat,
@@ -14,7 +17,7 @@ import {
   launchJobFromChat,
   sendChatTurn,
 } from "../api/client";
-import type { Chat, ChatMessage, Job, ProjectResponse, TaskLinkResponse } from "../api/types";
+import type { Chat, ChatMessage, ProjectResponse, TaskLinkResponse } from "../api/types";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { Spinner } from "./ui/spinner";
@@ -38,7 +41,8 @@ export function ProjectChats() {
   const [reload, setReload] = useState(0);
   const [messagesLoading, setMessagesLoading] = useState(false);
   const [messagesError, setMessagesError] = useState<string | null>(null);
-  const [launchedJobs, setLaunchedJobs] = useState<Job[]>([]);
+  const [launchedJobIds, setLaunchedJobIds] = useState<string[]>([]);
+  const launchedJobs = useStore(useShallow((state) => launchedJobIds.flatMap((id) => state.jobs[id] ? [state.jobs[id]] : [])));
   const [launchedJobsState, setLaunchedJobsState] = useState<"loading" | "ready" | "error">("loading");
   const [sendState, setSendState] = useState<SendState>("idle");
   const [sendError, setSendError] = useState<string | null>(null);
@@ -86,12 +90,22 @@ export function ProjectChats() {
 
   const loadLaunchedJobs = useCallback(async (chat: Chat, request: number) => {
     const isCurrent = () => selectionRequest.current === request;
-    setLaunchedJobs([]);
+    setLaunchedJobIds([]);
     setLaunchedJobsState("loading");
     try {
-      const jobs = await fetchChatJobs(chat.id);
+      const jobs = (await fetchChatJobs(chat.id)).filter((job) => job.chatId === chat.id);
       if (!isCurrent()) return;
-      setLaunchedJobs(jobs.filter((job) => job.chatId === chat.id));
+      // Live job state arrives through SSE into the store, so the list reads it from there.
+      useStore.setState((state) => {
+        const updated = { ...state.jobs };
+        for (const job of jobs) {
+          const existing = updated[job.id];
+          if (existing && Date.parse(existing.updatedAt) >= Date.parse(job.updatedAt)) continue;
+          updated[job.id] = enrichJob(job as JobSummary);
+        }
+        return { jobs: updated };
+      });
+      setLaunchedJobIds(jobs.map((job) => job.id));
       setLaunchedJobsState("ready");
     } catch {
       if (isCurrent()) setLaunchedJobsState("error");
@@ -126,7 +140,7 @@ export function ProjectChats() {
     setProjects([]);
     setSelected(null);
     setMessages([]);
-    setLaunchedJobs([]);
+    setLaunchedJobIds([]);
     setTaskLinks([]);
     Promise.all([fetchChats(projectId), fetchProjects()])
       .then(([chatResponse, projectResponse]) => {
