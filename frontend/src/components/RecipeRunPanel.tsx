@@ -164,7 +164,8 @@ function RecipeContinuation({ jobId, run, recovery }: { jobId: string; run: Reci
 
 /** Nesting depth of a step inside block invocations, e.g. "review@1/lint" is 1. */
 function stepPathDepth(stepPath: string): number {
-  return stepPath.split("/").length - 1;
+  // Block children nest as "block@N/child", map and loop iterations as "step@N#index".
+  return (stepPath.match(/\//g)?.length ?? 0) + (stepPath.match(/@\d+#\d+/g)?.length ?? 0);
 }
 
 function RunSteps({ jobId, run, initialStepId, initialAttemptId }: { jobId: string; run: RecipeRun; initialStepId?: string; initialAttemptId?: string }) {

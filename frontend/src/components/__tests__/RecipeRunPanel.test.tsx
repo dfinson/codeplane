@@ -66,15 +66,18 @@ it("indents steps nested inside block invocations", async () => {
 });
 
 it("labels map and loop iterations with their position and non-positional key", async () => {
-  const step = (id: string, iterationIndex: number | null, iterationKey: string | null, parentStepInstanceId: string | null = "fan") => ({
-    id, runId: "job-run-2", stepPath: id, parentStepInstanceId, iterationIndex, iterationKey,
+  const step = (id: string, stepPath: string, iterationIndex: number | null, iterationKey: string | null, parentStepInstanceId: string | null = "fan") => ({
+    id, runId: "job-run-2", stepPath, parentStepInstanceId, iterationIndex, iterationKey,
     definition: { id, title: `Step ${id}`, instructions: "", runner: { kind: "command", argv: ["true"], timeoutSeconds: 60 }, capabilities: [], outputs: [] },
     state: "succeeded", reason: null, currentAttemptId: null, version: 1,
     createdAt: "2026-11-16T09:00:00Z", updatedAt: "2026-11-16T09:00:00Z",
   });
-  vi.mocked(fetchRecipeRunSteps).mockResolvedValue({ items: [step("fan", null, null, null), step("keyed", 0, "src/app.ts"), step("positional", 1, "1")], nextCursor: null } as unknown as Awaited<ReturnType<typeof fetchRecipeRunSteps>>);
+  vi.mocked(fetchRecipeRunSteps).mockResolvedValue({ items: [step("fan", "fan", null, null, null), step("keyed", "fan@1#0", 0, "src/app.ts"), step("positional", "fan@1#1", 1, "1"), step("nested", "review@1/fan@1#0", 0, "0", "elsewhere")], nextCursor: null } as unknown as Awaited<ReturnType<typeof fetchRecipeRunSteps>>);
   render(<RecipeRunPanel jobId="job" />);
   const keyed = (await screen.findByText("Step keyed")).closest("button")!;
+  expect(screen.getByText("Step fan").closest("button")).toHaveAttribute("data-step-depth", "0");
+  expect(keyed).toHaveAttribute("data-step-depth", "1");
+  expect(screen.getByText("Step nested").closest("button")).toHaveAttribute("data-step-depth", "2");
   expect(keyed).toHaveTextContent("Iteration 1: src/app.ts");
   expect(keyed).toHaveTextContent("Inside Step fan");
   const positional = screen.getByText("Step positional").closest("button")!;
