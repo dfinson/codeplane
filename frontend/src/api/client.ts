@@ -75,6 +75,15 @@ import type {
   SidecarTemplateListResponse,
   UpdateSidecarTemplateRequest,
   WorkspaceListResponse,
+  ChatTurnResponse,
+  CreateManualTaskLinkRequest,
+  JobMotivationsResponse,
+  LaunchJobFromChatRequest,
+  RepoSummaryResponse,
+  StoryResponse,
+  StoryVersionSummary,
+  SuggestNamesResponse,
+  TaskLinkResponse,
 } from "./types";
 
 const BASE = "/api";
@@ -498,7 +507,7 @@ export async function releaseUtilitySession(token: string): Promise<void> {
   });
 }
 
-export function suggestNames(prompt: string, copilotCredentialId?: string): Promise<import("./types").SuggestNamesResponse> {
+export function suggestNames(prompt: string, copilotCredentialId?: string): Promise<SuggestNamesResponse> {
   return request("/jobs/suggest-names", {
     method: "POST",
     body: JSON.stringify({ prompt, copilotCredentialId }),
@@ -679,8 +688,8 @@ export function fetchProjectTaskLinks(projectId: string): Promise<TaskLinkListRe
 
 export function createManualTaskLink(
   projectId: string,
-  body: import("./types").CreateManualTaskLinkRequest,
-): Promise<import("./types").TaskLinkResponse> {
+  body: CreateManualTaskLinkRequest,
+): Promise<TaskLinkResponse> {
   return request(`/settings/projects/${encodeURIComponent(projectId)}/task-links`, {
     method: "POST",
     body: JSON.stringify(body),
@@ -690,7 +699,7 @@ export function createManualTaskLink(
 export function startTaskLink(
   projectId: string,
   taskLinkId: string,
-): Promise<import("./types").TaskLinkResponse> {
+): Promise<TaskLinkResponse> {
   return request(
     `/settings/projects/${encodeURIComponent(projectId)}/task-links/${encodeURIComponent(taskLinkId)}/start`,
     { method: "POST" },
@@ -717,7 +726,7 @@ export function addChatMessage(chatId: string, content: string): Promise<ChatMes
   });
 }
 
-export function sendChatTurn(chatId: string, content: string): Promise<import("./types").ChatTurnResponse> {
+export function sendChatTurn(chatId: string, content: string): Promise<ChatTurnResponse> {
   return request(`/chats/${encodeURIComponent(chatId)}/turns`, {
     method: "POST",
     body: JSON.stringify({ role: "user", content }),
@@ -734,8 +743,8 @@ export function fetchChatJobs(chatId: string): Promise<Job[]> {
 
 export function launchJobFromChat(
   chatId: string,
-  body: import("./types").LaunchJobFromChatRequest,
-): Promise<import("./types").CreateJobResponse> {
+  body: LaunchJobFromChatRequest,
+): Promise<CreateJobResponse> {
   return request(`/chats/${encodeURIComponent(chatId)}/launch-job`, {
     method: "POST",
     body: JSON.stringify(body),
@@ -1192,7 +1201,7 @@ export function fetchSharedTelemetry(token: string): Promise<Record<string, unkn
 export function fetchJobStory(
   jobId: string,
   opts: { regenerate?: boolean; version?: number } = {},
-): Promise<import("./types").StoryResponse> {
+): Promise<StoryResponse> {
   const params = new URLSearchParams();
   if (opts.regenerate) params.set("regenerate", "true");
   if (opts.version != null) params.set("version", String(opts.version));
@@ -1201,14 +1210,14 @@ export function fetchJobStory(
 }
 
 /** List a job's stored story versions, newest first. */
-export function fetchJobStoryVersions(jobId: string): Promise<import("./types").StoryVersionSummary[]> {
+export function fetchJobStoryVersions(jobId: string): Promise<StoryVersionSummary[]> {
   return request(`/jobs/${encodeURIComponent(jobId)}/story/versions`);
 }
 
 // Diff motivations
 // ---------------------------------------------------------------------------
 
-export function fetchJobMotivations(jobId: string): Promise<import("./types").JobMotivationsResponse> {
+export function fetchJobMotivations(jobId: string): Promise<JobMotivationsResponse> {
   return request(`/jobs/${encodeURIComponent(jobId)}/motivations`);
 }
 
@@ -1220,7 +1229,7 @@ export * from "./client-analytics";
 export type { RepoJobSummary, RepoCostSummary, RepoSummaryResponse } from "./types";
 
 
-export function fetchRepoSummary(repoPath: string): Promise<import("./types").RepoSummaryResponse> {
+export function fetchRepoSummary(repoPath: string): Promise<RepoSummaryResponse> {
   return request(`/settings/repos/${encodeURIComponent(repoPath)}/summary`);
 }
 

@@ -1,5 +1,6 @@
-import { useState, useEffect, useCallback, useMemo, useRef } from "react";
+import { useState, useEffect, useCallback, useLayoutEffect, useMemo, useRef } from "react";
 import { useNavigate } from "react-router-dom";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import { toast } from "sonner";
 import { useShallow } from "zustand/react/shallow";
 import { ArrowLeft, Search } from "lucide-react";
@@ -146,17 +147,77 @@ export function HistoryScreen() {
           No archived jobs{search ? " matching your search" : ""}
         </p>
       ) : (
-        <div className="space-y-2">
-          {filtered.map((job) => (
-            <HistoryRow key={job.id} job={job} onNavigate={() => navigate(`/jobs/${job.id}`)} />
-          ))}
+        <div>
+          <HistoryList jobs={filtered} onNavigate={(jobId) => navigate(`/jobs/${jobId}`)} />
           {hasMore && (
-            <Button variant="ghost" className="w-full" onClick={loadMore} disabled={loadingMore}>
+            <Button variant="ghost" className="w-full mt-2" onClick={loadMore} disabled={loadingMore}>
               {loadingMore ? "Loading..." : "Load more"}
             </Button>
           )}
         </div>
       )}
+    </div>
+  );
+}
+
+const ROW_GAP_PX = 8;
+
+// The app shell's <main> is the scroll container, so rows are virtualized
+// against it with the list's offset inside it as the scroll margin.
+function HistoryList({ jobs, onNavigate }: { jobs: JobSummary[]; onNavigate: (jobId: string) => void }) {
+  const listRef = useRef<HTMLDivElement>(null);
+  const [scrollElement, setScrollElement] = useState<HTMLElement | null>(null);
+  const [scrollMargin, setScrollMargin] = useState(0);
+
+  useLayoutEffect(() => {
+    const list = listRef.current;
+    const main = list?.closest("main") ?? null;
+    if (!list || !main) return;
+    const measure = () => {
+      setScrollMargin(list.getBoundingClientRect().top - main.getBoundingClientRect().top + main.scrollTop);
+    };
+    setScrollElement(main);
+    measure();
+    window.addEventListener("resize", measure);
+    return () => window.removeEventListener("resize", measure);
+  }, []);
+
+  const virtualizer = useVirtualizer({
+    count: jobs.length,
+    getScrollElement: () => scrollElement,
+    estimateSize: () => 96,
+    gap: ROW_GAP_PX,
+    overscan: 8,
+    scrollMargin,
+    getItemKey: (index) => jobs[index]?.id ?? index,
+  });
+
+  if (!scrollElement) {
+    return (
+      <div ref={listRef} className="space-y-2">
+        {jobs.map((job) => (
+          <HistoryRow key={job.id} job={job} onNavigate={() => onNavigate(job.id)} />
+        ))}
+      </div>
+    );
+  }
+
+  return (
+    <div ref={listRef} style={{ height: `${virtualizer.getTotalSize()}px`, position: "relative", width: "100%" }}>
+      {virtualizer.getVirtualItems().map((item) => {
+        const job = jobs[item.index];
+        if (!job) return null;
+        return (
+          <div
+            key={item.key}
+            data-index={item.index}
+            ref={virtualizer.measureElement}
+            style={{ position: "absolute", top: 0, left: 0, width: "100%", transform: `translateY(${item.start - scrollMargin}px)` }}
+          >
+            <HistoryRow job={job} onNavigate={() => onNavigate(job.id)} />
+          </div>
+        );
+      })}
     </div>
   );
 }

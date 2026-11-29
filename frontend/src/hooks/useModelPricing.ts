@@ -27,10 +27,7 @@ export function useModelPricing(model: string | undefined): ModelPricing | null 
           _pricingCache.set(model, entry);
           return entry;
         })
-        .catch(() => {
-          _pricingCache.set(model, null);
-          return null;
-        })
+        .catch(() => null)
         .finally(() => _pricingInflight.delete(model));
       _pricingInflight.set(model, promise);
     }

@@ -312,6 +312,11 @@ export interface AppState {
    */
   upsertJobs: (jobs: JobSummary[], readSeq: number) => void;
   /**
+   * Apply a local write (optimistic or confirmed) to an existing job. It orders
+   * like an SSE event, so reads that started earlier cannot revert it.
+   */
+  patchJob: (jobId: string, patch: Partial<JobSummary>) => void;
+  /**
    * Bulk-apply a full job snapshot from the hydration endpoint. `readSeq` comes
    * from `beginJobRead()`; a stale snapshot keeps the live job record,
    * approvals and streaming state and only fills missing slices.

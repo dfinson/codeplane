@@ -186,6 +186,7 @@ function TrailStory({ jobId, onOpenFile }: { jobId: string; onOpenFile?: (path: 
   const [viewed, setViewed] = useState<StoryResponse | null>(null);
   const [versions, setVersions] = useState<StoryVersionSummary[] | null>(null);
   const [versionLoading, setVersionLoading] = useState(false);
+  const [versionError, setVersionError] = useState<string | null>(null);
   const latestVersion = story?.version ?? null;
   const versionCount = story?.versionCount ?? 0;
 
@@ -239,6 +240,7 @@ function TrailStory({ jobId, onOpenFile }: { jobId: string; onOpenFile?: (path: 
     versionRequest.current++;
     setViewed(null);
     setVersionLoading(false);
+    setVersionError(null);
   }, []);
 
   // A new latest version resets the picker to the latest.
@@ -270,13 +272,13 @@ function TrailStory({ jobId, onOpenFile }: { jobId: string; onOpenFile?: (path: 
       }
       const request = ++versionRequest.current;
       setVersionLoading(true);
-      setError(null);
+      setVersionError(null);
       try {
         const res = await fetchJobStory(jobId, { version });
         if (request === versionRequest.current) setViewed(res);
       } catch (err: unknown) {
         if (request === versionRequest.current) {
-          setError(err instanceof Error ? err.message : "Failed to load story version");
+          setVersionError(err instanceof Error ? err.message : "Failed to load story version");
         }
       } finally {
         if (request === versionRequest.current) setVersionLoading(false);
@@ -316,7 +318,14 @@ function TrailStory({ jobId, onOpenFile }: { jobId: string; onOpenFile?: (path: 
           ))}
         </select>
         <span>of {versionCount}</span>
-        {viewed && (
+        {versionLoading && <span>Loading…</span>}
+        {versionError && (
+          <span role="alert" className="flex items-center gap-1 text-yellow-400">
+            <AlertTriangle size={10} />
+            Couldn't load that version: {versionError}
+          </span>
+        )}
+        {(viewed || versionError) && (
           <button
             type="button"
             onClick={showLatest}

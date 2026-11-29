@@ -50,7 +50,7 @@ export function JobLineage({ jobId, parentJobId, related, linkParent = false }: 
       )}
       {childCount > 0 && (
         <Tooltip content="Child jobs started from this job that are loaded in this view">
-          <span className="inline-flex items-center gap-1 rounded-full border border-border px-1.5 py-0.5">
+          <span tabIndex={0} className="inline-flex items-center gap-1 rounded-full border border-border px-1.5 py-0.5 focus:outline-none focus-visible:ring-1 focus-visible:ring-primary">
             <GitFork size={10} aria-hidden />
             {childCount} child job{childCount === 1 ? "" : "s"}
           </span>

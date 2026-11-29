@@ -174,6 +174,7 @@ function SessionIdentityDetails({ job }: { job: JobSummary }) {
                     <p key={child.id}>Child job: <Link className={actionClass} to={`/jobs/${encodeURIComponent(child.id)}`}>{child.title || child.id}</Link> ({child.state})</p>
                   ))
                   : <p className="text-muted-foreground">No child jobs on this page.</p>}
+                <p className="text-muted-foreground">Cancelling a parent job also cancels its active child jobs.</p>
               </nav>
               {directory.job.source === "managed" && (
                 <form className="space-y-2 border-t border-border pt-3" onSubmit={(event) => { event.preventDefault(); void send(); }}>

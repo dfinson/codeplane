@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import {
   beginJobRead,
+  resetJobReadOrder,
   useStore,
   selectJobs,
   selectApprovals,
@@ -288,6 +289,7 @@ function makeCurrentJobSlice(jobId: string) {
 // ---------------------------------------------------------------------------
 
 beforeEach(() => {
+  resetJobReadOrder();
   useStore.setState({
     trackerOperations: {},
     trackerOperationLoads: {},
@@ -444,6 +446,65 @@ describe("REST read ordering against SSE events", () => {
     useStore.getState().hydrateJob(snapshotOf({ state: "review" }), readSeq);
 
     expect(selectJobs(useStore.getState())[jobId]?.state).toBe("review");
+  });
+
+  it("keeps a local patch when a read that started before it resolves later", () => {
+    useStore.setState({ jobs: { [jobId]: makeJob({ id: jobId, state: "review", archivedAt: null }) } });
+    const readSeq = beginJobRead();
+    useStore.getState().patchJob(jobId, { resolution: "discarded", archivedAt: "2025-01-01T00:03:00Z" });
+
+    useStore.getState().upsertJobs([makeJob({ id: jobId, state: "review", resolution: null, archivedAt: null })], readSeq);
+
+    const job = selectJobs(useStore.getState())[jobId]!;
+    expect(job.resolution).toBe("discarded");
+    expect(job.archivedAt).toBe("2025-01-01T00:03:00Z");
+  });
+
+  it("fills fields the store has never seen from a stale list read", () => {
+    useStore.setState({ jobs: { [jobId]: makeJob({ id: jobId, state: "running" }) } });
+    const readSeq = beginJobRead();
+    useStore.getState().dispatchSSEEvent("job.completed", { jobId, timestamp: "2025-01-01T00:00:05Z" });
+
+    useStore.getState().upsertJobs([makeJob({ id: jobId, state: "running", parentJobId: "job-parent" })], readSeq);
+
+    const job = selectJobs(useStore.getState())[jobId]!;
+    expect(job.state).toBe("completed");
+    expect(job.parentJobId).toBe("job-parent");
+  });
+
+  it("applies a stale read for a job the store no longer holds", () => {
+    useStore.setState({ jobs: { [jobId]: makeJob({ id: jobId, state: "running" }) } });
+    const readSeq = beginJobRead();
+    useStore.getState().dispatchSSEEvent("job.completed", { jobId, timestamp: "2025-01-01T00:00:05Z" });
+    useStore.setState({ jobs: {} });
+
+    useStore.getState().upsertJobs([makeJob({ id: jobId, state: "running", prompt: "From list" })], readSeq);
+    expect(selectJobs(useStore.getState())[jobId]?.prompt).toBe("From list");
+
+    useStore.setState({ jobs: {} });
+    useStore.getState().hydrateJob(snapshotOf({ state: "review" }), readSeq);
+    expect(selectJobs(useStore.getState())[jobId]?.state).toBe("review");
+  });
+
+  it("applies a fresh read after rejecting a stale one", () => {
+    useStore.setState({ jobs: { [jobId]: makeJob({ id: jobId, state: "running" }) } });
+    const staleRead = beginJobRead();
+    useStore.getState().dispatchSSEEvent("job.completed", { jobId, timestamp: "2025-01-01T00:00:05Z" });
+    useStore.getState().hydrateJob(snapshotOf({ state: "running" }), staleRead);
+    expect(selectJobs(useStore.getState())[jobId]?.state).toBe("completed");
+
+    const freshRead = beginJobRead();
+    useStore.getState().hydrateJob(snapshotOf({ state: "running", prompt: "Resumed" }), freshRead);
+
+    const job = selectJobs(useStore.getState())[jobId]!;
+    expect(job.state).toBe("running");
+    expect(job.prompt).toBe("Resumed");
+  });
+
+  it("ignores a patch for a job the store does not hold", () => {
+    useStore.setState({ jobs: {} });
+    useStore.getState().patchJob(jobId, { archivedAt: "2025-01-01T00:03:00Z" });
+    expect(selectJobs(useStore.getState())[jobId]).toBeUndefined();
   });
 
   it("keeps live transcript entries that arrived after the read on a fresh hydrate", () => {

@@ -181,7 +181,9 @@ export function JobDetailScreen() {
     ? sourceChat.title
     : sourceChatStatus === "loading"
       ? "Loading chat..."
-      : "Chat";
+      : sourceChatStatus === "error"
+        ? "Chat (details unavailable)"
+        : "Chat";
 
   // Map a transcript turnId to the nearest activity-timeline step turnId.
   // Many transcript turns have no corresponding step in the activity timeline;
@@ -404,22 +406,32 @@ export function JobDetailScreen() {
   // Hydrate activity timeline from snapshot (turn summaries).
   useEffect(() => {
     if (!jobId) return;
+    let cancelled = false;
     const readSeq = beginJobRead();
     fetchJobSnapshot(jobId)
-      .then((snapshot) => useStore.getState().hydrateJob(snapshot, readSeq))
+      .then((snapshot) => {
+        if (!cancelled) useStore.getState().hydrateJob(snapshot, readSeq);
+      })
       .catch(() => { /* best-effort */ });
+    return () => { cancelled = true; };
   }, [jobId]);
 
   // Load pending approvals so late-joining clients can approve/reject.
   useEffect(() => {
     if (!jobId) return;
+    let cancelled = false;
     fetchApprovals(jobId).then((approvals) => {
+      if (cancelled) return;
       useStore.setState((s) => {
         const updated = { ...s.approvals };
-        for (const a of approvals) updated[a.id] = a;
+        // A resolution that arrived over SSE while the list was in flight is newer than the list.
+        for (const a of approvals) {
+          if (!updated[a.id]?.resolvedAt) updated[a.id] = a;
+        }
         return { approvals: updated };
       });
-    }).catch((err) => console.error("Failed to fetch approvals", err));
+    }).catch((err) => { if (!cancelled) console.error("Failed to fetch approvals", err); });
+    return () => { cancelled = true; };
   }, [jobId]);
 
   // Load diff data: on mount and when job state changes (e.g. reaches terminal state).
@@ -447,11 +459,7 @@ export function JobDetailScreen() {
       const updated = await cancelJob(jobId);
       await archiveJob(jobId);
       useStore.getState().upsertJobs([updated as JobSummary], readSeq);
-      useStore.setState((s) => {
-        const existing = s.jobs[updated.id];
-        if (!existing) return s;
-        return { jobs: { ...s.jobs, [updated.id]: { ...existing, archivedAt: new Date().toISOString() } } };
-      });
+      useStore.getState().patchJob(updated.id, { archivedAt: new Date().toISOString() });
       toast.success("Job canceled and cleaned up");
       navigate(projectBoardUrl);
     } catch (e) { toast.error(String(e)); }
@@ -461,25 +469,15 @@ export function JobDetailScreen() {
     if (!jobId) return;
     setActionLoading(true);
     try {
-      const readSeq = beginJobRead();
       const result = await resumeJob(jobId);
-      const existing = useStore.getState().jobs[jobId];
-      if (existing) {
-        useStore.getState().upsertJobs([{
-          ...existing,
-          state: result.state,
-          branch: result.branch,
-          worktreePath: result.worktreePath,
-          updatedAt: result.updatedAt,
-          completedAt: null,
-          archivedAt: null,
-        }], readSeq);
-        useStore.setState((s) => {
-          const current = s.jobs[jobId];
-          if (!current) return s;
-          return { jobs: { ...s.jobs, [jobId]: { ...current, archivedAt: null } } };
-        });
-      }
+      useStore.getState().patchJob(jobId, {
+        state: result.state,
+        branch: result.branch,
+        worktreePath: result.worktreePath,
+        updatedAt: result.updatedAt,
+        completedAt: null,
+        archivedAt: null,
+      });
       toast.success(`Resumed: ${result.id}`);
       navigate(`/jobs/${jobId}`);
     } catch (e) { toast.error(String(e)); }
@@ -491,11 +489,7 @@ export function JobDetailScreen() {
     try {
       await resolveJob(jobId, "discard");
       await archiveJob(jobId);
-      useStore.setState((s) => {
-        const existing = s.jobs[jobId];
-        if (!existing) return s;
-        return { jobs: { ...s.jobs, [jobId]: { ...existing, resolution: "discarded", archivedAt: new Date().toISOString() } } };
-      });
+      useStore.getState().patchJob(jobId, { resolution: "discarded", archivedAt: new Date().toISOString() });
       toast.success(toastMsg);
       navigate(projectBoardUrl);
     } catch (e) { toast.error(String(e)); }
@@ -519,12 +513,10 @@ export function JobDetailScreen() {
         (refreshedSummary?.mergeStatus ?? null) === "conflict" ||
         ((res.conflictFiles?.length ?? 0) > 0) ||
         ((refreshedSummary?.conflictFiles?.length ?? 0) > 0);
-      useStore.setState((s) => {
-        const baseJob = s.jobs[jobId] ?? refreshedSummary;
-        if (!baseJob) return {};
-        const nextJob = action === "agent_merge"
+      const baseJob = useStore.getState().jobs[jobId];
+      if (baseJob) {
+        useStore.getState().patchJob(jobId, action === "agent_merge"
           ? {
-              ...baseJob,
               state: "running",
               resolution: null,
               archivedAt: null,
@@ -532,7 +524,6 @@ export function JobDetailScreen() {
               resolutionError: null,
             }
           : {
-              ...baseJob,
               resolution: res.resolution,
               prUrl: res.prUrl ?? baseJob.prUrl,
               conflictFiles: res.conflictFiles ?? baseJob.conflictFiles,
@@ -543,14 +534,8 @@ export function JobDetailScreen() {
                   : res.resolution === "conflict"
                     ? "conflict"
                     : baseJob.mergeStatus,
-            };
-        return {
-          jobs: {
-            ...s.jobs,
-            [jobId]: nextJob,
-          },
-        };
-      });
+            });
+      }
       if (res.prUrl) {
         toast.success("PR created", {
           description: res.prUrl,

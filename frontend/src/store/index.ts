@@ -192,6 +192,12 @@ export function beginJobRead(): number {
   return ++_jobOrderClock;
 }
 
+/** Forget applied-event ordering, e.g. between isolated test cases. */
+export function resetJobReadOrder(): void {
+  _jobOrderClock = 0;
+  _jobAppliedSeq.clear();
+}
+
 function markJobEventApplied(jobId: string): void {
   _jobAppliedSeq.set(jobId, ++_jobOrderClock);
 }
@@ -559,6 +565,17 @@ export const useStore = create<AppState>((set, get) => ({
         }
       }
       return { jobs: updated };
+    });
+  },
+
+  patchJob: (jobId, patch) => {
+    const current = get().jobs[jobId];
+    if (!current) return;
+    markJobEventApplied(jobId);
+    set((s) => {
+      const existing = s.jobs[jobId];
+      if (!existing) return s;
+      return { jobs: { ...s.jobs, [jobId]: { ...existing, ...patch } } };
     });
   },
 

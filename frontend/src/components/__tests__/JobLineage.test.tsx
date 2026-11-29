@@ -1,5 +1,5 @@
-import { describe, it, expect, beforeEach } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { act, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { useStore } from "../../store";
 import type { JobSummary } from "../../store";
@@ -14,6 +14,7 @@ function makeJob(overrides: Partial<JobSummary> = {}): JobSummary {
 }
 
 beforeEach(() => useStore.setState({ jobs: {} }));
+afterEach(() => vi.unstubAllGlobals());
 
 describe("JobLineage", () => {
   it("shows the parent title from the store and counts loaded children", () => {
@@ -28,6 +29,17 @@ describe("JobLineage", () => {
 
     rerender(<MemoryRouter><JobLineage jobId="parent" /></MemoryRouter>);
     expect(screen.getByTestId("job-lineage")).toHaveTextContent("2 child jobs");
+  });
+
+  it("explains the child count to keyboard users on focus", async () => {
+    useStore.setState({ jobs: { parent: makeJob({ id: "parent" }), child: makeJob({ id: "child", parentJobId: "parent" }) } });
+    vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+    render(<MemoryRouter><JobLineage jobId="parent" /></MemoryRouter>);
+
+    const badge = screen.getByText("1 child job");
+    expect(badge).toHaveAttribute("tabindex", "0");
+    act(() => badge.focus());
+    expect(await screen.findByRole("tooltip")).toHaveTextContent("Child jobs started from this job that are loaded in this view");
   });
 
   it("resolves lineage from caller-loaded jobs without double counting store children", () => {

@@ -313,7 +313,7 @@ describe("JobDetailScreen", () => {
     );
 
     await waitFor(() => expect(fetchChat).toHaveBeenCalledWith("chat-1"));
-    expect(await screen.findByRole("link", { name: "From chat: Chat" })).toHaveAttribute("href", "/chats/chat-1");
+    expect(await screen.findByRole("link", { name: "From chat: Chat (details unavailable)" })).toHaveAttribute("href", "/chats/chat-1");
     expect(screen.queryByText(/chat-1/)).not.toBeInTheDocument();
   });
 

@@ -114,6 +114,33 @@ describe("HistoryScreen paging and lineage", () => {
     expect(fetchJobs).toHaveBeenCalledTimes(2);
   });
 
+  it("renders only a window of rows when history is long", async () => {
+    const descriptor = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetHeight");
+    Object.defineProperty(HTMLElement.prototype, "offsetHeight", {
+      configurable: true,
+      get(this: HTMLElement) { return this.tagName === "MAIN" ? 600 : 96; },
+    });
+    try {
+      const items = Array.from({ length: 300 }, (_, i) => makeJob({ id: `job-${i}`, prompt: `Archived task ${i}` }));
+      vi.mocked(fetchJobs).mockResolvedValueOnce({ items, cursor: null, hasMore: false } as any);
+
+      render(
+        <MemoryRouter>
+          <main>
+            <HistoryScreen />
+          </main>
+        </MemoryRouter>,
+      );
+
+      await waitFor(() => expect(screen.getAllByText(/^Archived task \d+$/).length).toBeGreaterThan(0));
+      const rendered = screen.getAllByText(/^Archived task \d+$/).length;
+      expect(rendered).toBeLessThan(50);
+      expect(screen.queryByText("Archived task 299")).not.toBeInTheDocument();
+    } finally {
+      if (descriptor) Object.defineProperty(HTMLElement.prototype, "offsetHeight", descriptor);
+    }
+  });
+
   it("shows the parent job of an archived child job", async () => {
     vi.mocked(fetchJobs).mockResolvedValueOnce({
       items: [makeJob(), makeJob({ id: "job-child", prompt: "Child task", parentJobId: "job-1", title: "Child title" })],

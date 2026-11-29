@@ -102,4 +102,25 @@ describe("StorySubView", () => {
     expect(screen.getAllByText("Overview").length).toBeGreaterThan(0);
     expect(screen.queryByRole("button", { name: "Show latest" })).not.toBeInTheDocument();
   });
+
+  it("keeps the story visible when an older version fails to load", async () => {
+    vi.mocked(fetchJobStoryVersions).mockResolvedValue([
+      { version: 2, createdAt: "2026-05-02T10:00:00Z", model: null },
+      { version: 1, createdAt: "2026-05-01T10:00:00Z", model: null },
+    ]);
+    vi.mocked(fetchJobStory).mockRejectedValue(new Error("Version 1 not found"));
+    useStore.setState({ stories: { "job-1": { ...story, version: 2, versionCount: 2 } } });
+    render(<StorySubView jobId="job-1" />);
+
+    const picker = await screen.findByLabelText("Story version");
+    await screen.findByRole("option", { name: /^v1/ });
+    fireEvent.change(picker, { target: { value: "1" } });
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't load that version: Version 1 not found");
+    expect(screen.getAllByText("Overview").length).toBeGreaterThan(0);
+
+    fireEvent.click(screen.getByRole("button", { name: "Show latest" }));
+    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+    expect(screen.getAllByText("Overview").length).toBeGreaterThan(0);
+  });
 });

@@ -41,13 +41,7 @@ export function CompleteJobDialog({ job, open, onClose, onArchived }: CompleteJo
     setError(null);
     try {
       await archiveJob(job.id);
-      useStore.setState((s) => {
-        const existing = s.jobs[job.id];
-        if (!existing) return s;
-        return {
-          jobs: { ...s.jobs, [job.id]: { ...existing, archivedAt: new Date().toISOString() } },
-        };
-      });
+      useStore.getState().patchJob(job.id, { archivedAt: new Date().toISOString() });
       onClose();
       onArchived?.();
     } catch (err) {
