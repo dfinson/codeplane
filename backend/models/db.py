@@ -310,7 +310,10 @@ class JobRow(Base):
     tail_offset: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     ingest_checkpoint: Mapped[str | None] = mapped_column(Text, nullable=True)
     mode: Mapped[str] = mapped_column(String, nullable=False, default="standard", server_default="standard")
-    story_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Set when the current story is stale (trail data changed or a regenerate
+    # was requested); the story drain loop appends a new version and clears it.
+    # Story content itself lives only in job_story_versions.
+    story_refresh_requested_at: Mapped[datetime | None] = mapped_column(TZDateTime, nullable=True)
     trail_state_snapshot: Mapped[str | None] = mapped_column(Text, nullable=True)  # JSON
     artifact_collection_status: Mapped[str] = mapped_column(
         String, nullable=False, default="pending", server_default="pending"
@@ -536,6 +539,32 @@ class DiffSnapshotRow(Base):
     diff_json: Mapped[str] = mapped_column(Text, nullable=False)  # JSON
 
     __table_args__ = (Index("idx_diff_snapshots_job_id", "job_id"),)
+
+
+class JobStoryVersionRow(Base):
+    """One generated code-review story for a job.
+
+    Versions are append-only and numbered from 1 per job; the highest version
+    is the current story. Regeneration appends instead of overwriting.
+    """
+
+    __tablename__ = "job_story_versions"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    job_id: Mapped[str] = mapped_column(
+        String, ForeignKey("jobs.id", ondelete="CASCADE", name="fk_job_story_versions_job_id"), nullable=False
+    )
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    story_json: Mapped[str] = mapped_column(Text, nullable=False)
+    # Narrator model that produced the story, when known.
+    model: Mapped[str | None] = mapped_column(String, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(TZDateTime, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint("job_id", "version", name="uq_job_story_versions_job_id_version"),
+        CheckConstraint("version >= 1", name="ck_job_story_versions_version"),
+        CheckConstraint("json_valid(story_json)", name="ck_job_story_versions_story_json"),
+    )
 
 
 class StepRow(Base):

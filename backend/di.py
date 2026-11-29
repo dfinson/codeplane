@@ -30,6 +30,7 @@ from backend.persistence.recipe_repo import RecipeRepository
 from backend.persistence.recipe_run_repo import RecipeRunRepository
 from backend.persistence.sidecar_template_repo import SidecarTemplateRepository
 from backend.persistence.step_repo import StepRepository
+from backend.persistence.story_version_repo import StoryVersionRepository
 from backend.persistence.task_link_repo import TaskLinkRepository
 from backend.persistence.telemetry_spans_repo import TelemetrySpansRepository
 from backend.persistence.telemetry_summary_repo import TelemetrySummaryRepository
@@ -354,6 +355,10 @@ class RequestProvider(Provider):
         git_service: GitService,
     ) -> ProjectService:
         return ProjectService(project_repo, config, git_service)
+
+    @provide
+    def story_version_repo(self, session: AsyncSession) -> StoryVersionRepository:
+        return StoryVersionRepository(session)
 
     @provide
     def task_link_repo(self, session: AsyncSession) -> TaskLinkRepository:

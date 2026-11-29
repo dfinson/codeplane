@@ -1426,6 +1426,16 @@ class StoryResponse(CamelModel):
     has_decisions: bool = False
     has_backtracks: bool = False
     pending: bool = False  # True when story is being generated in background
+    version: int | None = None  # Stored version served; None while nothing is stored
+    version_count: int = 0
+
+
+class StoryVersionSummary(CamelModel):
+    """One stored story version for a job."""
+
+    version: int
+    created_at: datetime
+    model: str | None = None
 
 
 # ---------------------------------------------------------------------------

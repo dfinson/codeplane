@@ -35,6 +35,7 @@ from backend.models.api_schemas import (
     StepListResponse,
     StoryBlock,
     StoryResponse,
+    StoryVersionSummary,
     TimelineListResponse,
     TranscriptListResponse,
     TranscriptPayload,
@@ -45,6 +46,7 @@ from backend.models.domain import JobState, Resolution
 from backend.models.events import TRANSCRIPT_KINDS, EventKind
 from backend.persistence.approval_repo import ApprovalRepository
 from backend.persistence.event_repo import EventRepository
+from backend.persistence.story_version_repo import StoryVersionRepository
 from backend.persistence.telemetry_spans_repo import TelemetrySpansRepository
 from backend.services.artifacts.diff_service import DiffService
 from backend.services.events.event_bus import EventBus
@@ -585,62 +587,68 @@ async def unarchive_job(
 @router.get("/jobs/{job_id}/story", response_model=StoryResponse)
 async def get_job_story(
     job_id: str,
+    svc: FromDishka[JobService],
+    repo: FromDishka[StoryVersionRepository],
     session: FromDishka[AsyncSession],
     regenerate: bool = False,
+    version: Annotated[int | None, Query(ge=1, description="Story version; latest when omitted")] = None,
 ) -> StoryResponse:
-    """Return a cached code-review story for a job.
+    """Return a stored code-review story version for a job.
 
-    Stories are pre-generated in the background as soon as a job enters
-    review state.  This endpoint reads from the DB cache only — it never
-    blocks on LLM generation.
+    Stories are generated in the background once a job enters review and are
+    stored as numbered versions. This endpoint only reads stored versions; it
+    never blocks on LLM generation.
 
-    Pass ?regenerate=true to force a fresh generation (fire-and-forget;
-    returns empty immediately and the background loop will populate it).
+    Pass ?version=N for a prior version. Pass ?regenerate=true to request a
+    new version (fire-and-forget; the background loop appends it and earlier
+    versions are kept).
     """
-    from sqlalchemy import text as sa_text
-
-    # Verify job exists
-    exists = await session.execute(
-        sa_text("SELECT 1 FROM jobs WHERE id = :jid"),
-        {"jid": job_id},
-    )
-    if exists.scalar_one_or_none() is None:
-        raise HTTPException(status_code=404, detail="Job not found")
+    await svc.get_job(job_id)
+    version_count = await repo.count(job_id)
 
     if regenerate:
-        # Clear the cached column so the drain loop regenerates it
-        await session.execute(
-            sa_text("UPDATE jobs SET story_text = NULL WHERE id = :jid"),
-            {"jid": job_id},
-        )
+        await repo.request_refresh([job_id])
         await session.commit()
-        return StoryResponse(job_id=job_id, blocks=[], cached=False, pending=True)
+        return StoryResponse(job_id=job_id, pending=True, version_count=version_count)
 
-    # Read from cache only
-    row = await session.execute(
-        sa_text("SELECT story_text FROM jobs WHERE id = :jid"),
-        {"jid": job_id},
+    if version is not None:
+        stored = await repo.get(job_id, version)
+        if stored is None:
+            raise HTTPException(status_code=404, detail=f"Story version {version} not found")
+    else:
+        # A requested refresh is served as pending so clients poll for the new version.
+        if await repo.refresh_requested(job_id):
+            return StoryResponse(job_id=job_id, pending=True, version_count=version_count)
+        stored = await repo.latest(job_id)
+        if stored is None:
+            # Not yet generated — the background drain loop will produce it
+            return StoryResponse(job_id=job_id, pending=True)
+
+    payload = stored.story
+    return StoryResponse(
+        job_id=job_id,
+        blocks=[StoryBlock(**b) for b in payload.get("blocks", [])],
+        cached=True,
+        beat_count=payload.get("beat_count", 0),
+        has_decisions=payload.get("has_decisions", False),
+        has_backtracks=payload.get("has_backtracks", False),
+        version=stored.version,
+        version_count=version_count,
     )
-    cached = row.scalar_one_or_none()
-    if cached:
-        import json
 
-        try:
-            payload = json.loads(cached)
-            blocks = [StoryBlock(**b) for b in payload.get("blocks", [])]
-            return StoryResponse(
-                job_id=job_id,
-                blocks=blocks,
-                cached=True,
-                beat_count=payload.get("beat_count", 0),
-                has_decisions=payload.get("has_decisions", False),
-                has_backtracks=payload.get("has_backtracks", False),
-            )
-        except (json.JSONDecodeError, TypeError):
-            pass
 
-    # Not yet generated — the background drain loop will produce it
-    return StoryResponse(job_id=job_id, blocks=[], cached=False, pending=True)
+@router.get("/jobs/{job_id}/story/versions", response_model=list[StoryVersionSummary])
+async def list_job_story_versions(
+    job_id: str,
+    svc: FromDishka[JobService],
+    repo: FromDishka[StoryVersionRepository],
+) -> list[StoryVersionSummary]:
+    """List a job's stored story versions, newest first."""
+    await svc.get_job(job_id)
+    return [
+        StoryVersionSummary(version=v.version, created_at=v.created_at, model=v.model)
+        for v in await repo.list_versions(job_id)
+    ]
 
 
 # ---------------------------------------------------------------------------

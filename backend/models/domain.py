@@ -282,6 +282,18 @@ SIDECAR_ENRICHER = "enricher"  # trail enrichment + activity titles
 
 
 @dataclass
+class StoryVersion:
+    """One append-only generated code-review story for a job (``job_story_versions``)."""
+
+    id: str
+    job_id: str
+    version: int
+    story: dict[str, Any]
+    model: str | None
+    created_at: datetime
+
+
+@dataclass
 class Chat:
     """A persistent, purely conversational Chat with no git footprint.
 

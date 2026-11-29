@@ -247,7 +247,7 @@ async def test_loader_error_remains_explicit_without_estimated_story(blocked_tok
 
     started, release = blocked_tokenizer
     release.touch()
-    session = _make_session_mock(story_text=None)
+    session = _make_session_mock()
     completer = AsyncMock()
     story = service.StoryService(completer)
     with pytest.raises(tokenizer.StoryTokenizerError, match="controlled tokenizer cache loader failure"):
@@ -349,7 +349,7 @@ async def start_empty_story_drain():
         await connection.run_sync(Base.metadata.create_all)
     queried = asyncio.Event()
     def after_query(connection, cursor, statement, parameters, context, many):
-        if "story_text IS NULL" in statement:
+        if "job_story_versions" in statement:
             queried.set()
     event.listen(engine.sync_engine, "after_cursor_execute", after_query)
     task = asyncio.create_task(StoryService(NoModel(), async_sessionmaker(engine)).drain_loop())
