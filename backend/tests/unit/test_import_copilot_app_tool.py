@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import importlib.util
 import sqlite3
@@ -168,3 +169,15 @@ def test_promote_refuses_when_target_changed_since_stage(tmp_path: Path) -> None
         tool.cmd_promote(args)
 
     assert not (home / "data.db.pending").exists()
+
+
+def test_verify_refuses_a_run_staged_before_scoped_verification(tmp_path: Path) -> None:
+    run = tool.Run(tmp_path / "runs", "r1")
+    run.root.mkdir(parents=True)
+    run.write("manifest.json", {"copilot_home": str(tmp_path / "app"), "captured_at": "2026-11-26T12:00:00+00:00"})
+
+    args = tool.parse_args(["verify", "--runs", str(tmp_path / "runs"), "--run-id", "r1"])
+    with pytest.raises(tool.ImportToolError, match="predates scoped verification"):
+        asyncio.run(tool.cmd_verify(args))
+
+    assert not (run.root / "home").exists()

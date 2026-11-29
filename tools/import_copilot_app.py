@@ -39,13 +39,14 @@ from backend.persistence.governance_ownership import GovernanceRuntimeLease
 from backend.persistence.source_session_link_repo import RollbackRefusedError
 from backend.services.ingest.copilot_app_import import (
     ImportPlan,
+    StageScope,
     build_plan,
     default_cutoff,
     load_target_state,
     rollback_run,
     stage_import,
 )
-from backend.services.ingest.copilot_app_source import SourcePaths, SubprocessGit, load_snapshot
+from backend.services.ingest.copilot_app_source import SourcePaths, SubprocessGit, load_snapshot, read_only_uri
 
 DEFAULT_COPILOT_HOME = Path.home() / ".copilot"
 
@@ -66,7 +67,7 @@ def backup_database(source: Path, destination: Path) -> None:
     destination.parent.mkdir(parents=True, exist_ok=True)
     if destination.exists():
         raise ImportToolError(f"refusing to overwrite {destination}")
-    src = sqlite3.connect(f"{source.resolve().as_uri()}?mode=ro", uri=True)
+    src = sqlite3.connect(read_only_uri(source), uri=True)
     try:
         dst = sqlite3.connect(destination)
         try:
@@ -98,7 +99,7 @@ def _rows_by_rowid(connection: sqlite3.Connection, table: str) -> Iterator[tuple
 
 def fingerprint(path: Path) -> dict[str, dict[str, Any]]:
     """Per-table row count and a hash of every row in rowid order."""
-    connection = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
+    connection = sqlite3.connect(read_only_uri(path), uri=True)
     try:
         result: dict[str, dict[str, Any]] = {}
         for table in _tables(connection):
@@ -212,14 +213,21 @@ def isolate_codeplane_home(directory: Path) -> None:
     backend_config._codeplane_dir = directory
 
 
-async def plan_against(db_path: Path, paths: SourcePaths, *, captured_at: datetime, cutoff: datetime) -> ImportPlan:
+async def plan_against(
+    db_path: Path,
+    paths: SourcePaths,
+    *,
+    captured_at: datetime,
+    cutoff: datetime,
+    scope: StageScope | None = None,
+) -> ImportPlan:
     engine = create_engine(db_path)
     try:
         target = await load_target_state(create_session_factory(engine))
     finally:
         await engine.dispose()
     snapshot = load_snapshot(paths, captured_at=captured_at)
-    return build_plan(snapshot, target, cutoff=cutoff, git=SubprocessGit(), paths=paths)
+    return build_plan(snapshot, target, cutoff=cutoff, git=SubprocessGit(), paths=paths, scope=scope)
 
 
 async def stage_into(db_path: Path, plan: ImportPlan, paths: SourcePaths, run_id: str) -> dict[str, Any]:
@@ -294,13 +302,14 @@ async def cmd_stage(args: argparse.Namespace) -> dict[str, Any]:
             "days": args.days,
             "baseline_fingerprint": baseline,
             "jobs": {job.source_id: job.job_id for job in plan.jobs},
+            "sessions": plan.scope().to_dict(),
         },
     )
     return {"plan": plan.summary(), "report": report}
 
 
 def _count(path: Path, sql: str, params: tuple[Any, ...] = ()) -> int:
-    connection = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
+    connection = sqlite3.connect(read_only_uri(path), uri=True)
     try:
         return int(connection.execute(sql, params).fetchone()[0])
     finally:
@@ -323,8 +332,8 @@ def _missing_or_different(
 
 def changed_baseline_rows(baseline: Path, stage: Path) -> dict[str, int]:
     """Rows of the migrated baseline that are missing or different in the stage."""
-    before = sqlite3.connect(f"{baseline.resolve().as_uri()}?mode=ro", uri=True)
-    after = sqlite3.connect(f"{stage.resolve().as_uri()}?mode=ro", uri=True)
+    before = sqlite3.connect(read_only_uri(baseline), uri=True)
+    after = sqlite3.connect(read_only_uri(stage), uri=True)
     try:
         changed: dict[str, int] = {}
         for table in _tables(before):
@@ -372,7 +381,7 @@ def stage_checks(run: Run, report: dict[str, Any]) -> dict[str, Any]:
 
 
 def _job_ids(path: Path) -> dict[str, str]:
-    connection = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
+    connection = sqlite3.connect(read_only_uri(path), uri=True)
     try:
         return dict(connection.execute("SELECT sdk_session_id, id FROM jobs WHERE sdk_session_id IS NOT NULL"))
     finally:
@@ -382,6 +391,9 @@ def _job_ids(path: Path) -> dict[str, str]:
 async def cmd_verify(args: argparse.Namespace) -> dict[str, Any]:
     run = Run(args.runs, args.run_id)
     manifest = run.manifest()
+    if "sessions" not in manifest:
+        raise ImportToolError(f"run {args.run_id} predates scoped verification; stage it again under a new run id")
+    scope = StageScope.from_dict(manifest["sessions"])
     report = json.loads((run.root / "report.json").read_text(encoding="utf-8"))
     isolate_codeplane_home(run.root / "home")
     paths = SourcePaths.for_home(Path(manifest["copilot_home"]))
@@ -389,19 +401,21 @@ async def cmd_verify(args: argparse.Namespace) -> dict[str, Any]:
     cutoff = datetime.fromisoformat(manifest["cutoff"])
     result: dict[str, Any] = {"stage": stage_checks(run, report)}
 
-    # Idempotence: running the same import again over the stage creates nothing. Sessions that
-    # were still active keep writing after capture, so appends on the rerun are reported as
-    # source growth rather than failures; any new divergence or other problem still fails.
+    # Idempotence: running the same import again over the stage creates nothing. The source keeps
+    # changing after capture, so both re-plans stay within the stage's sessions: appends from
+    # sessions that kept running are source growth, and sessions that appeared, finished or were
+    # resumed since are reported as outside the scope. Any other difference still fails.
     rerun = run.db("verify-rerun")
     if rerun.parent.exists():
         shutil.rmtree(rerun.parent)
     rerun.parent.mkdir(parents=True)
     shutil.copyfile(run.db("stage"), rerun)
-    plan = await plan_against(rerun, paths, captured_at=captured_at, cutoff=cutoff)
+    plan = await plan_against(rerun, paths, captured_at=captured_at, cutoff=cutoff, scope=scope)
     rerun_report = await stage_into(rerun, plan, paths, f"{run.run_id}-verify-rerun")
     staged_problems = report.get("problems", {})
     result["rerun"] = {key: rerun_report[key] for key in ("projects_created", "jobs_created", "chats_created")}
     result["rerun"]["source_growth"] = {key: rerun_report[key] for key in ("jobs_appended", "chats_appended", "events")}
+    result["rerun"]["source_growth"]["sessions"] = dict(sorted(plan.outside_scope.items()))
     result["rerun"]["new_problems"] = {
         sid: problem for sid, problem in rerun_report["problems"].items() if staged_problems.get(sid) != problem
     }
@@ -413,7 +427,7 @@ async def cmd_verify(args: argparse.Namespace) -> dict[str, Any]:
         shutil.rmtree(second.parent)
     second.parent.mkdir(parents=True)
     shutil.copyfile(run.db("baseline-migrated"), second)
-    plan = await plan_against(second, paths, captured_at=captured_at, cutoff=cutoff)
+    plan = await plan_against(second, paths, captured_at=captured_at, cutoff=cutoff, scope=scope)
     await stage_into(second, plan, paths, run.run_id)
     first_ids, second_ids = _job_ids(run.db("stage")), _job_ids(second)
     result["determinism"] = {

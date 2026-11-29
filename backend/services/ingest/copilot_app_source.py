@@ -153,8 +153,22 @@ def is_under(path: str | None, root: str | Path | None) -> bool:
     return child == parent or child.startswith(parent.rstrip(os.sep) + os.sep)
 
 
+def strip_extended_prefix(text: str) -> str:
+    r"""Drop a Windows ``\\?\`` or ``\\?\UNC\`` prefix, which ``as_uri`` turns into a URI sqlite rejects."""
+    if text.startswith("\\\\?\\UNC\\"):
+        return "\\\\" + text[len("\\\\?\\UNC\\") :]
+    if text.startswith("\\\\?\\"):
+        return text[len("\\\\?\\") :]
+    return text
+
+
+def read_only_uri(path: Path) -> str:
+    resolved = path.resolve()
+    return f"{type(resolved)(strip_extended_prefix(str(resolved))).as_uri()}?mode=ro"
+
+
 def connect_read_only(path: Path) -> sqlite3.Connection:
-    connection = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
+    connection = sqlite3.connect(read_only_uri(path), uri=True)
     connection.execute("PRAGMA query_only=ON")
     return connection
 

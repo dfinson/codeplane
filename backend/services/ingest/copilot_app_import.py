@@ -139,6 +139,15 @@ class ImportPlan:
     extra_parents: dict[str, list[str]] = field(default_factory=dict)
     conflicts: dict[str, list[str]] = field(default_factory=dict)
     unrepresented_chat_parents: dict[str, str] = field(default_factory=dict)
+    outside_scope: dict[str, str] = field(default_factory=dict)
+
+    def scope(self) -> StageScope:
+        """The session decisions this plan made, so a later plan can reproduce them exactly."""
+        return StageScope(
+            planned=frozenset([job.source_id for job in self.jobs] + [chat.source_id for chat in self.chats]),
+            skipped=dict(self.skipped),
+            unresolved=dict(self.unresolved),
+        )
 
     def summary(self) -> dict[str, Any]:
         states: dict[str, int] = {}
@@ -166,7 +175,29 @@ class ImportPlan:
             "conflicts": dict(sorted(self.conflicts.items())),
             "unrepresented_chat_parents": len(self.unrepresented_chat_parents),
             "transcript_tiers": _count_reasons({job.source_id: job.transcript_tier or "turns" for job in self.jobs}),
+            "outside_scope": _count_reasons(self.outside_scope),
         }
+
+
+@dataclass(frozen=True)
+class StageScope:
+    """Which sessions a stage imported, and why it left the others out.
+
+    Verification re-plans against a live source that keeps changing: sessions finish, start,
+    resume or appear. Planning within the stage's scope keeps those changes from altering
+    which sessions are compared, and reports them in ``ImportPlan.outside_scope`` instead.
+    """
+
+    planned: frozenset[str]
+    skipped: dict[str, str]
+    unresolved: dict[str, str]
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"planned": sorted(self.planned), "skipped": self.skipped, "unresolved": self.unresolved}
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> StageScope:
+        return cls(frozenset(data["planned"]), dict(data["skipped"]), dict(data["unresolved"]))
 
 
 def _count_reasons(values: dict[str, str]) -> dict[str, int]:
@@ -217,11 +248,13 @@ class _Planner:
         cutoff: datetime,
         git: LocalGit,
         paths: SourcePaths,
+        scope: StageScope | None = None,
     ) -> None:
         self.snapshot = snapshot
         self.target = target
         self.git = git
         self.paths = paths
+        self.scope = scope
         self.plan = ImportPlan(captured_at=snapshot.captured_at, cutoff=cutoff)
         self.owned: dict[str, str] = {}
         ambiguous: set[str] = set()
@@ -252,9 +285,14 @@ class _Planner:
     def select(self) -> list[str]:
         snapshot = self.snapshot
         cutoff = self.plan.cutoff
+        if self.scope is not None:
+            return self._select_in_scope(self.scope)
         selected: list[str] = []
         for session in snapshot.sessions.values():
             if session.created_at < cutoff and session.updated_at < cutoff:
+                continue
+            if session.created_at > snapshot.captured_at:
+                self.plan.skipped[session.id] = "created_after_capture"
                 continue
             if self._admissible(session.id):
                 selected.append(session.id)
@@ -268,6 +306,30 @@ class _Planner:
                     chosen.add(parent)
                     pending.append(parent)
                     self.plan.closure_added.append(parent)
+        return sorted(chosen, key=lambda sid: (snapshot.sessions[sid].created_at, sid))
+
+    def _select_in_scope(self, scope: StageScope) -> list[str]:
+        """Re-select exactly the staged sessions and carry the stage's reasons for the rest."""
+        snapshot = self.snapshot
+        plan = self.plan
+        for sid, reason in scope.skipped.items():
+            if sid not in scope.planned:
+                plan.skipped[sid] = reason
+                session = snapshot.sessions.get(sid)
+                if reason == "running" and session is not None and not session.is_running:
+                    plan.outside_scope[sid] = "running_at_stage"
+        for sid, kind in scope.unresolved.items():
+            if sid not in scope.planned:
+                plan.unresolved[sid] = kind
+        for sid in scope.planned - snapshot.sessions.keys():
+            plan.outside_scope[sid] = "gone_from_source"
+        known = scope.planned | scope.skipped.keys() | scope.unresolved.keys()
+        for session in snapshot.sessions.values():
+            if session.id in known:
+                continue
+            if session.created_at >= plan.cutoff or session.updated_at >= plan.cutoff:
+                plan.outside_scope[session.id] = "not_staged"
+        chosen = scope.planned & snapshot.sessions.keys()
         return sorted(chosen, key=lambda sid: (snapshot.sessions[sid].created_at, sid))
 
     def _admissible(self, session_id: str) -> bool:
@@ -400,9 +462,13 @@ def build_plan(
     git: LocalGit,
     paths: SourcePaths,
     turns_for: Callable[[str], list[StoreTurn]] | None = None,
+    scope: StageScope | None = None,
 ) -> ImportPlan:
-    """Decide every project, job, chat and parent link without writing anything."""
-    planner = _Planner(snapshot, target, cutoff, git, paths)
+    """Decide every project, job, chat and parent link without writing anything.
+
+    With ``scope``, re-plan exactly the sessions an earlier stage imported (see ``StageScope``).
+    """
+    planner = _Planner(snapshot, target, cutoff, git, paths, scope)
     plan = planner.plan
     turns_for = turns_for or (lambda sid: load_turns(paths, sid))
     jobs: dict[str, PlannedJob] = {}

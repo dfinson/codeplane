@@ -23,6 +23,8 @@ from backend.services.ingest import copilot_app_import
 from backend.services.ingest.copilot_app_import import (
     SOURCE_SYSTEM,
     WORKTREES_DIRNAME,
+    StageScope,
+    TargetState,
     build_plan,
     default_cutoff,
     load_target_state,
@@ -404,6 +406,57 @@ async def test_stage_then_rerun_appends_and_updates_state(factory, tmp_path):
     assert any(event.payload.get("content") == "Follow up" for event in events)
     assert [m.content for m in messages][-1] == "More chat"
     assert link is not None and link.run_id == "run-1"
+
+
+def test_scoped_plan_reproduces_the_stage_while_the_source_moves_on(tmp_path):
+    source = Source(tmp_path)
+    for sid in ("done", "busy", "kept"):
+        source.session(sid)
+        source.workspace(sid)
+    source.sessions["busy"] = replace(source.sessions["busy"], is_running=True)
+    source.session("hub", kind="general_chat")
+    baseline = TargetState(frozenset(), (), {})
+
+    def plan_with(scope: StageScope | None = None):
+        snapshot = source.snapshot()
+        return build_plan(
+            snapshot,
+            baseline,
+            cutoff=default_cutoff(NOW),
+            git=FakeGit(),
+            paths=source.paths,
+            turns_for=lambda sid: [],
+            scope=scope,
+        )
+
+    staged = plan_with()
+    assert staged.skipped == {"busy": "running"}
+    scope = StageScope.from_dict(json.loads(json.dumps(staged.scope().to_dict())))
+
+    source.sessions["busy"] = replace(source.sessions["busy"], is_running=False)
+    source.sessions["done"] = replace(source.sessions["done"], is_running=True)
+    del source.sessions["kept"]
+    source.session("fresh")
+    source.workspace("fresh")
+    source.session("future", created=NOW + timedelta(minutes=5))
+    source.workspace("future")
+
+    unscoped = plan_with()
+    assert unscoped.skipped["done"] == "running"
+    assert unscoped.skipped["future"] == "created_after_capture"
+
+    rerun = plan_with(scope)
+    assert {job.source_id: job.job_id for job in rerun.jobs} == {
+        job.source_id: job.job_id for job in staged.jobs if job.source_id != "kept"
+    }
+    assert [chat.source_id for chat in rerun.chats] == ["hub"]
+    assert rerun.skipped == {"busy": "running"}
+    assert rerun.outside_scope == {
+        "busy": "running_at_stage",
+        "kept": "gone_from_source",
+        "fresh": "not_staged",
+        "future": "not_staged",
+    }
 
 
 async def test_chat_streams_in_batches_and_resumes_after_the_recorded_prefix(factory, tmp_path, monkeypatch):

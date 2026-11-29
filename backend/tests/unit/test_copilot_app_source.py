@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import json
-from typing import TYPE_CHECKING
+import sqlite3
+import sys
+from pathlib import Path
 
-from backend.services.ingest.copilot_app_source import session_start_cwd
+import pytest
 
-if TYPE_CHECKING:
-    from pathlib import Path
+from backend.services.ingest.copilot_app_source import connect_read_only, session_start_cwd, strip_extended_prefix
 
 
 def _start(cwd: object) -> bytes:
@@ -42,3 +43,27 @@ def test_blank_or_non_string_cwd_returns_none(tmp_path: Path) -> None:
     numeric = tmp_path / "numeric.jsonl"
     numeric.write_bytes(_start(5))
     assert session_start_cwd(numeric) is None
+
+
+def test_strip_extended_prefix_handles_drive_and_unc_forms() -> None:
+    assert strip_extended_prefix("\\\\?\\C:\\x\\data.db") == "C:\\x\\data.db"
+    assert strip_extended_prefix("\\\\?\\UNC\\srv\\share\\data.db") == "\\\\srv\\share\\data.db"
+    assert strip_extended_prefix("C:\\x\\data.db") == "C:\\x\\data.db"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="extended-length paths are Windows-only")
+def test_connect_read_only_accepts_an_extended_length_path(tmp_path: Path) -> None:
+    db = tmp_path / "app.db"
+    writer = sqlite3.connect(db)
+    writer.execute("CREATE TABLE t (v TEXT)")
+    writer.execute("INSERT INTO t VALUES ('x')")
+    writer.commit()
+    writer.close()
+
+    connection = connect_read_only(Path("\\\\?\\" + str(db.resolve())))
+    try:
+        assert connection.execute("SELECT v FROM t").fetchall() == [("x",)]
+        with pytest.raises(sqlite3.OperationalError):
+            connection.execute("INSERT INTO t VALUES ('y')")
+    finally:
+        connection.close()
