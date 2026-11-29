@@ -1118,11 +1118,13 @@ class StoryService:
         async with lock:
             # Mark the current version stale first so a failed or uncached
             # generation leaves the drain loop to append the new version.
+            # Commit before generating: the UPDATE opens SQLite's write
+            # transaction, which must not stay open across the model call.
             await StoryVersionRepository(session).request_refresh([job_id])
+            await session.commit()
             try:
                 return await self._generate(session, job_id)
             finally:
-                await session.commit()
                 self._gen_locks.pop(lock_key, None)
 
     async def _ensure_diffs(

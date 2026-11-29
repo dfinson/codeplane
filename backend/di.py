@@ -221,9 +221,20 @@ class RequestProvider(Provider):
                 nonlocal _flushed
                 _flushed = True
 
+            @sa_event.listens_for(session.sync_session, "after_commit")
+            @sa_event.listens_for(session.sync_session, "after_rollback")
+            def _clear_flushed(sync_session: Any) -> None:
+                nonlocal _flushed
+                _flushed = False
+
             try:
                 yield session
-                if session.dirty or session.new or session.deleted or _flushed:
+                if _flushed:
+                    # A flush already holds SQLite's write lock. Waiting on the
+                    # application lock now would invert serialized_write's lock
+                    # order and stall its holder on busy_timeout.
+                    await session.commit()
+                elif session.dirty or session.new or session.deleted:
                     async with get_write_lock():
                         await session.commit()
             except Exception:
