@@ -11,6 +11,7 @@ from sqlalchemy import (
     DateTime,
     Float,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     Integer,
     String,
@@ -118,11 +119,35 @@ class RecipeStepInstanceRow(Base):
 
     id: Mapped[str] = mapped_column(String, primary_key=True)
     run_id: Mapped[str] = mapped_column(String, ForeignKey("recipe_runs.id", ondelete="CASCADE"), nullable=False)
+    # Block-invoking step instance that expanded this child; NULL at top level.
+    parent_step_instance_id: Mapped[str | None] = mapped_column(
+        String,
+        ForeignKey(
+            "recipe_step_instances.id",
+            ondelete="SET NULL",
+            name="fk_recipe_step_instances_parent_step_instance_id",
+        ),
+        index=True,
+    )
     step_path: Mapped[str] = mapped_column(String, nullable=False)
     definition_json: Mapped[str] = mapped_column(Text, nullable=False)
     state: Mapped[str] = mapped_column(String, nullable=False)
     reason: Mapped[str | None] = mapped_column(Text)
-    current_attempt_id: Mapped[str | None] = mapped_column(String)
+    # Cycles with recipe_attempts.step_instance_id: the claim stamps the new
+    # attempt id before inserting the attempt row, so the check is deferred
+    # to commit and the constraint is emitted after both tables exist.
+    current_attempt_id: Mapped[str | None] = mapped_column(
+        String,
+        ForeignKey(
+            "recipe_attempts.id",
+            ondelete="SET NULL",
+            name="fk_recipe_step_instances_current_attempt_id",
+            use_alter=True,
+            deferrable=True,
+            initially="DEFERRED",
+        ),
+        index=True,
+    )
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     created_at: Mapped[datetime] = mapped_column(TZDateTime, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(TZDateTime, nullable=False)
@@ -226,22 +251,6 @@ class RecipeWorkspaceLeaseRow(Base):
     acquired_at: Mapped[datetime] = mapped_column(TZDateTime, nullable=False)
 
 
-class RecipeReviewRow(Base):
-    __tablename__ = "recipe_reviews"
-
-    sequence: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    id: Mapped[str] = mapped_column(String, nullable=False, unique=True)
-    run_id: Mapped[str] = mapped_column(String, ForeignKey("recipe_runs.id", ondelete="CASCADE"), nullable=False)
-    idempotency_key: Mapped[str] = mapped_column(String, nullable=False)
-    rationale: Mapped[str] = mapped_column(Text, nullable=False)
-    decision: Mapped[str] = mapped_column(String, nullable=False)
-    code_ref_json: Mapped[str] = mapped_column(Text, nullable=False)
-    evidence_json: Mapped[str] = mapped_column(Text, nullable=False)
-    created_at: Mapped[datetime] = mapped_column(TZDateTime, nullable=False)
-
-    __table_args__ = (UniqueConstraint("run_id", "idempotency_key", name="uq_recipe_review_request"),)
-
-
 class JobRow(Base):
     __tablename__ = "jobs"
 
@@ -284,6 +293,14 @@ class JobRow(Base):
     completed_at: Mapped[datetime | None] = mapped_column(TZDateTime, nullable=True)
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
     parent_job_id: Mapped[str | None] = mapped_column(String, ForeignKey("jobs.id"), nullable=True)
+    # The chat that launched this job, if any. SET NULL keeps the job when
+    # its chat is deleted; ChatService enforces chat and job share a project.
+    # use_alter breaks the jobs -> chats -> task_links -> jobs sort cycle.
+    chat_id: Mapped[str | None] = mapped_column(
+        String,
+        ForeignKey("chats.id", ondelete="SET NULL", name="fk_jobs_chat_id", use_alter=True),
+        nullable=True,
+    )
     source: Mapped[str] = mapped_column(String, nullable=False, default="managed", server_default="managed")
     external_session_id: Mapped[str | None] = mapped_column(String, nullable=True)
     integration_binding_id: Mapped[str | None] = mapped_column(
@@ -310,6 +327,7 @@ class JobRow(Base):
             "(source = 'integration' AND observation_only = 1) OR (repo IS NOT NULL AND base_ref IS NOT NULL)",
             name="ck_jobs_workspace_identity",
         ),
+        Index("ix_jobs_chat_id", "chat_id"),
     )
 
 
@@ -394,6 +412,15 @@ class IntegrationIdentityRow(Base):
 
 
 class PeerMessageRow(Base):
+    """A durable peer delivery receipt.
+
+    Attempt ids are real foreign keys to ``recipe_attempts``. The
+    ``recipient_execution_token`` stays a plain string on purpose: it names
+    either a recipe attempt execution or a primary Job's in-memory agent
+    session, which is never persisted, and rejected receipts keep the stale
+    token the sender actually selected as evidence.
+    """
+
     __tablename__ = "peer_messages"
 
     message_id: Mapped[str] = mapped_column(String(128), primary_key=True)
@@ -401,9 +428,19 @@ class PeerMessageRow(Base):
     recipient_job_id: Mapped[str] = mapped_column(String, ForeignKey("jobs.id", ondelete="CASCADE"), index=True)
     sender_session_id: Mapped[str | None] = mapped_column(String, nullable=True)
     recipient_session_id: Mapped[str | None] = mapped_column(String, nullable=True)
-    recipient_attempt_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    recipient_attempt_id: Mapped[str | None] = mapped_column(
+        String,
+        ForeignKey("recipe_attempts.id", ondelete="SET NULL", name="fk_peer_messages_recipient_attempt_id"),
+        nullable=True,
+        index=True,
+    )
     recipient_execution_token: Mapped[str | None] = mapped_column(String, nullable=True)
-    sender_attempt_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    sender_attempt_id: Mapped[str | None] = mapped_column(
+        String,
+        ForeignKey("recipe_attempts.id", ondelete="SET NULL", name="fk_peer_messages_sender_attempt_id"),
+        nullable=True,
+        index=True,
+    )
     origin: Mapped[str] = mapped_column(String, nullable=False)
     content: Mapped[str] = mapped_column(Text, nullable=False)
     reply_to: Mapped[str | None] = mapped_column(String(128), nullable=True)
@@ -481,7 +518,12 @@ class ArtifactRow(Base):
     size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
     disk_path: Mapped[str] = mapped_column(String, nullable=False)
     phase: Mapped[str] = mapped_column(String, nullable=False)
-    step_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    step_id: Mapped[str | None] = mapped_column(
+        String(36),
+        ForeignKey("steps.id", ondelete="SET NULL", name="fk_artifacts_step_id"),
+        nullable=True,
+        index=True,
+    )
     created_at: Mapped[datetime] = mapped_column(TZDateTime, nullable=False)
 
 
@@ -761,7 +803,9 @@ class TrailNodeRow(Base):
     job_id: Mapped[str] = mapped_column(String(36), ForeignKey("jobs.id", ondelete="CASCADE"), nullable=False)
     seq: Mapped[int] = mapped_column(Integer, nullable=False)
     anchor_seq: Mapped[int] = mapped_column(Integer, nullable=False)
-    parent_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    parent_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("trail_nodes.id", ondelete="SET NULL", name="fk_trail_nodes_parent_id"), nullable=True
+    )
     kind: Mapped[str] = mapped_column(String(20), nullable=False)
     deterministic_kind: Mapped[str | None] = mapped_column(String(20), nullable=True)
     phase: Mapped[str | None] = mapped_column(String(30), nullable=True)
@@ -772,7 +816,9 @@ class TrailNodeRow(Base):
     rationale: Mapped[str | None] = mapped_column(Text, nullable=True)
     outcome: Mapped[str | None] = mapped_column(Text, nullable=True)
     # Anchors (populated deterministically)
-    step_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    step_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("steps.id", ondelete="SET NULL", name="fk_trail_nodes_step_id"), nullable=True
+    )
     span_ids: Mapped[str | None] = mapped_column(Text, nullable=True)  # JSON array
     turn_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     files: Mapped[str | None] = mapped_column(Text, nullable=True)  # JSON array
@@ -803,7 +849,9 @@ class TrailNodeRow(Base):
     checkpoint_ref: Mapped[str | None] = mapped_column(String(80), nullable=True)
     rollback_status: Mapped[str | None] = mapped_column(String(20), nullable=True)
     # Edges
-    supersedes: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    supersedes: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("trail_nodes.id", ondelete="SET NULL", name="fk_trail_nodes_supersedes"), nullable=True
+    )
     tags: Mapped[str | None] = mapped_column(Text, nullable=True)  # JSON array
     # Write sub-node columns (kind="write", children of modify nodes)
     tool_name: Mapped[str | None] = mapped_column(String(100), nullable=True)
@@ -824,6 +872,8 @@ class TrailNodeRow(Base):
         Index("ix_trail_nodes_job_seq", "job_id", "seq"),
         Index("ix_trail_nodes_display_order", "job_id", "anchor_seq", "seq"),
         Index("ix_trail_nodes_parent", "parent_id"),
+        Index("ix_trail_nodes_step_id", "step_id"),
+        Index("ix_trail_nodes_supersedes", "supersedes"),
         Index("ix_trail_nodes_kind", "job_id", "kind"),
         Index("ix_trail_nodes_enrichment", "job_id", "enrichment"),
     )
@@ -888,18 +938,21 @@ class CredentialRow(Base):
 class TrackerLinkRow(Base):
     """Many-to-many join between a Project and a Credential (AD-6).
 
-    Only the referential-integrity anchor needed for Story 3.1's
-    delete-blocked-while-referenced rule (AC2) exists here. ``project_id`` is
-    a plain string, deliberately not a foreign key to a ``ProjectRow`` — that
-    entity does not exist yet, and Credential registration (this story) must
-    not depend on Project existing. Attach/create endpoints for this table
-    are out of scope for this story (Story 3.2).
+    ``project_id`` is a foreign key to ``projects.id``; a link has no meaning
+    without its Project, so deleting the Project cascades to its links.
+    ``credential_id`` is a plain (non-cascading) foreign key so a Credential
+    cannot be deleted while a link still references it.
     """
 
     __tablename__ = "tracker_links"
 
     id: Mapped[str] = mapped_column(String, primary_key=True)
-    project_id: Mapped[str] = mapped_column(String, nullable=False)
+    project_id: Mapped[str] = mapped_column(
+        String,
+        ForeignKey("projects.id", ondelete="CASCADE", name="fk_tracker_links_project_id"),
+        nullable=False,
+        index=True,
+    )
     credential_id: Mapped[str] = mapped_column(String, ForeignKey("credentials.id"), nullable=False, index=True)
     external_ref: Mapped[str] = mapped_column(String, nullable=False)
     created_at: Mapped[str] = mapped_column(Text, nullable=False)
@@ -908,12 +961,13 @@ class TrackerLinkRow(Base):
 class TaskLinkRow(Base):
     """Project-scoped correlation for saved task nodes and tracker assignments.
 
-    Historical source-backed nodes retain their story identifiers and dependency
-    graph. New manual assignments identify an existing tracker ticket and carry
-    a prompt override, with story_node_id left null. Source identifiers are
-    unique within a repository, so persisted dependency keys include both the
-    repository path and identifier. Retirement of source discovery does not
-    rewrite these identities, chain roots, or historical job links.
+    Historical source-backed nodes retain their story identifiers. New manual
+    assignments identify an existing tracker ticket and carry a prompt
+    override, with story_node_id left null. Dependency edges live in
+    ``task_link_dependencies``; ``(project_id, id)`` is unique so those edges
+    can reference both endpoints within one project. Retirement of source
+    discovery does not rewrite these identities, chain roots, or historical
+    job links.
     """
 
     __tablename__ = "task_links"
@@ -925,13 +979,26 @@ class TaskLinkRow(Base):
             "story_node_id",
             unique=True,
         ),
+        UniqueConstraint("project_id", "id", name="uq_task_links_project_id_id"),
+        CheckConstraint(
+            "state IN ('waiting','ready','starting','running','completed','failed')",
+            name="ck_task_links_state",
+        ),
+        CheckConstraint(
+            "story_node_id IS NULL OR length(trim(story_node_id)) > 0",
+            name="ck_task_links_story_node_id",
+        ),
+        CheckConstraint("epic_id IS NULL OR length(trim(epic_id)) > 0", name="ck_task_links_epic_id"),
+        CheckConstraint(
+            "json_valid(output_routes) AND json_type(output_routes) = 'array'",
+            name="ck_task_links_output_routes",
+        ),
     )
 
     id: Mapped[str] = mapped_column(String, primary_key=True)
     project_id: Mapped[str] = mapped_column(String, ForeignKey("projects.id"), nullable=False, index=True)
     repo_path: Mapped[str] = mapped_column(String, nullable=False)
     story_node_id: Mapped[str | None] = mapped_column(String, nullable=True)
-    depends_on: Mapped[str] = mapped_column(Text, nullable=False, default="[]", server_default="[]")  # JSON list
     chain_root_id: Mapped[str] = mapped_column(String, nullable=False, default="", server_default="")
     state: Mapped[str] = mapped_column(String, nullable=False, default="waiting", server_default="waiting")
     job_id: Mapped[str | None] = mapped_column(String, ForeignKey("jobs.id"), nullable=True)
@@ -947,6 +1014,39 @@ class TaskLinkRow(Base):
     output_routes: Mapped[str] = mapped_column(Text, nullable=False, default="[]", server_default="[]")
     created_at: Mapped[datetime] = mapped_column(TZDateTime, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(TZDateTime, nullable=False)
+
+
+class TaskLinkDependencyRow(Base):
+    """One predecessor edge between two TaskLinks of the same project.
+
+    Both endpoints are composite FKs over ``(project_id, id)``, so an edge can
+    never cross projects, and deleting either TaskLink removes the edge.
+    ``position`` preserves the declared order for display.
+    """
+
+    __tablename__ = "task_link_dependencies"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["project_id", "task_link_id"],
+            ["task_links.project_id", "task_links.id"],
+            ondelete="CASCADE",
+            name="fk_task_link_dependencies_task_link",
+        ),
+        ForeignKeyConstraint(
+            ["project_id", "depends_on_task_link_id"],
+            ["task_links.project_id", "task_links.id"],
+            ondelete="CASCADE",
+            name="fk_task_link_dependencies_depends_on",
+        ),
+        CheckConstraint("task_link_id != depends_on_task_link_id", name="ck_task_link_dependencies_no_self_edge"),
+        CheckConstraint("position >= 0", name="ck_task_link_dependencies_position"),
+        Index("ix_task_link_dependencies_depends_on", "depends_on_task_link_id"),
+    )
+
+    task_link_id: Mapped[str] = mapped_column(String, primary_key=True)
+    depends_on_task_link_id: Mapped[str] = mapped_column(String, primary_key=True)
+    project_id: Mapped[str] = mapped_column(String, nullable=False)
+    position: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
 
 
 class TrackerOperationRow(Base):
@@ -1057,6 +1157,14 @@ class SecondarySessionRow(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     job_id: Mapped[str] = mapped_column(String(36), ForeignKey("jobs.id"), nullable=False)
     kind: Mapped[str] = mapped_column(String, nullable=False)  # preflight, sidecar, monitor
+    # Template the sidecar was hydrated from; NULL for built-in sidecars,
+    # preflight/monitor sessions, and after the template is deleted.
+    sidecar_template_id: Mapped[str | None] = mapped_column(
+        String(36),
+        ForeignKey("sidecar_templates.id", ondelete="SET NULL", name="fk_secondary_sessions_sidecar_template_id"),
+        nullable=True,
+        index=True,
+    )
     name: Mapped[str] = mapped_column(String, nullable=False)
     icon: Mapped[str] = mapped_column(String, nullable=False, server_default="bot")
     status: Mapped[str] = mapped_column(String, nullable=False, server_default="running")
@@ -1074,17 +1182,22 @@ class SecondarySessionRow(Base):
 class ChatRow(Base):
     """A persistent, purely conversational chat with no git footprint.
 
-    ``project_id`` is intentionally nullable: a Chat may be started from
-    global navigation with no Project context, and is settled later when
-    a Job is launched from it or it is attached to a Task Recipe chain
-    (see Stories 5.2/5.3). No column here or in ``ChatRepository``/
-    ``ChatService`` may ever reference ``GitService`` (AD-12, NFR8).
+    ``project_id`` is a nullable foreign key to ``projects.id``: a Chat may be
+    started from global navigation with no Project context, and is settled
+    later when a Job is launched from it or it is attached to a task chain.
+    Jobs launched from the Chat point back at it through ``jobs.chat_id``.
+    No column here or in ``ChatRepository``/``ChatService`` may ever
+    reference ``GitService`` (AD-12, NFR8).
     """
 
     __tablename__ = "chats"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
-    project_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    project_id: Mapped[str | None] = mapped_column(
+        String,
+        ForeignKey("projects.id", ondelete="SET NULL", name="fk_chats_project_id"),
+        nullable=True,
+    )
     title: Mapped[str] = mapped_column(String, nullable=False)
     created_at: Mapped[datetime] = mapped_column(TZDateTime, nullable=False)
     last_message_at: Mapped[datetime] = mapped_column(TZDateTime, nullable=False)

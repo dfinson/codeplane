@@ -540,9 +540,7 @@ async def test_concurrent_completion_notifications_attach_one_job(task_db):
 
 
 async def test_manual_successor_uses_exact_prompt_override(task_db):
-    import json
-
-    from backend.models.db import TaskLinkRow
+    from backend.models.db import TaskLinkDependencyRow, TaskLinkRow
 
     factory, _, engine, path = task_db
     root = (await _behavior_graph(task_db, [("root", [])]))["root"]
@@ -556,7 +554,14 @@ async def test_manual_successor_uses_exact_prompt_override(task_db):
             prompt_override=prompt,
         )
         row = await session.get(TaskLinkRow, manual.id)
-        row.depends_on = json.dumps([f"{path}::root"])
+        session.add(
+            TaskLinkDependencyRow(
+                task_link_id=manual.id,
+                depends_on_task_link_id=root.id,
+                project_id="project",
+                position=0,
+            )
+        )
         row.chain_root_id = root.id
         row.state = TaskLinkState.waiting
         await session.commit()

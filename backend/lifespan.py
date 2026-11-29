@@ -522,7 +522,8 @@ def _init_event_infrastructure(
     # Step persistence subscriber — persists step_started/step_completed events
     step_repo = StepRepository(session_factory)
     step_persistence = StepPersistenceSubscriber(step_repo)
-    event_bus.subscribe(step_persistence)
+    # Required so steps rows exist before trail/artifact rows reference them.
+    event_bus.subscribe(step_persistence, required=True)
 
     retry_task = asyncio.create_task(_dead_letter_retry_loop(), name="dead-letter-retry")
     return event_bus, sse_manager, retry_task

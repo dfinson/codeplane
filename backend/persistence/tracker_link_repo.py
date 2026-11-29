@@ -2,9 +2,9 @@
 
 A ``TrackerLinkRow`` is the many-to-many join between a Project and a
 Credential: attaching a Credential to a Project along with an external
-project/board reference. ``project_id`` is a plain string (not a foreign
-key — see ``TrackerLinkRow`` docstring), so this repository validates
-Project existence itself before inserting, using ``ProjectRow`` directly.
+project/board reference. ``project_id`` is a foreign key to ``projects.id``;
+this repository still checks Project existence before inserting so callers
+get a typed ``TrackerLinkProjectNotFoundError`` instead of an IntegrityError.
 """
 
 from __future__ import annotations
@@ -35,8 +35,8 @@ class TrackerLinkRepository(BaseRepository):
     async def create(self, *, link_id: str, project_id: str, credential_id: str, external_ref: str) -> dict[str, Any]:
         """Attach a Credential to a Project via a new TrackerLink (AC1).
 
-        Validates both the Project and the Credential exist before inserting,
-        since ``project_id`` is a plain string with no DB-level FK constraint.
+        Validates both the Project and the Credential exist before inserting
+        so a missing parent surfaces as a typed error rather than an FK failure.
         """
         project_result = await self._session.execute(select(ProjectRow.id).where(ProjectRow.id == project_id))
         if project_result.scalar_one_or_none() is None:

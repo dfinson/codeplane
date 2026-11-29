@@ -23,6 +23,7 @@ from backend.models.api_schemas import (
     ChatTurnResponse,
     CreateChatRequest,
     CreateJobResponse,
+    JobResponse,
     LaunchJobFromChatRequest,
 )
 from backend.models.domain import Chat, ChatMessage, Job, JobState
@@ -199,6 +200,18 @@ async def launch_job_from_chat(
         asyncio.create_task(_setup_and_start(), name=f"setup-{job.id}")
 
     return _job_to_create_response(job)
+
+
+@router.get("/chats/{chat_id}/jobs", response_model=list[JobResponse])
+async def list_chat_jobs(
+    chat_id: str,
+    service: FromDishka[ChatService],
+) -> list[JobResponse]:
+    """Jobs launched from this Chat, newest first."""
+    jobs = await service.list_jobs(chat_id)
+    if jobs is None:
+        raise HTTPException(status_code=404, detail="Chat not found")
+    return [JobResponse.from_domain(job) for job in jobs]
 
 
 @router.post("/chats/{chat_id}/attach-chain", response_model=ChatResponse)

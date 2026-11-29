@@ -588,6 +588,37 @@ async def test_block_retry_has_independent_children_and_exact_parameter_scope(se
             await repo.ensure_scope(run.id, "call@2", altered)
 
 
+async def test_block_children_reference_their_invoking_step_instance(sessions):
+    child = agent("child")
+    child.outputs = {}
+    block = RecipeDefinition(name="Nested work", kind="block", entry_steps=["child"], steps=[child])
+    async with sessions() as session:
+        definitions = RecipeDefinitionService(RecipeRepository(session))
+        draft = await definitions.create(block)
+        revision = await definitions.publish(draft.id, expected_version=1)
+        await session.commit()
+    call = RecipeStep(
+        id="call",
+        title="Call block",
+        runner=RecipeBlockRunner(revision_id=revision.id),
+        capabilities=["read"],
+        routes={"succeeded": RecipeRoute(terminal="succeeded"), "failed": RecipeRoute(terminal="failed")},
+    )
+    run = await create_run(sessions, RecipeDefinition(name="Caller", entry_steps=["call"], steps=[call]))
+    async with sessions() as session:
+        repo = RecipeRunRepository(session)
+        invocation = await ready_attempt(session, run, "call")
+        await repo.ensure_scope(run.id, "call@1", block)
+        await session.commit()
+        caller = await repo.get_step_by_path(run.id, "call")
+        nested = await repo.get_step_by_path(run.id, "call@1/child")
+        assert caller.parent_step_instance_id is None
+        assert nested.parent_step_instance_id == caller.id == invocation.step_instance_id
+        # Re-expanding the same scope keeps the stored parent link.
+        await repo.ensure_scope(run.id, "call@1", block)
+        assert (await repo.get_step_by_path(run.id, "call@1/child")).parent_step_instance_id == caller.id
+
+
 async def test_command_that_never_started_cannot_report_a_passing_check(sessions):
     step = agent("check")
     step.runner = RecipeCommandRunner(argv=["missing-check"])

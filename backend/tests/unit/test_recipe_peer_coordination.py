@@ -197,6 +197,25 @@ async def test_recipe_requires_explicit_selection_and_does_not_target_itself(pee
         adapter._sessions[binding.session_id].send.assert_not_awaited()
 
 
+async def test_recipient_attempt_must_belong_to_recipient_job(peers):
+    run, _, _, bindings, service = peers
+    source, _ = bindings
+    with pytest.raises(StateConflictError, match="does not belong"):
+        await service.send(
+            run.job_id,
+            PeerMessageRequest(
+                message_id="unknown-attempt",
+                recipient_job_id=run.job_id,
+                content="Note",
+                recipient_attempt_id="no-such-attempt",
+                recipient_execution_token="token",
+            ),
+            origin="agent",
+            sender_execution=source,
+        )
+    assert (await service.messages(run.job_id)).items == []
+
+
 async def test_job_directory_keeps_mixed_provider_recipes_discoverable(peers, sessions):
     run, _, _, _, service = peers
     async with sessions() as session:

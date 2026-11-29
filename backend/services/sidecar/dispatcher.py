@@ -1286,6 +1286,7 @@ class SidecarDispatcher:
                     name=_display_name,
                     icon=_icon,
                     started_at=_now,
+                    sidecar_template_id=defn.template_id,
                 )
                 await _repo.add_entry(
                     session_id=_sess_id,
@@ -1417,6 +1418,7 @@ class SidecarDispatcher:
                 name=defn.name,
                 icon=defn.icon or "bot",
                 started_at=now,
+                sidecar_template_id=defn.template_id,
             )
             await repo.add_entry(
                 session_id=session_id,

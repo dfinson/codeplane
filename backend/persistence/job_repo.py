@@ -182,6 +182,7 @@ class JobRepository(BaseRepository):
             enable_plan_tracking=row.enable_plan_tracking,
             version=row.version or 1,
             parent_job_id=row.parent_job_id,
+            chat_id=row.chat_id,
             source=row.source or "managed",
             external_session_id=row.external_session_id,
             integration_binding_id=row.integration_binding_id,
@@ -232,6 +233,7 @@ class JobRepository(BaseRepository):
             enable_stall_detection=job.enable_stall_detection,
             enable_plan_tracking=job.enable_plan_tracking,
             parent_job_id=job.parent_job_id,
+            chat_id=job.chat_id,
             source=job.source,
             external_session_id=job.external_session_id,
             integration_binding_id=job.integration_binding_id,
@@ -405,6 +407,12 @@ class JobRepository(BaseRepository):
             stmt = stmt.where(JobRow.archived_at.is_(None))
         elif include_archived is True:
             stmt = stmt.where(JobRow.archived_at.is_not(None))
+        result = await self._session.execute(stmt)
+        return [self._to_domain(row) for row in result.scalars().all()]
+
+    async def list_by_chat(self, chat_id: str) -> builtins.list[Job]:
+        """List jobs launched from a chat, newest first."""
+        stmt = select(JobRow).where(JobRow.chat_id == chat_id).order_by(JobRow.created_at.desc(), JobRow.id.desc())
         result = await self._session.execute(stmt)
         return [self._to_domain(row) for row in result.scalars().all()]
 

@@ -392,6 +392,7 @@ class JobService:
                 model=spec.model,
                 failure_reason=f"Naming failed: {exc}",
                 parent_job_id=spec.parent_job_id,
+                chat_id=spec.chat_id,
             )
 
         assert worktree_name is not None
@@ -430,6 +431,7 @@ class JobService:
             enable_stall_detection=spec.enable_stall_detection,
             enable_plan_tracking=spec.enable_plan_tracking,
             parent_job_id=spec.parent_job_id,
+            chat_id=spec.chat_id,
             mode=spec.mode,
         )
 

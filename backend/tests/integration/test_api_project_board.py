@@ -31,7 +31,6 @@ def task(task_id, project_id, *, job_id=None, state="ready"):
         project_id=project_id,
         repo_path="/historical/repo",
         story_node_id=task_id,
-        depends_on="[]",
         chain_root_id=task_id,
         state=state,
         job_id=job_id,

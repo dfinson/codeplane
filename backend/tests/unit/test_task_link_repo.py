@@ -87,9 +87,9 @@ class TestTaskLinkRepoUpsert:
         listed = await repo.list_by_project(project_id)
         assert {t.story_node_id for t in listed} == {"1-1-task", "1-2-task"}
         second = next(t for t in listed if t.story_node_id == "1-2-task")
-        assert second.depends_on == ["/repo/a::1-1-task"]
-        assert second.epic_id == "epic-1"
         first = next(t for t in listed if t.story_node_id == "1-1-task")
+        assert second.depends_on == [first.id]
+        assert second.epic_id == "epic-1"
         assert second.chain_root_id == first.id
         assert first.chain_root_id == first.id
 
@@ -116,19 +116,27 @@ class TestTaskLinkRepoUpsert:
             project_id,
             [
                 {
+                    "repo_path": "/repo/b",
+                    "story_node_id": "2-1-task",
+                    "depends_on": [],
+                    "epic_id": None,
+                },
+                {
                     "repo_path": "/repo/a",
                     "story_node_id": "1-1-task",
                     "depends_on": ["/repo/b::2-1-task"],
                     "epic_id": "epic-1",
-                }
+                },
             ],
         )
         await session.commit()
 
         listed = await repo.list_by_project(project_id)
-        assert len(listed) == 1
-        assert listed[0].depends_on == ["/repo/b::2-1-task"]
-        assert listed[0].epic_id == "epic-1"
+        assert len(listed) == 2
+        updated = next(t for t in listed if t.repo_path == "/repo/a")
+        predecessor = next(t for t in listed if t.repo_path == "/repo/b")
+        assert updated.depends_on == [predecessor.id]
+        assert updated.epic_id == "epic-1"
 
     @pytest.mark.asyncio
     async def test_same_story_node_id_different_repo_is_distinct(self, session: AsyncSession) -> None:
@@ -385,3 +393,128 @@ class TestTaskLinkLifecycle:
 
         assert recovered is not None and recovered.state == TaskLinkState.ready
         assert await session.get(JobRow, "job-not-attached") is None
+
+
+class TestTaskLinkDependencies:
+    async def _graph(self, session: AsyncSession) -> tuple[str, dict[str, str]]:
+        project_id = await _make_project(session)
+        links = await TaskLinkRepository(session).upsert_many(
+            project_id,
+            [
+                {"repo_path": "/repo/a", "story_node_id": "first"},
+                {"repo_path": "/repo/a", "story_node_id": "second"},
+                {
+                    "repo_path": "/repo/a",
+                    "story_node_id": "third",
+                    "depends_on": ["/repo/a::second", "/repo/a::first", "/repo/a::second"],
+                },
+            ],
+        )
+        await session.commit()
+        return project_id, {link.story_node_id or "": link.id for link in links}
+
+    @pytest.mark.asyncio
+    async def test_edges_are_rows_in_declared_order(self, session: AsyncSession) -> None:
+        from sqlalchemy import select
+
+        from backend.models.db import TaskLinkDependencyRow
+
+        _, ids = await self._graph(session)
+
+        rows = (await session.execute(select(TaskLinkDependencyRow).order_by(TaskLinkDependencyRow.position))).scalars()
+        assert [(row.task_link_id, row.depends_on_task_link_id, row.position) for row in rows] == [
+            (ids["third"], ids["second"], 0),
+            (ids["third"], ids["first"], 1),
+        ]
+        third = await TaskLinkRepository(session).get(ids["third"])
+        assert third is not None
+        assert third.depends_on == [ids["second"], ids["first"]]
+        assert third.state == TaskLinkState.waiting
+
+    @pytest.mark.asyncio
+    async def test_deleting_predecessor_cascades_its_edges(self, session: AsyncSession) -> None:
+        from sqlalchemy import delete
+
+        from backend.models.db import TaskLinkRow
+
+        _, ids = await self._graph(session)
+
+        await session.execute(delete(TaskLinkRow).where(TaskLinkRow.id == ids["second"]))
+        await session.commit()
+
+        third = await TaskLinkRepository(session).get(ids["third"])
+        assert third is not None
+        assert third.depends_on == [ids["first"]]
+
+    @pytest.mark.asyncio
+    async def test_unresolved_and_self_dependencies_are_rejected(self, session: AsyncSession) -> None:
+        project_id = await _make_project(session)
+        repo = TaskLinkRepository(session)
+
+        with pytest.raises(ValueError, match="does not name a TaskLink"):
+            await repo.upsert_many(
+                project_id,
+                [{"repo_path": "/repo/a", "story_node_id": "x", "depends_on": ["/repo/a::missing"]}],
+            )
+        await session.rollback()
+        with pytest.raises(ValueError, match="cannot depend on itself"):
+            await repo.upsert_many(
+                project_id,
+                [{"repo_path": "/repo/a", "story_node_id": "x", "depends_on": ["/repo/a::x"]}],
+            )
+
+    @pytest.mark.asyncio
+    async def test_unknown_output_route_and_blank_identifiers_are_rejected(self, session: AsyncSession) -> None:
+        project_id = await _make_project(session)
+        repo = TaskLinkRepository(session)
+
+        with pytest.raises(ValueError, match="Unknown TaskLink output routes"):
+            await repo.upsert_many(
+                project_id,
+                [{"repo_path": "/repo/a", "story_node_id": "x", "output_routes": ["email"]}],
+            )
+        with pytest.raises(ValueError, match="epic_id"):
+            await repo.upsert_many(project_id, [{"repo_path": "/repo/a", "story_node_id": "x", "epic_id": " "}])
+
+    @pytest.mark.asyncio
+    async def test_schema_rejects_self_and_cross_project_edges(self, session: AsyncSession) -> None:
+        from sqlalchemy.exc import IntegrityError
+
+        from backend.models.db import TaskLinkDependencyRow
+
+        project_id, ids = await self._graph(session)
+        await ProjectRepository(session).create("proj-2", "Other Project", ["/repo/c"])
+        other = await TaskLinkRepository(session).upsert_many(
+            "proj-2", [{"repo_path": "/repo/c", "story_node_id": "elsewhere"}]
+        )
+        await session.commit()
+
+        session.add(
+            TaskLinkDependencyRow(
+                task_link_id=ids["first"], depends_on_task_link_id=ids["first"], project_id=project_id
+            )
+        )
+        with pytest.raises(IntegrityError):
+            await session.flush()
+        await session.rollback()
+
+        session.add(
+            TaskLinkDependencyRow(task_link_id=ids["first"], depends_on_task_link_id=other[0].id, project_id=project_id)
+        )
+        with pytest.raises(IntegrityError):
+            await session.flush()
+        await session.rollback()
+
+    @pytest.mark.asyncio
+    async def test_schema_rejects_unknown_state_and_non_array_routes(self, session: AsyncSession) -> None:
+        from sqlalchemy import update
+        from sqlalchemy.exc import IntegrityError
+
+        from backend.models.db import TaskLinkRow
+
+        _, ids = await self._graph(session)
+
+        for values in ({"state": "bogus"}, {"output_routes": '{"route": 1}'}, {"story_node_id": " "}):
+            with pytest.raises(IntegrityError):
+                await session.execute(update(TaskLinkRow).where(TaskLinkRow.id == ids["first"]).values(**values))
+            await session.rollback()

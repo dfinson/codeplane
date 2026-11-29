@@ -461,6 +461,7 @@ async def assemble_snapshot(
                     SecondarySessionResponse(
                         id=row.id,
                         kind=row.kind,
+                        sidecar_template_id=row.sidecar_template_id,
                         name=row.name,
                         icon=row.icon,
                         status=row.status,

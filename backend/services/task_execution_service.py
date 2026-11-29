@@ -114,10 +114,6 @@ def parse_spawn_action(proposed_action: str | None) -> SpawnAction | None:
     }
 
 
-def _key(link: TaskLink) -> str | None:
-    return None if link.story_node_id is None else f"{link.repo_path}::{link.story_node_id}"
-
-
 def _successful(job: Job | None) -> bool:
     return job is not None and job.state == JobState.completed and str(job.resolution or "") in _SUCCESSFUL_RESOLUTIONS
 
@@ -135,10 +131,10 @@ class _Snapshot:
     gated: bool
 
     def dependencies(self) -> list[Job] | None:
-        by_key = {key: link for link in self.links if (key := _key(link)) is not None}
+        by_id = {link.id: link for link in self.links}
         result: list[Job] = []
-        for key in self.task.depends_on:
-            target = by_key.get(key)
+        for predecessor_id in self.task.depends_on:
+            target = by_id.get(predecessor_id)
             job = self.jobs.get(target.job_id) if target is not None and target.job_id else None
             if not _successful(job):
                 return None
@@ -340,15 +336,17 @@ class TaskExecutionService:
                 if snapshot.task.job_id is not None
                 else "Predecessor delivery conditions are not satisfied or this task is already reserved."
             )
-        by_key = {key: link for link in snapshot.links if (key := _key(link)) is not None}
+        by_id = {link.id: link for link in snapshot.links}
         dependencies = []
-        for key in snapshot.task.depends_on:
-            predecessor = by_key.get(key)
-            job = snapshot.jobs.get(predecessor.job_id) if predecessor and predecessor.job_id else None
+        for predecessor_id in snapshot.task.depends_on:
+            predecessor = by_id[predecessor_id]
+            job = snapshot.jobs.get(predecessor.job_id) if predecessor.job_id else None
             dependencies.append(
                 TaskDependencyStatus(
-                    key=key,
-                    task_link_id=predecessor.id if predecessor else None,
+                    task_link_id=predecessor.id,
+                    repo_path=predecessor.repo_path,
+                    story_node_id=predecessor.story_node_id,
+                    tracker_ticket_ref=predecessor.tracker_ticket_ref,
                     job_id=job.id if job else None,
                     job_state=job.state if job else None,
                     resolution=str(job.resolution) if job and job.resolution else None,
@@ -542,7 +540,7 @@ class TaskExecutionService:
         reset_legacy: bool = False,
     ) -> list[TaskLink]:
         repo, jobs = TaskLinkRepository(session), JobRepository(session)
-        by_key = {key: link for link in links if (key := _key(link)) is not None}
+        by_id = {link.id: link for link in links}
         refreshed: list[TaskLink] = []
         for link in links:
             if link.job_id is not None:
@@ -558,8 +556,8 @@ class TaskExecutionService:
                 continue
             else:
                 satisfied = True
-                for key in link.depends_on:
-                    dep = by_key.get(key)
+                for predecessor_id in link.depends_on:
+                    dep = by_id.get(predecessor_id)
                     job = await jobs.get(dep.job_id) if dep is not None and dep.job_id else None
                     if not _successful(job):
                         satisfied = False
@@ -639,13 +637,10 @@ class TaskExecutionService:
                     enqueued = await self._enqueue_tracker(session, task, job)
                 except TrackerResolutionError:
                     log.warning("tracker_write_skipped", task_link_id=task.id, reason="invalid_tracker_target")
-            key = _key(task)
-            candidates: list[TaskLink] = []
-            if key is not None:
-                project_links = await self._refresh(session, await repo.list_by_project(task.project_id))
-                candidates = [
-                    candidate for candidate in project_links if candidate.job_id is None and key in candidate.depends_on
-                ]
+            project_links = await self._refresh(session, await repo.list_by_project(task.project_id))
+            candidates = [
+                candidate for candidate in project_links if candidate.job_id is None and task.id in candidate.depends_on
+            ]
         if enqueued and self._tracker is not None:
             self._tracker.wake()
         spawned: list[Job] = []

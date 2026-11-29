@@ -310,6 +310,7 @@ class JobResponse(CamelModel):
     enable_stall_detection: bool | None = None
     enable_plan_tracking: bool | None = None
     parent_job_id: str | None = None
+    chat_id: str | None = None
     source: str = "managed"
     external_session_id: str | None = None
     sdk_session_id: str | None = None
@@ -374,6 +375,7 @@ class JobResponse(CamelModel):
             enable_stall_detection=job.enable_stall_detection,
             enable_plan_tracking=job.enable_plan_tracking,
             parent_job_id=job.parent_job_id,
+            chat_id=job.chat_id,
             sdk_session_id=job.sdk_session_id,
             session_count=job.session_count,
             source=job.source,
@@ -656,7 +658,7 @@ class TaskLinkResponse(CamelModel):
     project_id: str
     repo_path: str
     story_node_id: str | None
-    depends_on: list[str]
+    depends_on: list[str] = Field(description="Predecessor TaskLink IDs, in declared order.")
     chain_root_id: str
     state: Literal["waiting", "ready", "starting", "running", "completed", "failed"]
     job_id: str | None
@@ -674,8 +676,12 @@ class TaskLinkListResponse(CamelModel):
 
 
 class TaskDependencyStatus(CamelModel):
-    key: str
-    task_link_id: str | None
+    """One predecessor edge from ``task_link_dependencies`` with its delivery status."""
+
+    task_link_id: str
+    repo_path: str
+    story_node_id: str | None
+    tracker_ticket_ref: str | None
     job_id: str | None
     job_state: str | None
     resolution: str | None
@@ -1117,6 +1123,7 @@ class SecondarySessionEntryResponse(CamelModel):
 class SecondarySessionResponse(CamelModel):
     id: str
     kind: str
+    sidecar_template_id: str | None = None
     name: str
     icon: str
     status: str

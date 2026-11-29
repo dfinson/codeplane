@@ -286,9 +286,10 @@ class Chat:
     """A persistent, purely conversational Chat with no git footprint.
 
     ``project_id`` is nullable — a Chat started from global nav has none
-    until a Job is launched from it or it is attached to a chain (Stories
-    5.2/5.3 settle it then). This dataclass and everything that produces
-    it (``chat_service.py``) must never depend on ``GitService`` (AD-12).
+    until a Job is launched from it or it is attached to a chain, which
+    settles it. When set it references an existing Project (FK). This
+    dataclass and everything that produces it (``chat_service.py``) must
+    never depend on ``GitService`` (AD-12).
     """
 
     id: str
@@ -741,6 +742,7 @@ class JobSpec:
     enable_plan_tracking: bool | None = None
     parent_job_id: str | None = None
     parent_job_context: str | None = None
+    chat_id: str | None = None
     mode: JobMode = JobMode.standard
     recipe: RecipeSelection | None = None
 
@@ -794,8 +796,8 @@ class TaskLink:
     A thin, Project-scoped correlation row — never a parallel execution
     model competing with ``Job``. Exactly one of ``story_node_id`` /
     ``tracker_ticket_ref`` is guaranteed non-null at creation. ``depends_on``
-    holds composite ``"{repo_path}::{story_node_id}"`` strings since
-    ``story_node_id`` is only unique within one repo.
+    holds the IDs of predecessor TaskLinks in the same project, read from the
+    ``task_link_dependencies`` table in declared order.
     """
 
     id: str
@@ -897,6 +899,7 @@ class Job:
     enable_plan_tracking: bool | None = None
     version: int = 1
     parent_job_id: str | None = None
+    chat_id: str | None = None
     source: str = "managed"
     external_session_id: str | None = None
     integration_binding_id: str | None = None

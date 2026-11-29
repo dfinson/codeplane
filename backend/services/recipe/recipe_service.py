@@ -104,16 +104,6 @@ class RecipeService:
         return await self._refresh_states(await self._task_link_repo.list_by_project(project_id))
 
     @staticmethod
-    def _composite_key(task_link: TaskLink) -> str | None:
-        """The ``"{repo_path}::{story_node_id}"`` key other TaskLinks' ``depends_on``
-        entries reference. ``None`` for a manually-assigned TaskLink (no
-        ``story_node_id``) — those are never valid dependency targets.
-        """
-        if task_link.story_node_id is None:
-            return None
-        return f"{task_link.repo_path}::{task_link.story_node_id}"
-
-    @staticmethod
     def _derive_prompt(task_link: TaskLink) -> str:
         """Use an explicit override or identify an existing historical task.
 
@@ -129,8 +119,8 @@ class RecipeService:
             "This prompt only identifies which task to implement."
         )
 
-    async def _is_satisfied(self, dep_key: str, links_by_key: dict[str, TaskLink]) -> bool:
-        target = links_by_key.get(dep_key)
+    async def _is_satisfied(self, predecessor_id: str, links_by_id: dict[str, TaskLink]) -> bool:
+        target = links_by_id.get(predecessor_id)
         if target is None or target.job_id is None or self._job_repo is None:
             return False
         job = await self._job_repo.get(target.job_id)
@@ -142,7 +132,7 @@ class RecipeService:
         """Compatibility for session-owned listing; never release a start claim."""
         if self._job_repo is None:
             return links
-        links_by_key = {key: link for link in links if (key := self._composite_key(link)) is not None}
+        links_by_id = {link.id: link for link in links}
         refreshed: list[TaskLink] = []
         for link in links:
             if link.state == TaskLinkState.starting and link.job_id is None:
@@ -163,7 +153,7 @@ class RecipeService:
                 else:
                     desired = TaskLinkState.running
             else:
-                satisfied = all([await self._is_satisfied(dep, links_by_key) for dep in link.depends_on])
+                satisfied = all([await self._is_satisfied(dep, links_by_id) for dep in link.depends_on])
                 desired = TaskLinkState.ready if satisfied else TaskLinkState.waiting
             if link.state != desired:
                 updated = await self._task_link_repo.compare_and_set_state(

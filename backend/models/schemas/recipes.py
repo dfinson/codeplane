@@ -365,6 +365,9 @@ class RecipeAttemptResponse(RecipeModel):
 class RecipeStepInstanceResponse(RecipeModel):
     id: str
     run_id: str
+    # The block-invoking step instance whose attempt expanded this one;
+    # None for top-level steps. step_path stays the display/uniqueness key.
+    parent_step_instance_id: str | None = None
     step_path: str
     definition: RecipeStep
     state: RecipeState

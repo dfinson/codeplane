@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import select, update
 
-from backend.models.db import SecondarySessionEntryRow, SecondarySessionRow
+from backend.models.db import SecondarySessionEntryRow, SecondarySessionRow, SidecarTemplateRow
 from backend.persistence.database import serialized_write
 
 if TYPE_CHECKING:
@@ -38,14 +38,26 @@ class SecondarySessionRepository:
         name: str,
         icon: str,
         started_at: datetime,
+        sidecar_template_id: str | None = None,
     ) -> None:
-        """Create a new secondary session record."""
+        """Create a new secondary session record.
+
+        A template deleted after the sidecar was hydrated is recorded as NULL,
+        the same state ``ON DELETE SET NULL`` leaves behind.
+        """
         async with serialized_write(self._session_factory) as session:
+            if sidecar_template_id is not None:
+                exists = await session.scalar(
+                    select(SidecarTemplateRow.id).where(SidecarTemplateRow.id == sidecar_template_id)
+                )
+                if exists is None:
+                    sidecar_template_id = None
             session.add(
                 SecondarySessionRow(
                     id=session_id,
                     job_id=job_id,
                     kind=kind,
+                    sidecar_template_id=sidecar_template_id,
                     name=name,
                     icon=icon,
                     status="running",

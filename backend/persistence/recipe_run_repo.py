@@ -104,6 +104,7 @@ class RecipeRunRepository(BaseRepository):
             {
                 "id": row.id,
                 "run_id": row.run_id,
+                "parent_step_instance_id": row.parent_step_instance_id,
                 "step_path": row.step_path,
                 "definition": json.loads(row.definition_json),
                 "state": row.state,
@@ -442,7 +443,11 @@ class RecipeRunRepository(BaseRepository):
         run = await self.get(run_id)
         if run is None or run.resolved_at is not None or run.cancel_requested_at is not None:
             raise StateConflictError("The run no longer admits block expansion.")
-        pinned = (await self.resolve_block_scope(run, scope))[1] if scope else run.snapshot.definition
+        parent_id: str | None = None
+        pinned = run.snapshot.definition
+        if scope:
+            invocation, pinned = await self.resolve_block_scope(run, scope)
+            parent_id = invocation.step_instance_id
         if definition != pinned:
             raise StateConflictError("Block expansion differs from the pinned invocation.")
         now = datetime.now(UTC)
@@ -453,6 +458,7 @@ class RecipeRunRepository(BaseRepository):
                 .values(
                     id=str(uuid4()),
                     run_id=run_id,
+                    parent_step_instance_id=parent_id,
                     step_path=path,
                     definition_json=step.model_dump_json(),
                     state="blocked",
@@ -463,7 +469,7 @@ class RecipeRunRepository(BaseRepository):
                 .on_conflict_do_nothing(index_elements=["run_id", "step_path"])
             )
             stored = await self.get_step_by_path(run_id, path)
-            if stored is None or stored.definition != step:
+            if stored is None or stored.definition != step or stored.parent_step_instance_id != parent_id:
                 raise StateConflictError("A retained block instance differs from the pinned definition.")
 
     async def resolve_block_scope(

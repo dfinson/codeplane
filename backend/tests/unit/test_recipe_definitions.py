@@ -441,7 +441,7 @@ def test_migration_matches_recipe_models_and_preserves_legacy_rows(tmp_path: Pat
                     id="approval", job_id="legacy", description="Pending tracker action", requested_at=now
                 )
             )
-        command.upgrade(config, "0078")
+        command.upgrade(config, "head")
         with engine.connect() as connection:
             context = MigrationContext.configure(
                 connection,
