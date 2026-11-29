@@ -3058,7 +3058,7 @@ class RuntimeService:
         if job.source == JobSource.managed:
             await self.cancel(job_id)
         attempted: set[str] = set()
-        while descendants:
+        while cascade:
             for child in descendants:
                 attempted.add(child.id)
                 try:
@@ -3067,7 +3067,12 @@ class RuntimeService:
                     log.debug("cancel_cascade_child_skipped", job_id=job_id, child_job_id=child.id)
                 except NativeDeliveryError:
                     log.warning("cancel_cascade_child_delivery_failed", job_id=job_id, child_job_id=child.id)
+            # Always re-read after the parent's cancel commits, even when the first
+            # read was empty: a child that passed its lineage check before that
+            # commit is only caught here.
             descendants = [child for child in await active_descendants() if child.id not in attempted]
+            if not descendants:
+                break
         return canceled
 
     async def cancel(self, job_id: str) -> None:

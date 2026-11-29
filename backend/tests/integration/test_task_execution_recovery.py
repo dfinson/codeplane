@@ -710,6 +710,30 @@ async def test_cancel_cascade_cancels_child_spawned_while_parent_cancels(task_db
     }
 
 
+async def test_cancel_cascade_cancels_child_spawned_when_parent_had_no_children(task_db, monkeypatch):
+    factory, config, engine, _ = task_db
+    await _behavior_job(task_db, "root", state="running", resolution=None)
+    runtime = RuntimeService(factory, EventBus(), AdapterRegistry(), config, git_service=_git())
+    original = runtime.cancel
+
+    async def cancel_then_spawn_child(job_id):
+        await original(job_id)
+        if job_id == "root":
+            await _behavior_job(task_db, "spawned", state="running", resolution=None)
+            await _change_behavior_job(task_db, "spawned", parent_job_id="root")
+
+    monkeypatch.setattr(runtime, "cancel", cancel_then_spawn_child)
+
+    await runtime.cancel_job("root")
+
+    await engine.dispose()
+    _, jobs = await _behavior_evidence(task_db)
+    assert {job_id: job.state.value for job_id, job in jobs.items()} == {
+        "root": "canceled",
+        "spawned": "canceled",
+    }
+
+
 async def test_cancel_cascade_reaches_descendants_beyond_the_preview_cap(task_db):
     factory, config, engine, path = task_db
     await _behavior_job(task_db, "root", state="running", resolution=None)
