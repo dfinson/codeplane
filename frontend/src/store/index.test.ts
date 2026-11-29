@@ -1,5 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import {
+  beginJobRead,
+  enrichJob,
   useStore,
   selectJobs,
   selectConnectionStatus,
@@ -181,24 +183,67 @@ describe("AppStore", () => {
   });
 
   describe("upsertJobs", () => {
-    const versioned = (version: number, updatedAt: string, prompt: string) =>
-      ({ ...makeJob({ updatedAt, prompt }), version }) as JobSummary;
+    it("parses downgrade models from failureReason when the flag arrived without them", () => {
+      const job = enrichJob(
+        makeJob({ modelDowngraded: true, failureReason: "Model downgraded: requested gpt-5 but received gpt-4.1" }),
+      );
 
-    it("keeps a newer-version store copy even when the incoming copy has a later updatedAt", () => {
-      useStore.setState({ jobs: { "job-1": versioned(5, "2025-01-01T00:00:00Z", "live") } });
-      useStore.getState().upsertJobs([versioned(4, "2025-01-02T00:00:00Z", "fetched")]);
-      expect(useStore.getState().jobs["job-1"]!.prompt).toBe("live");
+      expect(job.requestedModel).toBe("gpt-5");
+      expect(job.actualModel).toBe("gpt-4.1");
     });
 
-    it("lets the incoming copy win a tie and inserts unknown jobs", () => {
-      useStore.setState({ jobs: { "job-1": versioned(5, "2025-01-01T00:00:00Z", "live") } });
-      useStore.getState().upsertJobs([
-        versioned(5, "2025-01-01T00:00:00Z", "fetched"),
-        makeJob({ id: "job-2" }),
-      ]);
+    it("keeps live fields when the read started before an SSE event, and fills fields the store lacks", () => {
+      useStore.setState({ jobs: { "job-1": makeJob({ state: "running", prompt: "live" }) } });
+      const readSeq = beginJobRead();
+      useStore.getState().dispatchSSEEvent("job.state_changed", {
+        jobId: "job-1",
+        newState: "review",
+        timestamp: "2025-01-01T01:00:00Z",
+      });
+
+      useStore.getState().upsertJobs(
+        [{ ...makeJob({ state: "running", prompt: "fetched" }), parentJobId: "parent-1" }],
+        readSeq,
+      );
+
+      const job = useStore.getState().jobs["job-1"]!;
+      expect(job.state).toBe("review");
+      expect(job.prompt).toBe("live");
+      expect(job.parentJobId).toBe("parent-1");
+    });
+
+    it("applies a read started after the last event and inserts unknown jobs", () => {
+      useStore.setState({ jobs: { "job-1": makeJob({ prompt: "live" }) } });
+      useStore.getState().dispatchSSEEvent("job.state_changed", {
+        jobId: "job-1",
+        newState: "review",
+        timestamp: "2025-01-01T01:00:00Z",
+      });
+      const readSeq = beginJobRead();
+
+      useStore.getState().upsertJobs(
+        [makeJob({ state: "completed", prompt: "fetched" }), makeJob({ id: "job-2" })],
+        readSeq,
+      );
+
       const { jobs } = useStore.getState();
       expect(jobs["job-1"]!.prompt).toBe("fetched");
+      expect(jobs["job-1"]!.state).toBe("completed");
       expect(jobs["job-2"]).toBeDefined();
+    });
+
+    it("inserts an unknown job even from a read that started before other jobs changed", () => {
+      const readSeq = beginJobRead();
+      useStore.setState({ jobs: { "job-1": makeJob() } });
+      useStore.getState().dispatchSSEEvent("job.state_changed", {
+        jobId: "job-1",
+        newState: "review",
+        timestamp: "2025-01-01T01:00:00Z",
+      });
+
+      useStore.getState().upsertJobs([makeJob({ id: "job-2", prompt: "new" })], readSeq);
+
+      expect(useStore.getState().jobs["job-2"]!.prompt).toBe("new");
     });
   });
 

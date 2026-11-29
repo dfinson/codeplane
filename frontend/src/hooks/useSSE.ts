@@ -8,7 +8,7 @@
 
 import { useCallback, useEffect, useRef } from "react";
 import { fetchJob, fetchJobSnapshot } from "../api/client";
-import { enrichJob, useStore } from "../store";
+import { beginJobRead, useStore } from "../store";
 import { normalizeTFEvent, type TFSessionEvent } from "../store/sseNormalize";
 import type { JobSummary } from "../store";
 
@@ -78,10 +78,11 @@ export function useSSE(jobId?: string): { reconnect: () => void } {
         // After a reconnect, hydrate the scoped job's full state so the UI
         // catches up on anything missed beyond the SSE replay window.
         if (wasReconnect && jobId) {
+          const readSeq = beginJobRead();
           fetchJobSnapshot(jobId)
             .then((snapshot) => {
               setTimeout(() => {
-                useStore.getState().hydrateJob(snapshot);
+                useStore.getState().hydrateJob(snapshot, readSeq);
               }, 0);
             })
             .catch(() => {
@@ -204,10 +205,9 @@ export function useSSE(jobId?: string): { reconnect: () => void } {
                 const sid = tfEvent.session_id;
                 if (sid && !useStore.getState().jobs[sid]) {
                   try {
+                    const readSeq = beginJobRead();
                     const job = await fetchJob(sid);
-                    useStore.setState((state) => ({
-                      jobs: { ...state.jobs, [job.id]: enrichJob(job as unknown as JobSummary) },
-                    }));
+                    useStore.getState().upsertJobs([job as unknown as JobSummary], readSeq);
                   } catch {
                     // Job may not be readable yet; the dispatch below is a safe
                     // no-op for unknown jobs.

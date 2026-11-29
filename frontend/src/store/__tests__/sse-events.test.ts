@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import {
+  beginJobRead,
   useStore,
   selectJobs,
   selectApprovals,
@@ -311,249 +312,157 @@ beforeEach(() => {
   });
 });
 
-describe("hydrateJob freshness guard", () => {
-  it("preserves the current job slice when an older reconnect snapshot arrives", () => {
-    const jobId = "job-1";
-    useStore.setState(makeCurrentJobSlice(jobId));
+describe("REST read ordering against SSE events", () => {
+  const jobId = "job-1";
+  const snapshotOf = (overrides: Partial<JobSummary>, slices: Partial<HydratedSnapshot> = {}) =>
+    makeHydratedSnapshot(makeJob({ id: jobId, ...overrides }), slices);
 
+  it("keeps a terminal state when a snapshot read started before the terminal event", () => {
+    useStore.setState({ jobs: { [jobId]: makeJob({ id: jobId, state: "running" }) } });
+    const readSeq = beginJobRead();
+    useStore.getState().dispatchSSEEvent("job.completed", { jobId, timestamp: "2025-01-01T00:00:05Z" });
+
+    // The server stamped this row later than the event, but the read began first.
+    useStore.getState().hydrateJob(snapshotOf({ state: "running", updatedAt: "2025-01-01T00:09:00Z" }), readSeq);
+
+    expect(selectJobs(useStore.getState())[jobId]?.state).toBe("completed");
+  });
+
+  it("accepts a snapshot read started after the event, including a resume back to running", () => {
+    useStore.setState({ jobs: { [jobId]: makeJob({ id: jobId, state: "running" }) } });
+    useStore.getState().dispatchSSEEvent("job.completed", { jobId, timestamp: "2025-01-01T00:00:05Z" });
+    const readSeq = beginJobRead();
+
+    // Older server timestamp, newer read: timestamps play no part in ordering.
+    useStore.getState().hydrateJob(snapshotOf({ state: "running", updatedAt: "2024-12-31T00:00:00Z" }), readSeq);
+
+    expect(selectJobs(useStore.getState())[jobId]?.state).toBe("running");
+  });
+
+  it("does not let an older REST response that resolves last overwrite a newer one", () => {
+    useStore.setState({ jobs: { [jobId]: makeJob({ id: jobId, prompt: "initial" }) } });
+    const olderRead = beginJobRead();
+    const newerRead = beginJobRead();
+
+    useStore.getState().upsertJobs([makeJob({ id: jobId, prompt: "newer", state: "review" })], newerRead);
+    useStore.getState().upsertJobs([makeJob({ id: jobId, prompt: "older", state: "running" })], olderRead);
+    let job = selectJobs(useStore.getState())[jobId]!;
+    expect(job.prompt).toBe("newer");
+    expect(job.state).toBe("review");
+
+    useStore.getState().hydrateJob(snapshotOf({ prompt: "older", state: "running" }), olderRead);
+    job = selectJobs(useStore.getState())[jobId]!;
+    expect(job.prompt).toBe("newer");
+    expect(job.state).toBe("review");
+  });
+
+  it("keeps live slices on a stale hydrate and fills only the ones never loaded", () => {
+    const current = makeCurrentJobSlice(jobId);
+    const withoutLogsAndDiffs: Partial<typeof current> = { ...current };
+    delete withoutLogsAndDiffs.logs;
+    delete withoutLogsAndDiffs.diffs;
+    useStore.setState(withoutLogsAndDiffs);
+    const readSeq = beginJobRead();
+    useStore.getState().dispatchSSEEvent("merge.completed", { jobId, timestamp: "2025-01-01T00:00:30Z" });
+
+    const staleLog: LogLine = {
+      jobId, seq: 9, timestamp: "2025-01-01T00:00:10Z", level: "warn", message: "Snapshot log", context: null,
+    };
+    const staleTranscript: TranscriptEntry = {
+      jobId, timestamp: "2025-01-01T00:00:10Z", kind: "message.assistant", content: "Snapshot transcript",
+    };
+    const staleDiff: DiffFileModel = { path: "snapshot.ts", status: "modified", additions: 9, deletions: 0, hunks: [] };
     useStore.getState().hydrateJob(
-      makeHydratedSnapshot(
-        makeJob({
-          id: jobId,
-          state: "running",
-          updatedAt: "2025-01-01T00:00:10Z",
-        }),
-        {
-          logs: [
-            {
-              jobId,
-              seq: 9,
-              timestamp: "2025-01-01T00:00:10Z",
-              level: "warn",
-              message: "Stale log",
-              context: null,
-            },
-          ],
-          transcript: [
-            {
-              jobId,
-              timestamp: "2025-01-01T00:00:10Z",
-              kind: "message.assistant",
-              content: "Stale transcript",
-            },
-          ],
-          diff: [{ path: "stale.ts", status: "modified", additions: 9, deletions: 0, hunks: [] }],
-          approvals: [
-            {
-              id: "approval-stale",
-              jobId,
-              description: "Stale approval",
-              proposedAction: null,
-              requestedAt: "2025-01-01T00:00:10Z",
-              resolvedAt: null,
-              resolution: null,
-              requiresExplicitApproval: false,
-              notes: null,
-            },
-          ],
-          timeline: [
-            {
-              headline: "Stale headline",
-              headlinePast: "Stale headline",
-              summary: "Stale summary",
-              timestamp: "2025-01-01T00:00:10Z",
-              active: false,
-            },
-          ],
-          steps: [
-            {
-              planStepId: "plan-stale",
-              label: "Stale plan",
-              status: "pending",
-              summary: "Replace this plan",
-            },
-          ],
-          turnSummaries: [
-            {
-              turnId: "turn-stale",
-              title: "Stale turn",
-              activityId: "activity-stale",
-              activityLabel: "Stale activity",
-              isNewActivity: true,
-              activityStatus: "done",
-            },
-          ],
-          secondarySessions: [
-            {
-              id: "secondary-stale",
-              kind: "sidecar",
-              name: "Stale secondary",
-              icon: "circle",
-              status: "completed",
-              startedAt: "2025-01-01T00:00:10Z",
-              completedAt: "2025-01-01T00:00:11Z",
-              output: "stale output",
-              entries: [],
-            },
-          ],
-          contextHandoffs: [
-            {
-              source: "followup",
-              sourceSessionId: "session-stale",
-              summary: "Stale handoff",
-              content: "stale content",
-              timestamp: "2025-01-01T00:00:10Z",
-            },
-          ],
-        },
-      ),
+      snapshotOf({ state: "running" }, {
+        logs: [staleLog],
+        transcript: [staleTranscript],
+        diff: [staleDiff],
+        approvals: [{
+          id: "approval-stale", jobId, description: "Stale approval", proposedAction: null,
+          requestedAt: "2025-01-01T00:00:10Z", resolvedAt: null, resolution: null,
+          requiresExplicitApproval: false, notes: null,
+        }],
+        timeline: [{
+          headline: "Stale headline", headlinePast: "Stale headline", summary: "Stale summary",
+          timestamp: "2025-01-01T00:00:10Z", active: false,
+        }],
+        steps: [{ planStepId: "plan-stale", label: "Stale plan", status: "pending", summary: "Replace this plan" }],
+      }),
+      readSeq,
     );
 
     const state = useStore.getState();
     expect(selectJobs(state)[jobId]?.state).toBe("review");
-    expect(selectJobs(state)[jobId]?.updatedAt).toBe("2025-01-01T00:00:20Z");
-    expect(selectApprovals(state)).toEqual(makeCurrentJobSlice(jobId).approvals);
-    expect(selectJobLogs(jobId)(state)).toEqual(makeCurrentJobSlice(jobId).logs[jobId]);
-    expect(selectJobTranscript(jobId)(state)).toEqual(makeCurrentJobSlice(jobId).transcript[jobId]);
-    expect(selectJobDiffs(jobId)(state)).toEqual(makeCurrentJobSlice(jobId).diffs[jobId]);
-    expect(selectJobTimeline(jobId)(state)).toEqual(makeCurrentJobSlice(jobId).timelines[jobId]);
-    expect(selectJobPlan(jobId)(state)).toEqual(makeCurrentJobSlice(jobId).plans[jobId]);
-    expect(selectActivityTimeline(jobId)(state)).toEqual(makeCurrentJobSlice(jobId).activityTimelines[jobId]);
+    expect(selectJobs(state)[jobId]?.mergeStatus).toBe("merged");
+    expect(selectApprovals(state)).toEqual(current.approvals);
+    expect(selectJobTimeline(jobId)(state)).toEqual(current.timelines[jobId]);
+    expect(selectJobPlan(jobId)(state)).toEqual(current.plans[jobId]);
+    expect(selectActivityTimeline(jobId)(state)).toEqual(current.activityTimelines[jobId]);
+    expect(selectSecondarySessions(jobId)(state)).toEqual(current.secondarySessions[jobId]);
+    expect(selectContextHandoffs(jobId)(state)).toEqual(current.contextHandoffs[jobId]);
     expect(selectStreamingToolOutput(jobId)(state)).toEqual({ "tool-current": "Current streaming tool output" });
     expect(selectStreamingReasoning(jobId)(state)).toEqual({ "turn-current": "Current streaming reasoning" });
-    expect(selectSecondarySessions(jobId)(state)).toEqual(makeCurrentJobSlice(jobId).secondarySessions[jobId]);
-    expect(selectContextHandoffs(jobId)(state)).toEqual(makeCurrentJobSlice(jobId).contextHandoffs[jobId]);
     expect(state.streamingMessages[`${jobId}:turn-current`]).toBe("Current streaming message");
+    // Slices the store never loaded come from the snapshot.
+    expect(selectJobLogs(jobId)(state)).toEqual([staleLog]);
+    expect(selectJobDiffs(jobId)(state)).toEqual([staleDiff]);
+    // Transcript entries are append-only history, so both copies merge.
+    expect(selectJobTranscript(jobId)(state)).toEqual([staleTranscript, ...current.transcript[jobId]!]);
   });
 
-  it("accepts a newer resume snapshot that returns a terminal job to running", () => {
-    const jobId = "job-1";
-    useStore.setState({
-      jobs: {
-        [jobId]: makeJob({
-          id: jobId,
-          state: "completed",
-          updatedAt: "2025-01-01T00:00:10Z",
-        }),
-      },
-    });
+  it("orders reads after session.resumed and merge.completed", () => {
+    useStore.setState({ jobs: { [jobId]: makeJob({ id: jobId, state: "completed", mergeStatus: null }) } });
+    const beforeResume = beginJobRead();
+    useStore.getState().dispatchSSEEvent("session.resumed", { jobId, timestamp: "2025-01-01T00:01:00Z" });
+    useStore.getState().upsertJobs([makeJob({ id: jobId, state: "completed" })], beforeResume);
+    expect(selectJobs(useStore.getState())[jobId]?.state).toBe("running");
 
-    useStore.getState().hydrateJob(
-      makeHydratedSnapshot(
-        makeJob({
-          id: jobId,
-          state: "running",
-          updatedAt: "2025-01-01T00:00:20Z",
-        }),
-        {
-          logs: [],
-          transcript: [],
-          diff: [],
-          approvals: [],
-          timeline: [],
-        },
-      ),
-    );
-
-    const job = selectJobs(useStore.getState())[jobId]!;
-    expect(job.state).toBe("running");
-    expect(job.updatedAt).toBe("2025-01-01T00:00:20Z");
+    const beforeMerge = beginJobRead();
+    useStore.getState().dispatchSSEEvent("merge.completed", { jobId, timestamp: "2025-01-01T00:02:00Z" });
+    useStore.getState().upsertJobs([makeJob({ id: jobId, state: "running", mergeStatus: null })], beforeMerge);
+    expect(selectJobs(useStore.getState())[jobId]?.mergeStatus).toBe("merged");
   });
 
-  it("treats tied timestamps as fresh when no version evidence exists", () => {
-    const jobId = "job-1";
-    useStore.setState({
-      jobs: {
-        [jobId]: makeJob({
-          id: jobId,
-          state: "review",
-          updatedAt: "2025-01-01T00:00:00Z",
-        }),
-      },
+  it("orders reads after a reconnect snapshot frame", () => {
+    useStore.setState({ jobs: { [jobId]: makeJob({ id: jobId, state: "running" }) } });
+    const readSeq = beginJobRead();
+    useStore.getState().dispatchSSEEvent("snapshot", {
+      jobs: [makeJob({ id: jobId, state: "review" })],
+      pendingApprovals: [],
+    });
+    useStore.getState().upsertJobs([makeJob({ id: jobId, state: "running" })], readSeq);
+    expect(selectJobs(useStore.getState())[jobId]?.state).toBe("review");
+  });
+
+  it("does not let a progress headline make a later-starting read look stale", () => {
+    useStore.setState({ jobs: { [jobId]: makeJob({ id: jobId, state: "running" }) } });
+    const readSeq = beginJobRead();
+    useStore.getState().dispatchSSEEvent("progress.headline", {
+      jobId, headline: "Editing files", summary: "", timestamp: "2025-01-01T00:00:05Z",
     });
 
-    useStore.getState().hydrateJob(
-      makeHydratedSnapshot(
-        makeJob({
-          id: jobId,
-          state: "running",
-          updatedAt: "2025-01-01T00:00:00Z",
-        }),
-        {
-          transcript: [
-            {
-              jobId,
-              timestamp: "2025-01-01T00:00:00Z",
-              kind: "message.assistant",
-              content: "Tie snapshot transcript",
-            },
-          ],
-          logs: [],
-          diff: [],
-          approvals: [],
-          timeline: [],
-        },
-      ),
-    );
+    useStore.getState().hydrateJob(snapshotOf({ state: "review" }), readSeq);
+
+    expect(selectJobs(useStore.getState())[jobId]?.state).toBe("review");
+  });
+
+  it("keeps live transcript entries that arrived after the read on a fresh hydrate", () => {
+    useStore.setState({ jobs: { [jobId]: makeJob({ id: jobId, state: "running" }) } });
+    const readSeq = beginJobRead();
+    useStore.getState().dispatchSSEEvent("message.user", normalizeTFEvent({
+      id: "event-live", kind: "message.user", session_id: jobId,
+      payload: { content: "Live prompt" },
+      metadata: { run_id: "session-live", execution_epoch: "epoch" },
+    }));
+
+    const historical: TranscriptEntry = {
+      jobId, eventId: "event-history", timestamp: "2025-01-01T00:00:00Z", kind: "message.assistant", content: "History",
+    };
+    useStore.getState().hydrateJob(snapshotOf({ state: "review" }, { transcript: [historical] }), readSeq);
 
     const state = useStore.getState();
-    expect(selectJobs(state)[jobId]?.state).toBe("running");
-    expect(selectJobTranscript(jobId)(state)).toEqual([
-      {
-        jobId,
-        timestamp: "2025-01-01T00:00:00Z",
-        kind: "message.assistant",
-        content: "Tie snapshot transcript",
-      },
-    ]);
-  });
-
-  it("treats missing timestamps as fresh when no version evidence exists", () => {
-    const jobId = "job-1";
-    useStore.setState({
-      jobs: {
-        [jobId]: makeJob({
-          id: jobId,
-          state: "review",
-          updatedAt: "",
-        }),
-      },
-    });
-
-    useStore.getState().hydrateJob(
-      makeHydratedSnapshot(
-        makeJob({
-          id: jobId,
-          state: "running",
-          updatedAt: "",
-        }),
-        {
-          logs: [],
-          transcript: [
-            {
-              jobId,
-              timestamp: "",
-              kind: "message.assistant",
-              content: "Missing timestamp snapshot transcript",
-            },
-          ],
-          diff: [],
-          approvals: [],
-          timeline: [],
-        },
-      ),
-    );
-
-    const state = useStore.getState();
-    expect(selectJobs(state)[jobId]?.state).toBe("running");
-    expect(selectJobTranscript(jobId)(state)).toEqual([
-      {
-        jobId,
-        timestamp: "",
-        kind: "message.assistant",
-        content: "Missing timestamp snapshot transcript",
-      },
-    ]);
+    expect(selectJobs(state)[jobId]?.state).toBe("review");
+    expect(selectJobTranscript(jobId)(state).map((entry) => entry.eventId)).toEqual(["event-history", "event-live"]);
   });
 });
 

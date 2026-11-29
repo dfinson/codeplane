@@ -3,7 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import { useShallow } from "zustand/react/shallow";
 import { ArrowLeft, Search } from "lucide-react";
-import { useStore, selectArchivedJobs } from "../store";
+import { useStore, selectArchivedJobs, beginJobRead } from "../store";
 import type { JobSummary } from "../store";
 import { fetchJobs } from "../api/client";
 import { StateBadge } from "./StateBadge";
@@ -38,10 +38,11 @@ export function HistoryScreen() {
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
+    const readSeq = beginJobRead();
     fetchJobs({ state: HISTORY_STATES, limit: 100, archived: true })
       .then((result) => {
         if (cancelled) return;
-        useStore.getState().upsertJobs(result.items as JobSummary[]);
+        useStore.getState().upsertJobs(result.items as JobSummary[], readSeq);
         setCursor(result.cursor);
         setHasMore(result.hasMore);
       })
@@ -62,8 +63,9 @@ export function HistoryScreen() {
     loadingMoreRef.current = true;
     setLoadingMore(true);
     try {
+      const readSeq = beginJobRead();
       const result = await fetchJobs({ state: HISTORY_STATES, limit: 50, cursor, archived: true });
-      useStore.getState().upsertJobs(result.items as JobSummary[]);
+      useStore.getState().upsertJobs(result.items as JobSummary[], readSeq);
       setCursor(result.cursor);
       setHasMore(result.hasMore);
     } catch (err) {

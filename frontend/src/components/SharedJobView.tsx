@@ -8,7 +8,7 @@
 
 import { useEffect, useState, useRef, useCallback, Suspense, Component, type ReactNode } from "react";
 import { useParams } from "react-router-dom";
-import { useStore, enrichJob, selectJobDiffs } from "../store";
+import { useStore, enrichJob, selectJobDiffs, beginJobRead } from "../store";
 import type { JobSummary } from "../store";
 import { fetchSharedSnapshot } from "../api/client";
 import { CuratedFeed } from "./CuratedFeed";
@@ -74,10 +74,11 @@ export function SharedJobView() {
     if (!token) return;
     let cancelled = false;
 
+    const readSeq = beginJobRead();
     fetchSharedSnapshot(token)
       .then((snapshot) => {
         if (cancelled) return;
-        useStore.getState().hydrateJob(snapshot);
+        useStore.getState().hydrateJob(snapshot, readSeq);
         setJob(enrichJob(snapshot.job));
         setLoading(false);
       })

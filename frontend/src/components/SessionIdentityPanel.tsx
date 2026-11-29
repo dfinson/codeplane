@@ -164,17 +164,16 @@ function SessionIdentityDetails({ job }: { job: JobSummary }) {
                 {directory.job.sessionCount} execution(s). The SDK ID identifies the current or most recent session, not every execution.
               </p>
               <CopilotAccountInfo job={directory.job} />
-              <nav aria-label="Follow-up lineage" className="space-y-1">
-                <h3 className="font-semibold">Follow-up lineage</h3>
+              <nav aria-label="Parent and child jobs" className="space-y-1">
+                <h3 className="font-semibold">Parent and child jobs</h3>
                 {directory.parent
-                  ? <p>Parent: <Link className={actionClass} to={`/jobs/${encodeURIComponent(directory.parent.id)}`}>{directory.parent.title || directory.parent.id}</Link></p>
-                  : <p className="text-muted-foreground">No parent follow-up.</p>}
+                  ? <p>Parent job: <Link className={actionClass} to={`/jobs/${encodeURIComponent(directory.parent.id)}`}>{directory.parent.title || directory.parent.id}</Link></p>
+                  : <p className="text-muted-foreground">No parent job.</p>}
                 {directory.children?.length
                   ? directory.children.map((child) => (
-                    <p key={child.id}>Follow-up: <Link className={actionClass} to={`/jobs/${encodeURIComponent(child.id)}`}>{child.title || child.id}</Link> ({child.state})</p>
+                    <p key={child.id}>Child job: <Link className={actionClass} to={`/jobs/${encodeURIComponent(child.id)}`}>{child.title || child.id}</Link> ({child.state})</p>
                   ))
-                  : <p className="text-muted-foreground">No follow-ups on this page.</p>}
-                <p className="text-muted-foreground">These links describe follow-ups, not ownership or cancellation groups.</p>
+                  : <p className="text-muted-foreground">No child jobs on this page.</p>}
               </nav>
               {directory.job.source === "managed" && (
                 <form className="space-y-2 border-t border-border pt-3" onSubmit={(event) => { event.preventDefault(); void send(); }}>

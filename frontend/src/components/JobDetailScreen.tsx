@@ -2,7 +2,7 @@ import { useEffect, useState, useCallback, useRef, useMemo, Suspense, Component,
 import { Link, useParams, useNavigate, useSearchParams } from "react-router-dom";
 import { ArrowLeft, PanelLeftClose } from "lucide-react";
 import { toast } from "sonner";
-import { useStore, selectJobs, enrichJob, selectJobDiffs } from "../store";
+import { useStore, selectJobs, enrichJob, selectJobDiffs, beginJobRead } from "../store";
 import type { JobSummary } from "../store";
 import { useSSE } from "../hooks/useSSE";
 import { formatJobTerminalLabel } from "../lib/terminalLabels";
@@ -370,10 +370,11 @@ export function JobDetailScreen() {
     let cancelled = false;
     const existing = useStore.getState().jobs[jobId];
     if (existing) setLoading(false);
+    const readSeq = beginJobRead();
     fetchJob(jobId)
       .then((f) => {
         if (cancelled) return;
-        useStore.getState().upsertJobs([f as JobSummary]);
+        useStore.getState().upsertJobs([f as JobSummary], readSeq);
       })
       .catch((err) => console.error("Failed to fetch job", err))
       .finally(() => {
@@ -403,8 +404,9 @@ export function JobDetailScreen() {
   // Hydrate activity timeline from snapshot (turn summaries).
   useEffect(() => {
     if (!jobId) return;
+    const readSeq = beginJobRead();
     fetchJobSnapshot(jobId)
-      .then((snapshot) => useStore.getState().hydrateJob(snapshot))
+      .then((snapshot) => useStore.getState().hydrateJob(snapshot, readSeq))
       .catch(() => { /* best-effort */ });
   }, [jobId]);
 
@@ -441,11 +443,15 @@ export function JobDetailScreen() {
   const doCancelJob = useCallback(async () => {
     if (!jobId) return;
     try {
+      const readSeq = beginJobRead();
       const updated = await cancelJob(jobId);
       await archiveJob(jobId);
-      useStore.setState((s) => ({
-        jobs: { ...s.jobs, [updated.id]: { ...updated, archivedAt: new Date().toISOString() } },
-      }));
+      useStore.getState().upsertJobs([updated as JobSummary], readSeq);
+      useStore.setState((s) => {
+        const existing = s.jobs[updated.id];
+        if (!existing) return s;
+        return { jobs: { ...s.jobs, [updated.id]: { ...existing, archivedAt: new Date().toISOString() } } };
+      });
       toast.success("Job canceled and cleaned up");
       navigate(projectBoardUrl);
     } catch (e) { toast.error(String(e)); }
@@ -455,26 +461,25 @@ export function JobDetailScreen() {
     if (!jobId) return;
     setActionLoading(true);
     try {
+      const readSeq = beginJobRead();
       const result = await resumeJob(jobId);
-      useStore.setState((state) => {
-        const existing = state.jobs[jobId];
-        if (!existing) return state;
-        return {
-          ...state,
-          jobs: {
-            ...state.jobs,
-            [jobId]: {
-              ...existing,
-              state: result.state,
-              branch: result.branch,
-              worktreePath: result.worktreePath,
-              updatedAt: result.updatedAt,
-              completedAt: null,
-              archivedAt: null,
-            },
-          },
-        };
-      });
+      const existing = useStore.getState().jobs[jobId];
+      if (existing) {
+        useStore.getState().upsertJobs([{
+          ...existing,
+          state: result.state,
+          branch: result.branch,
+          worktreePath: result.worktreePath,
+          updatedAt: result.updatedAt,
+          completedAt: null,
+          archivedAt: null,
+        }], readSeq);
+        useStore.setState((s) => {
+          const current = s.jobs[jobId];
+          if (!current) return s;
+          return { jobs: { ...s.jobs, [jobId]: { ...current, archivedAt: null } } };
+        });
+      }
       toast.success(`Resumed: ${result.id}`);
       navigate(`/jobs/${jobId}`);
     } catch (e) { toast.error(String(e)); }
@@ -501,20 +506,21 @@ export function JobDetailScreen() {
     setResolveLoading(action);
     try {
       const res = await resolveJob(jobId, action);
+      const readSeq = beginJobRead();
       const refreshedJob = action === "agent_merge"
         ? null
         : await fetchJob(jobId).catch(() => null);
       const refreshedSummary = refreshedJob
         ? enrichJob(refreshedJob as JobSummary)
         : null;
+      if (refreshedSummary) useStore.getState().upsertJobs([refreshedSummary], readSeq);
       const conflictLike =
         res.resolution === "conflict" ||
         (refreshedSummary?.mergeStatus ?? null) === "conflict" ||
         ((res.conflictFiles?.length ?? 0) > 0) ||
         ((refreshedSummary?.conflictFiles?.length ?? 0) > 0);
       useStore.setState((s) => {
-        const existing = s.jobs[jobId];
-        const baseJob = refreshedSummary ?? existing;
+        const baseJob = s.jobs[jobId] ?? refreshedSummary;
         if (!baseJob) return {};
         const nextJob = action === "agent_merge"
           ? {

@@ -305,9 +305,17 @@ export interface AppState {
   loadModelsForSdk: (sdkId: string) => Promise<void>;
   dispatchSSEEvent: (eventType: string, data: unknown) => void;
   applySnapshot: (jobs: JobSummary[], approvals: ApprovalRequest[]) => void;
-  /** Merge fetched jobs into the store, keeping any copy newer by version, then updatedAt. */
-  upsertJobs: (jobs: JobSummary[]) => void;
-  /** Bulk-apply a full job snapshot from the hydration endpoint. */
+  /**
+   * Merge fetched jobs into the store. `readSeq` comes from `beginJobRead()`,
+   * taken before the request started; a read older than the last applied job
+   * event or read only fills fields the store lacks.
+   */
+  upsertJobs: (jobs: JobSummary[], readSeq: number) => void;
+  /**
+   * Bulk-apply a full job snapshot from the hydration endpoint. `readSeq` comes
+   * from `beginJobRead()`; a stale snapshot keeps the live job record,
+   * approvals and streaming state and only fills missing slices.
+   */
   hydrateJob: (snapshot: {
     job: JobSummary;
     logs: LogLine[];
@@ -319,7 +327,7 @@ export interface AppState {
     turnSummaries?: Array<Record<string, unknown>>;
     secondarySessions?: Array<{ id: string; kind: string; name: string; icon: string; status: string; startedAt: string; completedAt?: string | null; output?: string | null; inputTokens?: number; outputTokens?: number; costUsd?: number; entries?: Array<{ seq: number; kind: string; content: string; toolName?: string | null; toolArgs?: string | null; durationMs?: number | null; toolResult?: string | null; toolDisplay?: string | null; toolDisplayFull?: string | null; toolSuccess?: boolean | null; toolIssue?: string | null; toolVisibility?: string | null }> }>;
     contextHandoffs?: Array<{ source: string; sourceSessionId?: string | null; summary: string; content?: string | null; timestamp: string }>;
-  }) => void;
+  }, readSeq: number) => void;
 
   // Terminal actions
   toggleTerminalDrawer: () => void;

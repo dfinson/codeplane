@@ -60,7 +60,7 @@ describe("SessionIdentityPanel", () => {
     vi.mocked(fetchPeerAgents).mockImplementation(async (_source, target) => agentMenu(target));
   });
 
-  it("copies current SDK identity separately from internal job links and navigates follow-ups", async () => {
+  it("copies current SDK identity separately from internal job links and navigates parent and child jobs", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
     await openPanel();
@@ -70,6 +70,9 @@ describe("SessionIdentityPanel", () => {
     expect(writeText).toHaveBeenCalledWith(`${window.location.origin}/jobs/job-1`);
     expect(screen.getByRole("link", { name: "Original task" })).toHaveAttribute("href", "/jobs/parent");
     expect(screen.getByRole("link", { name: "Follow-up task" })).toHaveAttribute("href", "/jobs/child");
+    const lineage = screen.getByRole("navigation", { name: "Parent and child jobs" });
+    expect(lineage).toHaveTextContent("Parent job: Original task");
+    expect(lineage).toHaveTextContent("Child job: Follow-up task");
   });
 
   it("reports clipboard rejection instead of claiming success", async () => {

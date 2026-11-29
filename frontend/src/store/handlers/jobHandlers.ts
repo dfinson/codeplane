@@ -18,7 +18,7 @@ export function finalizePlanSteps(plan: PlanStep[] | undefined, finalStatus: "do
 
 /** Enrich a job loaded from the REST API with parsed model downgrade info. */
 export function enrichJob(job: JobSummary): JobSummary {
-  if (job.modelDowngraded) return job; // already enriched (e.g. from SSE)
+  if (job.modelDowngraded && job.requestedModel && job.actualModel) return job; // already enriched (e.g. from SSE)
   if (!job.failureReason) return job;
   const m = MODEL_DOWNGRADE_RE.exec(job.failureReason);
   if (!m) return job;

@@ -449,6 +449,47 @@ describe("JobDetailScreen", () => {
     });
   });
 
+  it("does not let the post-merge refetch overwrite a newer SSE state", async () => {
+    useStore.setState({
+      jobs: {
+        "job-1": makeJob({ resolution: "unresolved", mergeStatus: "not_merged" }),
+      },
+    });
+
+    vi.mocked(fetchJob).mockResolvedValueOnce(
+      makeJob({ resolution: "unresolved", mergeStatus: "not_merged" }) as any,
+    );
+    vi.mocked(fetchJobDiff).mockResolvedValueOnce([
+      { path: "feature.ts", status: "modified", additions: 3, deletions: 1, hunks: [] },
+    ] as any);
+    vi.mocked(resolveJob).mockResolvedValueOnce({ resolution: "merged", conflictFiles: null, prUrl: null } as any);
+    let releaseRefetch: (job: unknown) => void = () => {};
+    vi.mocked(fetchJob).mockImplementationOnce(
+      () => new Promise((resolve) => { releaseRefetch = resolve as (job: unknown) => void; }) as any,
+    );
+
+    render(
+      <MemoryRouter initialEntries={["/jobs/job-1"]}>
+        <Routes>
+          <Route path="/jobs/:jobId" element={<JobDetailScreen />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: "Merge" }));
+    await waitFor(() => expect(fetchJob).toHaveBeenCalledTimes(2));
+
+    act(() => {
+      useStore.getState().dispatchSSEEvent("job.completed", { jobId: "job-1", timestamp: "2025-01-01T00:00:05Z" });
+    });
+    await act(async () => {
+      releaseRefetch(makeJob({ state: "review", resolution: "merged", mergeStatus: "merged" }));
+    });
+
+    await waitFor(() => expect(useStore.getState().jobs["job-1"]?.resolution).toBe("merged"));
+    expect(useStore.getState().jobs["job-1"]?.state).toBe("completed");
+  });
+
   it("surfaces unresolved smart-merge results instead of reporting a false success", async () => {
     useStore.setState({
       jobs: {

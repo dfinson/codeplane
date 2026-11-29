@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { sumKnown } from "../lib/currency";
 import { useParams, Link, Navigate } from "react-router-dom";
 import {
@@ -10,6 +10,7 @@ import { fetchRepoSummary, fetchProject } from "../api/client";
 import type { RepoSummaryResponse } from "../api/types";
 import type { ProjectResponse } from "../api/types";
 import { Spinner } from "./ui/spinner";
+import { JobLineage, type LineageJob } from "./JobLineage";
 import { cn } from "../lib/utils";
 import { pathBasename } from "../lib/paths";
 
@@ -73,6 +74,10 @@ export function RepoOverview() {
   const [error, setError] = useState(false);
   const [notFound, setNotFound] = useState(false);
   const [failedRepoCount, setFailedRepoCount] = useState(0);
+  const lineageJobs = useMemo<LineageJob[]>(
+    () => summary?.recentJobs.map((job) => ({ id: job.id, title: job.title, parentJobId: job.parentJobId })) ?? [],
+    [summary],
+  );
 
   useEffect(() => {
     if (!projectId) return;
@@ -233,8 +238,9 @@ export function RepoOverview() {
                     "bg-yellow-400": job.state === "paused",
                     "bg-muted-foreground": !["running", "preparing", "completed", "failed", "error", "paused"].includes(job.state),
                   })} />
-                  <span className="flex-1 text-xs truncate text-foreground/90">
-                    {job.title || job.id.slice(0, 8)}
+                  <span className="flex-1 min-w-0 text-xs text-foreground/90">
+                    <span className="block truncate">{job.title || job.id.slice(0, 8)}</span>
+                    <JobLineage jobId={job.id} parentJobId={job.parentJobId} related={lineageJobs} />
                   </span>
                   <span className={cn("text-[10px]", stateColor(job.state))}>
                     {job.state}
