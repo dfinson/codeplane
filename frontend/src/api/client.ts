@@ -1216,35 +1216,10 @@ export * from "./client-analytics";
 
 // Repository summary
 // ---------------------------------------------------------------------------
-export interface RepoJobSummary {
-  id: string;
-  title: string | null;
-  state: string;
-  createdAt: string;
-  completedAt: string | null;
-  totalCostUsd: number | null;
-  model: string | null;
-}
-
-export interface RepoCostSummary {
-  totalCostUsd: CurrencyValue;
-  totalJobs: number;
-  totalTokens: number;
-}
+export type { RepoJobSummary, RepoCostSummary, RepoSummaryResponse } from "./types";
 
 
-export interface RepoSummaryResponse {
-  path: string;
-  originUrl: string | null;
-  baseBranch: string | null;
-  currentBranch: string | null;
-  platform: string | null;
-  recentJobs: RepoJobSummary[];
-  activeJobCount: number;
-  cost: RepoCostSummary;
-}
-
-export function fetchRepoSummary(repoPath: string): Promise<RepoSummaryResponse> {
+export function fetchRepoSummary(repoPath: string): Promise<import("./types").RepoSummaryResponse> {
   return request(`/settings/repos/${encodeURIComponent(repoPath)}/summary`);
 }
 

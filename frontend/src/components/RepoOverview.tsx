@@ -7,7 +7,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { fetchRepoSummary, fetchProject } from "../api/client";
-import type { RepoSummaryResponse } from "../api/client";
+import type { RepoSummaryResponse } from "../api/types";
 import type { ProjectResponse } from "../api/types";
 import { Spinner } from "./ui/spinner";
 import { cn } from "../lib/utils";
