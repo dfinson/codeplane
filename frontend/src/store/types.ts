@@ -305,6 +305,8 @@ export interface AppState {
   loadModelsForSdk: (sdkId: string) => Promise<void>;
   dispatchSSEEvent: (eventType: string, data: unknown) => void;
   applySnapshot: (jobs: JobSummary[], approvals: ApprovalRequest[]) => void;
+  /** Merge fetched jobs into the store, keeping any copy newer by version, then updatedAt. */
+  upsertJobs: (jobs: JobSummary[]) => void;
   /** Bulk-apply a full job snapshot from the hydration endpoint. */
   hydrateJob: (snapshot: {
     job: JobSummary;

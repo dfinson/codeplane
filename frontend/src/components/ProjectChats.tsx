@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { AlertCircle, CheckCircle2, Link2, MessageSquare, Play, Send, Unlink } from "lucide-react";
 import { toast } from "sonner";
 import { useShallow } from "zustand/react/shallow";
-import { useStore, enrichJob } from "../store";
+import { useStore } from "../store";
 import type { JobSummary } from "../store";
 import {
   attachChatToChain,
@@ -96,15 +96,7 @@ export function ProjectChats() {
       const jobs = (await fetchChatJobs(chat.id)).filter((job) => job.chatId === chat.id);
       if (!isCurrent()) return;
       // Live job state arrives through SSE into the store, so the list reads it from there.
-      useStore.setState((state) => {
-        const updated = { ...state.jobs };
-        for (const job of jobs) {
-          const existing = updated[job.id];
-          if (existing && Date.parse(existing.updatedAt) >= Date.parse(job.updatedAt)) continue;
-          updated[job.id] = enrichJob(job as JobSummary);
-        }
-        return { jobs: updated };
-      });
+      useStore.getState().upsertJobs(jobs as JobSummary[]);
       setLaunchedJobIds(jobs.map((job) => job.id));
       setLaunchedJobsState("ready");
     } catch {

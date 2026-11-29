@@ -496,6 +496,21 @@ export const useStore = create<AppState>((set, get) => ({
     });
   },
 
+  upsertJobs: (jobs) => {
+    if (jobs.length === 0) return;
+    set((s) => {
+      let updated: AppState["jobs"] | null = null;
+      for (const job of jobs) {
+        const incoming = enrichJob(job);
+        const current = (updated ?? s.jobs)[job.id];
+        if (current && isIncomingJobSnapshotStale(current, incoming)) continue;
+        updated ??= { ...s.jobs };
+        updated[job.id] = current ? { ...current, ...incoming } : incoming;
+      }
+      return updated ? { jobs: updated } : {};
+    });
+  },
+
   hydrateJob: (snapshot) => {
     const jobId = snapshot.job.id;
     const evictIds = touchJob(jobId);

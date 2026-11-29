@@ -3,7 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import { useShallow } from "zustand/react/shallow";
 import { ArrowLeft, Search } from "lucide-react";
-import { useStore, selectArchivedJobs, enrichJob } from "../store";
+import { useStore, selectArchivedJobs } from "../store";
 import type { JobSummary } from "../store";
 import { fetchJobs } from "../api/client";
 import { StateBadge } from "./StateBadge";
@@ -41,11 +41,7 @@ export function HistoryScreen() {
     fetchJobs({ state: HISTORY_STATES, limit: 100, archived: true })
       .then((result) => {
         if (cancelled) return;
-        useStore.setState((state) => {
-          const updated = { ...state.jobs };
-          for (const job of result.items) updated[job.id] = enrichJob(job as JobSummary);
-          return { jobs: updated };
-        });
+        useStore.getState().upsertJobs(result.items as JobSummary[]);
         setCursor(result.cursor);
         setHasMore(result.hasMore);
       })
@@ -67,11 +63,7 @@ export function HistoryScreen() {
     setLoadingMore(true);
     try {
       const result = await fetchJobs({ state: HISTORY_STATES, limit: 50, cursor, archived: true });
-      useStore.setState((state) => {
-        const updated = { ...state.jobs };
-        for (const job of result.items) updated[job.id] = enrichJob(job as JobSummary);
-        return { jobs: updated };
-      });
+      useStore.getState().upsertJobs(result.items as JobSummary[]);
       setCursor(result.cursor);
       setHasMore(result.hasMore);
     } catch (err) {

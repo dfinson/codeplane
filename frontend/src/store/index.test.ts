@@ -180,6 +180,28 @@ describe("AppStore", () => {
     });
   });
 
+  describe("upsertJobs", () => {
+    const versioned = (version: number, updatedAt: string, prompt: string) =>
+      ({ ...makeJob({ updatedAt, prompt }), version }) as JobSummary;
+
+    it("keeps a newer-version store copy even when the incoming copy has a later updatedAt", () => {
+      useStore.setState({ jobs: { "job-1": versioned(5, "2025-01-01T00:00:00Z", "live") } });
+      useStore.getState().upsertJobs([versioned(4, "2025-01-02T00:00:00Z", "fetched")]);
+      expect(useStore.getState().jobs["job-1"]!.prompt).toBe("live");
+    });
+
+    it("lets the incoming copy win a tie and inserts unknown jobs", () => {
+      useStore.setState({ jobs: { "job-1": versioned(5, "2025-01-01T00:00:00Z", "live") } });
+      useStore.getState().upsertJobs([
+        versioned(5, "2025-01-01T00:00:00Z", "fetched"),
+        makeJob({ id: "job-2" }),
+      ]);
+      const { jobs } = useStore.getState();
+      expect(jobs["job-1"]!.prompt).toBe("fetched");
+      expect(jobs["job-2"]).toBeDefined();
+    });
+  });
+
   describe("dispatchSSEEvent", () => {
     it("handles job_state_changed for existing job", () => {
       useStore.setState({

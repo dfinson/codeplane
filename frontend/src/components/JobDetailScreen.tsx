@@ -373,7 +373,7 @@ export function JobDetailScreen() {
     fetchJob(jobId)
       .then((f) => {
         if (cancelled) return;
-        useStore.setState((s) => ({ jobs: { ...s.jobs, [f.id]: enrichJob(f as JobSummary) } }));
+        useStore.getState().upsertJobs([f as JobSummary]);
       })
       .catch((err) => console.error("Failed to fetch job", err))
       .finally(() => {
