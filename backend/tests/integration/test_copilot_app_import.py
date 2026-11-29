@@ -19,6 +19,7 @@ from backend.persistence.event_repo import EventRepository
 from backend.persistence.job_repo import JobRepository
 from backend.persistence.project_repo import ProjectRepository
 from backend.persistence.source_session_link_repo import RollbackRefusedError, SourceSessionLinkRepository
+from backend.services.ingest import copilot_app_import
 from backend.services.ingest.copilot_app_import import (
     SOURCE_SYSTEM,
     WORKTREES_DIRNAME,
@@ -403,6 +404,35 @@ async def test_stage_then_rerun_appends_and_updates_state(factory, tmp_path):
     assert any(event.payload.get("content") == "Follow up" for event in events)
     assert [m.content for m in messages][-1] == "More chat"
     assert link is not None and link.run_id == "run-1"
+
+
+async def test_chat_streams_in_batches_and_resumes_after_the_recorded_prefix(factory, tmp_path, monkeypatch):
+    monkeypatch.setattr(copilot_app_import, "_CHAT_BATCH", 2)
+    source = Source(tmp_path)
+    source.session("hub", kind="general_chat", transcript=False)
+    source.write("hub", [("user.message", f"m{i}") for i in range(5)])
+
+    first = await stage_import(factory, await _plan(factory, source), run_id="run-1", paths=source.paths)
+    assert (first.chats_created, first.chats_appended, first.problems) == (1, 0, {})
+
+    source.write("hub", [("user.message", f"m{i}") for i in range(5, 8)], append=True)
+    source.sessions["hub"] = replace(source.sessions["hub"], updated_at=RECENT + timedelta(hours=3))
+    second = await stage_import(factory, await _plan(factory, source), run_id="run-2", paths=source.paths)
+    assert (second.chats_created, second.chats_appended, second.problems) == (0, 1, {})
+
+    source.write("hub", [("user.message", "rewritten")] + [("user.message", f"m{i}") for i in range(1, 8)])
+    source.sessions["hub"] = replace(source.sessions["hub"], updated_at=RECENT + timedelta(hours=4))
+    diverged = await stage_import(factory, await _plan(factory, source), run_id="run-3", paths=source.paths)
+    assert diverged.problems == {"hub": "chat_transcript_diverged"}
+
+    async with factory() as session:
+        link = await SourceSessionLinkRepository(session).get(SOURCE_SYSTEM, "hub", "chat")
+        assert link is not None
+        messages = await ChatRepository(session).list_messages(link.target_id)
+    assert [m.content for m in messages] == [f"m{i}" for i in range(8)]
+    assert link.transcript_records == 8
+    stamps = [m.created_at for m in messages]
+    assert stamps == sorted(stamps)
 
 
 async def test_rerun_leaves_jobs_changed_in_codeplane(factory, tmp_path):

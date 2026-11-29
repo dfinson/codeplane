@@ -302,6 +302,33 @@ class JobRepository(BaseRepository):
             artifact_collection_updated_at=updated_at,
         )
 
+    async def apply_source_lifecycle(
+        self,
+        job_id: str,
+        *,
+        state: JobState,
+        resolution: Resolution,
+        failure_reason: str | None,
+        pr_url: str | None,
+        archived_at: datetime | None,
+        completed_at: datetime | None,
+        updated_at: datetime,
+    ) -> None:
+        """Set every lifecycle field to the values of the external session the job mirrors, including clears."""
+        await self._update_row(
+            job_id,
+            state=state,
+            resolution=resolution,
+            failure_reason=failure_reason,
+            pr_url=pr_url,
+            archived_at=archived_at,
+            completed_at=completed_at,
+            updated_at=updated_at,
+        )
+
+    async def update_session_count(self, job_id: str, session_count: int) -> None:
+        await self._update_row(job_id, session_count=session_count)
+
     async def list_artifact_collection_candidates(self) -> list[str]:
         """Return terminal jobs without a completed current-session collection."""
         stmt = (

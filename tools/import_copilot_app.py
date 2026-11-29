@@ -26,12 +26,17 @@ import sys
 from contextlib import AbstractContextManager, nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from backend.models.domain import StateConflictError
 from backend.persistence.database import create_engine, create_session_factory, run_migrations
 from backend.persistence.governance_ownership import GovernanceRuntimeLease
+from backend.persistence.source_session_link_repo import RollbackRefusedError
 from backend.services.ingest.copilot_app_import import (
     ImportPlan,
     build_plan,
@@ -79,13 +84,16 @@ def _tables(connection: sqlite3.Connection) -> list[str]:
     return [row[0] for row in rows]
 
 
-def _rows_by_rowid(connection: sqlite3.Connection, table: str) -> dict[Any, tuple[Any, ...]]:
+def _rows_by_rowid(connection: sqlite3.Connection, table: str) -> Iterator[tuple[Any, tuple[Any, ...]]]:
+    """Yield ``(rowid, row)`` in rowid order, or ``(index, row)`` for a table without a rowid."""
     try:
         cursor = connection.execute(f'SELECT rowid, * FROM "{table}" ORDER BY rowid')
     except sqlite3.OperationalError:
         cursor = connection.execute(f'SELECT * FROM "{table}" ORDER BY 1')
-        return {index: row for index, row in enumerate(cursor)}
-    return {row[0]: row[1:] for row in cursor}
+        yield from enumerate(cursor)
+        return
+    for row in cursor:
+        yield row[0], row[1:]
 
 
 def fingerprint(path: Path) -> dict[str, dict[str, Any]]:
@@ -95,10 +103,11 @@ def fingerprint(path: Path) -> dict[str, dict[str, Any]]:
         result: dict[str, dict[str, Any]] = {}
         for table in _tables(connection):
             digest = hashlib.sha256()
-            rows = _rows_by_rowid(connection, table)
-            for key, row in rows.items():
+            count = 0
+            for key, row in _rows_by_rowid(connection, table):
                 digest.update(repr((key, row)).encode("utf-8"))
-            result[table] = {"rows": len(rows), "sha256": digest.hexdigest()}
+                count += 1
+            result[table] = {"rows": count, "sha256": digest.hexdigest()}
         return result
     finally:
         connection.close()
@@ -153,6 +162,7 @@ def require_runtime_stopped(home: Path) -> None:
     try:
         profile = LaunchProfile.from_dict(json.loads(run_file.read_text(encoding="utf-8")))
     except (ValueError, LaunchProfileInvalidError):
+        # An unreadable run file proves nothing either way; the exclusive lease taken next is the real guard.
         return
     if is_identity_alive(profile.started_pid, profile.started_process_time):
         raise ImportToolError(f"the CodePlane runtime for {home} is running (pid {profile.started_pid}); stop it first")
@@ -297,6 +307,20 @@ def _count(path: Path, sql: str, params: tuple[Any, ...] = ()) -> int:
         connection.close()
 
 
+def _missing_or_different(
+    old: Iterator[tuple[Any, tuple[Any, ...]]], new: Iterator[tuple[Any, tuple[Any, ...]]]
+) -> int:
+    """Merge-walk two key-ordered row streams; count old rows absent or changed in ``new``."""
+    differing = 0
+    current = next(new, None)
+    for key, row in old:
+        while current is not None and current[0] < key:
+            current = next(new, None)
+        if current is None or current[0] != key or current[1] != row:
+            differing += 1
+    return differing
+
+
 def changed_baseline_rows(baseline: Path, stage: Path) -> dict[str, int]:
     """Rows of the migrated baseline that are missing or different in the stage."""
     before = sqlite3.connect(f"{baseline.resolve().as_uri()}?mode=ro", uri=True)
@@ -306,8 +330,7 @@ def changed_baseline_rows(baseline: Path, stage: Path) -> dict[str, int]:
         for table in _tables(before):
             if table == "alembic_version":
                 continue
-            old, new = _rows_by_rowid(before, table), _rows_by_rowid(after, table)
-            differing = sum(1 for key, row in old.items() if new.get(key) != row)
+            differing = _missing_or_different(_rows_by_rowid(before, table), _rows_by_rowid(after, table))
             if differing:
                 changed[table] = differing
         return changed
@@ -366,7 +389,9 @@ async def cmd_verify(args: argparse.Namespace) -> dict[str, Any]:
     cutoff = datetime.fromisoformat(manifest["cutoff"])
     result: dict[str, Any] = {"stage": stage_checks(run, report)}
 
-    # Idempotence: running the same import again over the stage creates nothing.
+    # Idempotence: running the same import again over the stage creates nothing. Sessions that
+    # were still active keep writing after capture, so appends on the rerun are reported as
+    # source growth rather than failures; any new divergence or other problem still fails.
     rerun = run.db("verify-rerun")
     if rerun.parent.exists():
         shutil.rmtree(rerun.parent)
@@ -374,9 +399,11 @@ async def cmd_verify(args: argparse.Namespace) -> dict[str, Any]:
     shutil.copyfile(run.db("stage"), rerun)
     plan = await plan_against(rerun, paths, captured_at=captured_at, cutoff=cutoff)
     rerun_report = await stage_into(rerun, plan, paths, f"{run.run_id}-verify-rerun")
-    result["rerun"] = {
-        key: rerun_report[key]
-        for key in ("projects_created", "jobs_created", "chats_created", "jobs_appended", "chats_appended", "events")
+    staged_problems = report.get("problems", {})
+    result["rerun"] = {key: rerun_report[key] for key in ("projects_created", "jobs_created", "chats_created")}
+    result["rerun"]["source_growth"] = {key: rerun_report[key] for key in ("jobs_appended", "chats_appended", "events")}
+    result["rerun"]["new_problems"] = {
+        sid: problem for sid, problem in rerun_report["problems"].items() if staged_problems.get(sid) != problem
     }
     result["rerun"]["integrity"] = integrity_problems(rerun)
 
@@ -403,6 +430,7 @@ async def cmd_verify(args: argparse.Namespace) -> dict[str, Any]:
         and not stage["invalid_imported_jobs"]
         and not stage["unreconciled_counts"]
         and not result["rerun"]["integrity"]
+        and not result["rerun"]["new_problems"]
         and result["rerun"]["projects_created"]
         == result["rerun"]["jobs_created"]
         == result["rerun"]["chats_created"]
@@ -450,7 +478,9 @@ def cmd_promote(args: argparse.Namespace) -> dict[str, Any]:
         expected = fingerprint(candidate)
         step("candidate_written")
         backup = run.root / "live-backup.db"
-        if not backup.exists():
+        # A backup left by an interrupted attempt is reused only when it still holds the baseline.
+        if not backup.exists() or fingerprint(backup) != manifest["baseline_fingerprint"]:
+            backup.unlink(missing_ok=True)
             backup_database(live, backup)
         step("target_backed_up")
         backup_database(candidate, pending)
@@ -533,8 +563,8 @@ def main(argv: list[str] | None = None) -> int:
     handler = handlers[args.command]
     try:
         result = asyncio.run(handler(args)) if asyncio.iscoroutinefunction(handler) else handler(args)
-    except ImportToolError as exc:
-        print(f"error: {exc}", file=sys.stderr)
+    except (ImportToolError, RollbackRefusedError, StateConflictError, sqlite3.Error, OSError, LookupError) as exc:
+        print(f"error: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 2
     print(json.dumps(result, indent=2, sort_keys=True, default=str))
     return 0

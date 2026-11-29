@@ -154,7 +154,7 @@ def is_under(path: str | None, root: str | Path | None) -> bool:
 
 
 def connect_read_only(path: Path) -> sqlite3.Connection:
-    connection = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True)
+    connection = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
     connection.execute("PRAGMA query_only=ON")
     return connection
 

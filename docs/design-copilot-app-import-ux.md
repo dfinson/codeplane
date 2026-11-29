@@ -141,7 +141,7 @@ Each scenario uses imported data on the person's CodePlane instance.
 7. Hierarchy. Open a child job. The identity panel shows its parent job, and the parent shows its children, with the new wording. A native follow-up job shows the same wording.
 8. Chats. Open an imported chat in its project, and one with no project. Both show their history, and a new message continues the conversation.
 9. Window. A session last active more than 21 days ago is not in CodePlane.
-10. Rerun. Running the import a second time adds nothing.
+10. Rerun. Running the import a second time creates nothing new. It only appends what sessions that were still active wrote after the previous run.
 
 ## Out of scope
 

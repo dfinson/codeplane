@@ -1,10 +1,14 @@
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import sqlite3
 from pathlib import Path
 
 import pytest
+
+from backend.persistence.governance_ownership import GovernanceRuntimeLease
+from backend.persistence.source_session_link_repo import RollbackRefusedError
 
 _TOOL = Path(__file__).resolve().parents[3] / "tools" / "import_copilot_app.py"
 _spec = importlib.util.spec_from_file_location("import_copilot_app", _TOOL)
@@ -70,6 +74,79 @@ def test_promote_replaces_target_and_leaves_no_pending_files(tmp_path: Path) -> 
     assert journal["steps"][-1]["step"] == "verified"
     assert tool.fingerprint(live)["jobs"]["rows"] == 2
     assert sorted(path.name for path in home.glob("data.db.pending*")) == []
+
+
+def test_fingerprint_digest_is_pinned(tmp_path: Path) -> None:
+    db = _db(tmp_path / "a.db", [("j1", "one"), ("j2", "two")])
+    expected = hashlib.sha256()
+    for rowid, row in ((1, ("j1", "one")), (2, ("j2", "two"))):
+        expected.update(repr((rowid, row)).encode("utf-8"))
+
+    assert tool.fingerprint(db)["jobs"] == {"rows": 2, "sha256": expected.hexdigest()}
+
+
+def test_missing_or_different_merge_walks_key_ordered_rows() -> None:
+    old = [(1, ("a",)), (2, ("b",)), (4, ("d",)), (5, ("e",))]
+    new = [(1, ("a",)), (2, ("B",)), (3, ("c",)), (5, ("e",)), (6, ("f",))]
+
+    assert tool._missing_or_different(iter(old), iter(new)) == 2
+    assert tool._missing_or_different(iter(old), iter([])) == 4
+    assert tool._missing_or_different(iter([]), iter(new)) == 0
+
+
+def _ready_run(tmp_path: Path, home: Path) -> Path:
+    home.mkdir()
+    live = _db(home / "data.db", [("j1", "one")])
+    run = tool.Run(tmp_path / "runs", "r1")
+    run.db("stage").parent.mkdir(parents=True)
+    _db(run.db("stage"), [("j1", "one"), ("j2", "two")])
+    run.write("manifest.json", {"baseline_fingerprint": tool.fingerprint(live)})
+    run.write("verify.json", {"ok": True})
+    return live
+
+
+def test_main_reports_a_busy_home_as_a_refusal(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    home = tmp_path / "home"
+    live = _ready_run(tmp_path, home)
+    before = tool.fingerprint(live)
+    lease = GovernanceRuntimeLease(home, exclusive=True).acquire()
+    try:
+        code = tool.main(
+            ["promote", "--home", str(home), "--runs", str(tmp_path / "runs"), "--run-id", "r1", "--confirm"]
+        )
+    finally:
+        lease.close()
+
+    assert code == 2
+    assert "StateConflictError" in capsys.readouterr().err
+    assert tool.fingerprint(live) == before
+
+
+def test_main_reports_a_refused_rollback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    async def refuse(*_: object) -> None:
+        raise RollbackRefusedError("job j9 outside the run is a child of j1")
+
+    monkeypatch.setattr(tool, "rollback_run", refuse)
+    code = tool.main(["rollback", "--run-id", "r1", "--db", str(_db(tmp_path / "stage.db", []))])
+
+    assert code == 2
+    assert "RollbackRefusedError: job j9" in capsys.readouterr().err
+
+
+def test_promote_replaces_a_stale_backup(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    live = _ready_run(tmp_path, home)
+    baseline = tool.fingerprint(live)
+    stale = _db(tmp_path / "runs" / "r1" / "live-backup.db", [("old", "stale")])
+
+    args = tool.parse_args(
+        ["promote", "--home", str(home), "--runs", str(tmp_path / "runs"), "--run-id", "r1", "--confirm"]
+    )
+    tool.cmd_promote(args)
+
+    assert tool.fingerprint(stale) == baseline
 
 
 def test_promote_refuses_when_target_changed_since_stage(tmp_path: Path) -> None:

@@ -10,6 +10,7 @@ of where a row came from, and it exists for reruns and rollback.
 from __future__ import annotations
 
 import hashlib
+import itertools
 import os
 import uuid
 from dataclasses import dataclass, field
@@ -48,7 +49,7 @@ from backend.services.ingest.session_import import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable
+    from collections.abc import Callable, Iterator
 
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -682,7 +683,16 @@ async def stage_import(
             await jobs.create(_new_job(planned, plan.projects[planned.project_key].project_id))
             if planned.failure_reason:
                 # JobRepository.create does not persist failure_reason.
-                await jobs._update_row(planned.job_id, failure_reason=planned.failure_reason)
+                await jobs.apply_source_lifecycle(
+                    planned.job_id,
+                    state=planned.state,
+                    resolution=planned.resolution,
+                    failure_reason=planned.failure_reason,
+                    pr_url=planned.pr_url,
+                    archived_at=planned.archived_at,
+                    completed_at=planned.completed_at,
+                    updated_at=planned.updated_at,
+                )
             await links.add(_link("job", planned.source_id, planned.job_id, run_id, job_id=planned.job_id))
             report.jobs_created += 1
         await _record_parent_links(links, plan, run_id)
@@ -720,6 +730,15 @@ async def _stage_transcript(
     if link is None or job is None:
         report.problems[planned.source_id] = "target_missing"
         return
+    recorded = _utc(link.source_updated_at)
+    # A job counts as untouched while its updated_at still equals the source time the ledger recorded.
+    untouched = recorded is None or _utc(job.updated_at) == recorded
+    newer = recorded is None or planned.updated_at > recorded
+    if planned.existing and not untouched:
+        # CodePlane owns this job now. Appending source history would interleave with its own events.
+        if newer:
+            report.problems[planned.source_id] = "changed_in_codeplane"
+        return
     skip = link.transcript_records
     prefix = link.transcript_prefix_sha256 if skip else None
     anchor = _utc(job.created_at) or planned.created_at
@@ -750,68 +769,60 @@ async def _stage_transcript(
     report.unterminated_tails += int(result.unterminated_tail)
     if planned.existing and result.records > skip:
         report.jobs_appended += 1
-    recorded = _utc(link.source_updated_at)
-    # A job counts as untouched while its updated_at still equals the source time the ledger recorded.
-    untouched = recorded is None or _utc(job.updated_at) == recorded
-    newer = recorded is None or planned.updated_at > recorded
     async with serialized_write(session_factory) as session:
         jobs = JobRepository(session)
-        if planned.existing and newer and not untouched:
-            report.problems[planned.source_id] = "changed_in_codeplane"
-        if untouched:
-            if planned.existing and newer:
-                await jobs._update_row(
-                    planned.job_id,
-                    state=planned.state,
-                    resolution=planned.resolution,
-                    failure_reason=planned.failure_reason,
-                    pr_url=planned.pr_url,
-                    archived_at=planned.archived_at,
-                    completed_at=planned.completed_at,
-                    updated_at=planned.updated_at,
-                )
-                report.jobs_state_updated += 1
-            await jobs._update_row(planned.job_id, session_count=result.session_count)
-            await jobs.finish_artifact_collection(
+        if planned.existing and newer:
+            await jobs.apply_source_lifecycle(
                 planned.job_id,
-                status="completed",
-                error=None,
-                session_count=result.session_count,
+                state=planned.state,
+                resolution=planned.resolution,
+                failure_reason=planned.failure_reason,
+                pr_url=planned.pr_url,
+                archived_at=planned.archived_at,
+                completed_at=planned.completed_at,
                 updated_at=planned.updated_at,
             )
+            report.jobs_state_updated += 1
+        await jobs.update_session_count(planned.job_id, result.session_count)
+        await jobs.finish_artifact_collection(
+            planned.job_id,
+            status="completed",
+            error=None,
+            session_count=result.session_count,
+            updated_at=planned.updated_at,
+        )
         await SourceSessionLinkRepository(session).update_progress(
             SOURCE_SYSTEM,
             planned.source_id,
             "job",
             transcript_records=result.records,
             transcript_prefix_sha256=result.prefix_sha256,
-            source_updated_at=planned.updated_at if untouched else link.source_updated_at,
+            source_updated_at=planned.updated_at,
         )
 
 
-def _chat_messages(chat: PlannedChat, turns_for: Callable[[str], list[StoreTurn]]) -> list[tuple[str, str, datetime]]:
+_CHAT_BATCH = 500
+
+
+def _chat_messages(
+    chat: PlannedChat, turns_for: Callable[[str], list[StoreTurn]]
+) -> Iterator[tuple[str, str, datetime]]:
     if chat.transcript is not None:
-        return [
-            (m.role, m.content, m.timestamp)
-            for m in transcript_messages(chat.transcript, chat.source_id, chat.created_at)
-        ]
-    messages: list[tuple[str, str, datetime]] = []
+        for m in transcript_messages(chat.transcript, chat.source_id, chat.created_at):
+            yield m.role, m.content, m.timestamp
+        return
     for turn in turns_for(chat.source_id):
         stamp = turn.timestamp or chat.created_at
         if turn.user_message and turn.user_message.strip():
-            messages.append(("user", turn.user_message, stamp))
+            yield "user", turn.user_message, stamp
         if turn.assistant_response and turn.assistant_response.strip():
-            messages.append(("assistant", turn.assistant_response, stamp))
-    return messages
+            yield "assistant", turn.assistant_response, stamp
 
 
-def _messages_hash(messages: Iterable[tuple[str, str, datetime]]) -> str:
-    digest = hashlib.sha256()
-    for role, content, _ in messages:
-        encoded = content.encode("utf-8")
-        digest.update(f"{role}:{len(encoded)}:".encode())
-        digest.update(encoded)
-    return digest.hexdigest()
+def _hash_message(digest: Any, role: str, content: str) -> None:
+    encoded = content.encode("utf-8")
+    digest.update(f"{role}:{len(encoded)}:".encode())
+    digest.update(encoded)
 
 
 async def _stage_chat(
@@ -822,39 +833,53 @@ async def _stage_chat(
     report: StageReport,
     turns_for: Callable[[str], list[StoreTurn]],
 ) -> None:
+    """Stream a chat transcript into CodePlane, committing messages and ledger progress per batch."""
+    async with session_factory() as session:
+        link = await SourceSessionLinkRepository(session).get(SOURCE_SYSTEM, chat.source_id, "chat")
     messages = _chat_messages(chat, turns_for)
-    async with serialized_write(session_factory) as session:
-        links = SourceSessionLinkRepository(session)
-        chats = ChatRepository(session)
-        link = await links.get(SOURCE_SYSTEM, chat.source_id, "chat")
-        start = 0
-        chat_id = chat.chat_id
-        if link is None:
-            project_id = plan.projects[chat.project_key].project_id if chat.project_key else None
-            first = messages[0][2] if messages else chat.created_at
-            await chats.create(Chat(chat_id, project_id, chat.title, chat.created_at, first))
-            await links.add(_link("chat", chat.source_id, chat_id, run_id))
-            report.chats_created += 1
-        else:
-            chat_id = link.target_id
-            start = link.transcript_records
-            if len(messages) < start or _messages_hash(messages[:start]) != link.transcript_prefix_sha256:
-                report.problems[chat.source_id] = "chat_transcript_diverged"
-                return
-            if len(messages) > start:
-                report.chats_appended += 1
-        previous = messages[start - 1][2] if start else chat.created_at
-        for role, content, stamp in messages[start:]:
-            previous = max(previous, stamp)
-            await chats.add_message(ChatMessage(str(uuid.uuid4()), chat_id, role, content, previous))
-        await links.update_progress(
-            SOURCE_SYSTEM,
-            chat.source_id,
-            "chat",
-            transcript_records=len(messages),
-            transcript_prefix_sha256=_messages_hash(messages),
-            source_updated_at=chat.updated_at,
-        )
+    digest = hashlib.sha256()
+    start = link.transcript_records if link is not None else 0
+    count = 0
+    previous = chat.created_at
+    for role, content, stamp in itertools.islice(messages, start):
+        _hash_message(digest, role, content)
+        count += 1
+        previous = max(previous, stamp)
+    if link is not None and (count < start or digest.hexdigest() != link.transcript_prefix_sha256):
+        report.problems[chat.source_id] = "chat_transcript_diverged"
+        return
+    chat_id = link.target_id if link is not None else chat.chat_id
+    batch = list(itertools.islice(messages, _CHAT_BATCH))
+    if link is not None and batch:
+        report.chats_appended += 1
+    created = link is not None
+    while True:
+        async with serialized_write(session_factory) as session:
+            links = SourceSessionLinkRepository(session)
+            chats = ChatRepository(session)
+            if not created:
+                project_id = plan.projects[chat.project_key].project_id if chat.project_key else None
+                first = batch[0][2] if batch else chat.created_at
+                await chats.create(Chat(chat_id, project_id, chat.title, chat.created_at, first))
+                await links.add(_link("chat", chat.source_id, chat_id, run_id))
+                report.chats_created += 1
+                created = True
+            for role, content, stamp in batch:
+                _hash_message(digest, role, content)
+                count += 1
+                previous = max(previous, stamp)
+                await chats.add_message(ChatMessage(str(uuid.uuid4()), chat_id, role, content, previous))
+            await links.update_progress(
+                SOURCE_SYSTEM,
+                chat.source_id,
+                "chat",
+                transcript_records=count,
+                transcript_prefix_sha256=digest.hexdigest(),
+                source_updated_at=chat.updated_at,
+            )
+        batch = list(itertools.islice(messages, _CHAT_BATCH))
+        if not batch:
+            return
 
 
 async def rollback_run(session_factory: async_sessionmaker[AsyncSession], run_id: str) -> RunDeletion:

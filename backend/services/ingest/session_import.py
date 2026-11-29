@@ -376,10 +376,9 @@ class TranscriptMessage:
     timestamp: datetime
 
 
-def transcript_messages(path: Path, source_id: str, anchor: datetime) -> list[TranscriptMessage]:
-    """Return the user and assistant text of a transcript, in order."""
+def transcript_messages(path: Path, source_id: str, anchor: datetime) -> Iterator[TranscriptMessage]:
+    """Yield the user and assistant text of a transcript, in order."""
     decoder = _NativeIdentity("copilot", source_id, f"chat-{source_id}", anchor).decoder
-    messages: list[TranscriptMessage] = []
     roles: dict[str, str] = {EventKind.message_user: "user", EventKind.message_assistant: "assistant"}
     for line in read_source_lines(path):
         if line.raw is None or not line.terminated:
@@ -388,5 +387,4 @@ def transcript_messages(path: Path, source_id: str, anchor: datetime) -> list[Tr
             role = roles.get(event.kind)
             content = event.payload.get("content")
             if role is not None and isinstance(content, str) and content.strip():
-                messages.append(TranscriptMessage(role, content, event.timestamp.astimezone(UTC)))
-    return messages
+                yield TranscriptMessage(role, content, event.timestamp.astimezone(UTC))

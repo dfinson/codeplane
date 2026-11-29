@@ -246,7 +246,7 @@ def test_transcript_messages_returns_user_and_assistant_text(tmp_path):
     path = tmp_path / "events.jsonl"
     path.write_text("".join(json.dumps(item) + "\n" for item in _transcript()), encoding="utf-8")
 
-    messages = transcript_messages(path, "app-1", _ANCHOR)
+    messages = list(transcript_messages(path, "app-1", _ANCHOR))
 
     assert [(message.role, message.content) for message in messages] == [
         ("user", "Inspect the fixture"),
