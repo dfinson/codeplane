@@ -3,7 +3,9 @@
 The action-policy DECISION layer is delegated to ``traceforge.governance`` (rules,
 protected paths, count/effect budget, reason-code trust) whose durable state lives
 in a **separate** ``~/.codeplane/governance.db`` with TraceForge's own alembic — it
-never touches CodePlane's ``alembic_version``. This migration removes the CodePlane
+never touches CodePlane's ``alembic_version``. (Since 0096, CodePlane's own ``cp_*``
+ledger tables live in this application database instead; ``governance.db`` keeps
+only TraceForge's tables.) This migration removes the CodePlane
 tables/columns that governance replaces:
 
 * ``trail_nodes``: swap the CP verdict columns (``tier`` / ``reversible`` /

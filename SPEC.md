@@ -519,6 +519,17 @@ pins, provider ownership and policy-scoped grants remain unchanged across
 continuations and restarts. An unavailable pinned implementation requires
 reconciliation, not fallback to another provider.
 
+CodePlane's own governance ledger (every `cp_*` table: reason grants, provider
+selection and Job ownership, admission control, retained receipts, legacy import
+evidence) lives in the application database `data.db`. Alembic owns it (0096),
+and job-scoped rows carry foreign keys to `jobs.id`. `governance.db` keeps only
+TraceForge's own tables (`session_state`, `budget_counters`, `processed_events`,
+`trust_grants`) and is attached read-only as schema `legacy`. On first start
+after 0096, rows from an older `governance.db` ledger are merged into `data.db`
+once. Rows for unknown Jobs are kept in `cp_governance_orphans` and a source
+digest is recorded in `cp_governance_merge`. A later change to those source
+rows is refused as a state conflict rather than merged again.
+
 In the preserved transition release, the retained provider uses the same working
 `governance.db`. Its registered
 canonical outcomes and exact authorizations are journaled before accounting.

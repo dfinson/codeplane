@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import sqlite3
 import threading
@@ -76,13 +77,93 @@ class ReasonGrant:
         return datetime.now(UTC) < self.expires_at
 
 
+# Ledger tables a pre-0096 governance.db may hold, in the order they are merged.
+MERGED_TABLES = (
+    "cp_governance_revision",
+    "cp_executed_tools",
+    "cp_governance_totals",
+    "cp_unaccounted_tools",
+    "cp_usage",
+    "cp_decision_outbox",
+    "cp_reason_grants",
+    "cp_reason_grant_issuances",
+    "cp_audit_head",
+    "cp_event_cursor",
+    "cp_admission_control",
+    "cp_provider_selection",
+    "cp_provider_jobs",
+    "cp_retained_forward",
+    "cp_retained_head",
+    "cp_legacy_import",
+    "cp_legacy_rows",
+    "cp_legacy_budget",
+    "cp_legacy_grants",
+)
+# Tables whose job_id carries a foreign key to jobs; other job_id columns keep
+# the imported TraceForge session identity.
+JOB_SCOPED_TABLES = frozenset(
+    {
+        "cp_executed_tools",
+        "cp_governance_totals",
+        "cp_unaccounted_tools",
+        "cp_usage",
+        "cp_decision_outbox",
+        "cp_reason_grants",
+        "cp_reason_grant_issuances",
+        "cp_provider_jobs",
+    }
+)
+_SEEDED_SINGLETONS = frozenset({"cp_governance_revision", "cp_admission_control"})
+
+
+def connect_application(path: Path, *, read_only: bool = False) -> sqlite3.Connection:
+    """Open data.db with the application engine's integrity and contention settings."""
+    target = path.resolve().as_uri() + ("?mode=ro" if read_only else "")
+    connection = sqlite3.connect(target, timeout=15, uri=True)
+    connection.row_factory = sqlite3.Row
+    connection.execute("PRAGMA foreign_keys=ON")
+    connection.execute("PRAGMA busy_timeout=15000")
+    return connection
+
+
+def attach_legacy_source(connection: sqlite3.Connection, source: Path | None) -> bool:
+    """Attach governance.db read-only as ``legacy``; outside any transaction."""
+    if source is None or not source.is_file():
+        return False
+    connection.execute("ATTACH DATABASE ? AS legacy", (source.resolve().as_uri() + "?mode=ro",))
+    return True
+
+
+def _legacy_ledger_tables(connection: sqlite3.Connection) -> list[str]:
+    present = {
+        row[0] for row in connection.execute("SELECT name FROM legacy.sqlite_master WHERE type='table'").fetchall()
+    }
+    return [table for table in MERGED_TABLES if table in present]
+
+
+def _columns(connection: sqlite3.Connection, schema: str, table: str) -> list[str]:
+    return [row[1] for row in connection.execute(f"PRAGMA {schema}.table_info({table})").fetchall()]
+
+
+def _legacy_ledger_digest(connection: sqlite3.Connection, tables: list[str]) -> str:
+    content = []
+    for table in tables:
+        rows = sorted(
+            json.dumps(list(row), separators=(",", ":"), default=str)
+            for row in connection.execute(f"SELECT * FROM legacy.{table}").fetchall()
+        )
+        content.append([table, _columns(connection, "legacy", table), rows])
+    return hashlib.sha256(json.dumps(content, separators=(",", ":")).encode()).hexdigest()
+
+
 class GovernanceLedger:
-    def __init__(self, path: Path, *, application_database: Path) -> None:
-        if path.resolve() == application_database.resolve() or (
-            path.exists() and application_database.exists() and path.samefile(application_database)
+    def __init__(self, path: Path, *, legacy_source: Path) -> None:
+        if path.resolve() == legacy_source.resolve() or (
+            path.exists() and legacy_source.exists() and path.samefile(legacy_source)
         ):
-            raise ValueError("Governance ledger must be separate from the application database")
+            raise ValueError("The TraceForge governance source must be separate from the application database")
         self.path = path
+        self.legacy_source = legacy_source
         self._io_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="codeplane-governance")
         self._io_lock = threading.Lock()
         self._io_pending = 0
@@ -143,12 +224,8 @@ class GovernanceLedger:
 
     @contextmanager
     def _connect(self, *, read_only: bool = False) -> Iterator[sqlite3.Connection]:
-        target = self.path.resolve().as_uri() + "?mode=ro" if read_only else str(self.path)
-        connection = sqlite3.connect(target, timeout=5, uri=read_only)
+        connection = connect_application(self.path, read_only=read_only)
         try:
-            connection.row_factory = sqlite3.Row
-            connection.execute("PRAGMA foreign_keys=ON")
-            connection.execute("PRAGMA busy_timeout=5000")
             with connection:
                 yield connection
         finally:
@@ -158,68 +235,66 @@ class GovernanceLedger:
         await self._io(self._initialize)
 
     def _initialize(self) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        with self._connect() as connection:
-            connection.executescript("""
-                CREATE TABLE IF NOT EXISTS cp_governance_revision (
-                    revision INTEGER PRIMARY KEY CHECK(revision = 1)
-                );
-                INSERT OR IGNORE INTO cp_governance_revision VALUES(1);
-                CREATE TABLE IF NOT EXISTS cp_executed_tools (
-                    job_id TEXT NOT NULL, epoch TEXT NOT NULL, tool_call_id TEXT NOT NULL,
-                    action_digest TEXT NOT NULL, outcome TEXT NOT NULL, destructive INTEGER NOT NULL,
-                    PRIMARY KEY(job_id, epoch, tool_call_id)
-                );
-                CREATE TABLE IF NOT EXISTS cp_governance_totals (
-                    job_id TEXT NOT NULL, epoch TEXT NOT NULL,
-                    executed_calls INTEGER NOT NULL DEFAULT 0,
-                    destructive_calls INTEGER NOT NULL DEFAULT 0,
-                    PRIMARY KEY(job_id, epoch)
-                );
-                CREATE TABLE IF NOT EXISTS cp_unaccounted_tools (
-                    job_id TEXT NOT NULL, epoch TEXT NOT NULL, event_id TEXT NOT NULL, reason TEXT NOT NULL,
-                    PRIMARY KEY(job_id, epoch, event_id)
-                );
-                CREATE TABLE IF NOT EXISTS cp_usage (
-                    job_id TEXT NOT NULL, epoch TEXT NOT NULL, event_id TEXT NOT NULL,
-                    unit TEXT NOT NULL, role TEXT NOT NULL, producer TEXT NOT NULL,
-                    source TEXT NOT NULL, model TEXT NOT NULL, amount TEXT NOT NULL, verified INTEGER NOT NULL,
-                    PRIMARY KEY(job_id, epoch, event_id, unit, role, producer, source, model)
-                );
-                CREATE TABLE IF NOT EXISTS cp_decision_outbox (
-                    id TEXT PRIMARY KEY, job_id TEXT NOT NULL, epoch TEXT NOT NULL,
-                    action_digest TEXT NOT NULL, decision TEXT NOT NULL, metadata_json TEXT NOT NULL,
-                    delivered INTEGER NOT NULL DEFAULT 0
-                );
-                CREATE INDEX IF NOT EXISTS cp_decision_job ON cp_decision_outbox(job_id);
-                CREATE TABLE IF NOT EXISTS cp_reason_grants (
-                    job_id TEXT NOT NULL, policy_scope TEXT NOT NULL, reason_code TEXT NOT NULL,
-                    created_at TEXT NOT NULL, expires_at TEXT NOT NULL,
-                    execution_epoch TEXT NOT NULL, source_id TEXT NOT NULL,
-                    PRIMARY KEY(job_id, policy_scope, reason_code)
-                );
-                CREATE TABLE IF NOT EXISTS cp_reason_grant_issuances (
-                    job_id TEXT NOT NULL, policy_scope TEXT NOT NULL, reason_code TEXT NOT NULL,
-                    created_at TEXT NOT NULL, expires_at TEXT NOT NULL,
-                    execution_epoch TEXT NOT NULL, source_id TEXT NOT NULL, issuance_id TEXT NOT NULL,
-                    PRIMARY KEY(job_id, policy_scope, reason_code, issuance_id)
-                );
-                CREATE TABLE IF NOT EXISTS cp_audit_head (
-                    singleton INTEGER PRIMARY KEY CHECK(singleton = 1),
-                    segment INTEGER NOT NULL, key_id TEXT NOT NULL, content_hash TEXT NOT NULL
-                );
-                CREATE TABLE IF NOT EXISTS cp_event_cursor (
-                    singleton INTEGER PRIMARY KEY CHECK(singleton = 1),
-                    storage_cursor INTEGER NOT NULL
-                );
-                CREATE TABLE IF NOT EXISTS cp_admission_control (
-                    singleton INTEGER PRIMARY KEY CHECK(singleton = 1),
-                    generation INTEGER NOT NULL CHECK(generation >= 0),
-                    blocked INTEGER NOT NULL CHECK(blocked IN (0, 1)),
-                    reason TEXT NOT NULL
-                );
-                INSERT OR IGNORE INTO cp_admission_control VALUES(1,0,0,'');
-            """)
+        """Seed the Alembic-owned ledger and merge a pre-0096 governance.db ledger once."""
+        if not self.path.is_file():
+            raise StateConflictError("The application database must be migrated before governance starts")
+        connection = connect_application(self.path)
+        try:
+            if not connection.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='cp_governance_merge'"
+            ).fetchone():
+                raise StateConflictError("The application database predates the governance ledger migration")
+            attached = attach_legacy_source(connection, self.legacy_source)
+            tables = _legacy_ledger_tables(connection) if attached else []
+            with connection:
+                connection.execute("BEGIN IMMEDIATE")
+                if tables:
+                    self._merge_legacy_ledger(connection, tables)
+                connection.execute("INSERT OR IGNORE INTO cp_governance_revision VALUES(1)")
+                connection.execute("INSERT OR IGNORE INTO cp_admission_control VALUES(1,0,0,'')")
+        finally:
+            connection.close()
+
+    def _merge_legacy_ledger(self, connection: sqlite3.Connection, tables: list[str]) -> None:
+        digest = _legacy_ledger_digest(connection, tables)
+        marker = connection.execute("SELECT source_digest FROM cp_governance_merge WHERE singleton=1").fetchone()
+        if marker is not None:
+            if marker["source_digest"] != digest:
+                raise StateConflictError(
+                    "governance.db ledger rows changed after they were merged into the application database"
+                )
+            return
+        known_jobs = {row[0] for row in connection.execute("SELECT id FROM jobs").fetchall()}
+        merged = orphaned = 0
+        for table in tables:
+            columns = _columns(connection, "legacy", table)
+            unknown = set(columns) - set(_columns(connection, "main", table))
+            if unknown:
+                raise StateConflictError(f"governance.db {table} has unknown columns: {sorted(unknown)}")
+            names = ",".join(columns)
+            marks = ",".join("?" for _ in columns)
+            verb = "INSERT OR REPLACE" if table in _SEEDED_SINGLETONS else "INSERT"
+            for row in connection.execute(f"SELECT {names} FROM legacy.{table}").fetchall():
+                values = list(row)
+                record = dict(zip(columns, values, strict=True))
+                if table in JOB_SCOPED_TABLES and record["job_id"] not in known_jobs:
+                    connection.execute(
+                        "INSERT INTO cp_governance_orphans(table_name,job_id,row_json) VALUES(?,?,?)",
+                        (table, record["job_id"], json.dumps(record, sort_keys=True, separators=(",", ":"))),
+                    )
+                    orphaned += 1
+                    continue
+                try:
+                    connection.execute(f"{verb} INTO main.{table}({names}) VALUES({marks})", values)
+                except sqlite3.IntegrityError as error:
+                    raise StateConflictError(
+                        f"governance.db {table} row conflicts with the application ledger"
+                    ) from error
+                merged += 1
+        connection.execute(
+            "INSERT INTO cp_governance_merge VALUES(1,?,?,?,?,?)",
+            (str(self.legacy_source.resolve()), digest, merged, orphaned, datetime.now(UTC).isoformat()),
+        )
 
     async def has_decisions(self, job_id: str) -> bool:
         def read() -> bool:
@@ -344,16 +419,9 @@ class GovernanceLedger:
         if not self.path.is_file():
             raise StateConflictError("Governance admission gate has not been initialized")
         with self._connect(read_only=True) as connection:
-            exists = connection.execute(
-                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='cp_admission_control'"
+            row = connection.execute(
+                "SELECT generation,blocked,reason FROM cp_admission_control WHERE singleton=1"
             ).fetchone()
-            row = (
-                connection.execute(
-                    "SELECT generation,blocked,reason FROM cp_admission_control WHERE singleton=1"
-                ).fetchone()
-                if exists
-                else None
-            )
         if row is None:
             raise StateConflictError("Governance admission gate has not been initialized")
         return GovernanceAdmission(row["generation"], bool(row["blocked"]), row["reason"])
@@ -368,10 +436,6 @@ class GovernanceLedger:
 
     def _require_policy_scope(self, job_id: str, policy_id: str) -> None:
         with self._connect(read_only=True) as connection:
-            if not connection.execute(
-                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='cp_legacy_grants'"
-            ).fetchone():
-                return
             grants = connection.execute("SELECT policy_id,expires_at FROM cp_legacy_grants WHERE job_id=?", (job_id,))
             now = datetime.now(UTC)
             for grant in grants:
@@ -466,16 +530,13 @@ class GovernanceLedger:
             # Only storage identity is qualified; the canonical event's vendor
             # tool_call_id remains unchanged on the wire and in history.
             identity = json.dumps(["cp-tool-v1", source_id, tool_call_id], separators=(",", ":"))
-            if connection.execute(
-                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='cp_legacy_rows'"
-            ).fetchone():
-                imported = connection.execute(
-                    """SELECT 1 FROM cp_legacy_rows WHERE table_name='processed_events'
-                       AND source_key=? AND json_extract(row_json,'$.session_id')=?""",
-                    (json.dumps([f"exec:{tool_call_id}"], separators=(",", ":")), job_id),
-                ).fetchone()
-                if imported:
-                    raise ValueError("Imported processed identity cannot be recounted; reconcile its scope")
+            imported = connection.execute(
+                """SELECT 1 FROM cp_legacy_rows WHERE table_name='processed_events'
+                   AND source_key=? AND json_extract(row_json,'$.session_id')=?""",
+                (json.dumps([f"exec:{tool_call_id}"], separators=(",", ":")), job_id),
+            ).fetchone()
+            if imported:
+                raise ValueError("Imported processed identity cannot be recounted; reconcile its scope")
             legacy = connection.execute(
                 "SELECT 1 FROM cp_executed_tools WHERE job_id=? AND epoch=? AND tool_call_id=?",
                 (job_id, epoch, tool_call_id),
@@ -641,20 +702,10 @@ class GovernanceLedger:
                 parameters,
             ).fetchone()[0]
             legacy = None
-            if (
-                epoch is None
-                and connection.execute(
-                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='cp_legacy_budget'"
-                ).fetchone()
-            ):
+            if epoch is None:
                 legacy = connection.execute("SELECT * FROM cp_legacy_budget WHERE job_id=?", (job_id,)).fetchone()
             retained = None
-            if (
-                epoch is None
-                and connection.execute(
-                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='cp_retained_forward'"
-                ).fetchone()
-            ):
+            if epoch is None:
                 retained = connection.execute(
                     """SELECT after_json FROM cp_retained_forward
                        WHERE job_id=? AND status='committed' ORDER BY rowid DESC LIMIT 1""",

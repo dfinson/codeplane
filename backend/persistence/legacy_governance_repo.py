@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from backend.models.domain import StateConflictError
+from backend.persistence.governance_repo import attach_legacy_source, connect_application
 
 if TYPE_CHECKING:
     from backend.persistence.governance_ownership import GovernanceRuntimeLease
@@ -67,15 +68,25 @@ def _count(value: object) -> int:
     return value
 
 
-def _rows(connection: sqlite3.Connection) -> dict[str, list[dict[str, Any]]]:
-    tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-    if not set(_TABLES).issubset(tables):
+def _attached(connection: sqlite3.Connection, schema: str) -> bool:
+    return any(row[1] == schema for row in connection.execute("PRAGMA database_list"))
+
+
+def _source_tables(connection: sqlite3.Connection, schema: str) -> set[str]:
+    if not _attached(connection, schema):
+        return set()
+    return {row[0] for row in connection.execute(f"SELECT name FROM {schema}.sqlite_master WHERE type='table'")}
+
+
+def _rows(connection: sqlite3.Connection, schema: str = "main") -> dict[str, list[dict[str, Any]]]:
+    """Read the TF source tables; ``schema`` is ``legacy`` when governance.db is attached to data.db."""
+    if not set(_TABLES).issubset(_source_tables(connection, schema)):
         raise StateConflictError("Legacy governance schema is incomplete")
-    revision = connection.execute("SELECT version_num FROM alembic_version").fetchall()
+    revision = connection.execute(f"SELECT version_num FROM {schema}.alembic_version").fetchall()
     if [tuple(row) for row in revision] != [("0001_initial",)]:
         raise StateConflictError("Legacy governance revision requires explicit reconciliation")
     return {
-        table: [dict(row) for row in connection.execute(f"SELECT * FROM {table} ORDER BY {','.join(keys)}")]
+        table: [dict(row) for row in connection.execute(f"SELECT * FROM {schema}.{table} ORDER BY {','.join(keys)}")]
         for table, keys in _TABLES.items()
     }
 
@@ -84,29 +95,23 @@ def _key(table: str, row: dict[str, Any]) -> str:
     return _encoded([row[key] for key in _TABLES[table]])
 
 
-def _schema(connection: sqlite3.Connection) -> None:
-    for statement in (
-        """CREATE TABLE IF NOT EXISTS cp_legacy_import (
-            singleton INTEGER PRIMARY KEY CHECK(singleton=1), source_digest TEXT NOT NULL,
-            backup_path TEXT NOT NULL, backup_sha256 TEXT NOT NULL, imported_at TEXT NOT NULL,
-            producer TEXT NOT NULL, comparison_json TEXT NOT NULL)""",
-        """CREATE TABLE IF NOT EXISTS cp_legacy_rows (
-            table_name TEXT NOT NULL, source_key TEXT NOT NULL, source_digest TEXT NOT NULL,
-            row_sha256 TEXT NOT NULL, row_json TEXT NOT NULL,
-            PRIMARY KEY(table_name,source_key))""",
-        """CREATE TABLE IF NOT EXISTS cp_legacy_budget (
-            job_id TEXT PRIMARY KEY, source_digest TEXT NOT NULL,
-            executed_calls INTEGER NOT NULL, destructive_calls INTEGER NOT NULL,
-            estimated_usd TEXT, spend_provenance TEXT NOT NULL)""",
-        """CREATE TABLE IF NOT EXISTS cp_legacy_grants (
-            job_id TEXT NOT NULL, ordinal INTEGER NOT NULL, policy_id TEXT NOT NULL,
-            reason_key TEXT NOT NULL, granted_at TEXT NOT NULL, expires_at TEXT NOT NULL,
-            source_digest TEXT NOT NULL, PRIMARY KEY(job_id,ordinal))""",
-    ):
-        connection.execute(statement)
+def _has_import_evidence(connection: sqlite3.Connection) -> bool:
+    return any(
+        connection.execute(f"SELECT 1 FROM main.{table} LIMIT 1").fetchone()
+        for table in ("cp_legacy_rows", "cp_legacy_budget", "cp_legacy_grants")
+    )
+
+
+def _has_retained_evidence(connection: sqlite3.Connection) -> bool:
+    return any(
+        connection.execute(f"SELECT 1 FROM main.{table} LIMIT 1").fetchone()
+        for table in ("cp_retained_forward", "cp_retained_head")
+    )
 
 
 class LegacyGovernanceRepository:
+    """Import TF rows from ``path`` (governance.db) into the Alembic-owned ledger in data.db."""
+
     def __init__(self, path: Path, application_database: Path) -> None:
         self.path = path.resolve()
         self.application_database = application_database.resolve()
@@ -115,34 +120,41 @@ class LegacyGovernanceRepository:
         ):
             raise ValueError("Governance and application databases must be distinct")
 
-    def _application_scope(self, sessions: set[str]) -> dict[str, tuple[str | None, str]]:
-        with closing(sqlite3.connect(self.application_database.as_uri() + "?mode=ro", uri=True)) as app:
-            app.row_factory = sqlite3.Row
-            app.execute("BEGIN")
-            result = {}
-            for identity in sessions:
-                job = app.execute("SELECT id,observation_only FROM jobs WHERE id=?", (identity,)).fetchone()
-                if job is None or job["observation_only"]:
-                    raise StateConflictError(f"Unmapped legacy Job scope requires reconciliation: {identity}")
-                rows = app.execute(
-                    "SELECT total_cost_usd FROM job_telemetry_summary WHERE job_id=? AND session_kind='job'",
-                    (identity,),
-                ).fetchall()
-                if len(rows) > 1:
-                    raise StateConflictError("Legacy spend-reader scope is ambiguous")
-                amounts = [row[0] for row in rows]
-                if any(
-                    value is not None and (not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0)
-                    for value in amounts
-                ):
-                    raise StateConflictError("Legacy spend-reader values require reconciliation")
-                # This is the retained CP spend-reader aggregate, never verified currency.
-                estimate = str(amounts[0]) if amounts and amounts[0] is not None else None
-                result[identity] = (
-                    estimate,
-                    "codeplane.job_telemetry_summary:estimated" if estimate is not None else "unknown",
-                )
-            return result
+    def _connect(self, *, read_only: bool = False) -> sqlite3.Connection:
+        connection = connect_application(self.application_database, read_only=read_only)
+        try:
+            attach_legacy_source(connection, self.path)
+        except BaseException:
+            connection.close()
+            raise
+        return connection
+
+    @staticmethod
+    def _application_scope(connection: sqlite3.Connection, sessions: set[str]) -> dict[str, tuple[str | None, str]]:
+        result = {}
+        for identity in sessions:
+            job = connection.execute("SELECT id,observation_only FROM main.jobs WHERE id=?", (identity,)).fetchone()
+            if job is None or job["observation_only"]:
+                raise StateConflictError(f"Unmapped legacy Job scope requires reconciliation: {identity}")
+            rows = connection.execute(
+                "SELECT total_cost_usd FROM main.job_telemetry_summary WHERE job_id=? AND session_kind='job'",
+                (identity,),
+            ).fetchall()
+            if len(rows) > 1:
+                raise StateConflictError("Legacy spend-reader scope is ambiguous")
+            amounts = [row[0] for row in rows]
+            if any(
+                value is not None and (not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0)
+                for value in amounts
+            ):
+                raise StateConflictError("Legacy spend-reader values require reconciliation")
+            # This is the retained CP spend-reader aggregate, never verified currency.
+            estimate = str(amounts[0]) if amounts and amounts[0] is not None else None
+            result[identity] = (
+                estimate,
+                "codeplane.job_telemetry_summary:estimated" if estimate is not None else "unknown",
+            )
+        return result
 
     def import_original(self, lease: GovernanceRuntimeLease, *, now: datetime | None = None) -> dict[str, Any]:
         lease.require_exclusive()
@@ -151,23 +163,22 @@ class LegacyGovernanceRepository:
         instant = now or datetime.now(UTC)
         if instant.tzinfo is None:
             raise ValueError("Import time must be timezone aware")
-        with closing(sqlite3.connect(self.path, timeout=5)) as connection:
-            connection.row_factory = sqlite3.Row
+        with closing(self._connect()) as connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
-                records = _rows(connection)
+                records = _rows(connection, "legacy")
                 source_digest = _digest(records)
-                tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-                if "cp_legacy_import" in tables:
-                    prior = connection.execute("SELECT * FROM cp_legacy_import WHERE singleton=1").fetchone()
-                    if prior is not None:
-                        if prior["source_digest"] != source_digest:
-                            raise StateConflictError("Imported legacy state changed; explicit reconciliation required")
-                        self._verify(connection, records, prior)
-                        connection.rollback()
-                        return {**dict(prior), "status": "already_imported"}
+                prior = connection.execute("SELECT * FROM main.cp_legacy_import WHERE singleton=1").fetchone()
+                if prior is not None:
+                    if prior["source_digest"] != source_digest:
+                        raise StateConflictError("Imported legacy state changed; explicit reconciliation required")
+                    self._verify(connection, records, prior)
+                    connection.rollback()
+                    return {**dict(prior), "status": "already_imported"}
+                if _has_import_evidence(connection):
+                    raise StateConflictError("Legacy import evidence is incomplete; reconciliation required")
                 sessions = {row["session_id"] for row in records["session_state"]}
-                scope = self._application_scope(sessions)
+                scope = self._application_scope(connection, sessions)
                 processed: dict[str, int] = dict.fromkeys(sessions, 0)
                 for row in records["processed_events"]:
                     identity, key = row["session_id"], row["source_event_key"]
@@ -195,14 +206,11 @@ class LegacyGovernanceRepository:
                     _count(row["dropped_events"])
                     if total != processed[identity]:
                         raise StateConflictError("Legacy counts and processed key sets disagree")
-                    if "cp_governance_totals" in tables:
-                        existing = connection.execute(
-                            "SELECT SUM(executed_calls) FROM cp_governance_totals WHERE job_id=?", (identity,)
-                        ).fetchone()[0]
-                        if existing:
-                            raise StateConflictError(
-                                "Legacy and replacement accounting overlap; reconcile before import"
-                            )
+                    existing = connection.execute(
+                        "SELECT SUM(executed_calls) FROM main.cp_governance_totals WHERE job_id=?", (identity,)
+                    ).fetchone()[0]
+                    if existing:
+                        raise StateConflictError("Legacy and replacement accounting overlap; reconcile before import")
                 for row in records["budget_counters"]:
                     identity = row["session_id"]
                     if identity not in sessions or row["dimension"] not in _DIMENSIONS or not row["key"]:
@@ -233,21 +241,20 @@ class LegacyGovernanceRepository:
                         grants.append((row, expires))
                 backup, backup_sha = self._backup(source_digest)
                 lease.require_exclusive()
-                _schema(connection)
                 for table, rows in records.items():
                     for row in rows:
                         connection.execute(
-                            "INSERT INTO cp_legacy_rows VALUES(?,?,?,?,?)",
+                            "INSERT INTO main.cp_legacy_rows VALUES(?,?,?,?,?)",
                             (table, _key(table, row), source_digest, _digest(row), _encoded(row)),
                         )
                 for identity, row in counts.items():
                     connection.execute(
-                        "INSERT INTO cp_legacy_budget VALUES(?,?,?,?,?,?)",
+                        "INSERT INTO main.cp_legacy_budget VALUES(?,?,?,?,?,?)",
                         (identity, source_digest, row["total_tool_calls"], destructive[identity], *scope[identity]),
                     )
                 for row, expires in grants:
                     connection.execute(
-                        "INSERT INTO cp_legacy_grants VALUES(?,?,?,?,?,?,?)",
+                        "INSERT INTO main.cp_legacy_grants VALUES(?,?,?,?,?,?,?)",
                         (
                             row["session_id"],
                             row["ordinal"],
@@ -264,7 +271,7 @@ class LegacyGovernanceRepository:
                 }
                 comparison["projections"] = self._projection_digest(connection)
                 connection.execute(
-                    "INSERT INTO cp_legacy_import VALUES(1,?,?,?,?,?,?)",
+                    "INSERT INTO main.cp_legacy_import VALUES(1,?,?,?,?,?,?)",
                     (
                         source_digest,
                         str(backup),
@@ -274,7 +281,7 @@ class LegacyGovernanceRepository:
                         _encoded(comparison),
                     ),
                 )
-                receipt = connection.execute("SELECT * FROM cp_legacy_import WHERE singleton=1").fetchone()
+                receipt = connection.execute("SELECT * FROM main.cp_legacy_import WHERE singleton=1").fetchone()
                 self._verify(connection, records, receipt)
                 connection.commit()
                 return {**dict(receipt), "status": "imported", "active_scoped_grants": len(grants)}
@@ -351,38 +358,36 @@ class LegacyGovernanceRepository:
                 raise StateConflictError("Imported comparison evidence differs; writer cannot activate")
 
     def require_verified(self) -> None:
-        if not self.path.is_file():
-            return
-        with closing(sqlite3.connect(self.path.as_uri() + "?mode=ro", uri=True)) as connection:
-            connection.row_factory = sqlite3.Row
+        if not self.application_database.is_file():
+            raise StateConflictError("The application database must exist before governance verification")
+        with closing(self._connect(read_only=True)) as connection:
             connection.execute("BEGIN")
-            tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-            if "cp_legacy_import" in tables:
-                receipt = connection.execute("SELECT * FROM cp_legacy_import WHERE singleton=1").fetchone()
-                records = _rows(connection)
-                from backend.persistence.governance_provider_repo import GovernanceProviderRepository
+            from backend.persistence.governance_provider_repo import GovernanceProviderRepository
 
-                if receipt is not None and GovernanceProviderRepository.verify_forward_state(connection, records):
+            receipt = connection.execute("SELECT * FROM main.cp_legacy_import WHERE singleton=1").fetchone()
+            tables = _source_tables(connection, "legacy")
+            if not _attached(connection, "legacy"):
+                if receipt is not None or _has_import_evidence(connection) or _has_retained_evidence(connection):
+                    raise StateConflictError("The retained governance.db source is missing; reconciliation required")
+                return
+            if receipt is not None:
+                records = _rows(connection, "legacy")
+                if GovernanceProviderRepository.verify_forward_state(connection, records):
                     self.verify_original_import(connection)
                     return
-                if receipt is None or receipt["source_digest"] != _digest(records):
+                if receipt["source_digest"] != _digest(records):
                     raise StateConflictError(
                         "Legacy governance import requires reconciliation before writer activation"
                     )
                 self._verify(connection, records, receipt)
                 return
-            if any(table.startswith("cp_legacy_") for table in tables):
+            if _has_import_evidence(connection):
                 raise StateConflictError("Legacy import evidence is incomplete; reconciliation required")
             if not set(_TABLES).intersection(tables):
-                if any(
-                    table in tables and connection.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone()
-                    for table in ("cp_retained_forward", "cp_retained_head")
-                ):
+                if _has_retained_evidence(connection):
                     raise StateConflictError("Retained governance source schema is incomplete")
                 return
-            records = _rows(connection)
-            from backend.persistence.governance_provider_repo import GovernanceProviderRepository
-
+            records = _rows(connection, "legacy")
             if GovernanceProviderRepository.verify_forward_state(connection, records):
                 return
             if not any(records.values()):
@@ -391,14 +396,11 @@ class LegacyGovernanceRepository:
 
     @staticmethod
     def verify_original_import(connection: sqlite3.Connection) -> None:
-        tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        if "cp_legacy_import" not in tables:
-            if any(table.startswith("cp_legacy_") for table in tables):
+        receipt = connection.execute("SELECT * FROM main.cp_legacy_import WHERE singleton=1").fetchone()
+        if receipt is None:
+            if _has_import_evidence(connection):
                 raise StateConflictError("Legacy import evidence is incomplete")
             return
-        receipt = connection.execute("SELECT * FROM cp_legacy_import WHERE singleton=1").fetchone()
-        if receipt is None:
-            raise StateConflictError("Legacy import evidence is incomplete")
         with closing(sqlite3.connect(Path(receipt["backup_path"]).as_uri() + "?mode=ro", uri=True)) as backup:
             backup.row_factory = sqlite3.Row
             original = _rows(backup)
