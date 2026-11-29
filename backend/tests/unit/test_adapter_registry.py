@@ -258,6 +258,7 @@ class TestAdapterRegistry:
         from backend.services.events.event_bus import EventBus
         from backend.services.job.approval_service import ApprovalService
         from backend.services.runtime import RuntimeService
+        from backend.tests.governance_db import application_db
         from backend.tests.unit.test_assessment_service import FIELDS, _completion
 
         config = CPLConfig(
@@ -282,6 +283,7 @@ class TestAdapterRegistry:
             approval_service=ApprovalService(session_factory),
             git_service=MagicMock(),
         )
+        application_db(tmp_path, "job-1", state="running")
         root = StandaloneGovernance(runtime, tmp_path)
         await root.start()
         runtime._standalone_governance = root

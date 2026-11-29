@@ -20,6 +20,7 @@ from backend.services.adapters.agent_adapter import CompletionResult
 from backend.services.job.approval_service import ApprovalService
 from backend.services.recipe.command_runner import CommandStepRunner
 from backend.services.recipe.executor import OwnedRecipeStep, RecipeExecutor
+from backend.tests.governance_db import application_db
 from backend.tests.unit.test_recipe_command_runner import command_context
 from backend.tests.unit.test_recipe_runs import sessions as sessions
 
@@ -65,6 +66,8 @@ async def _production(sessions, tmp_path, monkeypatch, argv):
         await session.commit()
     approvals = ApprovalService(sessions)
     host._approval_service = approvals
+    (tmp_path / "governance").mkdir(exist_ok=True)
+    application_db(tmp_path / "governance", run.job_id, state="running")
     root = StandaloneGovernance(host, tmp_path / "governance")
     await root.start()
     host._standalone_governance = root

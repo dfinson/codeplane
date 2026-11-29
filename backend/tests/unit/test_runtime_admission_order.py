@@ -65,9 +65,11 @@ async def test_policy_failure_never_opens_a_sidecar(runtime, session_factory, co
 
 async def test_runtime_admission_requires_the_wired_durable_gate(runtime, tmp_path):
     from backend.services.action_policy.production import StandaloneGovernance
+    from backend.tests.governance_db import application_db
 
     with pytest.raises(StateConflictError, match="not been wired"):
         await runtime.require_governance_admission()
+    application_db(tmp_path)
     governance = StandaloneGovernance(runtime, tmp_path)
     runtime._standalone_governance = governance
     await governance._ledger.initialize()
