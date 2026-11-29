@@ -10,6 +10,7 @@ vi.mock("../../api/client", () => ({
   fetchProjectBoardApprovals: vi.fn(),
   fetchProjectBoardDeliveries: vi.fn(),
   fetchTaskLinkInspection: vi.fn(),
+  fetchProjectTaskLinks: vi.fn(),
   startTaskLink: vi.fn(),
   fetchJobs: vi.fn(),
 }));
@@ -20,7 +21,7 @@ vi.mock("../KanbanSkeleton", () => ({
   KanbanSkeleton: () => <div data-testid="kanban-skeleton" />,
 }));
 
-import { fetchJobs, fetchProjectBoard, fetchProjectBoardApprovals, fetchProjectBoardDeliveries, fetchProjectBoardPage, fetchTaskLinkInspection, startTaskLink } from "../../api/client";
+import { fetchJobs, fetchProjectBoard, fetchProjectBoardApprovals, fetchProjectBoardDeliveries, fetchProjectBoardPage, fetchProjectTaskLinks, fetchTaskLinkInspection, startTaskLink } from "../../api/client";
 import { RepoBoard } from "../RepoBoard";
 
 const now = "2026-11-16T10:00:00Z";
@@ -101,6 +102,7 @@ beforeEach(() => {
   vi.mocked(fetchProjectBoardDeliveries).mockResolvedValue({ items: [], nextCursor: null });
   vi.mocked(fetchProjectBoardPage).mockResolvedValue({ items: [], nextCursor: null });
   vi.mocked(fetchTaskLinkInspection).mockResolvedValue(inspection());
+  vi.mocked(fetchProjectTaskLinks).mockResolvedValue({ items: [] });
 });
 
 it("shows three unique work cards for three tasks and one linked Job, not extra recipe-step cards", async () => {
