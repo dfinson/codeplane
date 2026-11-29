@@ -21,9 +21,13 @@ from backend.models.api_schemas import (
     DiffUpdatePayload,
 )
 from backend.models.events import EventKind, new_event
+from backend.persistence.database import serialized_write
+from backend.persistence.diff_snapshot_repo import DiffSnapshotRepository
 from backend.services.git.git_service import GitError
 
 if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
     from backend.models.session_event import EventMetadata
     from backend.services.events.event_bus import EventBus
     from backend.services.git.git_service import GitService
@@ -66,18 +70,26 @@ class DiffService:
         *,
         metadata: EventMetadata | None = None,
         read_only: bool = False,
+        session_factory: async_sessionmaker[AsyncSession] | None = None,
     ) -> None:
         self._git = git_service
         self._event_bus = event_bus
         self._metadata = metadata
         self._read_only = read_only
+        self._session_factory = session_factory
         # Monotonic timestamps of last diff calculation per job
         self._last_diff_at: dict[str, float] = {}
         # Per-job locks to prevent concurrent diff calculations
         self._locks: dict[str, asyncio.Lock] = {}
 
     def scoped(self, metadata: EventMetadata, *, read_only: bool) -> DiffService:
-        return DiffService(self._git, self._event_bus, metadata=metadata, read_only=read_only)
+        return DiffService(
+            self._git,
+            self._event_bus,
+            metadata=metadata,
+            read_only=read_only,
+            session_factory=self._session_factory,
+        )
 
     async def on_worktree_file_modified(
         self,
@@ -100,10 +112,24 @@ class DiffService:
         worktree_path: str,
         base_ref: str,
     ) -> list[DiffFileModel]:
-        """Calculate the final diff at job completion. Always runs (ignores throttle)."""
-        files = await self._calculate_and_publish(job_id, worktree_path, base_ref)
+        """Calculate, publish and store the final diff. Always runs (ignores throttle).
+
+        The diff is stored in ``diff_snapshots`` only when git produced it, so a
+        missing worktree never overwrites the recorded final diff with an empty one.
+        """
+        files, computed = await self._calculate_and_publish(job_id, worktree_path, base_ref)
         self._last_diff_at.pop(job_id, None)
+        if computed and self._session_factory is not None:
+            async with serialized_write(self._session_factory) as session:
+                await DiffSnapshotRepository(session).save(job_id, files)
         return files
+
+    async def recorded_diff(self, job_id: str) -> list[DiffFileModel] | None:
+        """Return the stored final diff for a job, if one was stored."""
+        if self._session_factory is None:
+            return None
+        async with self._session_factory() as session:
+            return await DiffSnapshotRepository(session).get(job_id)
 
     def cleanup(self, job_id: str) -> None:
         """Remove throttle tracking for a completed/failed job."""
@@ -159,6 +185,11 @@ class DiffService:
         changes.  We detect this state and diff against HEAD (committed
         state only) so only the job's own committed changes are shown.
         """
+        files = await self._compute_diff(worktree_path, base_ref)
+        return files if files is not None else []
+
+    async def _compute_diff(self, worktree_path: str, base_ref: str) -> list[DiffFileModel] | None:
+        """Return the parsed diff, or ``None`` when git could not produce one."""
         try:
             # When a merge is in-progress the working tree holds the merged
             # content from the other branch.  Avoid polluting the diff with
@@ -185,9 +216,9 @@ class DiffService:
         except GitError as exc:
             if "does not exist" in str(exc) or "not a git repository" in str(exc).lower():
                 log.info("diff_skipped_missing_worktree", worktree=worktree_path, base_ref=base_ref)
-                return []
+                return None
             log.warning("diff_git_failed", worktree=worktree_path, base_ref=base_ref, exc_info=True)
-            return []
+            return None
         if not raw.strip():
             return []
         return self._parse_unified_diff(raw)
@@ -197,9 +228,13 @@ class DiffService:
         job_id: str,
         worktree_path: str,
         base_ref: str,
-    ) -> list[DiffFileModel]:
-        """Calculate diff, publish event, update throttle."""
-        files = await self.calculate_diff(worktree_path, base_ref)
+    ) -> tuple[list[DiffFileModel], bool]:
+        """Calculate diff, publish event, update throttle.
+
+        Returns the files and whether git produced them.
+        """
+        computed = await self._compute_diff(worktree_path, base_ref)
+        files = computed if computed is not None else []
         self._last_diff_at[job_id] = time.monotonic()
 
         # Use snake_case keys for internal domain event payload;
@@ -215,7 +250,7 @@ class DiffService:
                 payload=json.loads(payload.model_dump_json()),
             )
         )
-        return files
+        return files, computed is not None
 
     @staticmethod
     def _parse_unified_diff(raw: str) -> list[DiffFileModel]:

@@ -147,12 +147,16 @@ async def get_job_diff(
             )
 
     if not files:
-        # Fallback: read from event store (completed/archived/failed jobs)
-        events = await svc.list_events_by_job(job_id, [EventKind.diff_updated])
-        if not events:
-            return DiffListResponse(items=[])
-        raw_files = cast("list[dict[str, Any]]", events[-1].payload.get("changed_files", []))
-        files = [DiffFileModel.model_validate(f) for f in raw_files]
+        recorded = await diff_service.recorded_diff(job_id)
+        if recorded is not None:
+            files = recorded
+        else:
+            # Jobs that never finalized have only the live diff_updated events.
+            events = await svc.list_events_by_job(job_id, [EventKind.diff_updated])
+            if not events:
+                return DiffListResponse(items=[])
+            raw_files = cast("list[dict[str, Any]]", events[-1].payload.get("changed_files", []))
+            files = [DiffFileModel.model_validate(f) for f in raw_files]
 
     # Enrich with per-file write/retry churn data
     churn_rows = await spans_repo.file_write_churn(job_id)
@@ -194,15 +198,13 @@ async def get_job_diff_file(
             log.warning("get_job_diff_file_failed", job_id=job_id, path=path, exc_info=True)
 
     if file is None:
-        # Fallback: read from event store
-        events = await svc.list_events_by_job(job_id, [EventKind.diff_updated])
-        if events:
-            raw_files = cast("list[dict[str, Any]]", events[-1].payload.get("changed_files", []))
-            for raw in raw_files:
-                candidate = DiffFileModel.model_validate(raw)
-                if candidate.path == path:
-                    file = candidate
-                    break
+        recorded = await diff_service.recorded_diff(job_id)
+        if recorded is None:
+            # Jobs that never finalized have only the live diff_updated events.
+            events = await svc.list_events_by_job(job_id, [EventKind.diff_updated])
+            raw_files = cast("list[dict[str, Any]]", events[-1].payload.get("changed_files", [])) if events else []
+            recorded = [DiffFileModel.model_validate(raw) for raw in raw_files]
+        file = next((candidate for candidate in recorded if candidate.path == path), None)
 
     if file is None:
         raise HTTPException(status_code=404, detail=f"File not found in diff: {path}")

@@ -617,20 +617,18 @@ class MergeService:
         worktree_path: str | None,
         base_ref: str,
     ) -> None:
-        """Publish a final diff_updated event before the worktree is removed.
+        """Store the final diff in ``diff_snapshots`` before the worktree is removed.
 
-        This ensures that archived jobs retain a viewable diff snapshot even
-        after the branch has been deleted and the worktree cleaned up.
-        The event is published regardless of whether an earlier snapshot
-        already exists — the diff endpoint reads the *last* event, so this
-        becomes the canonical preserved diff for the job.
+        This ensures that archived jobs retain a viewable diff even after the
+        branch has been deleted and the worktree cleaned up. It replaces any
+        earlier snapshot, so the diff endpoint serves the state at resolution.
         """
         if self._diff_service is None or not worktree_path or not base_ref:
             return
         try:
             await self._diff_service.finalize(job_id, worktree_path, base_ref)
             log.info("diff_snapshot_preserved", job_id=job_id, worktree=worktree_path)
-        except (GitError, OSError, ValueError):
+        except (GitError, OSError, ValueError, SQLAlchemyError):
             log.warning("diff_snapshot_failed", job_id=job_id, exc_info=True)
 
     async def _operator_merge(

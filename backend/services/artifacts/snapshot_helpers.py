@@ -243,6 +243,9 @@ async def _build_diff(
         with contextlib.suppress(GitError, OSError):
             diff = await diff_service.calculate_diff(job.worktree_path, job.base_ref)
     if not diff:
+        recorded = await diff_service.recorded_diff(job.id)
+        if recorded is not None:
+            return recorded
         diff_events = await svc.list_events_by_job(job.id, [EventKind.diff_updated])
         if diff_events:
             raw_files = cast("list[Any]", diff_events[-1].payload.get("changed_files", []))

@@ -573,7 +573,7 @@ async def _wire_core_services(
         config=config,
     )
     git_service = GitService(config)
-    diff_service = DiffService(git_service=git_service, event_bus=event_bus)
+    diff_service = DiffService(git_service=git_service, event_bus=event_bus, session_factory=session_factory)
     platform_registry = PlatformRegistry(platform_configs=config.platforms)
     merge_service = MergeService(
         git_service=git_service,

@@ -129,8 +129,13 @@ class AppProvider(Provider):
     task_execution_service = from_context(provides=TaskExecutionService)
 
     @provide
-    def diff_service(self, git_service: GitService, event_bus: EventBus) -> DiffService:
-        return DiffService(git_service=git_service, event_bus=event_bus)
+    def diff_service(
+        self,
+        git_service: GitService,
+        event_bus: EventBus,
+        sf: async_sessionmaker[AsyncSession],
+    ) -> DiffService:
+        return DiffService(git_service=git_service, event_bus=event_bus, session_factory=sf)
 
     @provide
     def story_service(

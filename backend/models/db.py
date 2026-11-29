@@ -531,14 +531,22 @@ class ArtifactRow(Base):
 
 
 class DiffSnapshotRow(Base):
+    """Final diff of a job: one row per job, replaced each time a session ends.
+
+    It outlives the worktree, so it is the source for a job's diff after
+    cleanup; diff_updated events remain the live, in-progress stream.
+    """
+
     __tablename__ = "diff_snapshots"
 
     id: Mapped[str] = mapped_column(String, primary_key=True)
-    job_id: Mapped[str] = mapped_column(String, ForeignKey("jobs.id"), nullable=False)
+    job_id: Mapped[str] = mapped_column(
+        String, ForeignKey("jobs.id", ondelete="CASCADE", name="fk_diff_snapshots_job_id"), nullable=False
+    )
     snapshot_at: Mapped[datetime] = mapped_column(TZDateTime, nullable=False)
     diff_json: Mapped[str] = mapped_column(Text, nullable=False)  # JSON
 
-    __table_args__ = (Index("idx_diff_snapshots_job_id", "job_id"),)
+    __table_args__ = (UniqueConstraint("job_id", name="uq_diff_snapshots_job_id"),)
 
 
 class JobStoryVersionRow(Base):
