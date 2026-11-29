@@ -189,6 +189,14 @@ def _read_arguments(pin, settings):
     )
 
 
+async def _wait_for_pending_batches(batcher, count: int, timeout: float = 2) -> None:
+    # Poll with a real sleep: a sleep(0) spin keeps the loop and GIL busy and
+    # starves the aiosqlite worker thread the authorization is waiting on.
+    async with asyncio.timeout(timeout):
+        while len(batcher.get_pending_batches("job-1")) != count:
+            await asyncio.sleep(0.005)
+
+
 @pytest.mark.parametrize(
     "spend,overrides,expected",
     [("1", (None, None), "allow"), ("0", (0, None), "warn"), ("0.1", (0.1, None), "warn")],
@@ -372,9 +380,7 @@ async def test_full_batch_approval_never_releases_or_grants_an_unseen_later_memb
         with ledger._connect() as connection:
             connection.execute("INSERT INTO cp_governance_totals VALUES('job-1','epoch',750,0)")
         later = asyncio.create_task(authority.authorize(**_read_arguments(pin, settings), batcher=batcher))
-        async with asyncio.timeout(2):
-            while len(batcher.get_pending_batches("job-1")) != 2:
-                await asyncio.sleep(0)
+        await _wait_for_pending_batches(batcher, 2)
         hidden = next(batch for batch in batcher.get_pending_batches("job-1") if batch.id != event.payload["batch_id"])
         assert hidden.displayed is None
         assert not batcher.resolve_batch(hidden.id, BatchResolution.approved)
@@ -406,9 +412,7 @@ async def test_explicit_job_trust_is_distinct_from_unpublished_full_batch_approv
     batcher = ApprovalBatcher(events, batch_window_seconds=30)
     pending = asyncio.create_task(authority.authorize(**_read_arguments(pin, settings), batcher=batcher))
     try:
-        async with asyncio.timeout(2):
-            while not batcher.get_pending_batches("job-1"):
-                await asyncio.sleep(0)
+        await _wait_for_pending_batches(batcher, 1)
         (batch,) = batcher.get_pending_batches("job-1")
         assert batch.displayed is None
         assert not batcher.resolve_batch(batch.id, BatchResolution.approved)
