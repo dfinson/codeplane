@@ -20,7 +20,7 @@ from sqlalchemy import func, select
 
 from backend.models.db import StepRow
 from backend.models.events import EventKind, new_event
-from backend.models.session_event import EventMetadata, SessionEvent
+from backend.models.session_event import EventMetadata, SessionEvent, ToolMotivation
 from backend.persistence.database import serialized_write
 from backend.persistence.event_repo import EventRepository
 from backend.persistence.step_repo import StepRepository
@@ -29,7 +29,7 @@ from backend.services.events.event_bus import EventBus
 from backend.services.events.event_processor import EventProcessor
 from backend.services.events.tool_pairing import ToolPairing
 from backend.services.ingest._base import _advance_prefix, _canonical_record, _NativeIdentity
-from backend.services.ingest.mapping import ToolMotivation, _path, _timestamp, canonical_record
+from backend.services.ingest.mapping import _path, _timestamp, canonical_record
 from backend.services.steps.persistence import StepPersistenceSubscriber
 from backend.services.steps.tracker import StepTracker
 
@@ -408,11 +408,12 @@ def transcript_messages(path: Path, source_id: str, anchor: datetime) -> list[Tr
     """Return the user and assistant text of a transcript, in order."""
     decoder = _NativeIdentity("copilot", source_id, f"chat-{source_id}", anchor).decoder
     messages: list[TranscriptMessage] = []
+    roles: dict[str, str] = {EventKind.message_user: "user", EventKind.message_assistant: "assistant"}
     for line in read_source_lines(path):
         if line.raw is None or not line.terminated:
             continue
         for event in decode_record(decoder, line.raw, line.index):
-            role = {EventKind.message_user: "user", EventKind.message_assistant: "assistant"}.get(event.kind)
+            role = roles.get(event.kind)
             content = event.payload.get("content")
             if role is not None and isinstance(content, str) and content.strip():
                 messages.append(TranscriptMessage(role, content, event.timestamp.astimezone(UTC)))

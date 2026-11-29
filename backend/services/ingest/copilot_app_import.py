@@ -235,9 +235,9 @@ class _Planner:
         self.names = {project.id: project.name for project in target.projects}
         self.app_repo = {pid: _key(p.repo_path) for pid, p in snapshot.projects.items()}
         self.slug_repo: dict[str, str] = {}
-        for project in snapshot.projects.values():
-            if project.slug:
-                self.slug_repo.setdefault(project.slug, _key(project.repo_path))
+        for app_project in snapshot.projects.values():
+            if app_project.slug:
+                self.slug_repo.setdefault(app_project.slug, _key(app_project.repo_path))
         self.used_ids = set(target.job_ids)
         self.transcripts: dict[str, tuple[Path | None, str | None]] = {}
         self.synthesized: dict[str, tuple[str, str]] = {}

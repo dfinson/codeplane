@@ -16,7 +16,7 @@ import subprocess
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 
 SAFE_ID = re.compile(r"^[A-Za-z0-9._-]{1,200}$")
 _REPARSE_POINT = 0x400
@@ -159,7 +159,7 @@ def connect_read_only(path: Path) -> sqlite3.Connection:
     return connection
 
 
-def _rows(connection: sqlite3.Connection, sql: str) -> list[tuple]:
+def _rows(connection: sqlite3.Connection, sql: str) -> list[tuple[Any, ...]]:
     return connection.execute(sql).fetchall()
 
 

@@ -79,7 +79,7 @@ def _tables(connection: sqlite3.Connection) -> list[str]:
     return [row[0] for row in rows]
 
 
-def _rows_by_rowid(connection: sqlite3.Connection, table: str) -> dict[Any, tuple]:
+def _rows_by_rowid(connection: sqlite3.Connection, table: str) -> dict[Any, tuple[Any, ...]]:
     try:
         cursor = connection.execute(f'SELECT rowid, * FROM "{table}" ORDER BY rowid')
     except sqlite3.OperationalError:
@@ -180,7 +180,8 @@ class Run:
     def manifest(self) -> dict[str, Any]:
         if not self.manifest_path.is_file():
             raise ImportToolError(f"no stage for run {self.run_id} under {self.root}")
-        return json.loads(self.manifest_path.read_text(encoding="utf-8"))
+        manifest: dict[str, Any] = json.loads(self.manifest_path.read_text(encoding="utf-8"))
+        return manifest
 
     def write(self, name: str, payload: Any) -> Path:
         path = self.root / name
@@ -474,6 +475,7 @@ def cmd_promote(args: argparse.Namespace) -> dict[str, Any]:
 
 
 async def cmd_rollback(args: argparse.Namespace) -> dict[str, Any]:
+    ownership: AbstractContextManager[Any]
     if args.db is not None:
         db_path, ownership = args.db, nullcontext()
     else:
