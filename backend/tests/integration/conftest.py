@@ -214,6 +214,7 @@ async def app(
         projects,
         recipe_runs,
         recipes,
+        review_comments,
         reviews,
         session_coordination,
         settings,
@@ -251,6 +252,7 @@ async def app(
     application.include_router(integrations.router, prefix="/api")
     application.include_router(recipe_runs.router, prefix="/api")
     application.include_router(reviews.router, prefix="/api")
+    application.include_router(review_comments.router, prefix="/api")
 
     config = _test_config()
     tracker_write_service = TrackerWriteService(

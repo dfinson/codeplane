@@ -28,6 +28,7 @@ from backend.persistence.project_board_repo import ProjectBoardRepository
 from backend.persistence.project_repo import ProjectRepository
 from backend.persistence.recipe_repo import RecipeRepository
 from backend.persistence.recipe_run_repo import RecipeRunRepository
+from backend.persistence.review_comment_repo import ReviewCommentRepository
 from backend.persistence.sidecar_template_repo import SidecarTemplateRepository
 from backend.persistence.step_repo import StepRepository
 from backend.persistence.story_version_repo import StoryVersionRepository
@@ -41,6 +42,7 @@ from backend.services.analytics.model_pricing import ModelPricingService
 from backend.services.analytics.telemetry_query_service import TelemetryQueryService
 from backend.services.artifacts.artifact_service import ArtifactService
 from backend.services.artifacts.diff_service import DiffService
+from backend.services.artifacts.review_comment_service import ReviewCommentService
 from backend.services.chat.chat_service import ChatService
 from backend.services.completers.naming_service import NamingService
 from backend.services.completers.narrator_completer import NarratorCompleter
@@ -364,6 +366,16 @@ class RequestProvider(Provider):
     @provide
     def story_version_repo(self, session: AsyncSession) -> StoryVersionRepository:
         return StoryVersionRepository(session)
+
+    @provide
+    def review_comment_repo(self, session: AsyncSession) -> ReviewCommentRepository:
+        return ReviewCommentRepository(session)
+
+    @provide
+    def review_comment_service(
+        self, repo: ReviewCommentRepository, job_service: JobService, diff_service: DiffService
+    ) -> ReviewCommentService:
+        return ReviewCommentService(repo, job_service, diff_service)
 
     @provide
     def task_link_repo(self, session: AsyncSession) -> TaskLinkRepository:

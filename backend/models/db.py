@@ -575,6 +575,50 @@ class JobStoryVersionRow(Base):
     )
 
 
+class ReviewCommentRow(Base):
+    """An inline review comment on a job's diff.
+
+    Anchored to a file, optionally to a hunk by its stable ``hunk_key`` and a
+    line range on one side. Replies reference their thread's root comment and
+    are deleted with it; ``resolved`` is tracked on the root.
+    """
+
+    __tablename__ = "review_comments"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    job_id: Mapped[str] = mapped_column(
+        String, ForeignKey("jobs.id", ondelete="CASCADE", name="fk_review_comments_job_id"), nullable=False
+    )
+    file_path: Mapped[str] = mapped_column(String, nullable=False)
+    hunk_key: Mapped[str | None] = mapped_column(String, nullable=True)
+    side: Mapped[str] = mapped_column(String, nullable=False, server_default="new")
+    line: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    end_line: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    body: Mapped[str] = mapped_column(Text, nullable=False)
+    author: Mapped[str] = mapped_column(String, nullable=False, server_default="operator")
+    parent_comment_id: Mapped[str | None] = mapped_column(
+        String,
+        ForeignKey("review_comments.id", ondelete="CASCADE", name="fk_review_comments_parent_comment_id"),
+        nullable=True,
+    )
+    resolved: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="0")
+    resolved_at: Mapped[datetime | None] = mapped_column(TZDateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(TZDateTime, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(TZDateTime, nullable=False)
+
+    __table_args__ = (
+        CheckConstraint("side IN ('new', 'old')", name="ck_review_comments_side"),
+        CheckConstraint("line IS NULL OR line >= 1", name="ck_review_comments_line"),
+        CheckConstraint(
+            "end_line IS NULL OR (line IS NOT NULL AND end_line >= line)",
+            name="ck_review_comments_end_line",
+        ),
+        CheckConstraint("length(body) > 0", name="ck_review_comments_body"),
+        Index("ix_review_comments_job_id_file_path", "job_id", "file_path"),
+        Index("ix_review_comments_parent_comment_id", "parent_comment_id"),
+    )
+
+
 class StepRow(Base):
     __tablename__ = "steps"
 

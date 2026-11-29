@@ -319,7 +319,7 @@ class SessionCoordination:
                 )
             )
         if receipt.status != "rejected":
-            await self._runtime.publish_peer_note(
+            await self._runtime.publish_coordination_event(
                 new_event(
                     session_id=sender.id,
                     timestamp=receipt.created_at,

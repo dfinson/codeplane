@@ -144,6 +144,10 @@ class ChildDepthExceededError(StateConflictError):
     """Raised when an automated spawn would exceed ``runtime.max_child_depth``."""
 
 
+class ReviewCommentNotFoundError(CodePlaneError):
+    """Raised when a review comment does not exist on the given job."""
+
+
 class RepoNotAllowedError(CodePlaneError):
     """Raised when a repo path is not in the allowlist."""
 
@@ -295,6 +299,26 @@ class StoryVersion:
     story: dict[str, Any]
     model: str | None
     created_at: datetime
+
+
+@dataclass
+class ReviewComment:
+    """An inline review comment on a job's diff (``review_comments``)."""
+
+    id: str
+    job_id: str
+    file_path: str
+    hunk_key: str | None
+    side: str
+    line: int | None
+    end_line: int | None
+    body: str
+    author: str
+    parent_comment_id: str | None
+    resolved: bool
+    resolved_at: datetime | None
+    created_at: datetime
+    updated_at: datetime
 
 
 @dataclass

@@ -3313,6 +3313,10 @@ class RuntimeService:
     async def publish_peer_note(self, event: SessionEvent) -> None:
         await self._event_bus.publish(event)
 
+    async def publish_coordination_event(self, event: SessionEvent) -> None:
+        """Publish an orchestration lifecycle event (not a recipient-visible note)."""
+        await self._event_bus.publish(event)
+
     async def resolve_policy_batch(
         self,
         job_id: str,

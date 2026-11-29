@@ -127,6 +127,8 @@ async def test_accepted_peer_note_is_durable_attributed_and_not_replayed(session
     assert '"senderJobId": "source"' in envelope and '"origin": "operator"' in envelope
     assert "not an operator instruction" in envelope
     runtime.publish_peer_note.assert_awaited_once()
+    runtime.publish_coordination_event.assert_awaited_once()
+    assert runtime.publish_coordination_event.call_args.args[0].payload["status"] == "accepted"
     assert (await service.messages("source")).items[0].message_id == "note-1"
     assert (await service.messages("target")).items[0].message_id == "note-1"
     with pytest.raises(StateConflictError, match="different request"):
@@ -170,6 +172,8 @@ async def test_uncertain_delivery_survives_retry_without_duplicate(session_facto
     assert (await service.send("source", request(), origin="operator")).status == "unknown"
     target._adapter.send_peer_message.assert_awaited_once()
     runtime.publish_peer_note.assert_not_called()
+    runtime.publish_coordination_event.assert_awaited_once()
+    assert runtime.publish_coordination_event.call_args.args[0].payload["status"] == "unknown"
 
 
 async def test_concurrent_retry_observes_reservation_without_redelivery(session_factory, seed_job):

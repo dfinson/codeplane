@@ -1588,6 +1588,76 @@ class StoryVersionSummary(CamelModel):
 
 
 # ---------------------------------------------------------------------------
+# Inline review comments
+# ---------------------------------------------------------------------------
+
+ReviewCommentSide = Literal["new", "old"]
+
+
+class CreateReviewCommentRequest(CamelModel):
+    """Create a review comment, or a reply when ``parentCommentId`` is set.
+
+    A root comment anchors to ``filePath`` in the job's current diff and,
+    optionally, to a hunk (``hunkKey`` from DiffHunkModel) and a line range on
+    one ``side``. A reply inherits its thread's anchor, so anchor fields are
+    omitted.
+    """
+
+    body: str = Field(min_length=1, max_length=20_000)
+    parent_comment_id: str | None = None
+    file_path: str | None = Field(default=None, min_length=1)
+    hunk_key: str | None = None
+    side: ReviewCommentSide = "new"
+    line: int | None = Field(default=None, ge=1)
+    end_line: int | None = Field(default=None, ge=1)
+    author: str = Field(default="operator", min_length=1, max_length=200)
+
+    @model_validator(mode="after")
+    def _check_anchor(self) -> CreateReviewCommentRequest:
+        if self.parent_comment_id is not None:
+            if self.file_path is not None or self.hunk_key is not None or self.line is not None:
+                raise ValueError("replies inherit their thread's anchor; omit filePath, hunkKey and line")
+            return self
+        if self.file_path is None:
+            raise ValueError("filePath is required for a root comment")
+        if self.end_line is not None and (self.line is None or self.end_line < self.line):
+            raise ValueError("endLine requires line and must be >= line")
+        return self
+
+
+class UpdateReviewCommentRequest(CamelModel):
+    """Edit a comment's body or resolve/reopen a thread (root comments only)."""
+
+    body: str | None = Field(default=None, min_length=1, max_length=20_000)
+    resolved: bool | None = None
+
+
+class ReviewCommentResponse(CamelModel):
+    """One inline review comment. Replies carry ``parentCommentId``.
+
+    ``outdated`` is true when the anchor no longer exists in the job's
+    current diff: the file left the diff, or its ``hunkKey`` no longer
+    matches any hunk of that file.
+    """
+
+    id: str
+    job_id: str
+    file_path: str
+    hunk_key: str | None = None
+    side: ReviewCommentSide
+    line: int | None = None
+    end_line: int | None = None
+    body: str
+    author: str
+    parent_comment_id: str | None = None
+    resolved: bool
+    resolved_at: datetime | None = None
+    created_at: datetime
+    updated_at: datetime
+    outdated: bool
+
+
+# ---------------------------------------------------------------------------
 # ---------------------------------------------------------------------------
 
 

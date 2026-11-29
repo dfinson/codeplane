@@ -2085,33 +2085,33 @@ export interface paths {
          * Preview Proxy
          * @description Reverse-proxy a request to a local development server.
          */
-        get: operations["preview_proxy_api_preview__port___path__delete"];
+        get: operations["preview_proxy_api_preview__port___path__head"];
         /**
          * Preview Proxy
          * @description Reverse-proxy a request to a local development server.
          */
-        put: operations["preview_proxy_api_preview__port___path__delete"];
+        put: operations["preview_proxy_api_preview__port___path__head"];
         /**
          * Preview Proxy
          * @description Reverse-proxy a request to a local development server.
          */
-        post: operations["preview_proxy_api_preview__port___path__delete"];
+        post: operations["preview_proxy_api_preview__port___path__head"];
         /**
          * Preview Proxy
          * @description Reverse-proxy a request to a local development server.
          */
-        delete: operations["preview_proxy_api_preview__port___path__delete"];
+        delete: operations["preview_proxy_api_preview__port___path__head"];
         options?: never;
         /**
          * Preview Proxy
          * @description Reverse-proxy a request to a local development server.
          */
-        head: operations["preview_proxy_api_preview__port___path__delete"];
+        head: operations["preview_proxy_api_preview__port___path__head"];
         /**
          * Preview Proxy
          * @description Reverse-proxy a request to a local development server.
          */
-        patch: operations["preview_proxy_api_preview__port___path__delete"];
+        patch: operations["preview_proxy_api_preview__port___path__head"];
         trace?: never;
     };
     "/api/jobs/{job_id}/share": {
@@ -3847,6 +3847,42 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/jobs/{job_id}/review-comments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Review Comments */
+        get: operations["list_review_comments_api_jobs__job_id__review_comments_get"];
+        put?: never;
+        /** Create Review Comment */
+        post: operations["create_review_comment_api_jobs__job_id__review_comments_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/jobs/{job_id}/review-comments/{comment_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Review Comment */
+        delete: operations["delete_review_comment_api_jobs__job_id__review_comments__comment_id__delete"];
+        options?: never;
+        head?: never;
+        /** Update Review Comment */
+        patch: operations["update_review_comment_api_jobs__job_id__review_comments__comment_id__patch"];
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -4643,6 +4679,40 @@ export interface components {
             path: string;
             /** Name */
             name: string;
+        };
+        /**
+         * CreateReviewCommentRequest
+         * @description Create a review comment, or a reply when ``parentCommentId`` is set.
+         *
+         *     A root comment anchors to ``filePath`` in the job's current diff and,
+         *     optionally, to a hunk (``hunkKey`` from DiffHunkModel) and a line range on
+         *     one ``side``. A reply inherits its thread's anchor, so anchor fields are
+         *     omitted.
+         */
+        CreateReviewCommentRequest: {
+            /** Body */
+            body: string;
+            /** Parentcommentid */
+            parentCommentId?: string | null;
+            /** Filepath */
+            filePath?: string | null;
+            /** Hunkkey */
+            hunkKey?: string | null;
+            /**
+             * Side
+             * @default new
+             * @enum {string}
+             */
+            side: "new" | "old";
+            /** Line */
+            line?: number | null;
+            /** Endline */
+            endLine?: number | null;
+            /**
+             * Author
+             * @default operator
+             */
+            author: string;
         };
         /** CreateSidecarTemplateRequest */
         CreateSidecarTemplateRequest: {
@@ -8573,6 +8643,55 @@ export interface components {
             /** Checksum */
             checksum: string;
         };
+        /**
+         * ReviewCommentResponse
+         * @description One inline review comment. Replies carry ``parentCommentId``.
+         *
+         *     ``outdated`` is true when the anchor no longer exists in the job's
+         *     current diff: the file left the diff, or its ``hunkKey`` no longer
+         *     matches any hunk of that file.
+         */
+        ReviewCommentResponse: {
+            /** Id */
+            id: string;
+            /** Jobid */
+            jobId: string;
+            /** Filepath */
+            filePath: string;
+            /** Hunkkey */
+            hunkKey?: string | null;
+            /**
+             * Side
+             * @enum {string}
+             */
+            side: "new" | "old";
+            /** Line */
+            line?: number | null;
+            /** Endline */
+            endLine?: number | null;
+            /** Body */
+            body: string;
+            /** Author */
+            author: string;
+            /** Parentcommentid */
+            parentCommentId?: string | null;
+            /** Resolved */
+            resolved: boolean;
+            /** Resolvedat */
+            resolvedAt?: string | null;
+            /**
+             * Createdat
+             * Format: date-time
+             */
+            createdAt: string;
+            /**
+             * Updatedat
+             * Format: date-time
+             */
+            updatedAt: string;
+            /** Outdated */
+            outdated: boolean;
+        };
         /** ReviewEventSnapshot */
         ReviewEventSnapshot: {
             /** Eventid */
@@ -10625,6 +10744,16 @@ export interface components {
              * @default false
              */
             confirmRepoRemoval: boolean;
+        };
+        /**
+         * UpdateReviewCommentRequest
+         * @description Edit a comment's body or resolve/reopen a thread (root comments only).
+         */
+        UpdateReviewCommentRequest: {
+            /** Body */
+            body?: string | null;
+            /** Resolved */
+            resolved?: boolean | null;
         };
         /**
          * UpdateSettingsRequest
@@ -14052,7 +14181,7 @@ export interface operations {
             };
         };
     };
-    preview_proxy_api_preview__port___path__delete: {
+    preview_proxy_api_preview__port___path__head: {
         parameters: {
             query?: never;
             header?: never;
@@ -14082,7 +14211,7 @@ export interface operations {
             };
         };
     };
-    preview_proxy_api_preview__port___path__delete: {
+    preview_proxy_api_preview__port___path__head: {
         parameters: {
             query?: never;
             header?: never;
@@ -14112,7 +14241,7 @@ export interface operations {
             };
         };
     };
-    preview_proxy_api_preview__port___path__delete: {
+    preview_proxy_api_preview__port___path__head: {
         parameters: {
             query?: never;
             header?: never;
@@ -14142,7 +14271,7 @@ export interface operations {
             };
         };
     };
-    preview_proxy_api_preview__port___path__delete: {
+    preview_proxy_api_preview__port___path__head: {
         parameters: {
             query?: never;
             header?: never;
@@ -14172,7 +14301,7 @@ export interface operations {
             };
         };
     };
-    preview_proxy_api_preview__port___path__delete: {
+    preview_proxy_api_preview__port___path__head: {
         parameters: {
             query?: never;
             header?: never;
@@ -14202,7 +14331,7 @@ export interface operations {
             };
         };
     };
-    preview_proxy_api_preview__port___path__delete: {
+    preview_proxy_api_preview__port___path__head: {
         parameters: {
             query?: never;
             header?: never;
@@ -17850,6 +17979,140 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ReviewRecord"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_review_comments_api_jobs__job_id__review_comments_get: {
+        parameters: {
+            query?: {
+                filePath?: string | null;
+            };
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewCommentResponse"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_review_comment_api_jobs__job_id__review_comments_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateReviewCommentRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewCommentResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_review_comment_api_jobs__job_id__review_comments__comment_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+                comment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_review_comment_api_jobs__job_id__review_comments__comment_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+                comment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateReviewCommentRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewCommentResponse"];
                 };
             };
             /** @description Validation Error */

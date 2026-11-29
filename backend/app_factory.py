@@ -46,6 +46,7 @@ from backend.api import (
     projects,
     recipe_runs,
     recipes,
+    review_comments,
     reviews,
     session_coordination,
     settings,
@@ -68,6 +69,7 @@ from backend.models.domain import (
     ProjectNotFoundError,
     RepoAlreadyAssignedError,
     RepoNotAllowedError,
+    ReviewCommentNotFoundError,
     SDKModelMismatchError,
     StateConflictError,
     TaskLinkNotFoundError,
@@ -243,6 +245,7 @@ def _register_routes(app: FastAPI) -> None:
     app.include_router(external_gate.router, prefix="/api")
     app.include_router(recipe_runs.router, prefix="/api")
     app.include_router(reviews.router, prefix="/api")
+    app.include_router(review_comments.router, prefix="/api")
 
 
 def _register_domain_exception_handlers(app: FastAPI) -> None:
@@ -274,6 +277,10 @@ def _register_domain_exception_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(TaskLinkNotFoundError)
     async def _task_link_not_found(request: Request, exc: TaskLinkNotFoundError) -> JSONResponse:
+        return JSONResponse(status_code=404, content={"detail": str(exc)})
+
+    @app.exception_handler(ReviewCommentNotFoundError)
+    async def _review_comment_not_found(request: Request, exc: ReviewCommentNotFoundError) -> JSONResponse:
         return JSONResponse(status_code=404, content={"detail": str(exc)})
 
     @app.exception_handler(RepoAlreadyAssignedError)
