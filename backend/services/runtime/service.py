@@ -3031,14 +3031,19 @@ class RuntimeService:
 
         Descendants are listed before the parent is canceled (the same set
         ``GET /jobs/{id}/cancel-preview`` reports) and each is canceled
-        individually; a descendant that finished meanwhile is skipped.
+        individually; a descendant that finished meanwhile is skipped. The
+        tree is re-read after each pass so a child spawned while the cascade
+        runs is canceled too.
         """
-        descendants: list[Job] = []
-        if cascade:
+
+        async def active_descendants() -> list[Job]:
             async with self._session_factory() as session:
                 with contextlib.suppress(JobNotFoundError):
                     rows = await self._make_job_service(session).cancel_cascade_preview(job_id)
-                    descendants = [child for child, _depth, _count in rows]
+                    return [child for child, _depth, _count in rows]
+            return []
+
+        descendants = await active_descendants() if cascade else []
         async with self._execution_control.hold(job_id):
             job = await self._get_job(job_id)
             if job is None:
@@ -3052,13 +3057,17 @@ class RuntimeService:
                 await session.commit()
         if job.source == JobSource.managed:
             await self.cancel(job_id)
-        for child in descendants:
-            try:
-                await self.cancel_job(child.id, cascade=False)
-            except (StateConflictError, JobNotFoundError):
-                log.debug("cancel_cascade_child_skipped", job_id=job_id, child_job_id=child.id)
-            except NativeDeliveryError:
-                log.warning("cancel_cascade_child_delivery_failed", job_id=job_id, child_job_id=child.id)
+        attempted: set[str] = set()
+        while descendants:
+            for child in descendants:
+                attempted.add(child.id)
+                try:
+                    await self.cancel_job(child.id, cascade=False)
+                except (StateConflictError, JobNotFoundError):
+                    log.debug("cancel_cascade_child_skipped", job_id=job_id, child_job_id=child.id)
+                except NativeDeliveryError:
+                    log.warning("cancel_cascade_child_delivery_failed", job_id=job_id, child_job_id=child.id)
+            descendants = [child for child in await active_descendants() if child.id not in attempted]
         return canceled
 
     async def cancel(self, job_id: str) -> None:

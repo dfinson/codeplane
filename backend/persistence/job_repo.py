@@ -414,6 +414,22 @@ class JobRepository(BaseRepository):
             seen.add(parent)
             current, depth = parent, depth + 1
 
+    async def canceled_ancestor(self, job_id: str) -> str | None:
+        """Return the nearest canceled job in ``job_id``'s lineage (itself included), if any."""
+        current: str | None = job_id
+        seen: set[str] = set()
+        while current is not None and current not in seen:
+            seen.add(current)
+            row = (
+                await self._session.execute(select(JobRow.parent_job_id, JobRow.state).where(JobRow.id == current))
+            ).one_or_none()
+            if row is None:
+                return None
+            if row.state == JobState.canceled:
+                return current
+            current = row.parent_job_id
+        return None
+
     async def descendants(self, job_id: str, *, limit: int = 500) -> builtins.list[tuple[Job, int]]:
         """Breadth-first descendants of a job with their depth below it (children = 1).
 

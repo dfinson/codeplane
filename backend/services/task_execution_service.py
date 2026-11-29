@@ -418,6 +418,31 @@ class TaskExecutionService:
             recipe_revision_id=spec.recipe.revision_id if spec.recipe else None,
         )
 
+    async def _canceled_lineage_refusal(self, session: AsyncSession, task_id: str, parent_job_id: str) -> str | None:
+        """Refuse an automated spawn whose would-be lineage contains a canceled Job."""
+        canceled = await JobRepository(session).canceled_ancestor(parent_job_id)
+        if canceled is None:
+            return None
+        log.info(
+            "task_spawn_refused_canceled_lineage",
+            task_link_id=task_id,
+            parent_job_id=parent_job_id,
+            canceled_job_id=canceled,
+        )
+        return "canceled_lineage"
+
+    @staticmethod
+    async def _fail_unstarted(session: AsyncSession, task: TaskLink) -> TaskLink | None:
+        """Fail a refused, still-unclaimed TaskLink so the chain stops visibly."""
+        if task.state == TaskLinkState.failed:
+            return None
+        return await TaskLinkRepository(session).compare_and_set_state(
+            task.id,
+            TaskLinkState.failed,
+            expected_state=task.state,
+            expected_job_id=None,
+        )
+
     async def _run(
         self,
         project_id: str,
@@ -429,6 +454,8 @@ class TaskExecutionService:
     ) -> tuple[TaskLink, Job] | None:
         gate: tuple[TaskLink, Job] | None = None
         started: tuple[TaskLink, Job] | None = None
+        refusal: str | None = None
+        refused: TaskLink | None = None
         async with self._lock(task_id):
             if task_id in self._gates_inflight:
                 if mode == "direct":
@@ -481,10 +508,26 @@ class TaskExecutionService:
                                 parent_job_id=actual_parent,
                                 max_child_depth=self._config.runtime.max_child_depth,
                             )
-                            return None
-                    prepared = await service.prepare_job(spec)
+                            refusal = "child_depth_exceeded"
+                        if refusal is None:
+                            refusal = await self._canceled_lineage_refusal(session, task_id, actual_parent)
+                        if refusal is not None and mode == "direct":
+                            raise StateConflictError(f"TaskLink '{task_id}' would start under a canceled Job.")
+                    if refusal is None:
+                        prepared = await service.prepare_job(spec)
             if gate is not None:
                 self._gates_inflight[task_id] = asyncio.Event()
+            elif refusal is not None:
+                async with serialized_write(self._session_factory) as session:
+                    current = await self._snapshot(
+                        session,
+                        project_id,
+                        task_id,
+                        approved_parent_job_id=parent_job_id if mode == "approved" else None,
+                    )
+                    final, _ = self._decision(current, mode=mode, parent_job_id=parent_job_id, recovery=recovery)
+                    if final == "start":
+                        refused = await self._fail_unstarted(session, current.task)
             else:
                 # The read session above is closed before this writer is acquired.
                 async with serialized_write(self._session_factory) as session:
@@ -512,34 +555,47 @@ class TaskExecutionService:
                         or (final_approval.id if final_approval else None) != (approval.id if approval else None)
                     ):
                         raise StateConflictError(f"TaskLink '{task_id}' changed while preparing its Job; retry.")
-                    repo = TaskLinkRepository(session)
-                    if current.task.state != TaskLinkState.ready:
-                        ready = await repo.compare_and_set_state(
+                    # Re-checked under the writer: a cascade cancel that commits
+                    # first is seen here, and one that commits later re-queries
+                    # descendants and finds this Job.
+                    if spec.parent_job_id is not None:
+                        refusal = await self._canceled_lineage_refusal(session, task_id, spec.parent_job_id)
+                    if refusal is not None and mode == "direct":
+                        raise StateConflictError(f"TaskLink '{task_id}' would start under a canceled Job.")
+                    if refusal is not None:
+                        refused = await self._fail_unstarted(session, current.task)
+                    else:
+                        repo = TaskLinkRepository(session)
+                        if current.task.state != TaskLinkState.ready:
+                            ready = await repo.compare_and_set_state(
+                                task_id,
+                                TaskLinkState.ready,
+                                expected_state=current.task.state,
+                                expected_job_id=None,
+                            )
+                            if ready is None:
+                                raise StateConflictError(f"TaskLink '{task_id}' is no longer ready.")
+                        if await repo.claim_ready(task_id) is None:
+                            raise StateConflictError(f"TaskLink '{task_id}' was already claimed.")
+                        job = await JobService.from_session(
+                            session,
+                            self._config,
+                            git_service=self._git,
+                        ).persist_prepared_job(prepared, align_generated_branch=True)
+                        attached = await repo.attach_claimed_job(
                             task_id,
-                            TaskLinkState.ready,
-                            expected_state=current.task.state,
-                            expected_job_id=None,
+                            job.id,
+                            state=TaskLinkState.failed if job.state == JobState.failed else TaskLinkState.running,
                         )
-                        if ready is None:
-                            raise StateConflictError(f"TaskLink '{task_id}' is no longer ready.")
-                    if await repo.claim_ready(task_id) is None:
-                        raise StateConflictError(f"TaskLink '{task_id}' was already claimed.")
-                    job = await JobService.from_session(
-                        session,
-                        self._config,
-                        git_service=self._git,
-                    ).persist_prepared_job(prepared, align_generated_branch=True)
-                    attached = await repo.attach_claimed_job(
-                        task_id,
-                        job.id,
-                        state=TaskLinkState.failed if job.state == JobState.failed else TaskLinkState.running,
-                    )
-                    if attached is None:
-                        raise StateConflictError(f"TaskLink '{task_id}' lost its uncommitted start.")
-                started = attached, job
+                        if attached is None:
+                            raise StateConflictError(f"TaskLink '{task_id}' lost its uncommitted start.")
+                        started = attached, job
         if started is not None:
             await self._publish_started(*started)
             return started
+        if refusal is not None:
+            await self._publish_task_link(refused)
+            return None
         # No task lock, database session, or writer transaction survives here.
         assert gate is not None and self._approvals is not None
         task, parent = gate

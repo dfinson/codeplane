@@ -400,6 +400,34 @@ async def test_failed_activation_closes_owned_resources_without_starting_a_write
         pass
 
 
+async def test_pre_0096_import_receipts_in_governance_db_are_merged_before_writer_verification(populated):
+    from backend.services.action_policy.production import StandaloneGovernance
+    from backend.services.events.event_bus import EventBus
+
+    directory, decider = populated
+    decider.close()
+    with GovernanceRuntimeLease(directory, exclusive=True) as lease:
+        importer(directory).import_original(lease)
+    # Before 0096 the verified-import receipts lived in governance.db, not data.db.
+    with sqlite3.connect(directory / "data.db") as database:
+        database.execute("ATTACH DATABASE ? AS gov", (str(directory / "governance.db"),))
+        for table in ("cp_legacy_import", "cp_legacy_rows", "cp_legacy_budget", "cp_legacy_grants"):
+            database.execute(f"CREATE TABLE gov.{table} AS SELECT * FROM main.{table}")
+            database.execute(f"DELETE FROM main.{table}")
+    with pytest.raises(StateConflictError):
+        importer(directory).require_verified()
+
+    host = SimpleNamespace(_event_bus=EventBus(), configure_execution_contracts=lambda **_: None)
+    root = StandaloneGovernance(host, directory)
+    await root.start()
+    try:
+        assert root._delivery is not None
+        with sqlite3.connect(directory / "data.db") as database:
+            assert database.execute("SELECT COUNT(*) FROM cp_legacy_import").fetchone()[0] == 1
+    finally:
+        await root.close()
+
+
 def test_lazy_operator_import_command_uses_active_home_and_refuses_a_live_runtime(populated, monkeypatch):
     directory, _ = populated
     monkeypatch.setattr(backend_config, "get_codeplane_dir", lambda: directory)

@@ -65,15 +65,17 @@ class StandaloneGovernance:
     async def _start(self) -> None:
         from backend.persistence.legacy_governance_repo import LegacyGovernanceRepository
 
-        await asyncio.to_thread(
-            LegacyGovernanceRepository(self._ledger.legacy_source, self._ledger.path).require_verified
-        )
-        contract = await asyncio.to_thread(standalone_contract)
+        # Merge a pre-0096 governance.db ledger first: its cp_legacy_* import
+        # receipts must be in data.db before verification reads them.
         try:
             await self._ledger.initialize()
         except (OSError, sqlite3.DatabaseError, asyncio.CancelledError):
             await self._ledger.close()
             raise
+        await asyncio.to_thread(
+            LegacyGovernanceRepository(self._ledger.legacy_source, self._ledger.path).require_verified
+        )
+        contract = await asyncio.to_thread(standalone_contract)
         try:
             await self._audit.initialize()
         except (AuditIntegrityError, OSError) as exc:

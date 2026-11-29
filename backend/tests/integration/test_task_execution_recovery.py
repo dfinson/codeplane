@@ -601,6 +601,115 @@ async def test_invalid_successor_does_not_block_valid_sibling(task_db):
     assert len(jobs) == 2
 
 
+def _recording_bus():
+    bus = EventBus()
+    seen = []
+
+    async def record(event):
+        seen.append(event)
+
+    bus.subscribe(record)
+    return bus, seen
+
+
+async def _seed_successor_under(task_db, *, grandparent_state):
+    links = await _behavior_graph(task_db, [("root", []), ("next", ["root"])])
+    await _behavior_job(task_db, "grandparent", state=grandparent_state, resolution=None)
+    await _behavior_job(task_db, "parent-job", task_id=links["root"].id)
+    await _change_behavior_job(task_db, "parent-job", parent_job_id="grandparent")
+    return links
+
+
+async def test_successor_of_job_under_canceled_ancestor_is_failed_not_spawned(task_db):
+    from backend.models.events import EventKind
+    from backend.services.task_execution_service import TaskExecutionService
+
+    factory, config, engine, _ = task_db
+    links = await _seed_successor_under(task_db, grandparent_state="canceled")
+    bus, seen = _recording_bus()
+    execution = TaskExecutionService(factory, config, git_service=_git(), event_bus=bus)
+
+    assert await execution.handle_job_completed("parent-job", resolution="merged") == []
+
+    await engine.dispose()
+    tasks, jobs = await _behavior_evidence(task_db)
+    assert tasks[links["next"].id].state == TaskLinkState.failed
+    assert tasks[links["next"].id].job_id is None
+    assert set(jobs) == {"grandparent", "parent-job"}
+    updates = {e.payload["task_link_id"]: e.payload for e in seen if e.kind == EventKind.task_link_updated}
+    assert updates[links["next"].id]["status"] == TaskLinkState.failed.value
+
+
+async def test_successor_past_child_depth_cap_is_failed_not_spawned(task_db):
+    from backend.models.events import EventKind
+    from backend.services.task_execution_service import TaskExecutionService
+
+    factory, config, engine, _ = task_db
+    config.runtime.max_child_depth = 1
+    links = await _seed_successor_under(task_db, grandparent_state="completed")
+    bus, seen = _recording_bus()
+    execution = TaskExecutionService(factory, config, git_service=_git(), event_bus=bus)
+
+    assert await execution.handle_job_completed("parent-job", resolution="merged") == []
+
+    await engine.dispose()
+    tasks, jobs = await _behavior_evidence(task_db)
+    assert tasks[links["next"].id].state == TaskLinkState.failed
+    assert tasks[links["next"].id].job_id is None
+    assert set(jobs) == {"grandparent", "parent-job"}
+    updates = {e.payload["task_link_id"]: e.payload for e in seen if e.kind == EventKind.task_link_updated}
+    assert updates[links["next"].id]["status"] == TaskLinkState.failed.value
+
+
+async def test_ancestor_canceled_during_preflight_is_rechecked_under_writer(task_db):
+    factory, _, engine, _ = task_db
+    links = await _seed_successor_under(task_db, grandparent_state="running")
+    git = _git()
+
+    async def cancel_grandparent_mid_preflight(_):
+        await _change_behavior_job(task_db, "grandparent", state="canceled")
+        return "main"
+
+    git.get_default_branch.side_effect = cancel_grandparent_mid_preflight
+    execution = _execution_for_behavior(task_db, git=git)
+
+    assert await execution.handle_job_completed("parent-job", resolution="merged") == []
+
+    await engine.dispose()
+    tasks, jobs = await _behavior_evidence(task_db)
+    git.get_default_branch.assert_awaited_once()
+    assert tasks[links["next"].id].state == TaskLinkState.failed
+    assert tasks[links["next"].id].job_id is None
+    assert set(jobs) == {"grandparent", "parent-job"}
+
+
+async def test_cancel_cascade_cancels_child_spawned_while_parent_cancels(task_db, monkeypatch):
+    factory, config, engine, _ = task_db
+    await _behavior_job(task_db, "root", state="running", resolution=None)
+    await _behavior_job(task_db, "early", state="running", resolution=None)
+    await _change_behavior_job(task_db, "early", parent_job_id="root")
+    runtime = RuntimeService(factory, EventBus(), AdapterRegistry(), config, git_service=_git())
+    original = runtime.cancel
+
+    async def cancel_then_spawn_late_child(job_id):
+        await original(job_id)
+        if job_id == "root":
+            await _behavior_job(task_db, "late", state="running", resolution=None)
+            await _change_behavior_job(task_db, "late", parent_job_id="early")
+
+    monkeypatch.setattr(runtime, "cancel", cancel_then_spawn_late_child)
+
+    await runtime.cancel_job("root")
+
+    await engine.dispose()
+    _, jobs = await _behavior_evidence(task_db)
+    assert {job_id: job.state.value for job_id, job in jobs.items()} == {
+        "root": "canceled",
+        "early": "canceled",
+        "late": "canceled",
+    }
+
+
 @pytest.mark.parametrize("persist_gate", [False, True])
 async def test_direct_dependent_start_cannot_bypass_chain_gate(task_db, persist_gate):
     from backend.models.domain import StateConflictError
