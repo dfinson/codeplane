@@ -203,6 +203,8 @@ export interface DiffHunkModel {
   newStart: number;
   newLines: number;
   lines: DiffLineModel[];
+  /** Content hash of the hunk body; stable across recomputes. Empty when unknown. */
+  hunkKey?: string;
 }
 
 
@@ -224,6 +226,9 @@ export interface HunkMotivation {
   editKey: string;
   title: string;
   why: string;
+  filePath?: string;
+  /** Matches DiffHunkModel.hunkKey; empty for unmatched edits. */
+  hunkKey?: string;
 }
 
 export interface FileMotivation {
@@ -277,7 +282,11 @@ export interface StoryBlock {
   editCount?: number | null;
   snippet?: string | null;
   action?: "created" | "modified" | "read" | null;
+  /** Diff positions for a reference block; [] when its file is not in the diff. */
+  anchors?: StoryAnchor[] | null;
 }
+
+export type StoryAnchor = components["schemas"]["StoryAnchor"];
 
 export interface StoryResponse {
   jobId: string;
@@ -293,6 +302,13 @@ export interface StoryResponse {
 }
 
 export type StoryVersionSummary = components["schemas"]["StoryVersionSummary"];
+
+// --- Job graph ---
+
+export type JobGraphNode = components["schemas"]["JobGraphNode"];
+export type JobGraphEdge = components["schemas"]["JobGraphEdge"];
+export type JobGraphResponse = components["schemas"]["JobGraphResponse"];
+export type CancelPreviewResponse = components["schemas"]["CancelPreviewResponse"];
 
 // --- Review signal types ---
 

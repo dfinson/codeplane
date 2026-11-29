@@ -82,6 +82,8 @@ import type {
   RepoSummaryResponse,
   StoryResponse,
   StoryVersionSummary,
+  JobGraphResponse,
+  CancelPreviewResponse,
   SuggestNamesResponse,
   TaskLinkResponse,
 } from "./types";
@@ -518,6 +520,16 @@ export function cancelJob(jobId: string): Promise<Job> {
   return request(`/jobs/${encodeURIComponent(jobId)}/cancel`, {
     method: "POST",
   });
+}
+
+/** Lineage graph from the job's root: nodes, parent edges, peer and task-dependency edges. */
+export function fetchJobGraph(jobId: string): Promise<JobGraphResponse> {
+  return request(`/jobs/${encodeURIComponent(jobId)}/graph`);
+}
+
+/** Active descendants that cancelling this job would also cancel. */
+export function fetchCancelPreview(jobId: string): Promise<CancelPreviewResponse> {
+  return request(`/jobs/${encodeURIComponent(jobId)}/cancel-preview`);
 }
 
 export function interruptJob(jobId: string): Promise<void> {
