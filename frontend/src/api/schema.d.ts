@@ -658,16 +658,37 @@ export interface paths {
         };
         /**
          * Get Job Story
-         * @description Return a cached code-review story for a job.
+         * @description Return a stored code-review story version for a job.
          *
-         *     Stories are pre-generated in the background as soon as a job enters
-         *     review state.  This endpoint reads from the DB cache only — it never
-         *     blocks on LLM generation.
+         *     Stories are generated in the background once a job enters review and are
+         *     stored as numbered versions. This endpoint only reads stored versions; it
+         *     never blocks on LLM generation.
          *
-         *     Pass ?regenerate=true to force a fresh generation (fire-and-forget;
-         *     returns empty immediately and the background loop will populate it).
+         *     Pass ?version=N for a prior version. Pass ?regenerate=true to request a
+         *     new version (fire-and-forget; the background loop appends it and earlier
+         *     versions are kept).
          */
         get: operations["get_job_story_api_jobs__job_id__story_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/jobs/{job_id}/story/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Job Story Versions
+         * @description List a job's stored story versions, newest first.
+         */
+        get: operations["list_job_story_versions_api_jobs__job_id__story_versions_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2000,33 +2021,33 @@ export interface paths {
          * Preview Proxy
          * @description Reverse-proxy a request to a local development server.
          */
-        get: operations["preview_proxy_api_preview__port___path__get"];
+        get: operations["preview_proxy_api_preview__port___path__head"];
         /**
          * Preview Proxy
          * @description Reverse-proxy a request to a local development server.
          */
-        put: operations["preview_proxy_api_preview__port___path__get"];
+        put: operations["preview_proxy_api_preview__port___path__head"];
         /**
          * Preview Proxy
          * @description Reverse-proxy a request to a local development server.
          */
-        post: operations["preview_proxy_api_preview__port___path__get"];
+        post: operations["preview_proxy_api_preview__port___path__head"];
         /**
          * Preview Proxy
          * @description Reverse-proxy a request to a local development server.
          */
-        delete: operations["preview_proxy_api_preview__port___path__get"];
+        delete: operations["preview_proxy_api_preview__port___path__head"];
         options?: never;
         /**
          * Preview Proxy
          * @description Reverse-proxy a request to a local development server.
          */
-        head: operations["preview_proxy_api_preview__port___path__get"];
+        head: operations["preview_proxy_api_preview__port___path__head"];
         /**
          * Preview Proxy
          * @description Reverse-proxy a request to a local development server.
          */
-        patch: operations["preview_proxy_api_preview__port___path__get"];
+        patch: operations["preview_proxy_api_preview__port___path__head"];
         trace?: never;
     };
     "/api/jobs/{job_id}/share": {
@@ -2709,6 +2730,26 @@ export interface paths {
          *     independent Jobs later (Story 5.2).
          */
         post: operations["launch_job_from_chat_api_chats__chat_id__launch_job_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/chats/{chat_id}/jobs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Chat Jobs
+         * @description Jobs launched from this Chat, newest first.
+         */
+        get: operations["list_chat_jobs_api_chats__chat_id__jobs_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -5591,6 +5632,8 @@ export interface components {
             enablePlanTracking?: boolean | null;
             /** Parentjobid */
             parentJobId?: string | null;
+            /** Chatid */
+            chatId?: string | null;
             /**
              * Source
              * @default managed
@@ -7671,6 +7714,8 @@ export interface components {
             enablePlanTracking?: boolean | null;
             /** Parentjobid */
             parentJobId?: string | null;
+            /** Chatid */
+            chatId?: string | null;
             /**
              * Source
              * @default managed
@@ -7870,6 +7915,8 @@ export interface components {
             id: string;
             /** Runid */
             runId: string;
+            /** Parentstepinstanceid */
+            parentStepInstanceId?: string | null;
             /** Steppath */
             stepPath: string;
             definition: components["schemas"]["RecipeStep"];
@@ -8074,6 +8121,8 @@ export interface components {
             totalCostUsd?: number | null;
             /** Model */
             model?: string | null;
+            /** Parentjobid */
+            parentJobId?: string | null;
         };
         /** RepoListResponse */
         RepoListResponse: {
@@ -8599,6 +8648,8 @@ export interface components {
             id: string;
             /** Kind */
             kind: string;
+            /** Sidecartemplateid */
+            sidecarTemplateId?: string | null;
             /** Name */
             name: string;
             /** Icon */
@@ -8975,6 +9026,8 @@ export interface components {
             type: string;
             /** Text */
             text?: string | null;
+            /** Level */
+            level?: number | null;
             /** Beatkind */
             beatKind?: string | null;
             /** Spanid */
@@ -9034,6 +9087,28 @@ export interface components {
              * @default false
              */
             pending: boolean;
+            /** Version */
+            version?: number | null;
+            /**
+             * Versioncount
+             * @default 0
+             */
+            versionCount: number;
+        };
+        /**
+         * StoryVersionSummary
+         * @description One stored story version for a job.
+         */
+        StoryVersionSummary: {
+            /** Version */
+            version: number;
+            /**
+             * Createdat
+             * Format: date-time
+             */
+            createdAt: string;
+            /** Model */
+            model?: string | null;
         };
         /** SubscriptionRequest */
         SubscriptionRequest: {
@@ -9064,12 +9139,19 @@ export interface components {
             /** Worktreename */
             worktreeName: string;
         };
-        /** TaskDependencyStatus */
+        /**
+         * TaskDependencyStatus
+         * @description One predecessor edge from ``task_link_dependencies`` with its delivery status.
+         */
         TaskDependencyStatus: {
-            /** Key */
-            key: string;
             /** Tasklinkid */
-            taskLinkId: string | null;
+            taskLinkId: string;
+            /** Repopath */
+            repoPath: string;
+            /** Storynodeid */
+            storyNodeId: string | null;
+            /** Trackerticketref */
+            trackerTicketRef: string | null;
             /** Jobid */
             jobId: string | null;
             /** Jobstate */
@@ -9126,7 +9208,10 @@ export interface components {
             repoPath: string;
             /** Storynodeid */
             storyNodeId: string | null;
-            /** Dependson */
+            /**
+             * Dependson
+             * @description Predecessor TaskLink IDs, in declared order.
+             */
             dependsOn: string[];
             /** Chainrootid */
             chainRootId: string;
@@ -11553,6 +11638,8 @@ export interface operations {
         parameters: {
             query?: {
                 regenerate?: boolean;
+                /** @description Story version; latest when omitted */
+                version?: number | null;
             };
             header?: never;
             path: {
@@ -11569,6 +11656,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["StoryResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_job_story_versions_api_jobs__job_id__story_versions_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StoryVersionSummary"][];
                 };
             };
             /** @description Validation Error */
@@ -13591,7 +13709,7 @@ export interface operations {
             };
         };
     };
-    preview_proxy_api_preview__port___path__get: {
+    preview_proxy_api_preview__port___path__head: {
         parameters: {
             query?: never;
             header?: never;
@@ -13621,7 +13739,7 @@ export interface operations {
             };
         };
     };
-    preview_proxy_api_preview__port___path__get: {
+    preview_proxy_api_preview__port___path__head: {
         parameters: {
             query?: never;
             header?: never;
@@ -13651,7 +13769,7 @@ export interface operations {
             };
         };
     };
-    preview_proxy_api_preview__port___path__get: {
+    preview_proxy_api_preview__port___path__head: {
         parameters: {
             query?: never;
             header?: never;
@@ -13681,7 +13799,7 @@ export interface operations {
             };
         };
     };
-    preview_proxy_api_preview__port___path__get: {
+    preview_proxy_api_preview__port___path__head: {
         parameters: {
             query?: never;
             header?: never;
@@ -13711,7 +13829,7 @@ export interface operations {
             };
         };
     };
-    preview_proxy_api_preview__port___path__get: {
+    preview_proxy_api_preview__port___path__head: {
         parameters: {
             query?: never;
             header?: never;
@@ -13741,7 +13859,7 @@ export interface operations {
             };
         };
     };
-    preview_proxy_api_preview__port___path__get: {
+    preview_proxy_api_preview__port___path__head: {
         parameters: {
             query?: never;
             header?: never;
@@ -15118,6 +15236,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CreateJobResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_chat_jobs_api_chats__chat_id__jobs_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                chat_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobResponse"][];
                 };
             };
             /** @description Validation Error */

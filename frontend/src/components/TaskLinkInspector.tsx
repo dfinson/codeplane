@@ -65,8 +65,9 @@ function SelectedTaskInspector({ projectId, taskId }: { projectId: string; taskI
         <h3 className="text-sm font-medium">Predecessor and delivery conditions</h3>
         <p className="text-xs text-muted-foreground">Dependencies require a completed Job with merged or PR-created delivery. An agent finishing a turn is not that delivery, and a tracker update remains a separate outcome.</p>
         {inspection.dependencies.length === 0 && <p className="text-sm text-muted-foreground">No predecessor conditions.</p>}
-        {inspection.dependencies.map((dependency) => <div key={dependency.key} className="rounded-md border border-border p-3 text-sm">
-          <p className="break-all font-medium">{dependency.key}</p>
+        {inspection.dependencies.map((dependency) => <div key={dependency.taskLinkId} className="rounded-md border border-border p-3 text-sm">
+          <p className="break-all font-medium">{dependency.storyNodeId ?? dependency.trackerTicketRef ?? dependency.taskLinkId}</p>
+          <p className="break-all text-xs text-muted-foreground">{dependency.repoPath}</p>
           <p>{dependency.satisfied ? "Satisfied" : "Not satisfied"} / {dependency.jobState ?? "No Job"} / {dependency.resolution ?? "No delivery resolution"}</p>
           {dependency.jobId && <Link className="text-primary underline" to={`/jobs/${encodeURIComponent(dependency.jobId)}`}>Open predecessor Job</Link>}
         </div>)}

@@ -43,10 +43,10 @@ describe("TaskLinkCard", () => {
       makeTaskLink({
         state: "running",
         jobId: "job-7",
-        dependsOn: ["/repos/api::api-task"],
+        dependsOn: ["tl-api"],
       }),
       vi.fn(),
-      [{ id: "/repos/api::api-task", label: "Add auth (running)", resolved: true }],
+      [{ id: "tl-api", label: "Add auth (running)", resolved: true }],
     );
 
     expect(screen.getByText("running")).toBeInTheDocument();
@@ -56,14 +56,10 @@ describe("TaskLinkCard", () => {
     expect(screen.getByText("frontend")).toBeInTheDocument();
   });
 
-  it("de-emphasizes unresolved blocker identifiers instead of crashing", () => {
-    renderCard(
-      makeTaskLink({ dependsOn: ["/repos/api::missing-task"] }),
-      vi.fn(),
-      [{ id: "/repos/api::missing-task", label: "/repos/api::missing-task", resolved: false }],
-    );
+  it("shows predecessor TaskLink IDs as unresolved blockers when no labels are supplied", () => {
+    renderCard(makeTaskLink({ dependsOn: ["tl-api"] }));
 
-    expect(screen.getByText("/repos/api::missing-task")).toHaveClass("font-mono");
+    expect(screen.getByText("tl-api")).toHaveClass("font-mono");
   });
 
   it.each(["waiting", "ready", "running", "completed", "failed"] as const)(
