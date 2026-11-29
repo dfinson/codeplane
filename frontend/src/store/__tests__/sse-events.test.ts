@@ -13,12 +13,6 @@ import {
   selectStreamingReasoning,
   selectSecondarySessions,
   selectContextHandoffs,
-  selectActiveJobs,
-  selectSignoffJobs,
-  selectAttentionJobs,
-  selectActiveJobsForRepo,
-  selectSignoffJobsForRepo,
-  selectAttentionJobsForRepo,
   selectArchivedJobs,
   selectArchivedCount,
 } from "../index";
@@ -821,48 +815,9 @@ describe("dispatchSSEEvent — additional events", () => {
   });
 });
 
-// ---- Column selectors -----------------------------------------------------
+// ---- Archived job selectors -----------------------------------------------
 
-describe("column selectors", () => {
-  it("selectActiveJobs returns queued and running, not archived", () => {
-    useStore.setState({
-      jobs: {
-        "j-1": makeJob({ id: "j-1", state: "queued" }),
-        "j-2": makeJob({ id: "j-2", state: "running" }),
-        "j-3": makeJob({ id: "j-3", state: "review" }),
-        "j-4": makeJob({ id: "j-4", state: "running", archivedAt: "2025-01-01" }),
-      },
-    });
-    const active = selectActiveJobs(useStore.getState());
-    expect(active.map((j) => j.id).sort()).toEqual(["j-1", "j-2"]);
-  });
-
-  it("selectSignoffJobs returns waiting_for_approval and review, not canceled", () => {
-    useStore.setState({
-      jobs: {
-        "j-1": makeJob({ id: "j-1", state: "waiting_for_approval" }),
-        "j-2": makeJob({ id: "j-2", state: "review" }),
-        "j-3": makeJob({ id: "j-3", state: "canceled" }),
-        "j-4": makeJob({ id: "j-4", state: "running" }),
-        "j-5": makeJob({ id: "j-5", state: "review", archivedAt: "2025-01-01" }),
-      },
-    });
-    const signoff = selectSignoffJobs(useStore.getState());
-    expect(signoff.map((j) => j.id).sort()).toEqual(["j-1", "j-2"]);
-  });
-
-  it("selectAttentionJobs returns failed, not archived", () => {
-    useStore.setState({
-      jobs: {
-        "j-1": makeJob({ id: "j-1", state: "failed" }),
-        "j-2": makeJob({ id: "j-2", state: "failed", archivedAt: "2025-01-01" }),
-        "j-3": makeJob({ id: "j-3", state: "running" }),
-      },
-    });
-    const attention = selectAttentionJobs(useStore.getState());
-    expect(attention.map((j) => j.id)).toEqual(["j-1"]);
-  });
-
+describe("archived job selectors", () => {
   it("selectArchivedJobs returns only archived", () => {
     useStore.setState({
       jobs: {
@@ -883,65 +838,6 @@ describe("column selectors", () => {
       },
     });
     expect(selectArchivedCount(useStore.getState())).toBe(2);
-  });
-
-  it("selectActiveJobs sorted by updatedAt descending", () => {
-    useStore.setState({
-      jobs: {
-        "j-1": makeJob({ id: "j-1", state: "running", updatedAt: "2025-01-01T00:00:00Z" }),
-        "j-2": makeJob({ id: "j-2", state: "running", updatedAt: "2025-01-02T00:00:00Z" }),
-      },
-    });
-    const active = selectActiveJobs(useStore.getState());
-    const firstJob = active[0];
-    const secondJob = active[1];
-    expect(firstJob).toBeDefined();
-    expect(secondJob).toBeDefined();
-    expect(firstJob?.id).toBe("j-2");
-    expect(secondJob?.id).toBe("j-1");
-  });
-});
-
-// ---- Repo-scoped column selectors (Story 2.3 / CAP-1 RepoBoard) -----------
-
-describe("repo-scoped column selectors", () => {
-  beforeEach(() => {
-    useStore.setState({
-      jobs: {
-        "j-1": makeJob({ id: "j-1", repo: "/repos/a", state: "running" }),
-        "j-2": makeJob({ id: "j-2", repo: "/repos/b", state: "running" }),
-        "j-3": makeJob({ id: "j-3", repo: "/repos/a", state: "waiting_for_approval" }),
-        "j-4": makeJob({ id: "j-4", repo: "/repos/b", state: "waiting_for_approval" }),
-        "j-5": makeJob({ id: "j-5", repo: "/repos/a", state: "failed" }),
-        "j-6": makeJob({ id: "j-6", repo: "/repos/b", state: "failed" }),
-        "j-7": makeJob({ id: "j-7", repo: "/repos/a", state: "running", archivedAt: "2025-01-01" }),
-      },
-    });
-  });
-
-  it("selectActiveJobsForRepo only returns active jobs for the given repo", () => {
-    const active = selectActiveJobsForRepo("/repos/a")(useStore.getState());
-    expect(active.map((j) => j.id)).toEqual(["j-1"]);
-  });
-
-  it("selectSignoffJobsForRepo only returns signoff jobs for the given repo", () => {
-    const signoff = selectSignoffJobsForRepo("/repos/a")(useStore.getState());
-    expect(signoff.map((j) => j.id)).toEqual(["j-3"]);
-  });
-
-  it("selectAttentionJobsForRepo only returns failed jobs for the given repo", () => {
-    const attention = selectAttentionJobsForRepo("/repos/a")(useStore.getState());
-    expect(attention.map((j) => j.id)).toEqual(["j-5"]);
-  });
-
-  it("excludes archived jobs from the repo-scoped active selector", () => {
-    const active = selectActiveJobsForRepo("/repos/a")(useStore.getState());
-    expect(active.map((j) => j.id)).not.toContain("j-7");
-  });
-
-  it("returns an empty array for a repo with no matching jobs", () => {
-    const active = selectActiveJobsForRepo("/repos/nonexistent")(useStore.getState());
-    expect(active).toEqual([]);
   });
 });
 

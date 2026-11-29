@@ -1,13 +1,13 @@
 import { useState, useEffect, useMemo } from "react";
 import {
-  ChevronDown, ChevronRight, Brain, BarChart3,
+  ChevronDown, ChevronRight, Brain,
   BookOpen, Zap,
 } from "lucide-react";
-import { fetchModelPricing, fetchSidecarSessionMetrics, type ModelPricing, type SidecarSessionMetrics } from "../api/client";
-import { Progress } from "./ui/progress";
+import { fetchSidecarSessionMetrics, type ModelPricing, type SidecarSessionMetrics } from "../api/client";
 import { Tooltip } from "./ui/tooltip";
 import { cn } from "../lib/utils";
 import { useStore } from "../store";
+import { SDK_COST_CONFIG } from "./metricsCostConfig";
 import { sumKnown } from "../lib/currency";
 import type {
   TelemetryData, FileAccessData, LLMCall, SortField, SortDir, SidecarSession,
@@ -15,48 +15,6 @@ import type {
 import {
   formatDuration, formatTokens, formatUsd, estimateCostWithoutCache,
 } from "./MetricsPanelTypes";
-
-// ---------------------------------------------------------------------------
-// useModelPricing hook — shared pricing cache
-// ---------------------------------------------------------------------------
-
-const _pricingCache = new Map<string, ModelPricing | null>();
-const _pricingInflight = new Map<string, Promise<ModelPricing | null>>();
-
-export function useModelPricing(model: string | undefined): ModelPricing | null {
-  const [pricing, setPricing] = useState<ModelPricing | null>(null);
-
-  useEffect(() => {
-    if (!model) return;
-
-    if (_pricingCache.has(model)) {
-      setPricing(_pricingCache.get(model) ?? null);
-      return;
-    }
-
-    let promise = _pricingInflight.get(model);
-    if (!promise) {
-      promise = fetchModelPricing([model])
-        .then((res) => {
-          const entry = res[model] ?? null;
-          _pricingCache.set(model, entry);
-          return entry;
-        })
-        .catch(() => {
-          _pricingCache.set(model, null);
-          return null;
-        })
-        .finally(() => _pricingInflight.delete(model));
-      _pricingInflight.set(model, promise);
-    }
-
-    let cancelled = false;
-    promise.then((entry) => { if (!cancelled) setPricing(entry); });
-    return () => { cancelled = true; };
-  }, [model]);
-
-  return pricing;
-}
 
 // ---------------------------------------------------------------------------
 // CacheEfficiencyBar
@@ -115,50 +73,6 @@ export function CacheEfficiencyBar({ inputTokens, cacheReadTokens, pricing, outp
 }
 
 // ---------------------------------------------------------------------------
-// SDK-specific cost rendering config
-// ---------------------------------------------------------------------------
-
-interface SdkCostConfig {
-  label: string;
-  icon: React.ReactNode;
-  CostView: React.ComponentType<{ data: TelemetryData }>;
-  llmStatLabel: string;
-  llmStatValue: (data: TelemetryData) => string;
-  costTooltip: string;
-  showTurnsColumn: boolean;
-}
-
-export const SDK_COST_CONFIG: Record<string, SdkCostConfig> = {
-  copilot: {
-    label: "Premium Requests",
-    icon: <Zap size={12} className="text-yellow-400" />,
-    CostView: CopilotCostView,
-    llmStatLabel: "LLM Calls",
-    llmStatValue: (data) => String(data.llmCallCount ?? 0),
-    costTooltip: "Verified USD only. Copilot native cost units are reported separately and are not converted.",
-    showTurnsColumn: false,
-  },
-  claude: {
-    label: "Cost",
-    icon: <BarChart3 size={12} className="text-green-400" />,
-    CostView: ClaudeCostView,
-    llmStatLabel: "Turns",
-    llmStatValue: (data) => String(data.agentMessages ?? 0),
-    costTooltip: "Source-verified USD, not an inferred subscription charge. Estimates are reported separately.",
-    showTurnsColumn: true,
-  },
-};
-
-export const DEFAULT_COST_CONFIG: Omit<SdkCostConfig, "CostView"> = {
-  label: "Cost",
-  icon: <BarChart3 size={12} className="text-green-400" />,
-  llmStatLabel: "LLM Calls",
-  llmStatValue: (data) => String(data.llmCallCount ?? 0),
-  costTooltip: "Source-verified USD for this job; unknown and estimated costs are excluded.",
-  showTurnsColumn: false,
-};
-
-// ---------------------------------------------------------------------------
 // CostSection
 // ---------------------------------------------------------------------------
 
@@ -179,101 +93,6 @@ export function CostSection({ data }: { data: TelemetryData }) {
         {config.label}
       </h4>
       <CostView data={data} />
-    </div>
-  );
-}
-
-function CopilotCostView({ data }: { data: TelemetryData }) {
-  const snapshots = data.quotaSnapshots ?? {};
-  const snapshotEntries = Object.entries(snapshots);
-
-  // Separate metered (non-unlimited) from unlimited snapshots
-  const meteredEntries = snapshotEntries.filter(([, snap]) => !snap.isUnlimited);
-  const allUnlimited = snapshotEntries.length > 0 && meteredEntries.length === 0;
-
-  return (
-    <div className="space-y-3">
-      {(data.premiumRequests ?? 0) > 0 && (
-        <div className="flex items-baseline justify-between text-xs">
-          <span className="text-muted-foreground">This session</span>
-          <span className="font-semibold tabular-nums text-yellow-400">
-            {data.premiumRequests} premium request{data.premiumRequests !== 1 ? "s" : ""}
-          </span>
-        </div>
-      )}
-
-      {/* When all quotas are unlimited, show a single compact line */}
-      {allUnlimited && (
-        <div className="flex items-center justify-between text-xs">
-          <span className="text-muted-foreground">Quota</span>
-          <span className="text-green-400">Unlimited</span>
-        </div>
-      )}
-
-      {/* Only render individual rows for metered (non-unlimited) quotas */}
-      {meteredEntries.map(([key, snap]) => {
-        const label = key.replace(/_/g, " ").replace(/\b\w/g, c => c.toUpperCase());
-        const pct = snap.remainingPercentage;
-        const usedPct = Math.min(100, 100 - pct);
-        const exhausted = pct <= 0;
-        const nearLimit = pct < 20 && pct > 0;
-
-        return (
-          <div key={key} className="space-y-1.5">
-            <div className="flex items-center justify-between text-xs">
-              <span className="text-muted-foreground">{label}</span>
-              <span className={cn("tabular-nums text-xs", exhausted ? "text-red-400" : nearLimit ? "text-yellow-400" : "text-muted-foreground")}>
-                {snap.usedRequests.toFixed(1)} / {snap.entitlementRequests.toFixed(0)} used
-                {snap.overage > 0 && ` (+${snap.overage.toFixed(1)} overage)`}
-              </span>
-            </div>
-            <Progress
-              value={usedPct}
-              color={exhausted || nearLimit ? "red" : "blue"}
-            />
-            {snap.resetDate && (
-              <p className="text-xs text-muted-foreground">
-                Resets {new Date(snap.resetDate).toLocaleDateString(undefined, { month: "short", day: "numeric" })}
-              </p>
-            )}
-          </div>
-        );
-      })}
-
-      {(data.premiumRequests ?? 0) === 0 && snapshotEntries.length === 0 && (
-        <p className="text-xs text-muted-foreground italic">Premium request data available after session completes.</p>
-      )}
-    </div>
-  );
-}
-
-function ClaudeCostView({ data }: { data: TelemetryData }) {
-  const totalCost = data.totalCost;
-  const pricing = useModelPricing(data.model);
-
-  return (
-    <div className="space-y-2">
-      <div className="flex items-baseline justify-between text-xs">
-        <span className="text-muted-foreground">Total API cost</span>
-        <span className={cn("font-semibold tabular-nums", (totalCost ?? -1) > 5 ? "text-red-400" : (totalCost ?? -1) > 1 ? "text-yellow-400" : "text-green-400")}>
-          {formatUsd(totalCost)}
-        </span>
-      </div>
-
-      {pricing && (
-        <p className="text-xs text-muted-foreground">
-          ${pricing.input}/MTok input · ${pricing.output}/MTok output
-          {pricing.cache_read > 0 && ` · $${pricing.cache_read}/MTok cache read`}
-        </p>
-      )}
-
-      {totalCost == null && (
-        <p className="text-xs text-muted-foreground italic">Cost data available after session completes.</p>
-      )}
-
-      <p className="text-xs text-muted-foreground leading-snug">
-        Claude Max and enterprise (Bedrock/Vertex/Foundry) plans do not expose quota via the SDK.
-      </p>
     </div>
   );
 }

@@ -16,12 +16,11 @@ import type {
   SessionCheckpoint, SessionSummaryJson,
 } from "./MetricsPanelTypes";
 import { formatDuration, formatTokens, formatUsd, formatActivityBucket, ACTIVITY_DESCRIPTIONS } from "./MetricsPanelTypes";
+import { useModelPricing } from "../hooks/useModelPricing";
+import { SDK_COST_CONFIG, DEFAULT_COST_CONFIG } from "./metricsCostConfig";
 import {
-  useModelPricing,
   CacheEfficiencyBar,
   CostSection,
-  SDK_COST_CONFIG,
-  DEFAULT_COST_CONFIG,
   SortHeader,
   FileAccessSection,
   SidecarSessionsSection,
@@ -192,8 +191,8 @@ export function MetricsPanel({ jobId, isRunning = false }: { jobId: string; isRu
 
   // Dynamic model pricing from backend
   const modelPricing = useModelPricing(data?.model ?? data?.mainModel);
-  const activityBuckets = data?.costDrivers?.activity ?? [];
-  const editEfficiencyBuckets = data?.costDrivers?.editEfficiency ?? [];
+  const activityBuckets = useMemo(() => data?.costDrivers?.activity ?? [], [data?.costDrivers?.activity]);
+  const editEfficiencyBuckets = useMemo(() => data?.costDrivers?.editEfficiency ?? [], [data?.costDrivers?.editEfficiency]);
   const turnEconomics = data?.turnEconomics;
   const turnCurve = turnEconomics?.turnCurve ?? [];
   const showCacheEfficiency = (data?.inputTokens ?? 0) > 0 || (data?.cacheReadTokens ?? 0) > 0 || (data?.cacheWriteTokens ?? 0) > 0;
