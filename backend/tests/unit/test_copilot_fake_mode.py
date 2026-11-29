@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from backend.models.domain import AgentSDK
+from backend.models.domain import AgentSDK, SessionConfig
 from backend.services.adapters.adapter_registry import AdapterRegistry
 from backend.services.adapters.fake_adapter import E2EFakeCopilotAdapter
 from backend.services.completers.naming_service import NamingService
@@ -47,3 +47,30 @@ async def test_fake_adapter_returns_naming_json() -> None:
     assert description
     assert branch.startswith("fix/")
     assert worktree
+
+
+@pytest.mark.asyncio
+async def test_fake_adapter_records_recipe_attempt_metadata(tmp_path) -> None:
+    adapter = E2EFakeCopilotAdapter()
+    config = SessionConfig(
+        workspace_path=str(tmp_path),
+        prompt="Review one item",
+        recipe_run_id="run-1",
+        step_instance_id="step-1",
+        attempt_id="attempt-1",
+        execution_epoch="epoch-3",
+        execution_token="token-1",
+    )
+
+    session_id = await adapter.create_session(config)
+    try:
+        metadata = adapter._event_metadata(session_id)
+        assert (metadata.recipe_run_id, metadata.step_instance_id, metadata.attempt_id) == (
+            "run-1",
+            "step-1",
+            "attempt-1",
+        )
+        assert (metadata.execution_epoch, metadata.execution_token) == ("epoch-3", "token-1")
+        assert adapter._session_workspaces[session_id] == str(tmp_path)
+    finally:
+        await adapter.abort_session(session_id)

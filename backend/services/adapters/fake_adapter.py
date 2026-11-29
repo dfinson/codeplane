@@ -42,6 +42,7 @@ class E2EFakeCopilotAdapter(BaseAgentAdapter):
         session_id = f"fake-{uuid.uuid4().hex}"
         self._queues[session_id] = asyncio.Queue()
         self._clients[session_id] = {"kind": config.session_kind}
+        self.set_session_metadata(session_id, config)
         if config.job_id:
             self.set_job_id(session_id, config.job_id)
         if config.session_kind != "job":
