@@ -3039,7 +3039,7 @@ class RuntimeService:
         async def active_descendants() -> list[Job]:
             async with self._session_factory() as session:
                 with contextlib.suppress(JobNotFoundError):
-                    rows = await self._make_job_service(session).cancel_cascade_preview(job_id)
+                    rows = await self._make_job_service(session).cancel_cascade_preview(job_id, limit=None)
                     return [child for child, _depth, _count in rows]
             return []
 

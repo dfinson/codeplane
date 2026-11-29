@@ -11,6 +11,11 @@
 * No data moves here. The ledger performs the copy at startup, because the
   source file lives beside, not inside, this database. ``governance.db`` then
   only holds the read-only TraceForge source tables.
+* The Job foreign keys deliberately have no ``ON DELETE`` action. The ledger
+  is audit evidence, so deleting a Job that still owns ledger rows must fail
+  rather than cascade or orphan them. No production path hard-deletes Jobs.
+* Downgrade drops every ledger table and loses the governance history
+  recorded since the merge. The pre-0096 ``governance.db`` is not restored.
 """
 
 import sqlalchemy as sa
@@ -245,6 +250,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    # Lossy: ledger rows written after the merge are dropped with their tables.
     op.drop_index("cp_decision_job", table_name="cp_decision_outbox")
     for table in _TABLES:
         op.drop_table(table)

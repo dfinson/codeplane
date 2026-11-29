@@ -710,6 +710,40 @@ async def test_cancel_cascade_cancels_child_spawned_while_parent_cancels(task_db
     }
 
 
+async def test_cancel_cascade_reaches_descendants_beyond_the_preview_cap(task_db):
+    factory, config, engine, path = task_db
+    await _behavior_job(task_db, "root", state="running", resolution=None)
+    now = datetime.now(UTC)
+    child_ids = [f"child-{index:03d}" for index in range(501)]
+    async with factory() as session:
+        session.add_all(
+            JobRow(
+                id=child_id,
+                project_id="project",
+                repo=str(path),
+                prompt=f"Seed {child_id}",
+                state="queued",
+                base_ref="main",
+                created_at=now,
+                updated_at=now,
+                parent_job_id="root",
+                session_count=0,
+            )
+            for child_id in child_ids
+        )
+        await session.commit()
+    runtime = RuntimeService(factory, EventBus(), AdapterRegistry(), config, git_service=_git())
+    async with factory() as session:
+        assert len(await runtime._make_job_service(session).cancel_cascade_preview("root")) == 500
+
+    await runtime.cancel_job("root")
+
+    await engine.dispose()
+    _, jobs = await _behavior_evidence(task_db)
+    assert {job.state.value for job_id, job in jobs.items() if job_id in child_ids} == {"canceled"}
+    assert len([job_id for job_id in jobs if job_id in child_ids]) == 501
+
+
 @pytest.mark.parametrize("persist_gate", [False, True])
 async def test_direct_dependent_start_cannot_bypass_chain_gate(task_db, persist_gate):
     from backend.models.domain import StateConflictError

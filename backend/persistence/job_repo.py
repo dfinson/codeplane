@@ -430,16 +430,18 @@ class JobRepository(BaseRepository):
             current = row.parent_job_id
         return None
 
-    async def descendants(self, job_id: str, *, limit: int = 500) -> builtins.list[tuple[Job, int]]:
+    async def descendants(self, job_id: str, *, limit: int | None = 500) -> builtins.list[tuple[Job, int]]:
         """Breadth-first descendants of a job with their depth below it (children = 1).
 
         The root itself is excluded. ``limit`` bounds the result so a
-        pathological tree cannot exhaust memory; cycles are skipped.
+        pathological tree cannot exhaust a display payload; ``None`` walks the
+        whole tree, which state-changing callers such as the cancel cascade
+        need. Cycles are skipped.
         """
         found: builtins.list[tuple[Job, int]] = []
         seen = {job_id}
         frontier, depth = [job_id], 0
-        while frontier and len(found) < limit:
+        while frontier and (limit is None or len(found) < limit):
             depth += 1
             rows = (
                 (
@@ -457,7 +459,7 @@ class JobRepository(BaseRepository):
                 seen.add(row.id)
                 found.append((self._to_domain(row), depth))
                 frontier.append(row.id)
-                if len(found) >= limit:
+                if limit is not None and len(found) >= limit:
                     break
         return found
 

@@ -668,10 +668,13 @@ class JobService:
         edges.extend(await self._job_repo.relation_edges([node.id for node, _ in nodes]))
         return root_id, [(node, depth, child_counts.get(node.id, 0)) for node, depth in nodes], edges
 
-    async def cancel_cascade_preview(self, job_id: str) -> list[tuple[Job, int, int]]:
-        """Return the active descendants a cancel of ``job_id`` would also cancel."""
+    async def cancel_cascade_preview(self, job_id: str, *, limit: int | None = 500) -> list[tuple[Job, int, int]]:
+        """Return the active descendants a cancel of ``job_id`` would also cancel.
+
+        ``limit`` caps the tree walk for display; the cascade itself passes ``None``.
+        """
         await self.get_job(job_id)
-        descendants = await self._job_repo.descendants(job_id)
+        descendants = await self._job_repo.descendants(job_id, limit=limit)
         child_counts: dict[str, int] = {}
         for node, _depth in descendants:
             if node.parent_job_id is not None:
