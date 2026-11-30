@@ -7,7 +7,7 @@
 
 import { test, expect } from "@playwright/test";
 import type { Job, ProjectResponse } from "../src/api/types";
-import { makeProjectBoard, mockLegacyRecipe, setupProjectBoardMocks } from "./helpers";
+import { makeProjectBoard, mockLegacyRecipe, setupProjectBoardMocks, sseStreamOnce } from "./helpers";
 
 // ---------------------------------------------------------------------------
 // Fixtures
@@ -267,18 +267,16 @@ test.describe("Project board SSE Integration", () => {
     await setupProjectBoardMocks(page, PROJECT, () => board);
     let releaseEvent!: () => void;
     const released = new Promise<void>((resolve) => { releaseEvent = resolve; });
+    const serveEvents = sseStreamOnce([
+      { event: "snapshot", data: { jobs: [MOCK_JOB], pendingApprovals: [] } },
+      { event: "job.state_changed", data: {
+        id: "job-1-review", session_id: MOCK_JOB.id, kind: "job.state_changed",
+        timestamp: NOW, payload: { state: "review" }, metadata: {},
+      } },
+    ]);
     await page.route("**/api/events*", async (route) => {
       await released;
-      await route.fulfill({
-        headers: { "Content-Type": "text/event-stream" },
-        body: sseBody([
-          { event: "snapshot", data: { jobs: [MOCK_JOB], pendingApprovals: [] } },
-          { event: "job.state_changed", data: {
-            id: "job-1-review", session_id: MOCK_JOB.id, kind: "job.state_changed",
-            timestamp: NOW, payload: { state: "review" }, metadata: {},
-          } },
-        ]),
-      });
+      await serveEvents(route);
     });
 
     await page.goto("/projects/id/project-1/board");

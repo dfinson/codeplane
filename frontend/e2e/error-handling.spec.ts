@@ -6,6 +6,7 @@
  */
 
 import { test, expect } from "@playwright/test";
+import { sseStreamOnce } from "./helpers";
 
 // ---------------------------------------------------------------------------
 // Fixtures
@@ -160,32 +161,30 @@ test.describe("Job Failure Display", () => {
   test("SSE job_failed event shows failure banner", async ({ page }) => {
     const runningJob = makeJob({ state: "running" });
 
-    // SSE delivers the job_failed event after snapshot
-    await page.route("**/api/events*", async (route) => {
-      await route.fulfill({
-        status: 200,
-        headers: {
-          "Content-Type": "text/event-stream",
-          "Cache-Control": "no-cache",
-          "X-Accel-Buffering": "no",
-        },
-        body: sseBody([
-          { event: "session_heartbeat", data: {} },
-          { event: "snapshot", data: { jobs: [runningJob], pendingApprovals: [] } },
-          {
-            event: "job.failed",
-            data: {
-              id: "evt-1",
-              kind: "job.failed",
-              session_id: "job-1",
-              timestamp: NOW,
-              payload: {
-                reason: "Timeout: agent exceeded 30 minute limit",
-              },
-            },
+    // The job fails while the page is open: the REST read answers "running",
+    // then SSE delivers job.failed. A read that started after the failure
+    // would observe it, so the stream waits for the page's job read.
+    let markJobRead!: () => void;
+    const jobRead = new Promise<void>((resolve) => { markJobRead = resolve; });
+    const serveEvents = sseStreamOnce([
+      { event: "session_heartbeat", data: {} },
+      { event: "snapshot", data: { jobs: [runningJob], pendingApprovals: [] } },
+      {
+        event: "job.failed",
+        data: {
+          id: "evt-1",
+          kind: "job.failed",
+          session_id: "job-1",
+          timestamp: NOW,
+          payload: {
+            reason: "Timeout: agent exceeded 30 minute limit",
           },
-        ]),
-      });
+        },
+      },
+    ]);
+    await page.route("**/api/events*", async (route) => {
+      await jobRead;
+      await serveEvents(route);
     });
 
     await page.route("**/api/jobs?*", async (route) => {
@@ -204,6 +203,7 @@ test.describe("Job Failure Display", () => {
         contentType: "application/json",
         body: JSON.stringify(runningJob),
       });
+      markJobRead();
     });
 
     await page.route("**/api/jobs/job-1/transcript*", async (route) => {
