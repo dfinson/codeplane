@@ -2332,14 +2332,59 @@ class TestQueueAdvance:
         config: CPLConfig,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
+        from backend.persistence.job_repo import JobRepository
+
         for job_id in ("lost", "next"):
             await _create_db_job(session_factory, _make_job(job_id=job_id, repo=config.repos[0]))
+        real_start = runtime._start_job
+        claims: list[str] = []
+
+        async def lose_claim(self: JobRepository, job_id: str) -> bool:
+            claims.append(job_id)
+            return False
+
+        monkeypatch.setattr(JobRepository, "claim_for_start", lose_claim)
         attempts = self._record_starts(runtime, monkeypatch, startable={"next"})
+        fake_start = runtime._start_job
+
+        async def start(job: Job, **kwargs: Any) -> None:
+            # "lost" runs the real start path, which loses its claim to the DB CAS.
+            await (real_start if job.id == "lost" else fake_start)(job, **kwargs)
+
+        monkeypatch.setattr(runtime, "_start_job", start)
 
         await runtime._dequeue_next()
 
-        assert set(attempts) == {"lost", "next"}
+        assert claims == ["lost"]
+        assert "lost" not in runtime._tasks
+        assert attempts == ["next"]
         assert "next" in runtime._tasks
+
+    async def test_failed_start_keeps_a_queued_jobs_resume_context(
+        self,
+        runtime: RuntimeService,
+        session_factory: async_sessionmaker[AsyncSession],
+        config: CPLConfig,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        await _create_db_job(session_factory, _make_job(job_id="job-1", repo=config.repos[0]))
+        runtime._queued_override_prompts["job-1"] = "continue"
+        runtime._queued_resume_session_ids["job-1"] = "sdk-1"
+        seen: list[tuple[str | None, str | None]] = []
+
+        async def failing_start(job: Job, **kwargs: Any) -> None:
+            seen.append((kwargs.get("override_prompt"), kwargs.get("resume_sdk_session_id")))
+            raise RuntimeError("adapter unavailable")
+
+        monkeypatch.setattr(runtime, "_start_job", failing_start)
+        await runtime._dequeue_next()
+        attempts = self._record_starts(runtime, monkeypatch, startable={"job-1"})
+        await runtime._dequeue_next()
+
+        assert seen == [("continue", "sdk-1")]
+        assert attempts == ["job-1"]
+        assert "job-1" not in runtime._queued_override_prompts
+        assert "job-1" not in runtime._queued_resume_session_ids
 
     async def test_dequeue_drops_a_waiting_start_whose_job_already_ended(
         self,
@@ -2381,6 +2426,7 @@ class TestQueueAdvance:
         attempts = self._record_starts(runtime, monkeypatch, startable={"waiting"})
 
         await runtime.cancel_job("canceled")
+        await asyncio.gather(*runtime._queue_advance_tasks)
 
         assert attempts == ["waiting"]
         assert "waiting" in runtime._tasks

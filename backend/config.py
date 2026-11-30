@@ -474,7 +474,11 @@ def save_config(config: CPLConfig, path: Path | None = None) -> None:
     existing["server"] = _to_dict(config.server)
     existing["runtime"] = _to_dict(config.runtime)
     existing["retention"] = _to_dict(config.retention)
-    existing["logging"] = _to_dict(config.logging)
+    logging_section = _to_dict(config.logging)
+    if logging_section.get("file") == LoggingConfig().file:
+        # The default follows CODEPLANE_HOME, so persisting it would pin today's home.
+        logging_section.pop("file")
+    existing["logging"] = logging_section
     existing["rate_limits"] = _to_dict(config.rate_limits)
     existing["completion"] = _to_dict(config.completion)
     if (
