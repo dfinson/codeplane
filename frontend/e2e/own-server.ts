@@ -71,24 +71,22 @@ export class OwnServer {
   async stop(): Promise<void> {
     const owned = this.server;
     this.server = null;
-    if (owned && owned.pid !== undefined) {
+    // Nothing was spawned (for example start() found the port busy), so there is no port of ours to wait on.
+    if (!owned) return;
+    if (owned.pid !== undefined) {
       const pid = owned.pid;
       const exited = owned.exitCode !== null || owned.signalCode !== null
         ? Promise.resolve()
         : new Promise<void>((resolve) => owned.once("exit", () => resolve()));
       if (process.platform === "win32") {
-        if (owned.exitCode === null) {
-          try {
-            execFileSync("taskkill", ["/PID", String(pid), "/T", "/F"], { stdio: "pipe" });
-          } catch {
-            // taskkill /T exits non-zero when a tree member is already gone or refuses termination.
-            // The port poll below is the real check that the server stopped.
-            if (owned.exitCode === null) {
-              try { execFileSync("taskkill", ["/PID", String(pid), "/F"], { stdio: "pipe" }); } catch { /* already gone */ }
-            }
-          }
+        // Kill the tree even when the uv parent already exited, so a surviving server child stops too.
+        try {
+          execFileSync("taskkill", ["/PID", String(pid), "/T", "/F"], { stdio: "pipe" });
+        } catch {
+          // taskkill /T exits non-zero when a tree member is already gone or refuses termination.
+          // The port poll below is the real check that the server stopped.
         }
-        await exited;
+        await Promise.race([exited, new Promise<void>((resolve) => setTimeout(resolve, 15_000))]);
       } else {
         // Signal the whole group even when the uv parent already exited, so a surviving server child stops too.
         signalGroup(pid, "SIGTERM");

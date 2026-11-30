@@ -63,6 +63,9 @@ async def test_fake_adapter_writes_readme_through_a_file_write_tool(tmp_path) ->
     assistant = next(event for event in events if event.kind == EventKind.message_assistant)
     assert kinds.index(EventKind.tool_call_started) < kinds.index(EventKind.tool_call_completed)
     assert kinds.index(EventKind.tool_call_completed) < kinds.index(EventKind.file_edited)
+    # Recipe steps take the last assistant text with no tool event after it, so the reply must follow the tools.
+    assert kinds.index(EventKind.file_edited) < kinds.index(EventKind.message_assistant)
+    assert kinds.index(EventKind.message_assistant) < kinds.index(EventKind.session_idle)
     assert completed.payload["tool_name"] in _WRITE_TOOLS
     assert completed.payload["success"] is True
     assert completed.payload["turn_id"] == assistant.payload["turn_id"]
