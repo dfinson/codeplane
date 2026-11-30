@@ -50,6 +50,27 @@ async def test_fake_adapter_returns_naming_json() -> None:
 
 
 @pytest.mark.asyncio
+async def test_fake_adapter_writes_readme_through_a_file_write_tool(tmp_path) -> None:
+    from backend.models.events import EventKind
+    from backend.services.steps.tracker import _WRITE_TOOLS, _extract_file_path, _tool_args_to_str
+
+    adapter = E2EFakeCopilotAdapter()
+    session_id = await adapter.create_session(SessionConfig(workspace_path=str(tmp_path), prompt="Edit the readme"))
+    events = [event async for event in adapter.stream_events(session_id)]
+
+    kinds = [event.kind for event in events]
+    completed = next(event for event in events if event.kind == EventKind.tool_call_completed)
+    assistant = next(event for event in events if event.kind == EventKind.message_assistant)
+    assert kinds.index(EventKind.tool_call_started) < kinds.index(EventKind.tool_call_completed)
+    assert kinds.index(EventKind.tool_call_completed) < kinds.index(EventKind.file_edited)
+    assert completed.payload["tool_name"] in _WRITE_TOOLS
+    assert completed.payload["success"] is True
+    assert completed.payload["turn_id"] == assistant.payload["turn_id"]
+    tool_args = _tool_args_to_str(completed.payload["arguments"])
+    assert _extract_file_path(completed.payload["tool_name"], tool_args) == "README.md"
+
+
+@pytest.mark.asyncio
 async def test_fake_adapter_records_recipe_attempt_metadata(tmp_path) -> None:
     adapter = E2EFakeCopilotAdapter()
     config = SessionConfig(
