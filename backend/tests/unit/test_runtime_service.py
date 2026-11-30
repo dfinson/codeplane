@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 from datetime import UTC, datetime
 from types import SimpleNamespace
@@ -15,7 +16,7 @@ from sqlalchemy import event as sa_event
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator, Callable
+    from collections.abc import AsyncGenerator, Awaitable, Callable
     from pathlib import Path
 
     from sqlalchemy.ext.asyncio import AsyncEngine
@@ -309,15 +310,26 @@ async def _create_db_job(
 
 
 async def _wait_until(
-    predicate: Callable[[], bool],
+    predicate: Callable[[], bool | Awaitable[bool]],
     *,
     timeout: float = 15.0,
     interval: float = 0.05,
     msg: str = "",
 ) -> None:
-    """Poll *predicate* every *interval* seconds; raise if *timeout* expires."""
+    """Poll *predicate* every *interval* seconds; raise if *timeout* expires.
+
+    Async predicates are awaited. Without that, the returned coroutine is
+    truthy and the wait passes before the condition holds.
+    """
     deadline = asyncio.get_event_loop().time() + timeout
-    while not predicate():
+
+    async def _met() -> bool:
+        result = predicate()
+        if inspect.isawaitable(result):
+            result = await result
+        return bool(result)
+
+    while not await _met():
         if asyncio.get_event_loop().time() >= deadline:
             raise AssertionError(msg or f"Condition not met within {timeout}s")
         await asyncio.sleep(interval)
