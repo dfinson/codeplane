@@ -138,14 +138,9 @@ class E2EFakeCopilotAdapter(BaseAgentAdapter):
 
             reply = self._make_assistant_reply(prompt)
             turn_id = f"fake-turn-{uuid.uuid4().hex[:12]}"
-            self._emit_tf(
-                session_id,
-                job_id,
-                EventKind.message_assistant,
-                {**self._transcript_payload(reply, seq=2), "turn_id": turn_id},
-            )
             # A real agent edits through a file_write tool, which is what gives the
-            # step, trail and story a file to point at.
+            # step, trail and story a file to point at. Its final reply follows the
+            # tool calls, which is what recipe steps read as their declared output.
             tool_call_id = f"fake-edit-{uuid.uuid4().hex[:12]}"
             arguments = json.dumps({"path": "README.md"})
             self._emit_tf(
@@ -185,6 +180,12 @@ class E2EFakeCopilotAdapter(BaseAgentAdapter):
                     "deletions": 0,
                     "hunks": [],
                 },
+            )
+            self._emit_tf(
+                session_id,
+                job_id,
+                EventKind.message_assistant,
+                {**self._transcript_payload(reply, seq=2), "turn_id": turn_id},
             )
             self._emit_tf(
                 session_id,
