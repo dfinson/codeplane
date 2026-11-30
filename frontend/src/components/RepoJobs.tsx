@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useParams, Link } from "react-router-dom";
 import { ArrowLeft, Briefcase } from "lucide-react";
 import { toast } from "sonner";
 import { fetchAnalyticsJobs } from "../api/client";
+import { JobLineage, type LineageJob } from "./JobLineage";
 import { Spinner } from "./ui/spinner";
 import { cn } from "../lib/utils";
 import { pathBasename } from "../lib/paths";
@@ -51,6 +52,7 @@ interface JobRow {
   duration_ms?: number;
   completed_at?: string;
   created_at?: string;
+  parent_job_id?: string | null;
 }
 
 export function RepoJobs() {
@@ -61,6 +63,10 @@ export function RepoJobs() {
   const [loading, setLoading] = useState(true);
   const [jobs, setJobs] = useState<JobRow[]>([]);
   const [period, setPeriod] = useState(30);
+  const lineageJobs = useMemo<LineageJob[]>(
+    () => jobs.map((job) => ({ id: job.job_id, title: job.title, parentJobId: job.parent_job_id })),
+    [jobs],
+  );
 
   useEffect(() => {
     if (!decoded) return;
@@ -134,6 +140,7 @@ export function RepoJobs() {
                     >
                       {job.title || job.job_id.slice(0, 8)}
                     </Link>
+                    <JobLineage jobId={job.job_id} parentJobId={job.parent_job_id} related={lineageJobs} interactive />
                   </td>
                   <td className="px-4 py-2.5">
                     <span className={cn("text-xs font-medium", stateColor(job.status))}>

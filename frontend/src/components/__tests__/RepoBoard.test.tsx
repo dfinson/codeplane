@@ -10,6 +10,7 @@ vi.mock("../../api/client", () => ({
   fetchProjectBoardApprovals: vi.fn(),
   fetchProjectBoardDeliveries: vi.fn(),
   fetchTaskLinkInspection: vi.fn(),
+  fetchProjectTaskLinks: vi.fn(),
   startTaskLink: vi.fn(),
   fetchJobs: vi.fn(),
 }));
@@ -20,7 +21,7 @@ vi.mock("../KanbanSkeleton", () => ({
   KanbanSkeleton: () => <div data-testid="kanban-skeleton" />,
 }));
 
-import { fetchJobs, fetchProjectBoard, fetchProjectBoardApprovals, fetchProjectBoardDeliveries, fetchProjectBoardPage, fetchTaskLinkInspection, startTaskLink } from "../../api/client";
+import { fetchJobs, fetchProjectBoard, fetchProjectBoardApprovals, fetchProjectBoardDeliveries, fetchProjectBoardPage, fetchProjectTaskLinks, fetchTaskLinkInspection, startTaskLink } from "../../api/client";
 import { RepoBoard } from "../RepoBoard";
 
 const now = "2026-11-16T10:00:00Z";
@@ -101,6 +102,7 @@ beforeEach(() => {
   vi.mocked(fetchProjectBoardDeliveries).mockResolvedValue({ items: [], nextCursor: null });
   vi.mocked(fetchProjectBoardPage).mockResolvedValue({ items: [], nextCursor: null });
   vi.mocked(fetchTaskLinkInspection).mockResolvedValue(inspection());
+  vi.mocked(fetchProjectTaskLinks).mockResolvedValue({ items: [] });
 });
 
 it("shows three unique work cards for three tasks and one linked Job, not extra recipe-step cards", async () => {
@@ -160,6 +162,24 @@ it("opens the complete task instruction with the same disabled Start eligibility
   expect(startTaskLink).not.toHaveBeenCalled();
 });
 
+it("lets a predecessor dependency open its own task inspector and Job", async () => {
+  const value = inspection();
+  value.dependencies = [{
+    taskLinkId: "task-pre", repoPath: "/current/repo", storyNodeId: "story-pre", trackerTicketRef: null,
+    jobId: "pre-job", jobState: "succeeded", resolution: "merged", satisfied: true,
+  }];
+  vi.mocked(fetchTaskLinkInspection).mockImplementation(async (_project, taskId) => taskId === "task-pre"
+    ? { ...inspection(), task: { ...inspection().task, id: "task-pre", storyNodeId: "story-pre" }, prompt: "Predecessor prompt" }
+    : value);
+  renderBoard("/projects/id/project-1/board/task/task-a");
+  await screen.findByText("story-pre");
+  expect(screen.getByText(/Satisfied \/ succeeded \/ merged/)).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Open predecessor Job" })).toHaveAttribute("href", "/jobs/pre-job");
+  fireEvent.click(screen.getByRole("link", { name: "Inspect predecessor task" }));
+  await screen.findByText("Predecessor prompt");
+  expect(fetchTaskLinkInspection).toHaveBeenLastCalledWith("project-1", "task-pre");
+});
+
 it("preserves explicit saved-task Start without introducing an importer", async () => {
   const value = inspection(true);
   vi.mocked(fetchTaskLinkInspection).mockResolvedValue(value);
@@ -199,4 +219,18 @@ it("refreshes persisted reads after a canonical permission event without executi
   await act(async () => { useStore.getState().dispatchSSEEvent("permission.requested", { jobId: "archived-job" }); });
   await waitFor(() => expect(fetchProjectBoard).toHaveBeenCalledTimes(2));
   expect(startTaskLink).not.toHaveBeenCalled();
+});
+
+it("shows parent and child job lineage across board columns", async () => {
+  const value = board();
+  const child = item("task-child", true);
+  child.id = "job:child";
+  child.column = "in_progress";
+  child.job = { ...child.job!, id: "job-child", title: "Child work", parentJobId: "job-1" };
+  value.columns.in_progress = { items: [child], nextCursor: null };
+  vi.mocked(fetchProjectBoard).mockResolvedValue(value);
+  renderBoard();
+  const childCard = await screen.findByLabelText("Work item: task-child");
+  expect(within(childCard).getByRole("link", { name: "Linked work" })).toHaveAttribute("href", "/jobs/job-1");
+  expect(within(screen.getByLabelText("Work item: task-linked")).getByText("1 child job")).toBeInTheDocument();
 });

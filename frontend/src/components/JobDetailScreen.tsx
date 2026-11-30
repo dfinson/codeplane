@@ -2,11 +2,11 @@ import { useEffect, useState, useCallback, useRef, useMemo, Suspense, Component,
 import { Link, useParams, useNavigate, useSearchParams } from "react-router-dom";
 import { ArrowLeft, PanelLeftClose } from "lucide-react";
 import { toast } from "sonner";
-import { useStore, selectJobs, enrichJob, selectJobDiffs } from "../store";
+import { useStore, selectJobs, enrichJob, selectJobDiffs, beginJobRead } from "../store";
 import type { JobSummary } from "../store";
 import { useSSE } from "../hooks/useSSE";
 import { formatJobTerminalLabel } from "../lib/terminalLabels";
-import { fetchJob, cancelJob, fetchJobTranscript, fetchJobDiff, fetchApprovals, resolveJob, fetchArtifacts, resumeJob, archiveJob, fetchJobSnapshot, fetchProject, fetchProjectTaskLinks } from "../api/client";
+import { fetchJob, cancelJob, fetchJobTranscript, fetchJobDiff, fetchApprovals, resolveJob, fetchArtifacts, resumeJob, archiveJob, fetchJobSnapshot, fetchProject, fetchProjectTaskLinks, fetchChat, ApiError } from "../api/client";
 import { CuratedFeed } from "./CuratedFeed";
 import { ActivityTimeline } from "./ActivityTimeline";
 import { lazyRetry } from "../lib/lazyRetry";
@@ -17,6 +17,7 @@ import { Button } from "./ui/button";
 import { Spinner } from "./ui/spinner";
 import { JobDetailSkeleton } from "./JobDetailSkeleton";
 import { ConfirmDialog } from "./ui/confirm-dialog";
+import { CancelCascadePreview } from "./CancelCascadePreview";
 import { cn } from "../lib/utils";
 import type { StepFilter } from "./DiffViewer";
 import type { ReviewSubView } from "./review/ReviewSubTabs";
@@ -134,6 +135,56 @@ export function JobDetailScreen() {
       .catch(() => { if (!ignore) setTaskLink(null); });
     return () => { ignore = true; };
   }, [jobId, owningProject]);
+
+  const parentJobId = job?.parentJobId ?? null;
+  const storedParentTitle = parentJobId ? jobs[parentJobId]?.title ?? null : null;
+  const [fetchedParentTitle, setFetchedParentTitle] = useState<string | null>(null);
+  useEffect(() => {
+    setFetchedParentTitle(null);
+    if (!parentJobId || storedParentTitle) return;
+    let ignore = false;
+    fetchJob(parentJobId)
+      .then((parent) => { if (!ignore) setFetchedParentTitle(parent.title ?? null); })
+      .catch(() => {});
+    return () => { ignore = true; };
+  }, [parentJobId, storedParentTitle]);
+  const parentJobLabel = storedParentTitle || fetchedParentTitle || parentJobId;
+
+  const sourceChatId = job?.chatId ?? null;
+  const [sourceChat, setSourceChat] = useState<{ id: string; title: string; projectId: string | null } | null>(null);
+  const [sourceChatStatus, setSourceChatStatus] = useState<"loading" | "ready" | "missing" | "error">("loading");
+  useEffect(() => {
+    setSourceChat(null);
+    setSourceChatStatus("loading");
+    if (!sourceChatId) return;
+    let ignore = false;
+    fetchChat(sourceChatId)
+      .then((chat) => {
+        if (ignore) return;
+        if (chat.id !== sourceChatId) {
+          setSourceChatStatus("error");
+          return;
+        }
+        setSourceChat({ id: chat.id, title: chat.title, projectId: chat.projectId ?? null });
+        setSourceChatStatus("ready");
+      })
+      .catch((error: unknown) => {
+        if (!ignore) setSourceChatStatus(error instanceof ApiError && error.status === 404 ? "missing" : "error");
+      });
+    return () => { ignore = true; };
+  }, [sourceChatId]);
+  const sourceChatUrl = sourceChatId && sourceChatStatus !== "missing"
+    ? sourceChat?.projectId
+      ? `/projects/id/${encodeURIComponent(sourceChat.projectId)}/chats/${encodeURIComponent(sourceChatId)}`
+      : `/chats/${encodeURIComponent(sourceChatId)}`
+    : null;
+  const sourceChatLabel = sourceChatStatus === "ready" && sourceChat?.title
+    ? sourceChat.title
+    : sourceChatStatus === "loading"
+      ? "Loading chat..."
+      : sourceChatStatus === "error"
+        ? "Chat (details unavailable)"
+        : "Chat";
 
   // Map a transcript turnId to the nearest activity-timeline step turnId.
   // Many transcript turns have no corresponding step in the activity timeline;
@@ -322,10 +373,11 @@ export function JobDetailScreen() {
     let cancelled = false;
     const existing = useStore.getState().jobs[jobId];
     if (existing) setLoading(false);
+    const readSeq = beginJobRead();
     fetchJob(jobId)
       .then((f) => {
         if (cancelled) return;
-        useStore.setState((s) => ({ jobs: { ...s.jobs, [f.id]: enrichJob(f as JobSummary) } }));
+        useStore.getState().upsertJobs([f as JobSummary], readSeq);
       })
       .catch((err) => console.error("Failed to fetch job", err))
       .finally(() => {
@@ -355,21 +407,32 @@ export function JobDetailScreen() {
   // Hydrate activity timeline from snapshot (turn summaries).
   useEffect(() => {
     if (!jobId) return;
+    let cancelled = false;
+    const readSeq = beginJobRead();
     fetchJobSnapshot(jobId)
-      .then((snapshot) => useStore.getState().hydrateJob(snapshot))
+      .then((snapshot) => {
+        if (!cancelled) useStore.getState().hydrateJob(snapshot, readSeq);
+      })
       .catch(() => { /* best-effort */ });
+    return () => { cancelled = true; };
   }, [jobId]);
 
   // Load pending approvals so late-joining clients can approve/reject.
   useEffect(() => {
     if (!jobId) return;
+    let cancelled = false;
     fetchApprovals(jobId).then((approvals) => {
+      if (cancelled) return;
       useStore.setState((s) => {
         const updated = { ...s.approvals };
-        for (const a of approvals) updated[a.id] = a;
+        // A resolution that arrived over SSE while the list was in flight is newer than the list.
+        for (const a of approvals) {
+          if (!updated[a.id]?.resolvedAt) updated[a.id] = a;
+        }
         return { approvals: updated };
       });
-    }).catch((err) => console.error("Failed to fetch approvals", err));
+    }).catch((err) => { if (!cancelled) console.error("Failed to fetch approvals", err); });
+    return () => { cancelled = true; };
   }, [jobId]);
 
   // Load diff data: on mount and when job state changes (e.g. reaches terminal state).
@@ -393,11 +456,11 @@ export function JobDetailScreen() {
   const doCancelJob = useCallback(async () => {
     if (!jobId) return;
     try {
+      const readSeq = beginJobRead();
       const updated = await cancelJob(jobId);
       await archiveJob(jobId);
-      useStore.setState((s) => ({
-        jobs: { ...s.jobs, [updated.id]: { ...updated, archivedAt: new Date().toISOString() } },
-      }));
+      useStore.getState().upsertJobs([updated as JobSummary], readSeq);
+      useStore.getState().patchJob(updated.id, { archivedAt: new Date().toISOString() });
       toast.success("Job canceled and cleaned up");
       navigate(projectBoardUrl);
     } catch (e) { toast.error(String(e)); }
@@ -408,24 +471,13 @@ export function JobDetailScreen() {
     setActionLoading(true);
     try {
       const result = await resumeJob(jobId);
-      useStore.setState((state) => {
-        const existing = state.jobs[jobId];
-        if (!existing) return state;
-        return {
-          ...state,
-          jobs: {
-            ...state.jobs,
-            [jobId]: {
-              ...existing,
-              state: result.state,
-              branch: result.branch,
-              worktreePath: result.worktreePath,
-              updatedAt: result.updatedAt,
-              completedAt: null,
-              archivedAt: null,
-            },
-          },
-        };
+      useStore.getState().patchJob(jobId, {
+        state: result.state,
+        branch: result.branch,
+        worktreePath: result.worktreePath,
+        updatedAt: result.updatedAt,
+        completedAt: null,
+        archivedAt: null,
       });
       toast.success(`Resumed: ${result.id}`);
       navigate(`/jobs/${jobId}`);
@@ -438,11 +490,7 @@ export function JobDetailScreen() {
     try {
       await resolveJob(jobId, "discard");
       await archiveJob(jobId);
-      useStore.setState((s) => {
-        const existing = s.jobs[jobId];
-        if (!existing) return s;
-        return { jobs: { ...s.jobs, [jobId]: { ...existing, resolution: "discarded", archivedAt: new Date().toISOString() } } };
-      });
+      useStore.getState().patchJob(jobId, { resolution: "discarded", archivedAt: new Date().toISOString() });
       toast.success(toastMsg);
       navigate(projectBoardUrl);
     } catch (e) { toast.error(String(e)); }
@@ -453,24 +501,23 @@ export function JobDetailScreen() {
     setResolveLoading(action);
     try {
       const res = await resolveJob(jobId, action);
+      const readSeq = beginJobRead();
       const refreshedJob = action === "agent_merge"
         ? null
         : await fetchJob(jobId).catch(() => null);
       const refreshedSummary = refreshedJob
         ? enrichJob(refreshedJob as JobSummary)
         : null;
+      if (refreshedSummary) useStore.getState().upsertJobs([refreshedSummary], readSeq);
       const conflictLike =
         res.resolution === "conflict" ||
         (refreshedSummary?.mergeStatus ?? null) === "conflict" ||
         ((res.conflictFiles?.length ?? 0) > 0) ||
         ((refreshedSummary?.conflictFiles?.length ?? 0) > 0);
-      useStore.setState((s) => {
-        const existing = s.jobs[jobId];
-        const baseJob = refreshedSummary ?? existing;
-        if (!baseJob) return {};
-        const nextJob = action === "agent_merge"
+      const baseJob = useStore.getState().jobs[jobId];
+      if (baseJob) {
+        useStore.getState().patchJob(jobId, action === "agent_merge"
           ? {
-              ...baseJob,
               state: "running",
               resolution: null,
               archivedAt: null,
@@ -478,7 +525,6 @@ export function JobDetailScreen() {
               resolutionError: null,
             }
           : {
-              ...baseJob,
               resolution: res.resolution,
               prUrl: res.prUrl ?? baseJob.prUrl,
               conflictFiles: res.conflictFiles ?? baseJob.conflictFiles,
@@ -489,14 +535,8 @@ export function JobDetailScreen() {
                   : res.resolution === "conflict"
                     ? "conflict"
                     : baseJob.mergeStatus,
-            };
-        return {
-          jobs: {
-            ...s.jobs,
-            [jobId]: nextJob,
-          },
-        };
-      });
+            });
+      }
       if (res.prUrl) {
         toast.success("PR created", {
           description: res.prUrl,
@@ -587,6 +627,38 @@ export function JobDetailScreen() {
             <Link to="/projects" className="hover:text-foreground">Projects</Link>
             <span>/</span>
             <span>Original project is unavailable</span>
+            <span>/</span>
+          </>
+        )}
+        {sourceChatId && sourceChatStatus === "missing" && (
+          <>
+            <span title="The chat that launched this job no longer exists">From a deleted chat</span>
+            <span>/</span>
+          </>
+        )}
+        {sourceChatUrl && (
+          <>
+            <Link
+              to={sourceChatUrl}
+              className="hover:text-foreground truncate max-w-[16rem]"
+              title={`From chat: ${sourceChatLabel}`}
+              aria-label={`From chat: ${sourceChatLabel}`}
+            >
+              From chat: {sourceChatLabel}
+            </Link>
+            <span>/</span>
+          </>
+        )}
+        {parentJobId && (
+          <>
+            <Link
+              to={`/jobs/${encodeURIComponent(parentJobId)}`}
+              className="hover:text-foreground truncate max-w-[16rem]"
+              title={`Parent job: ${parentJobLabel}`}
+              aria-label={`Parent job: ${parentJobLabel}`}
+            >
+              Parent job: {parentJobLabel}
+            </Link>
             <span>/</span>
           </>
         )}
@@ -798,9 +870,11 @@ export function JobDetailScreen() {
         onClose={() => setCancelOpen(false)}
         onConfirm={doCancelJob}
         title="Cancel & Clean Up?"
-        description="This will stop the running agent, archive the job, and remove the worktree and branch."
+        description="This will stop the running agent, archive the job, and remove the worktree and branch. Active child jobs are canceled too."
         confirmLabel="Cancel & Clean Up"
-      />
+      >
+        {jobId && <CancelCascadePreview jobId={jobId} open={cancelOpen} />}
+      </ConfirmDialog>
 
       <ConfirmDialog
         open={discardOpen}

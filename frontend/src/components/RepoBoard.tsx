@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { ArrowLeft, LayoutGrid, Plus } from "lucide-react";
 import { fetchProjectBoard, fetchProjectBoardApprovals, fetchProjectBoardDeliveries, fetchProjectBoardPage } from "../api/client";
@@ -8,6 +8,8 @@ import { Button } from "./ui/button";
 import { KanbanSkeleton } from "./KanbanSkeleton";
 import { TaskLinkInspector } from "./TaskLinkInspector";
 import { TrackerOperation } from "./TrackerSyncPanel";
+import { JobLineage } from "./JobLineage";
+import type { LineageJob } from "./JobLineage";
 
 const columns: Array<{ id: ProjectBoardColumn; title: string }> = [
   { id: "ready_blocked", title: "Ready / blocked" },
@@ -29,6 +31,16 @@ function ProjectBoard({ projectId, taskId }: { projectId: string; taskId?: strin
   const [refresh, setRefresh] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const boardPages = useStore((state) => state.projectBoardPages);
+  const boardJobs = useMemo(() => {
+    const pages = [...Object.values(board?.columns ?? {})];
+    for (const [key, page] of Object.entries(boardPages)) {
+      if ((JSON.parse(key) as unknown[])[0] === projectId) pages.push(page);
+    }
+    const jobs = new Map<string, LineageJob>();
+    for (const page of pages) for (const item of page?.items ?? []) if (item.job) jobs.set(item.job.id, item.job);
+    return [...jobs.values()];
+  }, [board, boardPages, projectId]);
   useEffect(() => {
     const controller = new AbortController();
     setLoading(true);
@@ -62,14 +74,14 @@ function ProjectBoard({ projectId, taskId }: { projectId: string; taskId?: strin
       </div>
       {taskId && <div><TaskLinkInspector projectId={projectId} taskId={taskId} /><Button asChild size="sm" variant="ghost"><Link to={`/projects/id/${encodeURIComponent(projectId)}/board`}>Close task inspector</Link></Button></div>}
       <div className="grid items-start gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        {columns.map((column) => <BoardColumn key={column.id} projectId={projectId} column={column} board={board} version={version} />)}
+        {columns.map((column) => <BoardColumn key={column.id} projectId={projectId} column={column} board={board} version={version} boardJobs={boardJobs} />)}
       </div>
       <ProjectAttention projectId={projectId} board={board} version={version} />
     </>}
   </div>;
 }
 
-function WorkCard({ item, projectId }: { item: ProjectBoardItem; projectId: string }) {
+function WorkCard({ item, projectId, boardJobs }: { item: ProjectBoardItem; projectId: string; boardJobs: LineageJob[] }) {
   const job = item.job;
   const label = item.tasks[0]?.storyNodeId ?? item.tasks[0]?.trackerTicketRef ?? job?.title ?? job?.id ?? item.id;
   const jobUrl = job ? `/jobs/${encodeURIComponent(job.id)}` : null;
@@ -83,6 +95,7 @@ function WorkCard({ item, projectId }: { item: ProjectBoardItem; projectId: stri
     {job && <div className="space-y-1">
       <p className="text-xs">Job: {job.state}{job.resolution ? ` / delivery: ${job.resolution}` : ""}{job.archivedAt ? " / archived" : ""}</p>
       <p className="break-all text-xs text-muted-foreground">{job.repo} {job.branch ? `/ ${job.branch}` : ""}</p>
+      <JobLineage jobId={job.id} parentJobId={job.parentJobId} related={boardJobs} interactive />
       {job.failureReason && <p className="text-xs text-destructive">{job.failureReason}</p>}
     </div>}
     {item.hasFailure && <p className="text-xs text-destructive">Recorded failure: inspect the task and Job outcomes.</p>}
@@ -99,8 +112,8 @@ function WorkCard({ item, projectId }: { item: ProjectBoardItem; projectId: stri
   </article>;
 }
 
-function BoardColumn({ projectId, column, board, version }: {
-  projectId: string; column: { id: ProjectBoardColumn; title: string }; board: Board; version: number;
+function BoardColumn({ projectId, column, board, version, boardJobs }: {
+  projectId: string; column: { id: ProjectBoardColumn; title: string }; board: Board; version: number; boardJobs: LineageJob[];
 }) {
   const [after, setAfter] = useState("");
   const [refresh, setRefresh] = useState(0);
@@ -122,7 +135,7 @@ function BoardColumn({ projectId, column, board, version }: {
   }, [projectId, column.id, after, key, version, refresh]);
   return <section aria-label={column.title} className="space-y-3 rounded-lg border border-border bg-muted/20 p-3">
     <h2 className="flex items-center justify-between gap-2 text-sm font-semibold">{column.title}<span className="rounded-full bg-muted px-2 py-0.5 text-xs">{board.totals.workCounts[column.id] ?? 0}</span></h2>
-    {page?.items.map((item) => <WorkCard key={item.id} projectId={projectId} item={item} />)}
+    {page?.items.map((item) => <WorkCard key={item.id} projectId={projectId} item={item} boardJobs={boardJobs} />)}
     {page?.items.length === 0 && <p className="text-xs text-muted-foreground">No work on this page.</p>}
     {loading && <p role="status" className="text-xs text-muted-foreground">Reading this column...</p>}
     {error && <div role="alert"><p className="text-xs text-destructive">{error}</p><Button size="sm" variant="outline" onClick={() => setRefresh((value) => value + 1)}>Retry page</Button></div>}

@@ -42,6 +42,7 @@ class E2EFakeCopilotAdapter(BaseAgentAdapter):
         session_id = f"fake-{uuid.uuid4().hex}"
         self._queues[session_id] = asyncio.Queue()
         self._clients[session_id] = {"kind": config.session_kind}
+        self.set_session_metadata(session_id, config)
         if config.job_id:
             self.set_job_id(session_id, config.job_id)
         if config.session_kind != "job":
@@ -136,11 +137,37 @@ class E2EFakeCopilotAdapter(BaseAgentAdapter):
                 return
 
             reply = self._make_assistant_reply(prompt)
+            turn_id = f"fake-turn-{uuid.uuid4().hex[:12]}"
+            # A real agent edits through a file_write tool, which is what gives the
+            # step, trail and story a file to point at. Its final reply follows the
+            # tool calls, which is what recipe steps read as their declared output.
+            tool_call_id = f"fake-edit-{uuid.uuid4().hex[:12]}"
+            arguments = json.dumps({"path": "README.md"})
             self._emit_tf(
                 session_id,
                 job_id,
-                EventKind.message_assistant,
-                self._transcript_payload(reply, seq=2),
+                EventKind.tool_call_started,
+                {
+                    "tool_name": "edit",
+                    "arguments": arguments,
+                    "tool_call_id": tool_call_id,
+                    "content": "edit",
+                    "turn_id": turn_id,
+                },
+            )
+            self._emit_tf(
+                session_id,
+                job_id,
+                EventKind.tool_call_completed,
+                {
+                    "tool_name": "edit",
+                    "arguments": arguments,
+                    "result": "Edited README.md",
+                    "success": True,
+                    "tool_call_id": tool_call_id,
+                    "turn_id": turn_id,
+                },
+                duration_ms=5,
             )
             self._emit_tf(
                 session_id,
@@ -153,6 +180,12 @@ class E2EFakeCopilotAdapter(BaseAgentAdapter):
                     "deletions": 0,
                     "hunks": [],
                 },
+            )
+            self._emit_tf(
+                session_id,
+                job_id,
+                EventKind.message_assistant,
+                {**self._transcript_payload(reply, seq=2), "turn_id": turn_id},
             )
             self._emit_tf(
                 session_id,

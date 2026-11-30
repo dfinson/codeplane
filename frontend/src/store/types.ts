@@ -210,6 +210,24 @@ export interface ContextHandoff {
   timestamp: string;
 }
 
+/** Orchestration kinds a job's feed shows; `task_link.updated` is project-wide and only refreshes views. */
+export type OrchestrationKind =
+  | "job.child_created"
+  | "agent.spawned"
+  | "agent.completed"
+  | "agent.failed"
+  | "peer.message_sent"
+  | "chat.job_launched";
+
+/** A job-scoped orchestration event, live from SSE or replayed from the job snapshot. Payload keys are camelCase. */
+export interface OrchestrationEntry {
+  id: string;
+  jobId: string;
+  kind: OrchestrationKind;
+  timestamp: string;
+  payload: Record<string, unknown>;
+}
+
 export interface AppState {
   jobPendingDecisionPages: Record<string, JobPendingDecisionPage>;
   reviewPreparations: Record<string, ReviewPreparation>;
@@ -268,6 +286,14 @@ export interface AppState {
 
   /** Context handoffs per job — shows what was passed between sessions. */
   contextHandoffs: Record<string, ContextHandoff[]>;
+  /** Orchestration events per job (child jobs, sub-agents, peer notes, chat launch). */
+  orchestrationEvents: Record<string, OrchestrationEntry[]>;
+  /** Bumped when a job's graph gains a child or peer edge, keyed by jobId. */
+  graphVersions: Record<string, number>;
+  /** Bumped when a chat launches a job, keyed by chatId. */
+  chatJobVersions: Record<string, number>;
+  /** Bumped on task_link.updated, keyed by projectId. */
+  taskLinkVersions: Record<string, number>;
 
   // Terminal state
   terminalDrawerOpen: boolean;
@@ -305,7 +331,22 @@ export interface AppState {
   loadModelsForSdk: (sdkId: string) => Promise<void>;
   dispatchSSEEvent: (eventType: string, data: unknown) => void;
   applySnapshot: (jobs: JobSummary[], approvals: ApprovalRequest[]) => void;
-  /** Bulk-apply a full job snapshot from the hydration endpoint. */
+  /**
+   * Merge fetched jobs into the store. `readSeq` comes from `beginJobRead()`,
+   * taken before the request started; a read older than the last applied job
+   * event or read only fills fields the store lacks.
+   */
+  upsertJobs: (jobs: JobSummary[], readSeq: number) => void;
+  /**
+   * Apply a local write (optimistic or confirmed) to an existing job. It orders
+   * like an SSE event, so reads that started earlier cannot revert it.
+   */
+  patchJob: (jobId: string, patch: Partial<JobSummary>) => void;
+  /**
+   * Bulk-apply a full job snapshot from the hydration endpoint. `readSeq` comes
+   * from `beginJobRead()`; a stale snapshot keeps the live job record,
+   * approvals and streaming state and only fills missing slices.
+   */
   hydrateJob: (snapshot: {
     job: JobSummary;
     logs: LogLine[];
@@ -317,7 +358,8 @@ export interface AppState {
     turnSummaries?: Array<Record<string, unknown>>;
     secondarySessions?: Array<{ id: string; kind: string; name: string; icon: string; status: string; startedAt: string; completedAt?: string | null; output?: string | null; inputTokens?: number; outputTokens?: number; costUsd?: number; entries?: Array<{ seq: number; kind: string; content: string; toolName?: string | null; toolArgs?: string | null; durationMs?: number | null; toolResult?: string | null; toolDisplay?: string | null; toolDisplayFull?: string | null; toolSuccess?: boolean | null; toolIssue?: string | null; toolVisibility?: string | null }> }>;
     contextHandoffs?: Array<{ source: string; sourceSessionId?: string | null; summary: string; content?: string | null; timestamp: string }>;
-  }) => void;
+    orchestrationEvents?: Array<{ id: string; kind: string; timestamp: string; payload: Record<string, unknown> }>;
+  }, readSeq: number) => void;
 
   // Terminal actions
   toggleTerminalDrawer: () => void;

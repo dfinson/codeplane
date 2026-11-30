@@ -77,7 +77,9 @@ test.describe("Orchestration journeys (real backend)", () => {
 
     await page.goto(`/jobs/${encodeURIComponent(parent.id)}`);
     const parentNav = await openLineage(page, parent.id);
-    await expect(parentNav.getByText("No parent follow-up.")).toBeVisible();
+    const parentTree = parentNav.getByRole("list", { name: "Job tree" });
+    // The parent is the tree root, so nothing sits above the current job.
+    await expect(parentTree.locator(":scope > li > [data-testid='job-graph-node'] [aria-current='page']")).toContainText("(this job)");
     for (const child of children) {
       await expect(parentNav.locator(`a[href="/jobs/${encodeURIComponent(child.id)}"]`)).toBeVisible();
     }
@@ -85,9 +87,13 @@ test.describe("Orchestration journeys (real backend)", () => {
     await parentNav.locator(`a[href="/jobs/${encodeURIComponent(children[0].id)}"]`).click();
     await expect(page).toHaveURL(new RegExp(`/jobs/${children[0].id}$`));
     const childNav = await openLineage(page, children[0].id);
-    await expect(childNav.getByText("Parent:")).toBeVisible();
-    await expect(childNav.locator(`a[href="/jobs/${encodeURIComponent(parent.id)}"]`)).toBeVisible();
-    await expect(childNav.getByText("No follow-ups on this page.")).toBeVisible();
+    const childTree = childNav.getByRole("list", { name: "Job tree" });
+    await expect(childTree.getByTestId("job-graph-node")).toHaveCount(3, { timeout: 15_000 });
+    await expect(childTree.locator(":scope > li > [data-testid='job-graph-node']").locator(`a[href="/jobs/${encodeURIComponent(parent.id)}"]`)).toBeVisible();
+    // The child has no children of its own.
+    const currentItem = childTree.locator("li:has(> [data-testid='job-graph-node'] [aria-current='page'])");
+    await expect(currentItem).toHaveCount(1);
+    await expect(currentItem.locator("ul")).toHaveCount(0);
   });
 
   test("cascade-cancel: preview lists descendants, cancelling the parent cancels them, the panel shows canceled", async ({ page }) => {
@@ -113,8 +119,8 @@ test.describe("Orchestration journeys (real backend)", () => {
     await page.goto(`/jobs/${encodeURIComponent(parent.id)}`);
     const nav = await openLineage(page, parent.id);
     for (const child of children) {
-      const row = nav.locator("p", { has: page.locator(`a[href="/jobs/${encodeURIComponent(child.id)}"]`) });
-      await expect(row).toContainText("(canceled)");
+      const row = nav.getByTestId("job-graph-node").filter({ has: page.locator(`a[href="/jobs/${encodeURIComponent(child.id)}"]`) });
+      await expect(row).toContainText("Canceled");
     }
   });
 
@@ -218,7 +224,7 @@ test.describe("Orchestration journeys (real backend)", () => {
     expect((await api.delete(`${url}/${reply.id}`)).status()).toBe(204);
     expect((await api.patch(`${url}/${reply.id}`, { data: { body: "gone" } })).status()).toBe(404);
 
-    // The UI has no comment rendering on this branch; it renders the hunk the comment anchors to.
+    // review-comments.spec.ts drives the comment UI. Here the anchored hunk must still render.
     await page.goto(`/jobs/${encodeURIComponent(job.id)}`);
     await page.getByRole("button", { name: "Review", exact: true }).click();
     await page.getByRole("button", { name: "Changes", exact: true }).click();
@@ -271,7 +277,7 @@ test.describe("Orchestration journeys (real backend)", () => {
 
     // The job page the UI navigated to renders this job.
     const nav = await openLineage(page, jobId);
-    await expect(nav.getByText("No parent follow-up.")).toBeVisible();
+    await expect(nav.getByText("This job has no parent or child jobs.")).toBeVisible();
     await waitForState(api, BASE, jobId, "review");
   });
 

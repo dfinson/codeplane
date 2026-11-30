@@ -7,6 +7,7 @@ import { CommandPalette } from "./components/CommandPalette";
 import { NavMenuSlideout } from "./components/NavMenuSlideout";
 import { useSSE } from "./hooks/useSSE";
 import { useStore } from "./store";
+import { fetchProjects } from "./api/client";
 import { ConnectionStatusIndicator } from "./components/ConnectionStatusIndicator";
 import { Spinner } from "./components/ui/spinner";
 import { lazyRetry } from "./lib/lazyRetry";
@@ -125,15 +126,13 @@ function LegacyRepoRedirect({ suffix, repoScoped }: { suffix: string; repoScoped
   useEffect(() => {
     let ignore = false;
     if (!decoded) { setTarget(null); return; }
-    import("./api/client").then(({ fetchProjects }) =>
-      fetchProjects().then((res) => {
-        if (ignore) return;
-        const project = res.items.find((p) => p.repoPaths.includes(decoded));
-        if (!project) { setTarget(null); return; }
-        const base = `/projects/id/${encodeURIComponent(project.id)}`;
-        setTarget(repoScoped ? `${base}/repos/${encodeURIComponent(decoded)}${suffix}` : `${base}${suffix}`);
-      }).catch(() => { if (!ignore) setTarget(null); }),
-    );
+    fetchProjects().then((res) => {
+      if (ignore) return;
+      const project = res.items.find((p) => p.repoPaths.includes(decoded));
+      if (!project) { setTarget(null); return; }
+      const base = `/projects/id/${encodeURIComponent(project.id)}`;
+      setTarget(repoScoped ? `${base}/repos/${encodeURIComponent(decoded)}${suffix}` : `${base}${suffix}`);
+    }).catch(() => { if (!ignore) setTarget(null); });
     return () => { ignore = true; };
   }, [decoded, suffix, repoScoped]);
 

@@ -8,9 +8,10 @@
 
 import { useEffect, useState, useRef, useCallback, Suspense, Component, type ReactNode } from "react";
 import { useParams } from "react-router-dom";
-import { useStore, enrichJob, selectJobDiffs } from "../store";
+import { useStore, enrichJob, selectJobDiffs, beginJobRead } from "../store";
 import type { JobSummary } from "../store";
 import { fetchSharedSnapshot } from "../api/client";
+import { attachStoreEventListeners } from "../hooks/useSSE";
 import { CuratedFeed } from "./CuratedFeed";
 import { ActivityTimeline } from "./ActivityTimeline";
 import { StateBadge } from "./StateBadge";
@@ -58,7 +59,7 @@ class TabErrorBoundary extends Component<{ children: ReactNode }, { error: Error
 
 export function SharedJobView() {
   const { token } = useParams<{ token: string }>();
-  const [job, setJob] = useState<JobSummary | null>(null);
+  const [snapshotJob, setSnapshotJob] = useState<JobSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState("live");
@@ -67,18 +68,22 @@ export function SharedJobView() {
   const [selectedTurnId, setSelectedTurnId] = useState<string | null>(null);
   const [scrollToTurnId, setScrollToTurnId] = useState<string | null>(null);
   const sidebarResizing = useRef(false);
-  const diffs = useStore(selectJobDiffs(job?.id ?? ""));
+  const jobId = snapshotJob?.id;
+  const storeJob = useStore((s) => (jobId ? s.jobs[jobId] : undefined));
+  const job = storeJob ?? snapshotJob;
+  const diffs = useStore(selectJobDiffs(jobId ?? ""));
 
   // Fetch snapshot and hydrate store
   useEffect(() => {
     if (!token) return;
     let cancelled = false;
 
+    const readSeq = beginJobRead();
     fetchSharedSnapshot(token)
       .then((snapshot) => {
         if (cancelled) return;
-        useStore.getState().hydrateJob(snapshot);
-        setJob(enrichJob(snapshot.job));
+        useStore.getState().hydrateJob(snapshot, readSeq);
+        setSnapshotJob(enrichJob(snapshot.job));
         setLoading(false);
       })
       .catch((e) => {
@@ -90,30 +95,12 @@ export function SharedJobView() {
     return () => { cancelled = true; };
   }, [token]);
 
-  // SSE for live updates via share endpoint
+  // SSE for live updates via share endpoint. It carries the same dotted
+  // traceforge frames as /api/events, so it shares the store listeners.
   useEffect(() => {
-    if (!token || !job) return;
-    const { dispatchSSEEvent } = useStore.getState();
-
+    if (!token || !jobId) return;
     const es = new EventSource(`${BASE}/share/${encodeURIComponent(token)}/events`);
-
-    const eventTypes = [
-      "job_state_changed", "log_line", "transcript_update", "diff_update",
-      "approval_requested", "approval_resolved", "session_heartbeat",
-      "snapshot", "job_review", "job_completed", "job_failed", "job_resolved",
-      "job_archived", "session_resumed", "job_title_updated", "model_downgraded",
-      "tool_group_summary", "merge_completed", "merge_conflict",
-      "telemetry_updated", "plan_step_updated", "turn_summary",
-    ];
-
-    for (const eventType of eventTypes) {
-      es.addEventListener(eventType, (ev: MessageEvent) => {
-        try {
-          const data: unknown = JSON.parse(ev.data as string);
-          setTimeout(() => dispatchSSEEvent(eventType, data), 0);
-        } catch { /* ignore */ }
-      });
-    }
+    attachStoreEventListeners(es, { fetchUnknownJobs: false });
 
     es.onerror = () => {
       if (es.readyState === EventSource.CLOSED) {
@@ -122,14 +109,7 @@ export function SharedJobView() {
     };
 
     return () => es.close();
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- reconnect SSE only when job.id changes, not on every job state update
-  }, [token, job?.id]);
-
-  // Keep local job state in sync with store updates
-  const storeJob = useStore((s) => job ? s.jobs[job.id] : undefined);
-  useEffect(() => {
-    if (storeJob) setJob(storeJob);
-  }, [storeJob]);
+  }, [token, jobId]);
 
   // Sidebar resize handler
   const handleSidebarResizeStart = useCallback((e: React.MouseEvent) => {

@@ -2,10 +2,15 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { AlertCircle, CheckCircle2, Link2, MessageSquare, Play, Send, Unlink } from "lucide-react";
 import { toast } from "sonner";
+import { useShallow } from "zustand/react/shallow";
+import { useStore, beginJobRead } from "../store";
+import { selectChatJobVersion } from "../store/selectors";
+import type { JobSummary } from "../store";
 import {
   attachChatToChain,
   createChat,
   detachChatFromChain,
+  fetchChatJobs,
   fetchChatMessages,
   fetchChats,
   fetchProjectTaskLinks,
@@ -37,6 +42,9 @@ export function ProjectChats() {
   const [reload, setReload] = useState(0);
   const [messagesLoading, setMessagesLoading] = useState(false);
   const [messagesError, setMessagesError] = useState<string | null>(null);
+  const [launchedJobIds, setLaunchedJobIds] = useState<string[]>([]);
+  const launchedJobs = useStore(useShallow((state) => launchedJobIds.flatMap((id) => state.jobs[id] ? [state.jobs[id]] : [])));
+  const [launchedJobsState, setLaunchedJobsState] = useState<"loading" | "ready" | "error">("loading");
   const [sendState, setSendState] = useState<SendState>("idle");
   const [sendError, setSendError] = useState<string | null>(null);
   const [launchRepo, setLaunchRepo] = useState("");
@@ -81,6 +89,36 @@ export function ProjectChats() {
     }
   }, []);
 
+  const loadLaunchedJobs = useCallback(async (chat: Chat, request: number, quiet = false) => {
+    const isCurrent = () => selectionRequest.current === request;
+    if (!quiet) {
+      setLaunchedJobIds([]);
+      setLaunchedJobsState("loading");
+    }
+    try {
+      const readSeq = beginJobRead();
+      const jobs = (await fetchChatJobs(chat.id)).filter((job) => job.chatId === chat.id);
+      if (!isCurrent()) return;
+      // Live job state arrives through SSE into the store, so the list reads it from there.
+      useStore.getState().upsertJobs(jobs as JobSummary[], readSeq);
+      setLaunchedJobIds(jobs.map((job) => job.id));
+      setLaunchedJobsState("ready");
+    } catch {
+      // A background refresh keeps the list it already shows.
+      if (isCurrent() && !quiet) setLaunchedJobsState("error");
+    }
+  }, []);
+
+  const chatJobVersion = useStore(selectChatJobVersion(selected?.id));
+  const seenChatJobVersion = useRef<{ chatId: string | null; version: number }>({ chatId: null, version: 0 });
+  useEffect(() => {
+    const seen = seenChatJobVersion.current;
+    seenChatJobVersion.current = { chatId: selected?.id ?? null, version: chatJobVersion };
+    // Selecting a Chat already loads its Jobs, so only a version change on the same Chat refetches.
+    if (!selected || seen.chatId !== selected.id || seen.version === chatJobVersion) return;
+    void loadLaunchedJobs(selected, selectionRequest.current, true);
+  }, [chatJobVersion, loadLaunchedJobs, selected]);
+
   const selectChat = useCallback(async (chat: Chat) => {
     const request = ++selectionRequest.current;
     activeChatId.current = chat.id;
@@ -96,8 +134,8 @@ export function ProjectChats() {
     setChainTaskLinkId(chat.taskLinkId ?? "");
     setActionError(null);
     setChatAction("idle");
-    await loadMessages(chat, request);
-  }, [loadMessages]);
+    await Promise.all([loadMessages(chat, request), loadLaunchedJobs(chat, request)]);
+  }, [loadLaunchedJobs, loadMessages]);
 
   useEffect(() => {
     let cancelled = false;
@@ -109,6 +147,7 @@ export function ProjectChats() {
     setProjects([]);
     setSelected(null);
     setMessages([]);
+    setLaunchedJobIds([]);
     setTaskLinks([]);
     Promise.all([fetchChats(projectId), fetchProjects()])
       .then(([chatResponse, projectResponse]) => {
@@ -485,6 +524,32 @@ export function ProjectChats() {
                     <p role="alert" className="text-xs text-red-500">{actionError}</p>
                   )}
                 </div>
+              <section aria-label="Jobs launched from this chat" className="mt-4">
+                <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Jobs launched from this chat</h3>
+                {launchedJobsState === "loading" ? (
+                  <p role="status" className="mt-1 text-xs text-muted-foreground">Loading jobs...</p>
+                ) : launchedJobsState === "error" ? (
+                  <div role="alert" className="mt-1 flex items-center gap-2 text-xs text-red-500">
+                    <span>Failed to load jobs launched from this chat.</span>
+                    <Button size="sm" variant="secondary" onClick={() => void loadLaunchedJobs(selected, selectionRequest.current)}>
+                      Retry
+                    </Button>
+                  </div>
+                ) : launchedJobs.length === 0 ? (
+                  <p className="mt-1 text-xs text-muted-foreground">No jobs launched from this chat yet.</p>
+                ) : (
+                  <ul className="mt-1 space-y-1">
+                    {launchedJobs.map((job) => (
+                      <li key={job.id} className="flex items-center justify-between gap-2 text-sm">
+                        <Link to={`/jobs/${encodeURIComponent(job.id)}`} className="truncate hover:underline">
+                          {job.title || job.id}
+                        </Link>
+                        <span className="shrink-0 text-xs text-muted-foreground">{job.state}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
               <div className="mt-4 space-y-2 max-h-80 overflow-y-auto" aria-live="polite">
                 {messagesLoading ? (
                   <p role="status" className="text-sm text-muted-foreground">Loading messages...</p>

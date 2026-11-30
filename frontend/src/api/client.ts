@@ -75,6 +75,20 @@ import type {
   SidecarTemplateListResponse,
   UpdateSidecarTemplateRequest,
   WorkspaceListResponse,
+  ChatTurnResponse,
+  CreateManualTaskLinkRequest,
+  JobMotivationsResponse,
+  LaunchJobFromChatRequest,
+  RepoSummaryResponse,
+  StoryResponse,
+  StoryVersionSummary,
+  JobGraphResponse,
+  CancelPreviewResponse,
+  ReviewComment,
+  CreateReviewCommentRequest,
+  UpdateReviewCommentRequest,
+  SuggestNamesResponse,
+  TaskLinkResponse,
 } from "./types";
 
 const BASE = "/api";
@@ -498,7 +512,7 @@ export async function releaseUtilitySession(token: string): Promise<void> {
   });
 }
 
-export function suggestNames(prompt: string, copilotCredentialId?: string): Promise<import("./types").SuggestNamesResponse> {
+export function suggestNames(prompt: string, copilotCredentialId?: string): Promise<SuggestNamesResponse> {
   return request("/jobs/suggest-names", {
     method: "POST",
     body: JSON.stringify({ prompt, copilotCredentialId }),
@@ -509,6 +523,51 @@ export function cancelJob(jobId: string): Promise<Job> {
   return request(`/jobs/${encodeURIComponent(jobId)}/cancel`, {
     method: "POST",
   });
+}
+
+/** Lineage graph from the job's root: nodes, parent edges, peer and task-dependency edges. */
+export function fetchJobGraph(jobId: string): Promise<JobGraphResponse> {
+  return request(`/jobs/${encodeURIComponent(jobId)}/graph`);
+}
+
+/** Active descendants that cancelling this job would also cancel. */
+export function fetchCancelPreview(jobId: string): Promise<CancelPreviewResponse> {
+  return request(`/jobs/${encodeURIComponent(jobId)}/cancel-preview`);
+}
+
+/** A root comment anchors to a diff line; a reply carries only its parent and body. */
+export type NewReviewComment =
+  | (Pick<CreateReviewCommentRequest, "filePath" | "hunkKey" | "side" | "line" | "endLine" | "body">)
+  | (Pick<CreateReviewCommentRequest, "parentCommentId" | "body">);
+
+export function fetchReviewComments(jobId: string, filePath?: string): Promise<ReviewComment[]> {
+  const query = filePath ? `?filePath=${encodeURIComponent(filePath)}` : "";
+  return request(`/jobs/${encodeURIComponent(jobId)}/review-comments${query}`);
+}
+
+export function createReviewComment(jobId: string, comment: NewReviewComment): Promise<ReviewComment> {
+  return request(`/jobs/${encodeURIComponent(jobId)}/review-comments`, {
+    method: "POST",
+    body: JSON.stringify(comment),
+  });
+}
+
+export function updateReviewComment(
+  jobId: string,
+  commentId: string,
+  update: UpdateReviewCommentRequest,
+): Promise<ReviewComment> {
+  return request(
+    `/jobs/${encodeURIComponent(jobId)}/review-comments/${encodeURIComponent(commentId)}`,
+    { method: "PATCH", body: JSON.stringify(update) },
+  );
+}
+
+export function deleteReviewComment(jobId: string, commentId: string): Promise<void> {
+  return request(
+    `/jobs/${encodeURIComponent(jobId)}/review-comments/${encodeURIComponent(commentId)}`,
+    { method: "DELETE" },
+  );
 }
 
 export function interruptJob(jobId: string): Promise<void> {
@@ -679,8 +738,8 @@ export function fetchProjectTaskLinks(projectId: string): Promise<TaskLinkListRe
 
 export function createManualTaskLink(
   projectId: string,
-  body: import("./types").CreateManualTaskLinkRequest,
-): Promise<import("./types").TaskLinkResponse> {
+  body: CreateManualTaskLinkRequest,
+): Promise<TaskLinkResponse> {
   return request(`/settings/projects/${encodeURIComponent(projectId)}/task-links`, {
     method: "POST",
     body: JSON.stringify(body),
@@ -690,7 +749,7 @@ export function createManualTaskLink(
 export function startTaskLink(
   projectId: string,
   taskLinkId: string,
-): Promise<import("./types").TaskLinkResponse> {
+): Promise<TaskLinkResponse> {
   return request(
     `/settings/projects/${encodeURIComponent(projectId)}/task-links/${encodeURIComponent(taskLinkId)}/start`,
     { method: "POST" },
@@ -717,7 +776,7 @@ export function addChatMessage(chatId: string, content: string): Promise<ChatMes
   });
 }
 
-export function sendChatTurn(chatId: string, content: string): Promise<import("./types").ChatTurnResponse> {
+export function sendChatTurn(chatId: string, content: string): Promise<ChatTurnResponse> {
   return request(`/chats/${encodeURIComponent(chatId)}/turns`, {
     method: "POST",
     body: JSON.stringify({ role: "user", content }),
@@ -728,14 +787,14 @@ export function fetchChatMessages(chatId: string): Promise<ChatMessage[]> {
   return request(`/chats/${encodeURIComponent(chatId)}/messages`);
 }
 
-export function fetchChatJobs(chatId: string): Promise<import("./types").Job[]> {
+export function fetchChatJobs(chatId: string): Promise<Job[]> {
   return request(`/chats/${encodeURIComponent(chatId)}/jobs`);
 }
 
 export function launchJobFromChat(
   chatId: string,
-  body: import("./types").LaunchJobFromChatRequest,
-): Promise<import("./types").CreateJobResponse> {
+  body: LaunchJobFromChatRequest,
+): Promise<CreateJobResponse> {
   return request(`/chats/${encodeURIComponent(chatId)}/launch-job`, {
     method: "POST",
     body: JSON.stringify(body),
@@ -1188,26 +1247,27 @@ export function fetchSharedTelemetry(token: string): Promise<Record<string, unkn
 // Job Story
 // ---------------------------------------------------------------------------
 
+/** Fetch a job's story: the latest stored version, a specific `version`, or request a new one with `regenerate`. */
 export function fetchJobStory(
   jobId: string,
-  regenerate = false,
-  version?: number,
-): Promise<import("./types").StoryResponse> {
+  opts: { regenerate?: boolean; version?: number } = {},
+): Promise<StoryResponse> {
   const params = new URLSearchParams();
-  if (regenerate) params.set("regenerate", "true");
-  if (version !== undefined) params.set("version", String(version));
+  if (opts.regenerate) params.set("regenerate", "true");
+  if (opts.version != null) params.set("version", String(opts.version));
   const qs = params.toString() ? `?${params.toString()}` : "";
   return request(`/jobs/${encodeURIComponent(jobId)}/story${qs}`);
 }
 
-export function fetchJobStoryVersions(jobId: string): Promise<import("./types").StoryVersionSummary[]> {
+/** List a job's stored story versions, newest first. */
+export function fetchJobStoryVersions(jobId: string): Promise<StoryVersionSummary[]> {
   return request(`/jobs/${encodeURIComponent(jobId)}/story/versions`);
 }
 
 // Diff motivations
 // ---------------------------------------------------------------------------
 
-export function fetchJobMotivations(jobId: string): Promise<import("./types").JobMotivationsResponse> {
+export function fetchJobMotivations(jobId: string): Promise<JobMotivationsResponse> {
   return request(`/jobs/${encodeURIComponent(jobId)}/motivations`);
 }
 
@@ -1216,33 +1276,8 @@ export * from "./client-analytics";
 
 // Repository summary
 // ---------------------------------------------------------------------------
-export interface RepoJobSummary {
-  id: string;
-  title: string | null;
-  state: string;
-  createdAt: string;
-  completedAt: string | null;
-  totalCostUsd: number | null;
-  model: string | null;
-}
+export type { RepoJobSummary, RepoCostSummary, RepoSummaryResponse } from "./types";
 
-export interface RepoCostSummary {
-  totalCostUsd: CurrencyValue;
-  totalJobs: number;
-  totalTokens: number;
-}
-
-
-export interface RepoSummaryResponse {
-  path: string;
-  originUrl: string | null;
-  baseBranch: string | null;
-  currentBranch: string | null;
-  platform: string | null;
-  recentJobs: RepoJobSummary[];
-  activeJobCount: number;
-  cost: RepoCostSummary;
-}
 
 export function fetchRepoSummary(repoPath: string): Promise<RepoSummaryResponse> {
   return request(`/settings/repos/${encodeURIComponent(repoPath)}/summary`);

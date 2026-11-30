@@ -41,6 +41,28 @@ export const selectTrackerOperationsForProject = (projectRef: string) => {
     return operations;
   };
 };
+let childIndexSource: AppState["jobs"] | undefined;
+let childIndex: Record<string, JobSummary[]> = {};
+
+/** Loaded child jobs grouped by parent job id, newest first. Recomputed only when `state.jobs` changes. */
+export const selectChildJobIndex = (state: AppState): Record<string, JobSummary[]> => {
+  if (state.jobs !== childIndexSource) {
+    childIndexSource = state.jobs;
+    const next: Record<string, JobSummary[]> = {};
+    for (const job of Object.values(state.jobs)) {
+      if (job.parentJobId) (next[job.parentJobId] ??= []).push(job);
+    }
+    for (const children of Object.values(next)) {
+      children.sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id));
+    }
+    childIndex = next;
+  }
+  return childIndex;
+};
+
+export const selectJobTitle = (jobId: string | null | undefined) => (state: AppState) =>
+  jobId ? state.jobs[jobId]?.title ?? null : null;
+
 export const selectConnectionStatus = (state: AppState) =>
   state.connectionStatus;
 export const selectReconnectAttempt = (state: AppState) =>
@@ -85,77 +107,13 @@ export const selectStreamingReasoning = (jobId: string) => (state: AppState) => 
   return result;
 };
 
-// Per-column selectors — only recompute when jobs in that column change
+// Shared ordering for archived job lists
 function sortByUpdatedDesc(jobs: JobSummary[]): JobSummary[] {
   return jobs.sort(
     (a, b) =>
       new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime(),
   );
 }
-
-// Classifier predicates (AD-1: one shared job-status classifier, reused by both the
-// flat cross-repo selectors below and the repo-scoped `*ForRepo` variants used by
-// RepoBoard — never re-implemented at a second call site).
-function isActiveJob(j: JobSummary): boolean {
-  return !j.archivedAt && (j.state === "preparing" || j.state === "queued" || j.state === "running");
-}
-
-/** Sign-off: everything that needs operator attention before archival.
- *  - waiting_for_approval
- *  - review (agent done, awaiting operator decision) — not archived
- *  - completed but still unresolved (operator hasn't decided yet)
- */
-function isSignoffJob(j: JobSummary): boolean {
-  return (
-    !j.archivedAt &&
-    (j.state === "waiting_for_approval" ||
-      j.state === "review" ||
-      (j.state === "completed" && (!j.resolution || j.resolution === "unresolved")))
-  );
-}
-
-/** Attention: failed jobs that haven't been archived. */
-function isAttentionJob(j: JobSummary): boolean {
-  return !j.archivedAt && j.state === "failed";
-}
-
-export const selectActiveJobs = (state: AppState): JobSummary[] =>
-  sortByUpdatedDesc(Object.values(state.jobs).filter(isActiveJob));
-
-export const selectSignoffJobs = (state: AppState): JobSummary[] =>
-  sortByUpdatedDesc(Object.values(state.jobs).filter(isSignoffJob));
-
-export const selectAttentionJobs = (state: AppState): JobSummary[] =>
-  sortByUpdatedDesc(Object.values(state.jobs).filter(isAttentionJob));
-
-// Repo-scoped variants (CAP-1 / Story 2.3, RepoBoard.tsx). AD-2: repo scoping travels
-// via the URL route param — `repoPath` is passed in by the caller, not read from
-// store or client-only state. A single-repo Project reduces to `job.repo === repoPath`.
-export const selectActiveJobsForRepo = (repoPath: string) => (state: AppState): JobSummary[] =>
-  sortByUpdatedDesc(Object.values(state.jobs).filter((j) => j.repo === repoPath && isActiveJob(j)));
-
-export const selectSignoffJobsForRepo = (repoPath: string) => (state: AppState): JobSummary[] =>
-  sortByUpdatedDesc(Object.values(state.jobs).filter((j) => j.repo === repoPath && isSignoffJob(j)));
-
-export const selectAttentionJobsForRepo = (repoPath: string) => (state: AppState): JobSummary[] =>
-  sortByUpdatedDesc(Object.values(state.jobs).filter((j) => j.repo === repoPath && isAttentionJob(j)));
-
-// Project-scoped variants — true multi-repo aggregation across every member
-// repo of a Project (not just a single reduced repo path). Used by the
-// project-identity-routed board so a multi-repo Project's board genuinely
-// shows jobs from all its member repos, not only the first one.
-//
-// Every Job has an owning Project (AD-5) — there is no legacy "no project"
-// state to fall back to a repo-path match for, so these match on
-// `projectId` alone.
-export const selectActiveJobsForProject = (projectId: string) => (state: AppState): JobSummary[] =>
-  sortByUpdatedDesc(Object.values(state.jobs).filter((j) => j.projectId === projectId && isActiveJob(j)));
-
-export const selectSignoffJobsForProject = (projectId: string) => (state: AppState): JobSummary[] =>
-  sortByUpdatedDesc(Object.values(state.jobs).filter((j) => j.projectId === projectId && isSignoffJob(j)));
-
-export const selectAttentionJobsForProject = (projectId: string) => (state: AppState): JobSummary[] =>
-  sortByUpdatedDesc(Object.values(state.jobs).filter((j) => j.projectId === projectId && isAttentionJob(j)));
 
 /** Archived jobs loaded into the store (for the history browser). */
 export const selectArchivedJobs = (state: AppState): JobSummary[] =>
@@ -187,3 +145,16 @@ export const selectSecondarySessions = (jobId: string) => (state: AppState) =>
 const EMPTY_CONTEXT_HANDOFFS: import("./types").ContextHandoff[] = [];
 export const selectContextHandoffs = (jobId: string) => (state: AppState) =>
   state.contextHandoffs[jobId] ?? EMPTY_CONTEXT_HANDOFFS;
+
+const EMPTY_ORCHESTRATION: import("./types").OrchestrationEntry[] = [];
+export const selectOrchestrationEvents = (jobId: string) => (state: AppState) =>
+  state.orchestrationEvents[jobId] ?? EMPTY_ORCHESTRATION;
+
+export const selectGraphVersion = (jobId: string | null | undefined) => (state: AppState) =>
+  (jobId ? state.graphVersions[jobId] : undefined) ?? 0;
+
+export const selectChatJobVersion = (chatId: string | null | undefined) => (state: AppState) =>
+  (chatId ? state.chatJobVersions[chatId] : undefined) ?? 0;
+
+export const selectTaskLinkVersion = (projectId: string | null | undefined) => (state: AppState) =>
+  (projectId ? state.taskLinkVersions[projectId] : undefined) ?? 0;

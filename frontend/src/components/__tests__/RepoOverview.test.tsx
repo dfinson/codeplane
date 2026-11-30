@@ -80,5 +80,31 @@ describe("RepoOverview", () => {
     );
   });
 
+  it("shows parent and child lineage on recent jobs", async () => {
+    vi.mocked(fetchProject).mockResolvedValueOnce({
+      id: "project-1",
+      name: "Payments",
+      repoPaths: ["/repo/api"],
+    } as any);
+    vi.mocked(fetchRepoSummary).mockReset().mockResolvedValueOnce({
+      ...summary("/repo/api", 1, 2),
+      recentJobs: [
+        { id: "child-1", title: "Fix tests", state: "running", createdAt: "2025-01-01T00:00:00Z", parentJobId: "parent-1" },
+        { id: "parent-1", title: "Refactor auth", state: "review", createdAt: "2025-01-01T00:00:00Z", parentJobId: null },
+      ],
+    } as any);
+
+    render(
+      <MemoryRouter initialEntries={["/projects/id/project-1"]}>
+        <Routes>
+          <Route path="/projects/id/:projectId" element={<RepoOverview />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText(/Parent job:\s*Refactor auth/)).toBeInTheDocument();
+    expect(screen.getByText("1 child job")).toBeInTheDocument();
+  });
+
 });
 

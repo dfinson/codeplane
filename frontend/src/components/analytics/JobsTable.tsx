@@ -8,7 +8,8 @@ import {
 } from "../../api/client";
 import { Badge } from "../ui/badge";
 import { Spinner } from "../ui/spinner";
-import { formatRelativeTime, formatUsd, formatDuration, downloadCsv, STATUS_COLORS, CsvButton } from "./helpers";
+import { formatRelativeTime, formatUsd, formatDuration, downloadCsv, STATUS_COLORS } from "./helpers";
+import { CsvButton } from "./CsvButton";
 import { pathBasename } from "../../lib/paths";
 
 // ---------------------------------------------------------------------------

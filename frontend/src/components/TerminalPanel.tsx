@@ -94,9 +94,10 @@ export function TerminalPanel({ sessionId, onExit, onStatusChange, className, se
       term.dispose();
       termRef.current = null;
       fitAddonRef.current = null;
+      if (searchAddonRef?.current === searchAddon) searchAddonRef.current = null;
       setTerminal(null);
     };
-  }, []);
+  }, [searchAddonRef]);
 
   // Bridge terminal <-> WebSocket
   useTerminalSocket({ terminal, sessionId, onExit, onStatusChange });

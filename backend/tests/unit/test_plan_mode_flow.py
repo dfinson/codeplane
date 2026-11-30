@@ -415,9 +415,13 @@ async def test_plan_mode_rejection_triggers_replan(
     approval_id = approval_events[0].payload["approval_id"]
     await runtime._approval_service.resolve(approval_id, ApprovalResolution.rejected, notes="Needs more detail")
 
-    # Give the runtime task a chance to process rejection and issue second approval.
-    # The re-plan session is instant (fake adapter), so we just need to yield.
-    await asyncio.sleep(0.2)
+    # The re-plan session is instant (fake adapter), but its approval is
+    # emitted asynchronously, so poll instead of sleeping a fixed amount.
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + 10.0
+    while len([e for e in events if e.kind == EventKind.approval_requested]) < 2:
+        assert loop.time() < deadline, "second approval_requested was not emitted"
+        await asyncio.sleep(0.05)
 
     # A second approval_requested event should have been emitted
     approval_events_after = [e for e in events if e.kind == EventKind.approval_requested]

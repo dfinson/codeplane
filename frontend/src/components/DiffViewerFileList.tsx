@@ -1,31 +1,9 @@
 import { useState, useCallback, useRef, useLayoutEffect } from "react";
-import { type LucideIcon, FileCode, FilePlus, FileMinus, FileEdit, Check, Minus, Info, Eye, ArrowUpDown, BookOpenCheck, Columns2 } from "lucide-react";
+import { FileCode, Check, Minus, Info, Eye, ArrowUpDown, BookOpenCheck, Columns2, MessageSquare } from "lucide-react";
 import { cn } from "../lib/utils";
 import { Tooltip } from "./ui/tooltip";
 import type { DiffFileModel, FileMotivation } from "../api/types";
-
-const STATUS_ICON: Record<string, LucideIcon> = {
-  added: FilePlus,
-  deleted: FileMinus,
-  modified: FileEdit,
-  renamed: FileEdit,
-};
-
-const STATUS_BADGE: Record<string, string> = {
-  added: "text-green-400 border-green-800",
-  deleted: "text-red-400 border-red-800",
-  modified: "text-blue-400 border-blue-800",
-  renamed: "text-yellow-400 border-yellow-800",
-};
-
-export const STATUS_ICON_CLASS: Record<string, string> = {
-  added: "text-green-400",
-  deleted: "text-red-400",
-  modified: "text-blue-400",
-  renamed: "text-yellow-400",
-};
-
-export { STATUS_ICON, STATUS_BADGE };
+import { STATUS_ICON, STATUS_BADGE, STATUS_ICON_CLASS } from "./diffFileStatus";
 
 /**
  * Displays a file path truncated from the left by path segment when it overflows.
@@ -89,6 +67,8 @@ interface DiffViewerFileListProps {
   isFileFullyChecked: (fi: number) => boolean;
   isFilePartiallyChecked: (fi: number) => boolean;
   toggleFile: (fi: number) => void;
+  /** Review comment count per file path (roots and replies). */
+  commentCounts?: Record<string, number>;
 }
 
 export function DiffViewerFileList({
@@ -111,6 +91,7 @@ export function DiffViewerFileList({
   isFileFullyChecked,
   isFilePartiallyChecked,
   toggleFile,
+  commentCounts,
 }: DiffViewerFileListProps) {
   const [contextFilesOpen, setContextFilesOpen] = useState(false);
 
@@ -176,9 +157,12 @@ export function DiffViewerFileList({
           const filePartial = isFilePartiallyChecked(i);
           const fileMot = fileMotivations[file.path];
           const churn = file.writeCount ?? 0;
+          const commentCount = commentCounts?.[file.path] ?? 0;
           return (
             <div key={i} className="flex flex-col">
               <div
+                data-testid="diff-file-row"
+                aria-current={i === selectedIdx ? "true" : undefined}
                 className={cn(
                   "flex items-center gap-1.5 px-2 py-2 text-sm transition-colors w-full",
                   i === selectedIdx ? "bg-accent" : "hover:bg-accent/50",
@@ -244,6 +228,15 @@ export function DiffViewerFileList({
                         {churn}×
                       </span>
                     </Tooltip>
+                  )}
+                  {commentCount > 0 && (
+                    <span
+                      className="flex items-center gap-0.5 text-[10px] text-primary shrink-0"
+                      aria-label={`${commentCount} comment${commentCount === 1 ? "" : "s"}`}
+                    >
+                      <MessageSquare size={10} aria-hidden="true" />
+                      {commentCount}
+                    </span>
                   )}
                   <span className={cn("text-xs border rounded px-1 hidden md:inline", STATUS_BADGE[file.status])}>
                     {file.truncated ? "…" : `+${file.additions} -${file.deletions}`}

@@ -88,6 +88,30 @@ function newRunner(kind: RecipeRunner["kind"]): RecipeRunner {
   }
 }
 
+function nestedStepProblem(value: unknown): string | null {
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+    return "The nested step must be a JSON object.";
+  const step = value as Record<string, unknown>;
+  if (typeof step.id !== "string" || !step.id)
+    return "The nested step needs a string id.";
+  if (typeof step.title !== "string" || !step.title)
+    return "The nested step needs a title.";
+  if (typeof step.runner !== "object" || step.runner === null || Array.isArray(step.runner))
+    return "The nested step needs a runner object.";
+  const kind = (step.runner as Record<string, unknown>).kind;
+  if (typeof kind !== "string" || !runnerKinds.includes(kind as RecipeRunner["kind"]))
+    return `The nested step runner kind must be one of: ${runnerKinds.join(", ")}.`;
+  return null;
+}
+
+const runnerKinds: RecipeRunner["kind"][] = ["agent", "command", "human", "block", "map", "loop"];
+
+function iterationLimitProblem(value: number): string | null {
+  return Number.isInteger(value) && value >= 1 && value <= 1000
+    ? null
+    : "Maximum iterations must be a whole number from 1 to 1000.";
+}
+
 function newStep(id: string, title: string): RecipeStep {
   return {
     id,
@@ -521,11 +545,51 @@ export function RecipeDefinitionEditor() {
     );
   }
 
+  function setFieldProblem(key: string, problem: string | null) {
+    setJsonErrors((values) => {
+      if (!problem) {
+        if (!(key in values)) return values;
+        const next = { ...values };
+        delete next[key];
+        return next;
+      }
+      return { ...values, [key]: problem };
+    });
+  }
+
+  function iterationLimitField(
+    step: RecipeStep & { runner: { maxIterations: number } },
+  ) {
+    const key = `${step.id}.iteration.maxIterations`;
+    return (
+      <div>
+        <Input
+          aria-label="Maximum iterations"
+          type="number"
+          min={1}
+          max={1000}
+          value={step.runner.maxIterations}
+          onChange={(event) => {
+            const value = Number(event.target.value);
+            setFieldProblem(key, iterationLimitProblem(value));
+            updateStep({ ...step, runner: { ...step.runner, maxIterations: value } } as RecipeStep);
+          }}
+        />
+        {jsonErrors[key] && (
+          <p role="alert" className="text-xs text-red-500">
+            {jsonErrors[key]}
+          </p>
+        )}
+      </div>
+    );
+  }
+
   function jsonField(
     key: string,
     value: unknown,
     onChange: (value: unknown) => void,
     label: string,
+    validate?: (value: unknown) => string | null,
   ) {
     return (
       <div>
@@ -542,6 +606,8 @@ export function RecipeDefinitionEditor() {
               const parsed: unknown = JSON.parse(text);
               if (!finiteJson(parsed))
                 throw new Error("JSON numbers must be finite.");
+              const problem = validate?.(parsed);
+              if (problem) throw new Error(problem);
               setJsonErrors((values) => {
                 const next = { ...values };
                 delete next[key];
@@ -995,10 +1061,13 @@ export function RecipeDefinitionEditor() {
                         kind !== "agent" &&
                         kind !== "command" &&
                         kind !== "human" &&
-                        kind !== "block"
+                        kind !== "block" &&
+                        kind !== "map" &&
+                        kind !== "loop"
                       )
                         return;
                       forgetJson(`${selected.id}.argv`);
+                      forgetJson(`${selected.id}.iteration`);
                       updateStep({
                         ...selected,
                         runner: newRunner(kind),
@@ -1025,7 +1094,7 @@ export function RecipeDefinitionEditor() {
                       });
                     }}
                   >
-                    {["agent", "command", "human", "block"].map((kind) => (
+                    {["agent", "command", "human", "block", "map", "loop"].map((kind) => (
                       <option key={kind}>{kind}</option>
                     ))}
                   </select>
@@ -1276,6 +1345,134 @@ export function RecipeDefinitionEditor() {
                       pinned; copying never carries approvals or completed
                       state.
                     </p>
+                  </Row>
+                )}
+                {selected.runner.kind === "map" && (
+                  <Row label="Map over items">
+                    {jsonField(
+                      `${selected.id}.iteration.items`,
+                      selected.runner.items,
+                      (value) => {
+                        if (selected.runner.kind === "map")
+                          updateStep({
+                            ...selected,
+                            runner: {
+                              ...selected.runner,
+                              items: value as typeof selected.runner.items,
+                            },
+                          });
+                      },
+                      "Map items",
+                      (value) =>
+                        Array.isArray(value) || typeof value === "string"
+                          ? null
+                          : "Map items must be a JSON array or the quoted name of an array input.",
+                    )}
+                    <p className="text-xs text-muted-foreground">
+                      A JSON array of literal items, or the quoted name of a
+                      declared array input, for example {'"files"'}. The nested
+                      step runs once per item, in order. Parameter bindings
+                      named item and index receive the current element and its
+                      zero-based position.
+                    </p>
+                    <Input
+                      aria-label="Map item key field"
+                      placeholder="Optional: item field used to label each iteration"
+                      value={selected.runner.itemKey ?? ""}
+                      onChange={(event) => {
+                        if (selected.runner.kind === "map")
+                          updateStep({
+                            ...selected,
+                            runner: {
+                              ...selected.runner,
+                              itemKey: event.target.value || null,
+                            },
+                          });
+                      }}
+                    />
+                    {iterationLimitField(
+                      selected as RecipeStep & { runner: { maxIterations: number } },
+                    )}
+                    {jsonField(
+                      `${selected.id}.iteration.step`,
+                      selected.runner.step,
+                      (value) => {
+                        if (selected.runner.kind === "map")
+                          updateStep({
+                            ...selected,
+                            runner: {
+                              ...selected.runner,
+                              step: value as RecipeStep,
+                            },
+                          });
+                      },
+                      "Nested step template",
+                      nestedStepProblem,
+                    )}
+                  </Row>
+                )}
+                {selected.runner.kind === "loop" && (
+                  <Row label="Loop until">
+                    <Input
+                      aria-label="Loop stop output"
+                      placeholder="Body output name to check after each iteration"
+                      value={selected.runner.until.output}
+                      onChange={(event) => {
+                        if (selected.runner.kind === "loop")
+                          updateStep({
+                            ...selected,
+                            runner: {
+                              ...selected.runner,
+                              until: {
+                                ...selected.runner.until,
+                                output: event.target.value,
+                              },
+                            },
+                          });
+                      }}
+                    />
+                    {jsonField(
+                      `${selected.id}.iteration.equals`,
+                      selected.runner.until.equals,
+                      (value) => {
+                        if (selected.runner.kind === "loop")
+                          updateStep({
+                            ...selected,
+                            runner: {
+                              ...selected.runner,
+                              until: {
+                                ...selected.runner.until,
+                                equals: value as typeof selected.runner.until.equals,
+                              },
+                            },
+                          });
+                      },
+                      "Loop stop value",
+                    )}
+                    <p className="text-xs text-muted-foreground">
+                      The body runs in order until its output equals this JSON
+                      value, or the iteration limit is reached. A parameter
+                      binding named index receives the zero-based iteration.
+                    </p>
+                    {iterationLimitField(
+                      selected as RecipeStep & { runner: { maxIterations: number } },
+                    )}
+                    {jsonField(
+                      `${selected.id}.iteration.body`,
+                      selected.runner.body,
+                      (value) => {
+                        if (selected.runner.kind === "loop")
+                          updateStep({
+                            ...selected,
+                            runner: {
+                              ...selected.runner,
+                              body: value as RecipeStep,
+                            },
+                          });
+                      },
+                      "Loop body step",
+                      nestedStepProblem,
+                    )}
                   </Row>
                 )}
                 <Row label="Capabilities">

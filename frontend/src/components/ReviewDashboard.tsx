@@ -5,13 +5,14 @@
  * - Changes: code diff viewer (was a top-level tab)
  * - Story: trail-based narrative
  */
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { Spinner } from "./ui/spinner";
 import { ReviewSubTabs, type ReviewSubView } from "./review/ReviewSubTabs";
 import { StorySubView } from "./review/StorySubView";
 import { lazyRetry } from "../lib/lazyRetry";
 import type { StepFilter } from "./DiffViewer";
 import { RecipeReviewPanel } from "./RecipeReviewPanel";
+import type { StoryAnchor } from "../api/types";
 
 const DiffViewer = lazyRetry(() => import("./DiffViewer"));
 
@@ -58,6 +59,18 @@ export function ReviewDashboard({
     }
   }, [requestedSubView, onSubViewHandled]);
 
+  // A one-shot request to select a file in Changes. Scoped to the job so it
+  // never carries over when this dashboard is reused for another job.
+  const [focusRequest, setFocusRequest] = useState<{ jobId: string; path: string; nonce: number; anchor?: StoryAnchor } | null>(null);
+  const focusFile = focusRequest?.jobId === jobId ? focusRequest : null;
+  const focusNonce = useRef(0);
+  const openFileInChanges = useCallback((path: string, anchor?: StoryAnchor) => {
+    focusNonce.current += 1;
+    setFocusRequest({ jobId, path, nonce: focusNonce.current, anchor });
+    setSubView("changes");
+  }, [jobId]);
+  const clearFocusFile = useCallback(() => setFocusRequest(null), []);
+
   return (
     <div className="flex flex-col h-full">
       {/* Sub-view tabs */}
@@ -81,11 +94,13 @@ export function ReviewDashboard({
               stepFilter={stepFilter}
               onClearStepFilter={onClearStepFilter}
               onNavigateToStep={onNavigateToStep}
+              focusFile={focusFile}
+              onFocusHandled={clearFocusFile}
             />
           </Suspense>
         )}
         {subView === "story" && (
-          <StorySubView jobId={jobId} />
+          <StorySubView jobId={jobId} onOpenFile={hasChanges ? openFileInChanges : undefined} />
         )}
         </div>
         <RecipeReviewPanel jobId={jobId} />

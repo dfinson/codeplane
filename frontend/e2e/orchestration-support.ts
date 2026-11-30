@@ -182,7 +182,7 @@ export async function openLineage(page: Page, jobId: string): Promise<Locator> {
     if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
     await expect(jobIdValue).toHaveText(jobId, { timeout: 2_000 });
   }).toPass({ timeout: 30_000, intervals: [250, 500, 1_000] });
-  const nav = panel.getByRole("navigation", { name: "Follow-up lineage" });
+  const nav = panel.getByRole("navigation", { name: "Parent and child jobs" });
   await expect(nav).toBeVisible({ timeout: 10_000 });
   return nav;
 }

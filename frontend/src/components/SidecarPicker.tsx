@@ -7,7 +7,7 @@ import { SidecarDefinitionForm, type SidecarDefinitionFormData } from "./Sidecar
 import { SidecarDetailModal } from "./SidecarDetailModal";
 import { Button } from "./ui/button";
 import { Badge } from "./ui/badge";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "./ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "./ui/dialog";
 import { Tooltip } from "./ui/tooltip";
 
 interface SidecarPickerProps {
@@ -218,6 +218,7 @@ export function SidecarPicker({
         <DialogContent className="max-w-2xl">
           <DialogHeader>
             <DialogTitle>Add Sidecar</DialogTitle>
+            <DialogDescription>Define a sidecar and add it to this job.</DialogDescription>
           </DialogHeader>
           <div className="px-5 pb-5">
             <SidecarDefinitionForm
@@ -242,6 +243,7 @@ export function SidecarPicker({
         <DialogContent className="max-w-2xl max-h-[85vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>Edit Sidecar</DialogTitle>
+            <DialogDescription>Update this sidecar's definition for this job.</DialogDescription>
           </DialogHeader>
           <div className="px-5 pb-5">
             {editingTemplate && (

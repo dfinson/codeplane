@@ -63,6 +63,9 @@ export type RegisterRepoRequest = components["schemas"]["RegisterRepoRequest"];
 export type RegisterRepoResponse = components["schemas"]["RegisterRepoResponse"];
 export type RepoListResponse = components["schemas"]["RepoListResponse"];
 export type RepoDetailResponse = components["schemas"]["RepoDetailResponse"];
+export type RepoSummaryResponse = components["schemas"]["RepoSummaryResponse"];
+export type RepoJobSummary = components["schemas"]["RepoJobSummary"];
+export type RepoCostSummary = components["schemas"]["RepoCostSummary"];
 export type ProjectSummaryResponse = components["schemas"]["ProjectSummaryResponse"];
 export type ProjectListSummaryResponse = components["schemas"]["ProjectListSummaryResponse"];
 export type ProjectResponse = components["schemas"]["ProjectResponse"];
@@ -200,6 +203,8 @@ export interface DiffHunkModel {
   newStart: number;
   newLines: number;
   lines: DiffLineModel[];
+  /** Content hash of the hunk body; stable across recomputes. Empty when unknown. */
+  hunkKey?: string;
 }
 
 
@@ -221,6 +226,9 @@ export interface HunkMotivation {
   editKey: string;
   title: string;
   why: string;
+  filePath?: string;
+  /** Matches DiffHunkModel.hunkKey; empty for unmatched edits. */
+  hunkKey?: string;
 }
 
 export interface FileMotivation {
@@ -274,7 +282,11 @@ export interface StoryBlock {
   editCount?: number | null;
   snippet?: string | null;
   action?: "created" | "modified" | "read" | null;
+  /** Diff positions for a reference block; [] when its file is not in the diff. */
+  anchors?: StoryAnchor[] | null;
 }
+
+export type StoryAnchor = components["schemas"]["StoryAnchor"];
 
 export interface StoryResponse {
   jobId: string;
@@ -284,11 +296,28 @@ export interface StoryResponse {
   hasDecisions: boolean;
   hasBacktracks: boolean;
   pending?: boolean;
+  /** Stored version served; null while nothing is stored. */
   version?: number | null;
-  versionCount: number;
+  versionCount?: number;
 }
 
 export type StoryVersionSummary = components["schemas"]["StoryVersionSummary"];
+
+// --- Job graph ---
+
+export type JobGraphNode = components["schemas"]["JobGraphNode"];
+export type JobGraphEdge = components["schemas"]["JobGraphEdge"];
+export type JobGraphResponse = components["schemas"]["JobGraphResponse"];
+export type CancelPreviewResponse = components["schemas"]["CancelPreviewResponse"];
+
+// --- Review comments ---
+
+export type ReviewComment = components["schemas"]["ReviewCommentResponse"];
+export type CreateReviewCommentRequest = components["schemas"]["CreateReviewCommentRequest"];
+export type UpdateReviewCommentRequest = components["schemas"]["UpdateReviewCommentRequest"];
+export type ReviewCommentSide = ReviewComment["side"];
+
+// --- Review signal types ---
 
 export interface TestCoModification {
   turnId: string | null;

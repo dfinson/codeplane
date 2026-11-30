@@ -5,7 +5,7 @@
  * of mock data, SSE builders, and route setup functions.
  */
 
-import type { Page } from "@playwright/test";
+import type { Page, Route } from "@playwright/test";
 import type { Job, ProjectBoard, ProjectBoardColumn, ProjectResponse, RecipeCurrentRun } from "../src/api/types";
 
 // ---------------------------------------------------------------------------
@@ -108,6 +108,32 @@ export function sseBody(events: { event: string; data: unknown }[]): string {
   return events
     .map((e) => `event: ${e.event}\ndata: ${JSON.stringify(e.data)}\n\n`)
     .join("");
+}
+
+/**
+ * Serve `events` once across every `/api/events` connection, then only a
+ * heartbeat. The global and job-scoped streams share one event log, and the
+ * client dispatches each event id once across them, so a second copy of the
+ * body would re-apply its snapshot while its id-bearing events are dropped as
+ * duplicates. The real server sends no snapshot on a fresh connection and
+ * replays nothing on a reconnect without a Last-Event-ID, which these frames
+ * never set.
+ */
+export function sseStreamOnce(events: { event: string; data: unknown }[]): (route: Route) => Promise<void> {
+  let served = false;
+  return async (route) => {
+    const first = !served;
+    served = true;
+    await route.fulfill({
+      status: 200,
+      headers: {
+        "Content-Type": "text/event-stream",
+        "Cache-Control": "no-cache",
+        "X-Accel-Buffering": "no",
+      },
+      body: sseBody(first ? events : [{ event: "session_heartbeat", data: {} }]),
+    });
+  };
 }
 
 // ---------------------------------------------------------------------------

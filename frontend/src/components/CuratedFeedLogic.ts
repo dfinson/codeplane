@@ -5,7 +5,7 @@
  * classification, clustering, and file path utilities.
  */
 
-import type { TranscriptEntry, ApprovalRequest, BatchApproval, SecondarySession, ContextHandoff } from "../store";
+import type { TranscriptEntry, ApprovalRequest, BatchApproval, SecondarySession, ContextHandoff, OrchestrationEntry } from "../store";
 import {
   parseArgs,
   stripMcpPrefix,
@@ -119,6 +119,7 @@ export type FeedItem =
   | { type: "batch_approval"; batch: BatchApproval }
   | { type: "secondary_session"; session: SecondarySession }
   | { type: "context_handoff"; handoff: ContextHandoff }
+  | { type: "orchestration"; entry: OrchestrationEntry; agentName?: string }
   | { type: "divider"; entry: TranscriptEntry };
 
 // ---------------------------------------------------------------------------
@@ -454,4 +455,51 @@ export function computeLineDiff(oldStr: string, newStr: string, contextLines = 3
   }
 
   return result;
+}
+
+/** Interleave secondary sessions, context handoffs and orchestration events into feed items by timestamp. */
+export function interleaveFeedExtras(
+  baseFeedItems: FeedItem[],
+  sessionList: SecondarySession[],
+  handoffs: ContextHandoff[],
+  orchestration: OrchestrationEntry[],
+): FeedItem[] {
+  if (sessionList.length === 0 && handoffs.length === 0 && orchestration.length === 0) return baseFeedItems;
+  const agentNames = new Map<string, string>();
+  for (const entry of orchestration) {
+    const { agentId, name } = entry.payload;
+    if (entry.kind === "agent.spawned" && typeof agentId === "string" && typeof name === "string" && name) agentNames.set(agentId, name);
+  }
+  const extras: { ts: string; item: FeedItem }[] = [
+    ...sessionList.map((session) => ({ ts: session.startedAt, item: { type: "secondary_session", session } as FeedItem })),
+    ...handoffs.map((handoff) => ({ ts: handoff.timestamp, item: { type: "context_handoff", handoff } as FeedItem })),
+    ...orchestration.map((entry) => {
+      const agentId = entry.payload.agentId;
+      const agentName = typeof agentId === "string" ? agentNames.get(agentId) : undefined;
+      return { ts: entry.timestamp, item: { type: "orchestration", entry, agentName } as FeedItem };
+    }),
+  ].sort((a, b) => a.ts.localeCompare(b.ts));
+  const merged: FeedItem[] = [];
+  let extraIdx = 0;
+
+  for (const item of baseFeedItems) {
+    // Insert any sessions that started before this feed item's timestamp
+    const itemTs = item.type === "turn" || item.type === "condensed"
+      ? item.turn.firstTimestamp
+      : item.type === "operator" || item.type === "divider"
+        ? item.entry.timestamp
+        : item.type === "approval"
+          ? item.approval.requestedAt
+          : item.type === "batch_approval"
+            ? item.batch.requestedAt
+            : "";
+
+    while (extraIdx < extras.length && extras[extraIdx]!.ts <= itemTs) {
+      merged.push(extras[extraIdx]!.item);
+      extraIdx++;
+    }
+    merged.push(item);
+  }
+  for (; extraIdx < extras.length; extraIdx++) merged.push(extras[extraIdx]!.item);
+  return merged;
 }

@@ -92,6 +92,54 @@ describe("RecipeStepInspector", () => {
     expect(sendOperatorMessage).not.toHaveBeenCalled();
   });
 
+  it("shows map runner facts, the step iteration and map evidence", async () => {
+    const inspection = step("fan");
+    inspection.step.iterationIndex = 2;
+    inspection.step.iterationKey = "src/app.ts";
+    inspection.step.definition.runner = {
+      kind: "map", items: "files", itemKey: "path", maxIterations: 20,
+      step: { id: "lint-one", title: "Lint one file", instructions: "", runner: { kind: "command", argv: ["true"], timeoutSeconds: 60 } },
+    } as RecipeStepInspection["step"]["definition"]["runner"];
+    vi.mocked(fetchRecipeStep).mockResolvedValue(inspection);
+    const value = attempt("fan-2");
+    if (!value.attempt.result) throw new Error("Result fixture missing");
+    value.attempt.result.evidence = { kind: "map", childAttemptIds: ["a-1", "a-2"] };
+    value.attempt.runner = inspection.step.definition.runner as typeof value.attempt.runner;
+    vi.mocked(fetchRecipeAttempt).mockResolvedValue(value);
+    render(<RecipeStepInspector jobId="job" runId="run" stepId="fan" />);
+    await screen.findByText("Check fan");
+    expect(screen.getByText("3 (key src/app.ts)")).toBeInTheDocument();
+    expect(await screen.findByText('Array input "files"')).toBeInTheDocument();
+    expect(screen.getByText("path")).toBeInTheDocument();
+    expect(screen.getByText("Lint one file")).toBeInTheDocument();
+    expect(screen.getByText("20")).toBeInTheDocument();
+    fireEvent.click(screen.getByText("Output", { selector: "span" }));
+    expect(await screen.findByText("a-1, a-2")).toBeInTheDocument();
+    expect(screen.getByText("Iterations run").nextElementSibling).toHaveTextContent("2");
+  });
+
+  it("shows loop runner facts and loop evidence", async () => {
+    const inspection = step("loop");
+    inspection.step.definition.runner = {
+      kind: "loop", maxIterations: 5, until: { output: "done", equals: true },
+      body: { id: "try", title: "Try again", instructions: "", runner: { kind: "command", argv: ["true"], timeoutSeconds: 60 } },
+    } as RecipeStepInspection["step"]["definition"]["runner"];
+    vi.mocked(fetchRecipeStep).mockResolvedValue(inspection);
+    const value = attempt("loop-2");
+    if (!value.attempt.result) throw new Error("Result fixture missing");
+    value.attempt.result.evidence = { kind: "loop", childAttemptIds: ["b-1", "b-2", "b-3"], iterations: 3 };
+    value.attempt.runner = inspection.step.definition.runner as typeof value.attempt.runner;
+    vi.mocked(fetchRecipeAttempt).mockResolvedValue(value);
+    render(<RecipeStepInspector jobId="job" runId="run" stepId="loop" />);
+    await screen.findByText("Check loop");
+    expect(await screen.findByText("Try again")).toBeInTheDocument();
+    expect(screen.getByText("done equals true")).toBeInTheDocument();
+    expect(screen.queryByText("Iteration")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByText("Output", { selector: "span" }));
+    expect(await screen.findByText("b-1, b-2, b-3")).toBeInTheDocument();
+    expect(screen.getByText("Iterations run").nextElementSibling).toHaveTextContent("3");
+  });
+
   it("does not install a late response for a previously selected Job and step", async () => {
     let resolveOld: (value: RecipeStepInspection) => void = () => { throw new Error("Not awaiting old read"); };
     vi.mocked(fetchRecipeStep).mockImplementationOnce(() => new Promise((resolve) => { resolveOld = resolve; }));

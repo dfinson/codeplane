@@ -16,6 +16,8 @@ export function Sheet({ open, onClose, title, children, side = "right" }: SheetP
       <DialogPrimitive.Portal>
         <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/60 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0" />
         <DialogPrimitive.Content
+          // Generic container: the title names it and the children carry their own semantics.
+          aria-describedby={undefined}
           className={cn(
             "fixed inset-y-0 z-50 w-[min(16rem,85vw)] sm:w-[min(18rem,85vw)] bg-card shadow-xl flex flex-col",
             "data-[state=open]:animate-in data-[state=closed]:animate-out",

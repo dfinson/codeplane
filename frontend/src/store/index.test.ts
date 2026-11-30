@@ -1,5 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import {
+  beginJobRead,
+  enrichJob,
   useStore,
   selectJobs,
   selectConnectionStatus,
@@ -7,6 +9,7 @@ import {
   selectJobLogs,
   selectJobTranscript,
   selectTrackerOperationsForProject,
+  selectChildJobIndex,
 } from "./index";
 import type { JobSummary, ApprovalRequest } from "./index";
 import type { TrackerOperationResponse } from "../api/types";
@@ -176,6 +179,71 @@ describe("AppStore", () => {
 
       expect(Object.keys(selectJobs(state))).toHaveLength(1);
       expect(Object.keys(selectApprovals(state))).toHaveLength(0);
+    });
+  });
+
+  describe("upsertJobs", () => {
+    it("parses downgrade models from failureReason when the flag arrived without them", () => {
+      const job = enrichJob(
+        makeJob({ modelDowngraded: true, failureReason: "Model downgraded: requested gpt-5 but received gpt-4.1" }),
+      );
+
+      expect(job.requestedModel).toBe("gpt-5");
+      expect(job.actualModel).toBe("gpt-4.1");
+    });
+
+    it("keeps live fields when the read started before an SSE event, and fills fields the store lacks", () => {
+      useStore.setState({ jobs: { "job-1": makeJob({ state: "running", prompt: "live" }) } });
+      const readSeq = beginJobRead();
+      useStore.getState().dispatchSSEEvent("job.state_changed", {
+        jobId: "job-1",
+        newState: "review",
+        timestamp: "2025-01-01T01:00:00Z",
+      });
+
+      useStore.getState().upsertJobs(
+        [{ ...makeJob({ state: "running", prompt: "fetched" }), parentJobId: "parent-1" }],
+        readSeq,
+      );
+
+      const job = useStore.getState().jobs["job-1"]!;
+      expect(job.state).toBe("review");
+      expect(job.prompt).toBe("live");
+      expect(job.parentJobId).toBe("parent-1");
+    });
+
+    it("applies a read started after the last event and inserts unknown jobs", () => {
+      useStore.setState({ jobs: { "job-1": makeJob({ prompt: "live" }) } });
+      useStore.getState().dispatchSSEEvent("job.state_changed", {
+        jobId: "job-1",
+        newState: "review",
+        timestamp: "2025-01-01T01:00:00Z",
+      });
+      const readSeq = beginJobRead();
+
+      useStore.getState().upsertJobs(
+        [makeJob({ state: "completed", prompt: "fetched" }), makeJob({ id: "job-2" })],
+        readSeq,
+      );
+
+      const { jobs } = useStore.getState();
+      expect(jobs["job-1"]!.prompt).toBe("fetched");
+      expect(jobs["job-1"]!.state).toBe("completed");
+      expect(jobs["job-2"]).toBeDefined();
+    });
+
+    it("inserts an unknown job even from a read that started before other jobs changed", () => {
+      const readSeq = beginJobRead();
+      useStore.setState({ jobs: { "job-1": makeJob() } });
+      useStore.getState().dispatchSSEEvent("job.state_changed", {
+        jobId: "job-1",
+        newState: "review",
+        timestamp: "2025-01-01T01:00:00Z",
+      });
+
+      useStore.getState().upsertJobs([makeJob({ id: "job-2", prompt: "new" })], readSeq);
+
+      expect(useStore.getState().jobs["job-2"]!.prompt).toBe("new");
     });
   });
 
@@ -479,6 +547,24 @@ describe("AppStore", () => {
       expect(
         selectJobTranscript("unknown")(useStore.getState())
       ).toEqual([]);
+    });
+
+    it("selectChildJobIndex groups children newest first and is stable until jobs change", () => {
+      useStore.setState({
+        jobs: {
+          parent: makeJob({ id: "parent" }),
+          older: makeJob({ id: "older", parentJobId: "parent", createdAt: "2025-01-01T00:00:00Z" }),
+          newer: makeJob({ id: "newer", parentJobId: "parent", createdAt: "2025-01-02T00:00:00Z" }),
+        },
+      });
+      const first = selectChildJobIndex(useStore.getState());
+      expect(first.parent?.map((j) => j.id)).toEqual(["newer", "older"]);
+      expect(selectChildJobIndex(useStore.getState())).toBe(first);
+
+      useStore.setState({ jobs: { ...useStore.getState().jobs, extra: makeJob({ id: "extra", parentJobId: "older" }) } });
+      const second = selectChildJobIndex(useStore.getState());
+      expect(second).not.toBe(first);
+      expect(second.older?.map((j) => j.id)).toEqual(["extra"]);
     });
   });
 });

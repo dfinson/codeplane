@@ -1,8 +1,10 @@
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useState, useEffect, useCallback, useLayoutEffect, useMemo, useRef } from "react";
 import { useNavigate } from "react-router-dom";
+import { useVirtualizer } from "@tanstack/react-virtual";
+import { toast } from "sonner";
 import { useShallow } from "zustand/react/shallow";
 import { ArrowLeft, Search } from "lucide-react";
-import { useStore, selectArchivedJobs, enrichJob } from "../store";
+import { useStore, selectArchivedJobs, beginJobRead } from "../store";
 import type { JobSummary } from "../store";
 import { fetchJobs } from "../api/client";
 import { StateBadge } from "./StateBadge";
@@ -11,6 +13,9 @@ import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { Spinner } from "./ui/spinner";
 import { pathBasename } from "../lib/paths";
+import { JobLineage } from "./JobLineage";
+
+const HISTORY_STATES = "review,completed,failed,canceled";
 
 const RESOLUTION_FILTERS = [
   { value: "all", label: "All" },
@@ -34,14 +39,11 @@ export function HistoryScreen() {
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
-    fetchJobs({ state: "review,completed,failed,canceled", limit: 100, archived: true } as Parameters<typeof fetchJobs>[0])
+    const readSeq = beginJobRead();
+    fetchJobs({ state: HISTORY_STATES, limit: 100, archived: true })
       .then((result) => {
         if (cancelled) return;
-        useStore.setState((state) => {
-          const updated = { ...state.jobs };
-          for (const job of result.items) updated[job.id] = enrichJob(job as JobSummary);
-          return { jobs: updated };
-        });
+        useStore.getState().upsertJobs(result.items as JobSummary[], readSeq);
         setCursor(result.cursor);
         setHasMore(result.hasMore);
       })
@@ -54,18 +56,25 @@ export function HistoryScreen() {
     return () => { cancelled = true; };
   }, []);
 
+  // The ref guards clicks that land before React re-renders the disabled button.
+  const loadingMoreRef = useRef(false);
+  const [loadingMore, setLoadingMore] = useState(false);
   const loadMore = useCallback(async () => {
-    if (!cursor) return;
+    if (!cursor || loadingMoreRef.current) return;
+    loadingMoreRef.current = true;
+    setLoadingMore(true);
     try {
-      const result = await fetchJobs({ state: "succeeded,failed,canceled", limit: 50, cursor, archived: true } as Parameters<typeof fetchJobs>[0]);
-      useStore.setState((state) => {
-        const updated = { ...state.jobs };
-        for (const job of result.items) updated[job.id] = enrichJob(job as JobSummary);
-        return { jobs: updated };
-      });
+      const readSeq = beginJobRead();
+      const result = await fetchJobs({ state: HISTORY_STATES, limit: 50, cursor, archived: true });
+      useStore.getState().upsertJobs(result.items as JobSummary[], readSeq);
       setCursor(result.cursor);
       setHasMore(result.hasMore);
-    } catch { /* user can retry */ }
+    } catch (err) {
+      toast.error(`Could not load more job history: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      loadingMoreRef.current = false;
+      setLoadingMore(false);
+    }
   }, [cursor]);
 
   const filtered = useMemo(() => {
@@ -92,9 +101,9 @@ export function HistoryScreen() {
 
   return (
     <div className="max-w-4xl mx-auto">
-      <Button variant="ghost" size="sm" onClick={() => navigate("/")} className="mb-4">
+      <Button variant="ghost" size="sm" onClick={() => navigate("/projects")} className="mb-4">
         <ArrowLeft size={14} />
-        Dashboard
+        Projects
       </Button>
 
       <h3 className="text-lg font-semibold text-foreground mb-4">Job History</h3>
@@ -138,17 +147,77 @@ export function HistoryScreen() {
           No archived jobs{search ? " matching your search" : ""}
         </p>
       ) : (
-        <div className="space-y-2">
-          {filtered.map((job) => (
-            <HistoryRow key={job.id} job={job} onNavigate={() => navigate(`/jobs/${job.id}`)} />
-          ))}
+        <div>
+          <HistoryList jobs={filtered} onNavigate={(jobId) => navigate(`/jobs/${jobId}`)} />
           {hasMore && (
-            <Button variant="ghost" className="w-full" onClick={loadMore}>
-              Load more
+            <Button variant="ghost" className="w-full mt-2" onClick={loadMore} disabled={loadingMore}>
+              {loadingMore ? "Loading..." : "Load more"}
             </Button>
           )}
         </div>
       )}
+    </div>
+  );
+}
+
+const ROW_GAP_PX = 8;
+
+// The app shell's <main> is the scroll container, so rows are virtualized
+// against it with the list's offset inside it as the scroll margin.
+function HistoryList({ jobs, onNavigate }: { jobs: JobSummary[]; onNavigate: (jobId: string) => void }) {
+  const listRef = useRef<HTMLDivElement>(null);
+  const [scrollElement, setScrollElement] = useState<HTMLElement | null>(null);
+  const [scrollMargin, setScrollMargin] = useState(0);
+
+  useLayoutEffect(() => {
+    const list = listRef.current;
+    const main = list?.closest("main") ?? null;
+    if (!list || !main) return;
+    const measure = () => {
+      setScrollMargin(list.getBoundingClientRect().top - main.getBoundingClientRect().top + main.scrollTop);
+    };
+    setScrollElement(main);
+    measure();
+    window.addEventListener("resize", measure);
+    return () => window.removeEventListener("resize", measure);
+  }, []);
+
+  const virtualizer = useVirtualizer({
+    count: jobs.length,
+    getScrollElement: () => scrollElement,
+    estimateSize: () => 96,
+    gap: ROW_GAP_PX,
+    overscan: 8,
+    scrollMargin,
+    getItemKey: (index) => jobs[index]?.id ?? index,
+  });
+
+  if (!scrollElement) {
+    return (
+      <div ref={listRef} className="space-y-2">
+        {jobs.map((job) => (
+          <HistoryRow key={job.id} job={job} onNavigate={() => onNavigate(job.id)} />
+        ))}
+      </div>
+    );
+  }
+
+  return (
+    <div ref={listRef} style={{ height: `${virtualizer.getTotalSize()}px`, position: "relative", width: "100%" }}>
+      {virtualizer.getVirtualItems().map((item) => {
+        const job = jobs[item.index];
+        if (!job) return null;
+        return (
+          <div
+            key={item.key}
+            data-index={item.index}
+            ref={virtualizer.measureElement}
+            style={{ position: "absolute", top: 0, left: 0, width: "100%", transform: `translateY(${item.start - scrollMargin}px)` }}
+          >
+            <HistoryRow job={job} onNavigate={() => onNavigate(job.id)} />
+          </div>
+        );
+      })}
     </div>
   );
 }
@@ -184,6 +253,7 @@ function HistoryRow({ job, onNavigate }: { job: JobSummary; onNavigate: () => vo
         <Tooltip content={job.prompt}>
           <p className="text-xs text-foreground/60 truncate mt-0.5">{job.prompt}</p>
         </Tooltip>
+        <JobLineage jobId={job.id} parentJobId={job.parentJobId} />
       </div>
     </button>
   );

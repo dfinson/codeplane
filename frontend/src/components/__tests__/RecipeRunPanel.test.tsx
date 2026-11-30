@@ -45,6 +45,47 @@ beforeEach(() => {
   vi.mocked(fetchJobPendingDecisions).mockResolvedValue({ items: [], nextCursor: null });
 });
 
+it("indents steps nested inside block invocations", async () => {
+  const step = (id: string, stepPath: string, parentStepInstanceId: string | null = null) => ({
+    id, runId: "job-run-2", stepPath, parentStepInstanceId,
+    definition: { id, title: `Step ${id}`, instructions: "", runner: { kind: "command", argv: ["true"], timeoutSeconds: 60 }, capabilities: [], outputs: [] },
+    state: "succeeded", reason: null, currentAttemptId: null, version: 1,
+    createdAt: "2026-11-16T09:00:00Z", updatedAt: "2026-11-16T09:00:00Z",
+  });
+  vi.mocked(fetchRecipeRunSteps).mockResolvedValue({ items: [step("outer", "review@1"), step("inner", "review@1/lint", "outer"), step("orphan", "build@1/compile", "elsewhere")], nextCursor: null } as unknown as Awaited<ReturnType<typeof fetchRecipeRunSteps>>);
+  render(<RecipeRunPanel jobId="job" />);
+  const inner = (await screen.findByText("Step inner")).closest("button")!;
+  const outer = screen.getByText("Step outer").closest("button")!;
+  expect(outer).toHaveAttribute("data-step-depth", "0");
+  expect(outer.style.marginLeft).toBe("");
+  expect(outer).not.toHaveTextContent("Inside");
+  expect(inner).toHaveAttribute("data-step-depth", "1");
+  expect(inner.style.marginLeft).toBe("12px");
+  expect(inner).toHaveTextContent("Inside Step outer");
+  expect(screen.getByText("Step orphan").closest("button")).toHaveTextContent("Inside a parent step on another page");
+});
+
+it("labels map and loop iterations with their position and non-positional key", async () => {
+  const step = (id: string, stepPath: string, iterationIndex: number | null, iterationKey: string | null, parentStepInstanceId: string | null = "fan") => ({
+    id, runId: "job-run-2", stepPath, parentStepInstanceId, iterationIndex, iterationKey,
+    definition: { id, title: `Step ${id}`, instructions: "", runner: { kind: "command", argv: ["true"], timeoutSeconds: 60 }, capabilities: [], outputs: [] },
+    state: "succeeded", reason: null, currentAttemptId: null, version: 1,
+    createdAt: "2026-11-16T09:00:00Z", updatedAt: "2026-11-16T09:00:00Z",
+  });
+  vi.mocked(fetchRecipeRunSteps).mockResolvedValue({ items: [step("fan", "fan", null, null, null), step("keyed", "fan@1#0", 0, "src/app.ts"), step("positional", "fan@1#1", 1, "1"), step("nested", "review@1/fan@1#0", 0, "0", "elsewhere")], nextCursor: null } as unknown as Awaited<ReturnType<typeof fetchRecipeRunSteps>>);
+  render(<RecipeRunPanel jobId="job" />);
+  const keyed = (await screen.findByText("Step keyed")).closest("button")!;
+  expect(screen.getByText("Step fan").closest("button")).toHaveAttribute("data-step-depth", "0");
+  expect(keyed).toHaveAttribute("data-step-depth", "1");
+  expect(screen.getByText("Step nested").closest("button")).toHaveAttribute("data-step-depth", "2");
+  expect(keyed).toHaveTextContent("Iteration 1: src/app.ts");
+  expect(keyed).toHaveTextContent("Inside Step fan");
+  const positional = screen.getByText("Step positional").closest("button")!;
+  expect(positional).toHaveTextContent("Iteration 2");
+  expect(positional).not.toHaveTextContent("Iteration 2:");
+  expect(screen.getByText("Step fan").closest("button")!.querySelector("[data-testid=step-iteration]")).toBeNull();
+});
+
 it("inspects historical runs without replacing the current run and preserves the history bound", async () => {
   render(<RecipeRunPanel jobId="job" />);
   await screen.findByLabelText("Recipe run history");

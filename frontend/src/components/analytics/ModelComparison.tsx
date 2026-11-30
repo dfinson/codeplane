@@ -6,7 +6,8 @@ import {
   type ModelEfficiencyResponse,
 } from "../../api/client";
 import { Badge } from "../ui/badge";
-import { formatUsd, formatDuration, downloadCsv, CsvButton } from "./helpers";
+import { formatUsd, formatDuration, downloadCsv } from "./helpers";
+import { CsvButton } from "./CsvButton";
 import { pathBasename } from "../../lib/paths";
 
 // ---------------------------------------------------------------------------

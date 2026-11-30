@@ -61,6 +61,14 @@ function AttemptEvidence({ inspection }: { inspection: RecipeAttemptInspection }
       <Fact label="Pinned block revision">{evidence.revisionId}</Fact>
       <Fact label="Child attempts">{evidence.childAttemptIds.join(", ") || "None"}</Fact>
     </dl>}
+    {evidence.kind === "map" && <dl className="divide-y divide-border">
+      <Fact label="Iterations run">{evidence.childAttemptIds.length}</Fact>
+      <Fact label="Child attempts">{evidence.childAttemptIds.join(", ") || "None"}</Fact>
+    </dl>}
+    {evidence.kind === "loop" && <dl className="divide-y divide-border">
+      <Fact label="Iterations run">{evidence.iterations}</Fact>
+      <Fact label="Child attempts">{evidence.childAttemptIds.join(", ") || "None"}</Fact>
+    </dl>}
     <h4 className="text-sm font-medium">Declared output receipts</h4>
     {attempt.outputs.length === 0 && <p className="text-sm text-muted-foreground">No output receipts.</p>}
     {attempt.outputs.map((output) => <section key={output.id} className="space-y-2 rounded-lg border border-border p-3">
@@ -191,6 +199,7 @@ function SelectedRecipeStepInspector({ jobId, runId, stepId, initialAttemptId }:
     <dl className="divide-y divide-border">
       <Fact label="Step state">{step.state.replace(/_/g, " ")}</Fact>
       <Fact label="Readiness or outcome reason">{step.reason ?? "No additional reason recorded"}</Fact>
+      {step.iterationIndex != null && <Fact label="Iteration">{step.iterationIndex + 1}{step.iterationKey != null ? ` (key ${step.iterationKey})` : ""}</Fact>}
     </dl>
     <label className="block text-xs text-muted-foreground">Selected attempt
       <select aria-label="Selected attempt" className="mt-1 block w-full rounded-md border border-input bg-background p-2 text-sm text-foreground" value={attemptId ?? ""} onChange={(event) => setSelectedAttemptId(event.target.value || null)}>
@@ -212,6 +221,8 @@ function SelectedRecipeStepInspector({ jobId, runId, stepId, initialAttemptId }:
         {attempt && <><Fact label="Actual workspace">{attempt.attempt.workspace.path}</Fact><Fact label="Pinned input code">{attempt.attempt.workspace.codeRef}</Fact></>}
         {runner.kind === "agent" && <><Fact label="Execution provider">{runner.provider ?? "Launch default"}</Fact><Fact label="Requested model">{runner.model ?? "Provider default (not a served-model claim)"}</Fact><Fact label="Conversation policy">{runner.session ?? "new"}</Fact></>}
         {runner.kind === "block" && <Fact label="Pinned block">{runner.revisionId}</Fact>}
+        {runner.kind === "map" && <><Fact label="Items">{typeof runner.items === "string" ? `Array input "${runner.items}"` : `${runner.items.length} literal item${runner.items.length === 1 ? "" : "s"}`}</Fact><Fact label="Iteration label field">{runner.itemKey ?? "Item position"}</Fact><Fact label="Nested step">{runner.step.title}</Fact><Fact label="Iteration limit">{runner.maxIterations}</Fact></>}
+        {runner.kind === "loop" && <><Fact label="Loop body">{runner.body.title}</Fact><Fact label="Stops when">{runner.until.output} equals {JSON.stringify(runner.until.equals)}</Fact><Fact label="Iteration limit">{runner.maxIterations}</Fact></>}
         {runner.kind === "human" && <Fact label="Proposed action">{runner.proposedAction}</Fact>}
       </dl>
       {runner.kind === "command" && <><h4 className="text-sm font-medium">Command arguments</h4><Value value={runner.argv} /></>}

@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { useStore } from "../../store";
 import type { JobSummary } from "../../store";
@@ -69,5 +69,92 @@ describe("HistoryScreen", () => {
 
     await waitFor(() => expect(screen.getByText("Original archived task")).toBeInTheDocument());
     expect(screen.queryByRole("button", { name: /unarchive/i })).not.toBeInTheDocument();
+  });
+});
+
+describe("HistoryScreen paging and lineage", () => {
+  it("requests the same terminal states when loading more history", async () => {
+    vi.mocked(fetchJobs)
+      .mockResolvedValueOnce({ items: [makeJob()], cursor: "next-page", hasMore: true } as any)
+      .mockResolvedValueOnce({ items: [makeJob({ id: "job-2", prompt: "Older archived task" })], cursor: null, hasMore: false } as any);
+
+    render(
+      <MemoryRouter>
+        <HistoryScreen />
+      </MemoryRouter>,
+    );
+
+    const button = await screen.findByRole("button", { name: "Load more" });
+    await act(async () => { fireEvent.click(button); });
+
+    expect(fetchJobs).toHaveBeenLastCalledWith({ state: "review,completed,failed,canceled", limit: 50, cursor: "next-page", archived: true });
+    expect(await screen.findByText("Older archived task")).toBeInTheDocument();
+  });
+
+  it("ignores a second Load more click while the first page is loading", async () => {
+    let resolvePage: (value: any) => void = () => {};
+    vi.mocked(fetchJobs)
+      .mockResolvedValueOnce({ items: [makeJob()], cursor: "next-page", hasMore: true } as any)
+      .mockImplementationOnce(() => new Promise((resolve) => { resolvePage = resolve; }));
+
+    render(
+      <MemoryRouter>
+        <HistoryScreen />
+      </MemoryRouter>,
+    );
+
+    const button = await screen.findByRole("button", { name: "Load more" });
+    fireEvent.click(button);
+    fireEvent.click(button);
+
+    expect(fetchJobs).toHaveBeenCalledTimes(2);
+    expect(await screen.findByRole("button", { name: "Loading..." })).toBeDisabled();
+
+    await act(async () => { resolvePage({ items: [], cursor: null, hasMore: false }); });
+    expect(fetchJobs).toHaveBeenCalledTimes(2);
+  });
+
+  it("renders only a window of rows when history is long", async () => {
+    const descriptor = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetHeight");
+    Object.defineProperty(HTMLElement.prototype, "offsetHeight", {
+      configurable: true,
+      get(this: HTMLElement) { return this.tagName === "MAIN" ? 600 : 96; },
+    });
+    try {
+      const items = Array.from({ length: 300 }, (_, i) => makeJob({ id: `job-${i}`, prompt: `Archived task ${i}` }));
+      vi.mocked(fetchJobs).mockResolvedValueOnce({ items, cursor: null, hasMore: false } as any);
+
+      render(
+        <MemoryRouter>
+          <main>
+            <HistoryScreen />
+          </main>
+        </MemoryRouter>,
+      );
+
+      await waitFor(() => expect(screen.getAllByText(/^Archived task \d+$/).length).toBeGreaterThan(0));
+      const rendered = screen.getAllByText(/^Archived task \d+$/).length;
+      expect(rendered).toBeLessThan(50);
+      expect(screen.queryByText("Archived task 299")).not.toBeInTheDocument();
+    } finally {
+      if (descriptor) Object.defineProperty(HTMLElement.prototype, "offsetHeight", descriptor);
+    }
+  });
+
+  it("shows the parent job of an archived child job", async () => {
+    vi.mocked(fetchJobs).mockResolvedValueOnce({
+      items: [makeJob(), makeJob({ id: "job-child", prompt: "Child task", parentJobId: "job-1", title: "Child title" })],
+      cursor: null,
+      hasMore: false,
+    } as any);
+
+    render(
+      <MemoryRouter>
+        <HistoryScreen />
+      </MemoryRouter>,
+    );
+
+    const lineage = await screen.findAllByTestId("job-lineage");
+    expect(lineage.map((node) => node.textContent)).toEqual(expect.arrayContaining([expect.stringMatching(/^1 child job started from this job/), expect.stringMatching(/^Parent job:/)]));
   });
 });

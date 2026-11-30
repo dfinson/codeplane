@@ -17,7 +17,27 @@ import type { FullConfig } from "@playwright/test";
 
 const dirname = path.dirname(fileURLToPath(import.meta.url));
 
-export default async function globalSetup(config: FullConfig): Promise<void> {
+// The real-backend journeys start several fake-agent jobs at once. With the
+// default limit of 2, a job that lands in the queue behind follow-ups that
+// never claim a slot is not dequeued again, so the suite raises the limit to
+// the API's maximum for the run and restores it afterwards.
+const E2E_MAX_CONCURRENT_JOBS = 10;
+
+async function setMaxConcurrentJobs(baseURL: string, value: number): Promise<number> {
+  const res = await fetch(`${baseURL}/api/settings`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ maxConcurrentJobs: value }),
+  });
+  if (!res.ok) {
+    const body = await res.text().catch(() => "<no body>");
+    throw new Error(`global-setup: failed to set maxConcurrentJobs (status ${res.status}): ${body}`);
+  }
+  const settings = (await res.json()) as { maxConcurrentJobs: number };
+  return settings.maxConcurrentJobs;
+}
+
+export default async function globalSetup(config: FullConfig): Promise<() => Promise<void>> {
   const baseURL = config.projects[0]?.use?.baseURL ?? "http://127.0.0.1:8080";
   const repoPath = path.resolve(dirname, "..", "..");
 
@@ -35,4 +55,15 @@ export default async function globalSetup(config: FullConfig): Promise<void> {
       `global-setup: failed to seed a Project for E2E (status ${res.status}): ${body}`,
     );
   }
+
+  const current = await fetch(`${baseURL}/api/settings`);
+  if (!current.ok) {
+    throw new Error(`global-setup: failed to read settings (status ${current.status})`);
+  }
+  const original = ((await current.json()) as { maxConcurrentJobs: number }).maxConcurrentJobs;
+  await setMaxConcurrentJobs(baseURL, Math.max(original, E2E_MAX_CONCURRENT_JOBS));
+
+  return async () => {
+    await setMaxConcurrentJobs(baseURL, original);
+  };
 }

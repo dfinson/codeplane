@@ -1,3 +1,4 @@
+import "../monacoSetup";
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { FileCode, MessageSquare, Send, Lock, Filter, X, Lightbulb, FolderOpen, Download } from "lucide-react";
@@ -10,14 +11,19 @@ import { Spinner } from "./ui/spinner";
 import { Tooltip } from "./ui/tooltip";
 import { Button } from "./ui/button";
 import { cn } from "../lib/utils";
+import { diffPathsMatch, findDiffPath } from "../lib/paths";
+import { editorHunkRanges, resolveAnchorReveal } from "../lib/diffEditorLines";
 import { MicButton } from "./VoiceButton";
 
 import { useDrag } from "../hooks/useDrag";
 import { useMotivationLayers } from "../hooks/useMotivationLayers";
 import { useLayeredDiffStyles } from "../hooks/useLayeredDiffStyles";
-import type { DiffFileModel, DiffHunkModel, FileMotivation, HunkMotivation, StepDiffResponse } from "../api/types";
+import type { DiffFileModel, DiffHunkModel, FileMotivation, HunkMotivation, StepDiffResponse, StoryAnchor } from "../api/types";
 import { BottomSheet } from "./ui/bottom-sheet";
-import { DiffViewerFileList, STATUS_ICON, STATUS_BADGE, STATUS_ICON_CLASS } from "./DiffViewerFileList";
+import { DiffViewerFileList } from "./DiffViewerFileList";
+import { STATUS_ICON, STATUS_BADGE, STATUS_ICON_CLASS } from "./diffFileStatus";
+import { ReviewCommentsPanel } from "./ReviewCommentsPanel";
+import { useReviewComments } from "./useReviewComments";
 
 export interface StepFilter {
   /** Relative file paths that belong to this step */
@@ -39,6 +45,13 @@ interface DiffViewerProps {
   stepFilter?: StepFilter | null;
   onClearStepFilter?: () => void;
   onNavigateToStep?: (seq: number, turnId?: string) => void;
+  /**
+   * Externally-requested file to select, scrolled to `anchor` when given.
+   * `nonce` lets the same file be requested again.
+   */
+  focusFile?: { path: string; nonce: number; anchor?: StoryAnchor } | null;
+  /** Called once the focus request has been applied or rejected. */
+  onFocusHandled?: () => void;
 }
 
 function guessLanguage(path: string): string {
@@ -64,7 +77,7 @@ function fileSpanRef(file: DiffFileModel): string {
   return `${file.path}:${spans.join(",")}`;
 }
 
-export default function DiffViewer({ jobId, jobState, onAskSent, stepFilter, onClearStepFilter, onNavigateToStep }: DiffViewerProps) {
+export default function DiffViewer({ jobId, jobState, onAskSent, stepFilter, onClearStepFilter, onNavigateToStep, focusFile, onFocusHandled }: DiffViewerProps) {
   const navigate = useNavigate();
   const recipeRun = useStore((state) => state.recipeCurrentRuns[jobId]);
   const allDiffs = useStore(selectJobDiffs(jobId));
@@ -94,6 +107,17 @@ export default function DiffViewer({ jobId, jobState, onAskSent, stepFilter, onC
 
   // Split (side-by-side) vs unified (single) diff view
   const [splitView, setSplitView] = useState(false);
+
+  // Inline review comments: the "Review lines" view replaces the Monaco editor
+  // because Monaco cannot host accessible per-line controls.
+  const reviewComments = useReviewComments(jobId);
+  const [showComments, setShowComments] = useState(false);
+  // Counts every comment (roots and replies) so the badge reflects thread activity.
+  const commentCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const c of reviewComments.comments) counts[c.filePath] = (counts[c.filePath] ?? 0) + 1;
+    return counts;
+  }, [reviewComments.comments]);
 
 
   // Lazy-loaded truncated file diffs (keyed by file path)
@@ -177,11 +201,7 @@ export default function DiffViewer({ jobId, jobState, onAskSent, stepFilter, onC
     } else if (stepDiffs !== null) {
       result = stepDiffs;
     } else {
-      const filterPaths = new Set(stepFilter.filePaths);
-      result = allDiffs.filter((f) =>
-        filterPaths.has(f.path) ||
-        stepFilter.filePaths.some((fp) => f.path.endsWith(fp) || fp.endsWith(f.path)),
-      );
+      result = allDiffs.filter((f) => stepFilter.filePaths.some((fp) => diffPathsMatch(f.path, fp)));
     }
     // WS1: optionally sort by churn (write_count descending)
     if (sortByChurn) {
@@ -189,6 +209,10 @@ export default function DiffViewer({ jobId, jobState, onAskSent, stepFilter, onC
     }
     return result;
   }, [allDiffs, stepFilter, isFiltered, stepDiffs, sortByChurn]);
+  // Step diffs carry step-scoped hunks whose keys do not match the job diff that
+  // review comments anchor to, so commenting is only offered on the job diff.
+  const commentsAvailable = !(isFiltered && stepDiffs !== null);
+  const commentsOpen = showComments && commentsAvailable;
 
   // WS7: Mark file as viewed when selected
   useEffect(() => {
@@ -204,6 +228,35 @@ export default function DiffViewer({ jobId, jobState, onAskSent, stepFilter, onC
 
   // Reset selection when filter changes
   useEffect(() => { setSelectedIdx(0); }, [isFiltered, stepFilter]);
+  // Select an externally-requested file. Declared after the reset above so it wins when both fire.
+  // If a step filter hides the file, widen to all changes and retry on the next render.
+  const handledFocusNonce = useRef<number | null>(null);
+  // Anchor to scroll to once the focused file is loaded in the editor.
+  const [pendingReveal, setPendingReveal] = useState<{ path: string; anchor: StoryAnchor } | null>(null);
+  useEffect(() => {
+    if (!focusFile || handledFocusNonce.current === focusFile.nonce) return;
+    const { index, ambiguous } = findDiffPath(diffs.map((f) => f.path), focusFile.path);
+    const finish = () => {
+      handledFocusNonce.current = focusFile.nonce;
+      onFocusHandled?.();
+    };
+    if (index >= 0) {
+      setSelectedIdx(index);
+      const path = diffs[index]!.path;
+      setPendingReveal(focusFile.anchor ? { path, anchor: focusFile.anchor } : null);
+      // An anchored jump means "show me these lines", so bring the code back into view.
+      if (focusFile.anchor) setShowComments(false);
+      finish();
+    } else if (ambiguous) {
+      toast.info(`${focusFile.path} matches several files in the diff`);
+      finish();
+    } else if (isFiltered) {
+      setShowAllChanges(true);
+    } else if (diffs.length > 0) {
+      toast.info(`${focusFile.path} is not in the current diff`);
+      finish();
+    }
+  }, [focusFile, diffs, isFiltered, onFocusHandled]);
   // Reset toggle when filter is cleared externally
   useEffect(() => { if (!stepFilter) { setShowAllChanges(false); setStepDiffs(null); setStepContext(null); setFileMotivations({}); setHunkMotivations({}); } }, [stepFilter]);
 
@@ -233,12 +286,12 @@ export default function DiffViewer({ jobId, jobState, onAskSent, stepFilter, onC
   const isTerminal = ["completed", "failed", "canceled"].includes(jobState ?? "");
   const needsResume = isReview || isTerminal;
 
-  const hunkKey = (fi: number, hi: number) => `${fi}:${hi}`;
+  const selectionKey = (fi: number, hi: number) => `${fi}:${hi}`;
 
   const isFileFullyChecked = useCallback(
     (fi: number) => {
       const f = diffs[fi];
-      return f != null && f.hunks.length > 0 && f.hunks.every((_, hi) => checkedHunks.has(hunkKey(fi, hi)));
+      return f != null && f.hunks.length > 0 && f.hunks.every((_, hi) => checkedHunks.has(selectionKey(fi, hi)));
     },
     [diffs, checkedHunks],
   );
@@ -247,7 +300,7 @@ export default function DiffViewer({ jobId, jobState, onAskSent, stepFilter, onC
     (fi: number) => {
       const f = diffs[fi];
       if (!f) return false;
-      const n = f.hunks.filter((_, hi) => checkedHunks.has(hunkKey(fi, hi))).length;
+      const n = f.hunks.filter((_, hi) => checkedHunks.has(selectionKey(fi, hi))).length;
       return n > 0 && n < f.hunks.length;
     },
     [diffs, checkedHunks],
@@ -289,22 +342,16 @@ export default function DiffViewer({ jobId, jobState, onAskSent, stepFilter, onC
 
     const modifiedParts: string[] = [];
     const originalParts: string[] = [];
-    const ranges: { startLine: number; endLine: number }[] = [];
-    let lineOffset = 1;
 
     for (const h of selectedFile.hunks) {
       const lines = h.lines ?? [];
-      const nonDel = lines.filter((l) => l.type !== "deletion");
-      const nonAdd = lines.filter((l) => l.type !== "addition");
-      ranges.push({ startLine: lineOffset, endLine: lineOffset + Math.max(nonDel.length - 1, 0) });
-      lineOffset += nonDel.length;
-      modifiedParts.push(...nonDel.map((l) => l.content));
-      originalParts.push(...nonAdd.map((l) => l.content));
+      modifiedParts.push(...lines.filter((l) => l.type !== "deletion").map((l) => l.content));
+      originalParts.push(...lines.filter((l) => l.type !== "addition").map((l) => l.content));
     }
 
     setOriginal(originalParts.join("\n"));
     setModified(modifiedParts.join("\n"));
-    setHunkLineRanges(ranges);
+    setHunkLineRanges(editorHunkRanges(selectedFile));
     setLoading(false);
   }, [selectedFile]);
 
@@ -314,9 +361,9 @@ export default function DiffViewer({ jobId, jobState, onAskSent, stepFilter, onC
         const next = new Set(prev);
         const f = diffs[fi];
         if (!f) return next;
-        const full = f.hunks.every((_, hi) => next.has(hunkKey(fi, hi)));
+        const full = f.hunks.every((_, hi) => next.has(selectionKey(fi, hi)));
         f.hunks.forEach((_, hi) => {
-          const k = hunkKey(fi, hi);
+          const k = selectionKey(fi, hi);
           if (full) next.delete(k);
           else next.add(k);
         });
@@ -329,7 +376,7 @@ export default function DiffViewer({ jobId, jobState, onAskSent, stepFilter, onC
   const toggleHunk = useCallback((fi: number, hi: number) => {
     setCheckedHunks((prev) => {
       const next = new Set(prev);
-      const k = hunkKey(fi, hi);
+      const k = selectionKey(fi, hi);
       if (next.has(k)) next.delete(k);
       else next.add(k);
       return next;
@@ -352,6 +399,8 @@ export default function DiffViewer({ jobId, jobState, onAskSent, stepFilter, onC
       "}",
       ".hunk-selected-line { background: rgba(14,99,156,0.12) !important; }",
       ".hunk-selected-line-margin { border-left: 3px solid rgba(14,99,156,0.7) !important; }",
+      ".story-anchor-line { background: rgba(234,179,8,0.14) !important; }",
+      ".story-anchor-line-margin { border-left: 3px solid rgba(234,179,8,0.8) !important; }",
     ].join("\n");
     document.head.appendChild(style);
     return () => { style.remove(); };
@@ -375,7 +424,7 @@ export default function DiffViewer({ jobId, jobState, onAskSent, stepFilter, onC
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const newDecorations: any[] = [];
       hunkLineRanges.forEach((range, hi) => {
-        const checked = checkedHunks.has(hunkKey(selectedIdx, hi));
+        const checked = checkedHunks.has(selectionKey(selectedIdx, hi));
         // Glyph checkbox on the first line of each hunk
         newDecorations.push({
           range: new m.Range(range.startLine, 1, range.startLine, 1),
@@ -404,6 +453,59 @@ export default function DiffViewer({ jobId, jobState, onAskSent, stepFilter, onC
     const timer = setTimeout(applyDecorations, 100);
     return () => clearTimeout(timer);
   }, [selectedIdx, checkedHunks, hunkLineRanges, canAsk, modified, editorReady]);
+
+  // Scroll to and highlight a story anchor once its file is in the editor.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const anchorDecorationRef = useRef<{ editor: any; ids: string[]; path: string } | null>(null);
+  // The DiffEditor unmounts while loading, behind the large-file placeholder and
+  // under the comments panel. Forget the disposed instance so effects wait for the
+  // next mount instead of driving a dead editor.
+  const editorShown = !loading && !!selectedFile && !commentsOpen
+    && !(selectedFile.truncated && !loadedTruncatedFiles[selectedFile.path]);
+  useEffect(() => {
+    if (editorShown) return;
+    diffEditorRef.current = null;
+    monacoRef.current = null;
+    decorationIdsRef.current = [];
+    anchorDecorationRef.current = null;
+    setEditorReady(false);
+  }, [editorShown]);
+  useEffect(() => {
+    const m = monacoRef.current;
+    if (!pendingReveal || !editorReady || !m || !selectedFile || selectedFile.path !== pendingReveal.path) return;
+    const reveal = resolveAnchorReveal(selectedFile, pendingReveal.anchor, splitView && !isMobile);
+    if (!reveal) {
+      setPendingReveal(null);
+      return;
+    }
+    const apply = (): boolean => {
+      const diffEditor = diffEditorRef.current;
+      if (!diffEditor) return false;
+      const ed = reveal.editor === "original" ? diffEditor.getOriginalEditor() : diffEditor.getModifiedEditor();
+      const prev = anchorDecorationRef.current;
+      if (prev && prev.editor !== ed) prev.editor.deltaDecorations(prev.ids, []);
+      ed.revealLinesInCenter(reveal.startLine, reveal.endLine);
+      const ids = ed.deltaDecorations(prev && prev.editor === ed ? prev.ids : [], [{
+        range: new m.Range(reveal.startLine, 1, reveal.endLine, 1),
+        options: { className: "story-anchor-line", marginClassName: "story-anchor-line-margin", isWholeLine: true },
+      }]);
+      anchorDecorationRef.current = { editor: ed, ids, path: selectedFile.path };
+      return true;
+    };
+    // Monaco may not have processed the new model yet; apply again after a tick.
+    // Keep the request pending until a reveal lands so a remounted editor can retry it.
+    apply();
+    const timer = setTimeout(() => { if (apply()) setPendingReveal(null); }, 100);
+    return () => clearTimeout(timer);
+  }, [pendingReveal, editorReady, selectedFile, modified, splitView, isMobile]);
+  // Drop the anchor highlight when the user moves to another file.
+  const selectedPath = selectedFile?.path;
+  useEffect(() => {
+    const prev = anchorDecorationRef.current;
+    if (!prev || prev.path === selectedPath) return;
+    prev.editor.deltaDecorations(prev.ids, []);
+    anchorDecorationRef.current = null;
+  }, [selectedPath]);
 
   // V8: Inject layered diff CSS
   useLayeredDiffStyles();
@@ -621,6 +723,12 @@ export default function DiffViewer({ jobId, jobState, onAskSent, stepFilter, onC
                 >
                   <Icon size={14} className={cn("shrink-0", STATUS_ICON_CLASS[file.status])} />
                   <span className="flex-1 min-w-0 text-left truncate text-foreground">{file.path}</span>
+                  {(commentCounts[file.path] ?? 0) > 0 && (
+                    <span className="flex items-center gap-0.5 text-xs text-primary shrink-0" aria-label={`${commentCounts[file.path]} comment${commentCounts[file.path] === 1 ? "" : "s"}`}>
+                      <MessageSquare size={11} aria-hidden="true" />
+                      {commentCounts[file.path]}
+                    </span>
+                  )}
                   <span className={cn("text-xs border rounded px-1 shrink-0", STATUS_BADGE[file.status])}>
                     +{file.additions} -{file.deletions}
                   </span>
@@ -650,6 +758,7 @@ export default function DiffViewer({ jobId, jobState, onAskSent, stepFilter, onC
           isFileFullyChecked={isFileFullyChecked}
           isFilePartiallyChecked={isFilePartiallyChecked}
           toggleFile={toggleFile}
+          commentCounts={commentCounts}
         />
 
         {/* Resize handle — desktop only */}
@@ -672,6 +781,20 @@ export default function DiffViewer({ jobId, jobState, onAskSent, stepFilter, onC
             </button>
             <span className="flex-1" />
             <span className="text-[11px] text-[#808080]">{selectedFile?.path}</span>
+            <button
+              type="button"
+              aria-pressed={commentsOpen}
+              disabled={!commentsAvailable}
+              title={commentsAvailable ? undefined : "Show all changes to view and add review comments"}
+              onClick={() => setShowComments((v) => !v)}
+              className={cn(
+                "flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] cursor-pointer select-none disabled:cursor-not-allowed disabled:opacity-50",
+                commentsOpen ? "bg-[#569cd6]/30 text-[#d4d4d4]" : "text-[#a0a0a0] hover:text-[#d4d4d4]",
+              )}
+            >
+              <MessageSquare size={12} aria-hidden="true" />
+              <span>Comments ({selectedFile ? commentCounts[selectedFile.path] ?? 0 : 0})</span>
+            </button>
           </div>
           {loading ? (
             <div className="flex items-center justify-center h-full">
@@ -697,6 +820,11 @@ export default function DiffViewer({ jobId, jobState, onAskSent, stepFilter, onC
             </div>
           ) : selectedFile ? (
             <>
+            {commentsOpen ? (
+              <div className="flex-1 min-h-0">
+                <ReviewCommentsPanel file={selectedFile} api={reviewComments} />
+              </div>
+            ) : (
             <DiffEditor
               original={original}
               modified={modified}
@@ -716,6 +844,7 @@ export default function DiffViewer({ jobId, jobState, onAskSent, stepFilter, onC
                 folding: true,
               }}
             />
+            )}
             {/* Mobile floating file picker button */}
             {isMobile && (
               <button

@@ -6,7 +6,7 @@
  */
 
 import { test, expect } from "@playwright/test";
-import { makeJob, mockLegacyRecipe, sseBody, setupBaseMocks } from "./helpers";
+import { makeJob, mockLegacyRecipe, setupBaseMocks, sseStreamOnce } from "./helpers";
 
 // ---------------------------------------------------------------------------
 // Fixtures
@@ -173,34 +173,24 @@ test.describe("SSE-Driven Approval Events", () => {
   test("approval_requested SSE event shows approval on job detail", async ({ page }) => {
     await mockLegacyRecipe(page, MOCK_JOB.id);
     // SSE delivers an approval_requested event after the initial snapshot
-    await page.route("**/api/events*", async (route) => {
-      await route.fulfill({
-        status: 200,
-        headers: {
-          "Content-Type": "text/event-stream",
-          "Cache-Control": "no-cache",
-          "X-Accel-Buffering": "no",
-        },
-        body: sseBody([
-          { event: "session_heartbeat", data: {} },
-          { event: "snapshot", data: { jobs: [MOCK_JOB], pendingApprovals: [] } },
-          {
-            event: "permission.requested",
-            data: {
-              id: "evt-1",
-              kind: "permission.requested",
-              session_id: "job-1",
-              timestamp: NOW,
-              payload: {
-                approval_id: "approval-1",
-                description: "Agent wants to execute: rm -rf /tmp/cache",
-                proposed_action: "rm -rf /tmp/cache",
-              },
-            },
+    await page.route("**/api/events*", sseStreamOnce([
+      { event: "session_heartbeat", data: {} },
+      { event: "snapshot", data: { jobs: [MOCK_JOB], pendingApprovals: [] } },
+      {
+        event: "permission.requested",
+        data: {
+          id: "evt-1",
+          kind: "permission.requested",
+          session_id: "job-1",
+          timestamp: NOW,
+          payload: {
+            approval_id: "approval-1",
+            description: "Agent wants to execute: rm -rf /tmp/cache",
+            proposed_action: "rm -rf /tmp/cache",
           },
-        ]),
-      });
-    });
+        },
+      },
+    ]));
 
     await page.route("**/api/jobs?*", async (route) => {
       if (route.request().method() !== "GET") return route.fallback();

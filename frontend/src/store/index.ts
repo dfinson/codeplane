@@ -14,9 +14,10 @@ import { create } from "zustand";
 import { fetchSDKs, fetchModels, fetchTrackerOperations, createTerminalSession as apiCreateTerminalSession, deleteTerminalSession as apiDeleteTerminalSession } from "../api/client";
 import { sseHandlers, enrichJob, mergeTrackerOperations } from "./sseHandlers";
 export { enrichJob } from "./sseHandlers";
-import { deriveJobStateFrame } from "./sseNormalize";
+import { deepSnakeToCamel, deriveJobStateFrame } from "./sseNormalize";
+import { isOrchestrationKind, mergeOrchestrationEntries } from "./handlers/orchestrationHandlers";
 import { pathBasename } from "../lib/paths";
-import { removePairedToolStarts } from "../lib/transcriptIdentity";
+import { mergeTranscriptEntries, removePairedToolStarts } from "../lib/transcriptIdentity";
 
 // Re-export all types so existing `import { ... } from "../store"` still works
 export type {
@@ -30,6 +31,7 @@ export type {
   SecondarySession,
   SecondarySessionEntry,
   ContextHandoff,
+  OrchestrationEntry,
   TimelineEntry,
   ActivityTimelineStep,
   ActivityTimelineActivity,
@@ -44,6 +46,8 @@ export {
   selectTrackerOperationsForProject,
   selectTrackerOperationLoad,
   selectJobs,
+  selectChildJobIndex,
+  selectJobTitle,
   selectConnectionStatus,
   selectReconnectAttempt,
   selectApprovals,
@@ -54,15 +58,6 @@ export {
   selectJobStory,
   selectStreamingToolOutput,
   selectStreamingReasoning,
-  selectActiveJobs,
-  selectSignoffJobs,
-  selectAttentionJobs,
-  selectActiveJobsForRepo,
-  selectSignoffJobsForRepo,
-  selectAttentionJobsForRepo,
-  selectActiveJobsForProject,
-  selectSignoffJobsForProject,
-  selectAttentionJobsForProject,
   selectArchivedJobs,
   selectArchivedCount,
   selectJobTimeline,
@@ -71,6 +66,10 @@ export {
   selectHoveredPlanItemId,
   selectSecondarySessions,
   selectContextHandoffs,
+  selectOrchestrationEvents,
+  selectGraphVersion,
+  selectChatJobVersion,
+  selectTaskLinkVersion,
 } from "./selectors";
 
 import type {
@@ -84,6 +83,7 @@ import type {
   SecondarySession,
   SecondarySessionEntry,
   ContextHandoff,
+  OrchestrationEntry,
 } from "./types";
 
 function pickDefaultModelId(models: Array<{ value: string; isDefault: boolean }>): string | null {
@@ -95,6 +95,7 @@ type HydratedJobSnapshot = Parameters<AppState["hydrateJob"]>[0];
 type HydratedSecondarySession = NonNullable<HydratedJobSnapshot["secondarySessions"]>[number];
 type HydratedSecondarySessionEntry = NonNullable<HydratedSecondarySession["entries"]>[number];
 type HydratedContextHandoff = NonNullable<HydratedJobSnapshot["contextHandoffs"]>[number];
+type HydratedOrchestrationEvent = NonNullable<HydratedJobSnapshot["orchestrationEvents"]>[number];
 
 function normalizeSecondarySessionEntry(entry: HydratedSecondarySessionEntry): SecondarySessionEntry {
   return {
@@ -150,32 +151,94 @@ function normalizeContextHandoff(jobId: string, handoff: HydratedContextHandoff)
   };
 }
 
-type JobSnapshotWithVersion = AppState["jobs"][string] & { version?: number };
-
-function jobVersion(job: AppState["jobs"][string]): number | null {
-  const version = (job as JobSnapshotWithVersion).version;
-  return typeof version === "number" && Number.isFinite(version) ? version : null;
+function orchestrationFromSnapshot(jobId: string, events: HydratedJobSnapshot["orchestrationEvents"]): OrchestrationEntry[] {
+  return (events ?? [])
+    .filter((ev: HydratedOrchestrationEvent) => isOrchestrationKind(ev.kind))
+    .map((ev: HydratedOrchestrationEvent) => ({
+      id: ev.id,
+      jobId,
+      kind: ev.kind as OrchestrationEntry["kind"],
+      timestamp: ev.timestamp,
+      payload: deepSnakeToCamel(ev.payload ?? {}) as Record<string, unknown>,
+    }));
 }
 
-function jobUpdatedAtMs(job: AppState["jobs"][string]): number | null {
-  const updatedAt = Date.parse(job.updatedAt);
-  return Number.isNaN(updatedAt) ? null : updatedAt;
+function planStepsFromSnapshot(steps: HydratedJobSnapshot["steps"]): PlanStep[] {
+  return (steps ?? [])
+    .filter((p) => p.planStepId && p.label)
+    .map((p) => ({
+      planStepId: p.planStepId,
+      label: p.label,
+      status: (["done", "active", "pending", "skipped"].includes(p.status) ? p.status as PlanStep["status"] : "pending"),
+      summary: p.summary,
+      toolCount: p.toolCount,
+      filesWritten: p.filesWritten,
+      durationMs: p.durationMs,
+    }));
 }
 
-function isIncomingJobSnapshotStale(currentJob: AppState["jobs"][string], incomingJob: AppState["jobs"][string]): boolean {
-  const currentVersion = jobVersion(currentJob);
-  const incomingVersion = jobVersion(incomingJob);
-  if (currentVersion !== null && incomingVersion !== null && currentVersion !== incomingVersion) {
-    return incomingVersion < currentVersion;
-  }
+function secondarySessionsFromSnapshot(
+  jobId: string,
+  sessions: HydratedJobSnapshot["secondarySessions"],
+): Record<string, SecondarySession> {
+  return Object.fromEntries(
+    (sessions ?? []).map((session) => {
+      const normalizedSession = normalizeSecondarySession(jobId, session);
+      return [normalizedSession.id, normalizedSession];
+    }),
+  );
+}
 
-  const currentUpdatedAt = jobUpdatedAtMs(currentJob);
-  const incomingUpdatedAt = jobUpdatedAtMs(incomingJob);
-  if (currentUpdatedAt !== null && incomingUpdatedAt !== null && currentUpdatedAt !== incomingUpdatedAt) {
-    return incomingUpdatedAt < currentUpdatedAt;
-  }
+// ---------------------------------------------------------------------------
+// REST/SSE ordering for job records.
+//
+// Server timestamps cannot order a REST read against an SSE event: each event
+// publisher stamps its own clock, unrelated to the row's updated_at. Instead
+// the client orders both on one local counter. The backend publishes job
+// events after committing them and SSE delivers them in order, so a read that
+// starts after the client applied an event observes at least that state. A
+// read that started before the last applied event or the last applied read
+// may predate it and must not overwrite the job record.
+// ---------------------------------------------------------------------------
 
-  return false;
+/** Frequent job-record updates that never change lifecycle fields. */
+const NON_ORDERING_JOB_EVENTS = new Set(["progress.headline"]);
+
+let _jobOrderClock = 0;
+const _jobAppliedSeq = new Map<string, number>();
+
+/** Take before starting a REST read of job data; pass to upsertJobs/hydrateJob. */
+export function beginJobRead(): number {
+  return ++_jobOrderClock;
+}
+
+/** Forget applied-event ordering, e.g. between isolated test cases. */
+export function resetJobReadOrder(): void {
+  _jobOrderClock = 0;
+  _jobAppliedSeq.clear();
+}
+
+function markJobEventApplied(jobId: string): void {
+  _jobAppliedSeq.set(jobId, ++_jobOrderClock);
+}
+
+function isJobReadStale(jobId: string, readSeq: number): boolean {
+  return readSeq < (_jobAppliedSeq.get(jobId) ?? 0);
+}
+
+function markJobReadApplied(jobId: string, readSeq: number): void {
+  _jobAppliedSeq.set(jobId, Math.max(readSeq, _jobAppliedSeq.get(jobId) ?? 0));
+}
+
+function markChangedJobs(before: AppState["jobs"], after: AppState["jobs"], jobId: unknown): void {
+  if (before === after) return;
+  if (typeof jobId === "string") {
+    if (before[jobId] !== after[jobId]) markJobEventApplied(jobId);
+    return;
+  }
+  for (const id of Object.keys(after)) {
+    if (before[id] !== after[id]) markJobEventApplied(id);
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -208,7 +271,7 @@ function touchJob(jobId: string): string[] {
 
 /** Evict per-job data for stale jobs from a state snapshot. */
 function evictStaleJobs(
-  state: Pick<AppState, "logs" | "transcript" | "diffs" | "stories" | "plans" | "timelines" | "activityTimelines" | "secondarySessions" | "streamingMessages" | "streamingToolOutput" | "contextHandoffs">,
+  state: Pick<AppState, "logs" | "transcript" | "diffs" | "stories" | "plans" | "timelines" | "activityTimelines" | "secondarySessions" | "streamingMessages" | "streamingToolOutput" | "contextHandoffs" | "orchestrationEvents" | "graphVersions">,
   evictIds: string[],
 ): Partial<AppState> | null {
   if (evictIds.length === 0) return null;
@@ -221,6 +284,8 @@ function evictStaleJobs(
   const activityTimelines = { ...state.activityTimelines };
   const secondarySessions = { ...state.secondarySessions };
   const contextHandoffs = { ...state.contextHandoffs };
+  const orchestrationEvents = { ...state.orchestrationEvents };
+  const graphVersions = { ...state.graphVersions };
   let streamingMessages = state.streamingMessages;
   let streamingToolOutput = state.streamingToolOutput;
   let streamingChanged = false;
@@ -235,6 +300,8 @@ function evictStaleJobs(
     delete activityTimelines[id];
     delete secondarySessions[id];
     delete contextHandoffs[id];
+    delete orchestrationEvents[id];
+    delete graphVersions[id];
     // Clean streaming messages for evicted jobs
     for (const key of Object.keys(streamingMessages)) {
       if (key.startsWith(`${id}:`)) {
@@ -249,7 +316,7 @@ function evictStaleJobs(
       }
     }
   }
-  return { logs, transcript, diffs, stories, plans, timelines, activityTimelines, secondarySessions, streamingMessages, streamingToolOutput, contextHandoffs };
+  return { logs, transcript, diffs, stories, plans, timelines, activityTimelines, secondarySessions, streamingMessages, streamingToolOutput, contextHandoffs, orchestrationEvents, graphVersions };
 }
 
 /** Rebuild activity timeline state from a flat list of turn summary payloads (hydration). */
@@ -367,6 +434,10 @@ export const useStore = create<AppState>((set, get) => ({
   telemetryVersions: {},
   artifactVersions: {},
   contextHandoffs: {},
+  orchestrationEvents: {},
+  graphVersions: {},
+  chatJobVersions: {},
+  taskLinkVersions: {},
   connectionStatus: "reconnecting",
   reconnectAttempt: 0,
   hoveredPlanItemId: null,
@@ -503,101 +574,121 @@ export const useStore = create<AppState>((set, get) => ({
     });
   },
 
-  hydrateJob: (snapshot) => {
+  // List reads deliberately skip touchJob: refreshing a page of summaries must
+  // not evict the detail caches of jobs the user recently opened.
+  upsertJobs: (jobs, readSeq) => {
+    if (jobs.length === 0) return;
+    set((s) => {
+      const updated = { ...s.jobs };
+      for (const job of jobs) {
+        const incoming = enrichJob(job);
+        const current = updated[job.id];
+        if (current && isJobReadStale(job.id, readSeq)) {
+          // The read may predate an applied event: keep current fields and
+          // only fill ones the store has never seen.
+          updated[job.id] = { ...incoming, ...current };
+        } else {
+          updated[job.id] = current ? { ...current, ...incoming } : incoming;
+          markJobReadApplied(job.id, readSeq);
+        }
+      }
+      return { jobs: updated };
+    });
+  },
+
+  patchJob: (jobId, patch) => {
+    const current = get().jobs[jobId];
+    if (!current) return;
+    markJobEventApplied(jobId);
+    set((s) => {
+      const existing = s.jobs[jobId];
+      if (!existing) return s;
+      return { jobs: { ...s.jobs, [jobId]: { ...existing, ...patch } } };
+    });
+  },
+
+  hydrateJob: (snapshot, readSeq) => {
     const jobId = snapshot.job.id;
     const evictIds = touchJob(jobId);
     set((s) => {
       const currentJob = s.jobs[jobId];
       const incomingJob = enrichJob(snapshot.job);
-      const preserveCurrentJob = !!currentJob && isIncomingJobSnapshotStale(currentJob, incomingJob);
-      const evictedState = evictStaleJobs(s, evictIds);
+      // Build on the evicted slices so evicted jobs are not re-added below.
+      const base = { ...s, ...evictStaleJobs(s, evictIds) };
+      // Events carry eventIds, so live entries that arrived after the server
+      // read are kept instead of being replaced by the older snapshot. Paired
+      // tool starts are dropped: both are persisted but only one should render.
+      const transcript = removePairedToolStarts(
+        mergeTranscriptEntries(snapshot.transcript, base.transcript[jobId] ?? []),
+      );
+      const timeline = () => (snapshot.timeline ?? []).map((t: TimelineEntry) => ({ ...t, active: false }));
+      const activity = () => _rebuildActivityTimeline(snapshot.turnSummaries ?? []);
+      const plan = () => planStepsFromSnapshot(snapshot.steps);
+      const sessions = () => secondarySessionsFromSnapshot(jobId, snapshot.secondarySessions);
+      const handoffs = () => (snapshot.contextHandoffs ?? []).map((handoff) => normalizeContextHandoff(jobId, handoff));
+      // Orchestration events carry ids, so live entries merge with the snapshot in either branch.
+      const orchestration = mergeOrchestrationEntries(
+        orchestrationFromSnapshot(jobId, snapshot.orchestrationEvents),
+        base.orchestrationEvents[jobId] ?? [],
+      );
 
-      if (currentJob && preserveCurrentJob) {
+      if (currentJob && isJobReadStale(jobId, readSeq)) {
+        // The snapshot may predate an applied event. Keep the live job,
+        // approvals and streaming state, and fill only slices never loaded.
+        // Approvals the store has never seen are still added while the live
+        // job waits for one, so an unrelated event cannot hide a pending request.
+        const unseenApprovals = currentJob.state === "waiting_for_approval"
+          ? (snapshot.approvals ?? []).filter((a) => !s.approvals[a.id])
+          : [];
         return {
-          ...evictedState,
-          jobs: s.jobs,
-          approvals: s.approvals,
+          ...(unseenApprovals.length > 0 && {
+            approvals: { ...s.approvals, ...Object.fromEntries(unseenApprovals.map((a) => [a.id, a])) },
+          }),
+          logs: { ...base.logs, [jobId]: base.logs[jobId] ?? snapshot.logs },
+          transcript: { ...base.transcript, [jobId]: transcript },
+          diffs: { ...base.diffs, [jobId]: base.diffs[jobId] ?? snapshot.diff },
+          stories: base.stories,
+          jobs: { ...s.jobs, [jobId]: { ...incomingJob, ...currentJob } },
+          timelines: { ...base.timelines, [jobId]: base.timelines[jobId] ?? timeline() },
+          activityTimelines: { ...base.activityTimelines, [jobId]: base.activityTimelines[jobId] ?? activity() },
+          plans: { ...base.plans, [jobId]: base.plans[jobId] ?? plan() },
+          secondarySessions: { ...base.secondarySessions, [jobId]: base.secondarySessions[jobId] ?? sessions() },
+          contextHandoffs: { ...base.contextHandoffs, [jobId]: base.contextHandoffs[jobId] ?? handoffs() },
+          orchestrationEvents: { ...base.orchestrationEvents, [jobId]: orchestration },
+          streamingMessages: base.streamingMessages,
+          streamingToolOutput: base.streamingToolOutput,
         };
       }
+      markJobReadApplied(jobId, readSeq);
 
-      // Remove stale approvals for this job before merging fresh ones
-      const keptApprovals = Object.fromEntries(
-        Object.entries(s.approvals).filter(([, a]) => a.jobId !== jobId),
-      );
-      const currentJobApprovals = Object.fromEntries(
-        Object.entries(s.approvals).filter(([, a]) => a.jobId === jobId),
-      );
+      // Snapshot approvals win over the store's entries for this job.
       const incomingJobApprovals = Object.fromEntries(
         (snapshot.approvals ?? []).map((a) => [a.id, a]),
       );
       // Drop any in-flight streaming state for this job
-      const streamingMessages = Object.fromEntries(
-        Object.entries(s.streamingMessages).filter(([k]) => !k.startsWith(`${jobId}:`)),
+      const dropJobKeys = <T,>(entries: Record<string, T>) => Object.fromEntries(
+        Object.entries(entries).filter(([k]) => !k.startsWith(`${jobId}:`)),
       );
-      const streamingToolOutput = Object.fromEntries(
-        Object.entries(s.streamingToolOutput).filter(([k]) => !k.startsWith(`${jobId}:`)),
-      );
-      // Deduplicate transcript: remove tool_running entries whose tool has a
-      // completed tool_call — both are persisted but only one should render.
-      // Use turnId-scoped keys when available to avoid false-positive removal
-      // of in-flight tool_running entries for the same tool name.
-      const deduped = removePairedToolStarts(snapshot.transcript);
-      const hydratedJob = currentJob ? { ...currentJob, ...incomingJob } : incomingJob;
       return {
-        ...evictedState,
-        jobs: { ...s.jobs, [jobId]: hydratedJob },
-        logs: { ...s.logs, [jobId]: snapshot.logs },
-        transcript: { ...s.transcript, [jobId]: deduped },
-        diffs: { ...s.diffs, [jobId]: snapshot.diff },
-        approvals: {
-          ...keptApprovals,
-          ...currentJobApprovals,
-          ...incomingJobApprovals,
-        },
-        streamingMessages,
-        streamingToolOutput,
-        timelines: {
-          ...s.timelines,
-          [jobId]: (snapshot.timeline ?? []).map((t: TimelineEntry) => ({ ...t, active: false })),
-        },
-        activityTimelines: {
-          ...s.activityTimelines,
-          [jobId]: _rebuildActivityTimeline(snapshot.turnSummaries ?? []),
-        },
+        logs: { ...base.logs, [jobId]: snapshot.logs },
+        transcript: { ...base.transcript, [jobId]: transcript },
+        diffs: { ...base.diffs, [jobId]: snapshot.diff },
+        stories: base.stories,
+        jobs: { ...s.jobs, [jobId]: currentJob ? { ...currentJob, ...incomingJob } : incomingJob },
+        approvals: { ...s.approvals, ...incomingJobApprovals },
+        streamingMessages: dropJobKeys(base.streamingMessages),
+        streamingToolOutput: dropJobKeys(base.streamingToolOutput),
+        timelines: { ...base.timelines, [jobId]: timeline() },
+        activityTimelines: { ...base.activityTimelines, [jobId]: activity() },
         // Hydrate plan steps from snapshot so plan survives page refresh
-        plans: {
-          ...s.plans,
-          [jobId]: (snapshot.steps ?? [])
-            .filter((p) => p.planStepId && p.label)
-            .map((p) => ({
-              planStepId: p.planStepId,
-              label: p.label,
-              status: (["done", "active", "pending", "skipped"].includes(p.status) ? p.status as PlanStep["status"] : "pending"),
-              summary: p.summary,
-              toolCount: p.toolCount,
-              filesWritten: p.filesWritten,
-              durationMs: p.durationMs,
-            })),
-        },
+        plans: { ...base.plans, [jobId]: plan() },
         // Hydrate secondary sessions (preflight, sidecars, monitors)
-        secondarySessions: {
-          ...s.secondarySessions,
-          [jobId]: Object.fromEntries(
-            (snapshot.secondarySessions ?? []).map((session) => {
-              const normalizedSession = normalizeSecondarySession(jobId, session);
-              return [normalizedSession.id, normalizedSession];
-            }),
-          ),
-        },
-        // Hydrate context handoffs
-        contextHandoffs: {
-          ...s.contextHandoffs,
-          [jobId]: (snapshot.contextHandoffs ?? []).map((handoff) => normalizeContextHandoff(jobId, handoff)),
-        },
+        secondarySessions: { ...base.secondarySessions, [jobId]: sessions() },
+        contextHandoffs: { ...base.contextHandoffs, [jobId]: handoffs() },
+        orchestrationEvents: { ...base.orchestrationEvents, [jobId]: orchestration },
       };
     });
   },
-
   dispatchSSEEvent: (eventType, data) => {
     const payload = data as Record<string, unknown>;
     if (
@@ -607,18 +698,20 @@ export const useStore = create<AppState>((set, get) => ({
       const jobId = payload.jobId;
       set((state) => ({ recipeVersions: { ...state.recipeVersions, [jobId]: (state.recipeVersions[jobId] ?? 0) + 1 } }));
     }
-    if (/^(job|recipe|permission|tracker)\./.test(eventType)) {
+    if (/^(job|recipe|permission|tracker|task_link)\./.test(eventType)) {
       set((state) => ({ projectBoardVersion: state.projectBoardVersion + 1 }));
     }
 
     // `snapshot` is a passthrough camelCase frame (not a traceforge event) and
     // never drives a derived state transition.
+    const jobsBefore = get().jobs;
     if (eventType === "snapshot") {
       const handler = sseHandlers[eventType];
       if (handler) {
         const update = handler(get(), payload, get, eventType);
         if (update !== null) set(update);
       }
+      markChangedJobs(jobsBefore, get().jobs, undefined);
       return;
     }
 
@@ -640,6 +733,9 @@ export const useStore = create<AppState>((set, get) => ({
       if (update !== null) set(update);
     }
 
+    // Any event that changed the job record orders later reads, except the
+    // primary update of a non-ordering event (progress headline).
+    if (derived || !NON_ORDERING_JOB_EVENTS.has(eventType)) markChangedJobs(jobsBefore, get().jobs, payload.jobId);
   },
   // ------------------------------------------------------------------
   // Terminal actions

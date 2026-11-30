@@ -7,7 +7,7 @@
 
 import { test, expect } from "@playwright/test";
 import type { Job, ProjectResponse } from "../src/api/types";
-import { makeProjectBoard, setupProjectBoardMocks, sseBody } from "./helpers";
+import { makeProjectBoard, setupProjectBoardMocks, sseStreamOnce } from "./helpers";
 
 test.describe("Health & Navigation", () => {
   test("loads the projects overview", async ({ page }) => {
@@ -221,24 +221,17 @@ test.describe("React #185 – kanban renders job cards without infinite loop", (
     await page.route(`**/api/jobs/${JOB_FIXTURE.id}`, async (route) => {
       await route.fulfill({ json: JOB_FIXTURE });
     });
+    const serveEvents = sseStreamOnce([
+      { event: "session.heartbeat", data: {} },
+      { event: "snapshot", data: { jobs: [JOB_FIXTURE, COMPLETED_JOB_FIXTURE], pendingApprovals: [] } },
+      { event: "job.state_changed", data: {
+        id: "board-state-1", session_id: JOB_FIXTURE.id, kind: "job.state_changed",
+        timestamp: JOB_FIXTURE.updatedAt, payload: { state: "running" }, metadata: {},
+      } },
+    ]);
     await page.route("**/api/events*", async (route) => {
       await released;
-      await route.fulfill({
-        status: 200,
-        headers: {
-          "Content-Type": "text/event-stream",
-          "Cache-Control": "no-cache",
-          "X-Accel-Buffering": "no",
-        },
-        body: sseBody([
-          { event: "session.heartbeat", data: {} },
-          { event: "snapshot", data: { jobs: [JOB_FIXTURE, COMPLETED_JOB_FIXTURE], pendingApprovals: [] } },
-          { event: "job.state_changed", data: {
-            id: "board-state-1", session_id: JOB_FIXTURE.id, kind: "job.state_changed",
-            timestamp: JOB_FIXTURE.updatedAt, payload: { state: "running" }, metadata: {},
-          } },
-        ]),
-      });
+      await serveEvents(route);
     });
 
     await page.goto(BOARD_PROJECT_URL);
