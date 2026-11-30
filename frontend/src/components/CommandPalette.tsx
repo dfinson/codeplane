@@ -199,7 +199,19 @@ export function CommandPalette() {
         if (!o) setQuery("");
       }}
     >
-      <DialogContent className="max-w-lg p-0 gap-0 overflow-hidden">
+      <DialogContent
+        className="max-w-lg p-0 gap-0 overflow-hidden"
+        onKeyDown={(e) => {
+          // Radix registers its Escape listener in a passive effect, so an Escape
+          // pressed right after opening can arrive first. It prevents default when
+          // it handles the key, so only act when it has not.
+          if (e.key === "Escape" && !e.defaultPrevented) {
+            e.preventDefault();
+            setOpen(false);
+            setQuery("");
+          }
+        }}
+      >
         <DialogTitle className="sr-only">Command palette</DialogTitle>
         <DialogDescription className="sr-only">Search jobs or jump to a page.</DialogDescription>
         <div className="flex items-center border-b border-border px-3 sm:pr-14">
