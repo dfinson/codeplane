@@ -160,6 +160,19 @@ def test_load_config_returns_defaults_when_missing(tmp_path: Path) -> None:
     assert config.repos == []
 
 
+def test_default_log_file_follows_codeplane_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import backend.config as config_module
+
+    home = tmp_path / "scratch-home"
+    monkeypatch.setenv("CODEPLANE_HOME", str(home))
+    monkeypatch.setattr(config_module, "_codeplane_dir", None)
+
+    init_config()
+    config = load_config()
+
+    assert Path(config.logging.file) == home.resolve() / "logs" / "server.log"
+
+
 def test_load_config_parses_yaml(tmp_path: Path) -> None:
     cfg_file = tmp_path / "config.yaml"
     cfg_file.write_text(

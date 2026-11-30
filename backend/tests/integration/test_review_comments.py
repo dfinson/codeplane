@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
+from unittest.mock import AsyncMock, MagicMock
 
 from sqlalchemy import delete, func, select
 
+from backend.models.api_schemas import CreateReviewCommentRequest, UpdateReviewCommentRequest
 from backend.models.db import JobRow, ReviewCommentRow
 from backend.persistence.diff_snapshot_repo import DiffSnapshotRepository
+from backend.persistence.review_comment_repo import ReviewCommentRepository
 from backend.services.artifacts.diff_service import DiffService
+from backend.services.artifacts.review_comment_service import ReviewCommentService
 
 if TYPE_CHECKING:
     from httpx import AsyncClient
@@ -167,3 +171,24 @@ class TestReviewComments:
             await session.commit()
             count = await session.scalar(select(func.count()).select_from(ReviewCommentRow))
         assert count == 0
+
+    async def test_writes_commit_before_returning(
+        self, session_factory: async_sessionmaker[AsyncSession], seed_job: SeedJobFn
+    ) -> None:
+        # A flush left for the request finalizer holds SQLite's write lock until
+        # the response is sent, starving other writers ("database is locked").
+        job_id, diff = await _job_with_diff(session_factory, seed_job)
+        jobs = MagicMock(get_job=AsyncMock())
+        diffs = MagicMock(job_diff=AsyncMock(return_value=diff))
+        async with session_factory() as session:
+            service = ReviewCommentService(ReviewCommentRepository(session), jobs, diffs)
+            root = await service.create(job_id, CreateReviewCommentRequest(file_path="app.py", body="root"))
+            assert not session.in_transaction()
+            await service.create(job_id, CreateReviewCommentRequest(parent_comment_id=root.id, body="reply"))
+            assert not session.in_transaction()
+            await service.update(job_id, root.id, UpdateReviewCommentRequest(resolved=True))
+            assert not session.in_transaction()
+            await service.delete(job_id, root.id)
+            assert not session.in_transaction()
+        async with session_factory() as session:
+            assert await session.scalar(select(func.count()).select_from(ReviewCommentRow)) == 0

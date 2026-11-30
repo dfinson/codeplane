@@ -102,7 +102,7 @@ native_mappings:
 
 logging:
   level: info
-  file: ~/.codeplane/logs/server.log
+  # file: defaults to logs/server.log under CODEPLANE_HOME (or ~/.codeplane)
   max_file_size_mb: 50
   backup_count: 3
 
@@ -159,7 +159,7 @@ class RetentionConfig:
 @dataclass
 class LoggingConfig:
     level: str = "info"
-    file: str = "~/.codeplane/logs/server.log"
+    file: str = field(default_factory=lambda: str(get_codeplane_dir() / "logs" / "server.log"))
     max_file_size_mb: int = 50
     backup_count: int = 3
 

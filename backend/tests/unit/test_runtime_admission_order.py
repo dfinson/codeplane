@@ -238,9 +238,12 @@ async def test_legacy_resume_cannot_declare_a_new_admission_before_previous_task
     runtime,
     session_factory,
     config,
+    monkeypatch,
 ):
     from backend.persistence.execution_admission_repo import ExecutionAdmissionRepository
+    from backend.services.runtime import resume as resume_module
 
+    monkeypatch.setattr(resume_module, "_EXECUTION_RELEASE_WAIT_S", 0.05)
     job = _make_job(repo=config.repos[0], state=JobState.review)
     job.sdk_session_id = "previous-native-session"
     await _create_db_job(session_factory, job)
@@ -257,3 +260,24 @@ async def test_legacy_resume_cannot_declare_a_new_admission_before_previous_task
         runtime._tasks.pop(job.id, None)
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
+
+
+async def test_legacy_resume_waits_for_a_previous_task_that_is_finishing(runtime, session_factory, config):
+    job = _make_job(repo=config.repos[0], state=JobState.review)
+    job.sdk_session_id = "previous-native-session"
+    await _create_db_job(session_factory, job)
+
+    async def finishing_teardown():
+        await asyncio.sleep(0.05)
+        runtime._tasks.pop(job.id, None)
+
+    previous = asyncio.create_task(finishing_teardown())
+    runtime._tasks[job.id] = previous
+    runtime._run_job_guarded = AsyncMock()
+
+    resumed = await runtime.resume_job(job.id, "Next admission")
+
+    assert previous.done()
+    assert resumed.session_count == 2
+    await asyncio.wait_for(runtime._tasks[job.id], timeout=5)
+    runtime._run_job_guarded.assert_awaited_once()

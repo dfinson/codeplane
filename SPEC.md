@@ -2562,7 +2562,7 @@ trail:
 
 logging:
   level: info
-  file: ~/.codeplane/logs/server.log
+  file: ~/.codeplane/logs/server.log   # default: logs/server.log under CODEPLANE_HOME
   max_file_size_mb: 50
   backup_count: 3
 
@@ -4340,7 +4340,7 @@ Every log line carries:
 
 #### Log Rotation
 
-Backend logs are written to `~/.codeplane/logs/server.log` using Python's `RotatingFileHandler`:
+Backend logs are written to `logs/server.log` under the CodePlane home (`CODEPLANE_HOME`, default `~/.codeplane`) unless `logging.file` overrides it, using Python's `RotatingFileHandler`:
 
 | Parameter | Default |
 |---|---|
@@ -4359,7 +4359,7 @@ Stdout does not show raw log lines. Instead, `cpl up` renders a live status disp
 - Aggregate metrics: jobs running, queued, completed, failed
 - Last few significant events (job created, completed, failed, approval requested)
 
-This provides an at-a-glance operational view without overwhelming the terminal. Full logs remain in `~/.codeplane/logs/server.log`.
+This provides an at-a-glance operational view without overwhelming the terminal. Full logs remain in the server log file (`logging.file`).
 
 ### 20.3 Failure Diagnostics
 
@@ -4419,7 +4419,7 @@ path `~/.codeplane/artifacts/{job_id}/`.
 
 #### 20.5.2 Server Log Collection
 
-The backend already writes all log output to `~/.codeplane/logs/server.log`.
+The backend already writes all log output to the server log file (`logging.file`).
 Per-job server log artifacts add **job-scoped extraction** on top of that:
 
 1. **During execution**, every structlog record that carries a `job_id` context

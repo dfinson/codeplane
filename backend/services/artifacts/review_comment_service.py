@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from backend.models.api_schemas import ReviewCommentResponse
 from backend.models.domain import ReviewCommentNotFoundError, StateConflictError
+from backend.persistence.database import get_write_lock
 
 if TYPE_CHECKING:
     from backend.models.api_schemas import (
@@ -60,6 +61,14 @@ class ReviewCommentService:
             outdated=cls._is_outdated(comment, files),
         )
 
+    async def _insert(self, **fields: Any) -> ReviewComment:
+        # Hold the app write lock from flush to commit. A flush left for the
+        # request finalizer keeps SQLite's write lock until the response is sent.
+        async with get_write_lock():
+            comment = await self._repo.create(**fields)
+            await self._repo.commit()
+        return comment
+
     async def _require(self, job_id: str, comment_id: str) -> ReviewComment:
         comment = await self._repo.get(job_id, comment_id)
         if comment is None:
@@ -76,7 +85,7 @@ class ReviewCommentService:
             parent = await self._require(job_id, body.parent_comment_id)
             if parent.parent_comment_id is not None:
                 raise StateConflictError("Reply to the thread's root comment, not to a reply")
-            comment = await self._repo.create(
+            comment = await self._insert(
                 job_id=job_id,
                 file_path=parent.file_path,
                 hunk_key=parent.hunk_key,
@@ -96,7 +105,7 @@ class ReviewCommentService:
             raise StateConflictError(f"{body.file_path} is not in job {job_id}'s current diff")
         if body.hunk_key is not None and all(h.hunk_key != body.hunk_key for h in diff_file.hunks):
             raise StateConflictError(f"Hunk {body.hunk_key} is not in {body.file_path}'s current diff")
-        comment = await self._repo.create(
+        comment = await self._insert(
             job_id=job_id,
             file_path=body.file_path,
             hunk_key=body.hunk_key,
@@ -114,12 +123,17 @@ class ReviewCommentService:
         comment = await self._require(job_id, comment_id)
         if body.resolved is not None and comment.parent_comment_id is not None:
             raise StateConflictError("Resolve the thread's root comment, not a reply")
-        updated = await self._repo.update(job_id, comment_id, body=body.body, resolved=body.resolved)
+        async with get_write_lock():
+            updated = await self._repo.update(job_id, comment_id, body=body.body, resolved=body.resolved)
+            await self._repo.commit()
         if updated is None:
             raise ReviewCommentNotFoundError(f"Review comment {comment_id} not found on job {job_id}")
         return self._to_response(updated, files)
 
     async def delete(self, job_id: str, comment_id: str) -> None:
         await self._jobs.get_job(job_id)
-        if not await self._repo.delete(job_id, comment_id):
+        async with get_write_lock():
+            deleted = await self._repo.delete(job_id, comment_id)
+            await self._repo.commit()
+        if not deleted:
             raise ReviewCommentNotFoundError(f"Review comment {comment_id} not found on job {job_id}")

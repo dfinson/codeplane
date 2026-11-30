@@ -104,13 +104,14 @@ class ReviewCommentRepository(BaseRepository):
         return self._to_domain(row)
 
     async def delete(self, job_id: str, comment_id: str) -> bool:
-        """Delete a comment; the database cascades to its replies.
-
-        Uses an ORM delete so the request session sees a flush and commits.
-        """
+        """Delete a comment; the database cascades to its replies."""
         row = await self._get_row(job_id, comment_id)
         if row is None:
             return False
         await self._session.delete(row)
         await self._session.flush()
         return True
+
+    async def commit(self) -> None:
+        """Commit pending writes so SQLite's write lock is released now, not after the response."""
+        await self._session.commit()

@@ -76,7 +76,7 @@ test.describe("Orchestration journeys (real backend)", () => {
     expect(childGraph.rootJobId).toBe(parent.id);
 
     await page.goto(`/jobs/${encodeURIComponent(parent.id)}`);
-    const parentNav = await openLineage(page);
+    const parentNav = await openLineage(page, parent.id);
     await expect(parentNav.getByText("No parent follow-up.")).toBeVisible();
     for (const child of children) {
       await expect(parentNav.locator(`a[href="/jobs/${encodeURIComponent(child.id)}"]`)).toBeVisible();
@@ -84,7 +84,7 @@ test.describe("Orchestration journeys (real backend)", () => {
 
     await parentNav.locator(`a[href="/jobs/${encodeURIComponent(children[0].id)}"]`).click();
     await expect(page).toHaveURL(new RegExp(`/jobs/${children[0].id}$`));
-    const childNav = await openLineage(page);
+    const childNav = await openLineage(page, children[0].id);
     await expect(childNav.getByText("Parent:")).toBeVisible();
     await expect(childNav.locator(`a[href="/jobs/${encodeURIComponent(parent.id)}"]`)).toBeVisible();
     await expect(childNav.getByText("No follow-ups on this page.")).toBeVisible();
@@ -111,7 +111,7 @@ test.describe("Orchestration journeys (real backend)", () => {
     for (const child of children) await waitForState(api, BASE, child.id, "canceled", 30_000);
 
     await page.goto(`/jobs/${encodeURIComponent(parent.id)}`);
-    const nav = await openLineage(page);
+    const nav = await openLineage(page, parent.id);
     for (const child of children) {
       const row = nav.locator("p", { has: page.locator(`a[href="/jobs/${encodeURIComponent(child.id)}"]`) });
       await expect(row).toContainText("(canceled)");
@@ -270,7 +270,7 @@ test.describe("Orchestration journeys (real backend)", () => {
     expect(((await chatJobs.json()) as { id: string }[]).map((j) => j.id)).toContain(jobId);
 
     // The job page the UI navigated to renders this job.
-    const nav = await openLineage(page);
+    const nav = await openLineage(page, jobId);
     await expect(nav.getByText("No parent follow-up.")).toBeVisible();
     await waitForState(api, BASE, jobId, "review");
   });
@@ -291,11 +291,11 @@ test.describe("Orchestration journeys (real backend)", () => {
     }
 
     await page.goto(`/jobs/${encodeURIComponent(parent.id)}`);
-    let nav = await openLineage(page);
+    let nav = await openLineage(page, parent.id);
     for (const child of children) await expect(nav.locator(`a[href="/jobs/${encodeURIComponent(child.id)}"]`)).toBeVisible();
 
     await page.reload();
-    nav = await openLineage(page);
+    nav = await openLineage(page, parent.id);
     for (const child of children) await expect(nav.locator(`a[href="/jobs/${encodeURIComponent(child.id)}"]`)).toBeVisible();
   });
 

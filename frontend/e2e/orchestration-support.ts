@@ -165,12 +165,24 @@ export async function seedDiffViaResume(
   return getDiff(api, base, job.id);
 }
 
-/** Open the session identity panel on a job page and return the lineage nav. */
-export async function openLineage(page: Page): Promise<Locator> {
-  const toggle = page.getByRole("button", { name: "Session details and peers" });
-  await expect(toggle).toBeVisible({ timeout: 15_000 });
-  if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
-  const nav = page.getByRole("navigation", { name: "Follow-up lineage" });
+/**
+ * Open the session identity panel for `jobId` and return its lineage nav.
+ *
+ * The panel is keyed by job ID, so after a client-side navigation the
+ * previous job's expanded panel can still be on screen for a moment before
+ * the new one mounts collapsed. Retry until the expanded panel shows this
+ * job's ID, so the caller never reads the previous job's lineage.
+ */
+export async function openLineage(page: Page, jobId: string): Promise<Locator> {
+  const panel = page.getByRole("region", { name: "Session identity and communication" });
+  const toggle = panel.getByRole("button", { name: "Session details and peers" });
+  const jobIdValue = panel.locator("dt", { hasText: /^Job ID$/ }).locator("xpath=following-sibling::dd[1]");
+  await expect(async () => {
+    await expect(toggle).toBeVisible({ timeout: 5_000 });
+    if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
+    await expect(jobIdValue).toHaveText(jobId, { timeout: 2_000 });
+  }).toPass({ timeout: 30_000, intervals: [250, 500, 1_000] });
+  const nav = panel.getByRole("navigation", { name: "Follow-up lineage" });
   await expect(nav).toBeVisible({ timeout: 10_000 });
   return nav;
 }

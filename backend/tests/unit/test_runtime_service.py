@@ -2311,6 +2311,123 @@ class TestStartOrEnqueueCapacitySafety:
         await runtime.shutdown()
 
 
+class TestQueueAdvance:
+    @staticmethod
+    def _record_starts(runtime: RuntimeService, monkeypatch: pytest.MonkeyPatch, *, startable: set[str]) -> list[str]:
+        """Replace ``_start_job`` with a recorder; only ``startable`` jobs occupy a slot."""
+        attempts: list[str] = []
+
+        async def fake_start(job: Job, **_kwargs: Any) -> None:
+            attempts.append(job.id)
+            if job.id in startable:
+                runtime._tasks[job.id] = asyncio.create_task(asyncio.sleep(60))
+
+        monkeypatch.setattr(runtime, "_start_job", fake_start)
+        return attempts
+
+    async def test_dequeue_skips_a_job_whose_claim_was_lost(
+        self,
+        runtime: RuntimeService,
+        session_factory: async_sessionmaker[AsyncSession],
+        config: CPLConfig,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        for job_id in ("lost", "next"):
+            await _create_db_job(session_factory, _make_job(job_id=job_id, repo=config.repos[0]))
+        attempts = self._record_starts(runtime, monkeypatch, startable={"next"})
+
+        await runtime._dequeue_next()
+
+        assert set(attempts) == {"lost", "next"}
+        assert "next" in runtime._tasks
+
+    async def test_dequeue_drops_a_waiting_start_whose_job_already_ended(
+        self,
+        runtime: RuntimeService,
+        session_factory: async_sessionmaker[AsyncSession],
+        config: CPLConfig,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        await _create_db_job(session_factory, _make_job(job_id="ended", repo=config.repos[0], state=JobState.canceled))
+        await _create_db_job(session_factory, _make_job(job_id="queued", repo=config.repos[0]))
+        runtime._pending_starts["ended"] = ("resume", "sdk-ended")
+        attempts = self._record_starts(runtime, monkeypatch, startable={"queued"})
+
+        await runtime._dequeue_next()
+
+        assert attempts == ["queued"]
+        assert "ended" not in runtime._pending_starts
+
+    async def test_cancel_discards_the_waiting_start(self, runtime: RuntimeService) -> None:
+        runtime._pending_starts["job-1"] = ("resume", "sdk-1")
+        runtime._queued_override_prompts["job-1"] = "resume"
+        runtime._queued_resume_session_ids["job-1"] = "sdk-1"
+
+        await runtime.cancel("job-1")
+
+        assert "job-1" not in runtime._pending_starts
+        assert "job-1" not in runtime._queued_override_prompts
+        assert "job-1" not in runtime._queued_resume_session_ids
+
+    async def test_canceling_a_queued_job_starts_the_next_one(
+        self,
+        runtime: RuntimeService,
+        session_factory: async_sessionmaker[AsyncSession],
+        config: CPLConfig,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        await _create_db_job(session_factory, _make_job(job_id="canceled", repo=config.repos[0]))
+        await _create_db_job(session_factory, _make_job(job_id="waiting", repo=config.repos[0]))
+        attempts = self._record_starts(runtime, monkeypatch, startable={"waiting"})
+
+        await runtime.cancel_job("canceled")
+
+        assert attempts == ["waiting"]
+        assert "waiting" in runtime._tasks
+
+    async def test_fail_job_retries_after_a_database_lock(
+        self,
+        runtime: RuntimeService,
+        session_factory: async_sessionmaker[AsyncSession],
+        config: CPLConfig,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        from sqlalchemy.exc import OperationalError
+
+        import backend.services.runtime.service as runtime_module
+        from backend.persistence.job_repo import JobRepository
+
+        await _create_db_job(session_factory, _make_job(job_id="job-1", repo=config.repos[0], state=JobState.running))
+        monkeypatch.setattr(runtime_module, "_FAIL_JOB_RETRY_DELAY_S", 0)
+        make_service = runtime._make_job_service
+        locked_attempts = 0
+
+        def make_locked_once(session: AsyncSession) -> Any:
+            service = make_service(session)
+            transition = service.transition_state
+
+            async def transition_state(*args: Any, **kwargs: Any) -> Any:
+                nonlocal locked_attempts
+                if locked_attempts == 0:
+                    locked_attempts += 1
+                    raise OperationalError("UPDATE jobs", {}, Exception("database is locked"))
+                return await transition(*args, **kwargs)
+
+            service.transition_state = transition_state
+            return service
+
+        monkeypatch.setattr(runtime, "_make_job_service", make_locked_once)
+
+        await runtime._fail_job("job-1", "boom")
+
+        async with session_factory() as session:
+            job = await JobRepository(session).get("job-1")
+        assert locked_attempts == 1
+        assert job is not None
+        assert job.state == JobState.failed
+        assert job.failure_reason == "boom"
+
+
 # ---------------------------------------------------------------------------
 # Stall detection — arbiter reliability
 # ---------------------------------------------------------------------------
