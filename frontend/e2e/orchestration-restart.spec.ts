@@ -7,11 +7,6 @@
  * because the fake agent never emits `###` headings or file references; the
  * read path (story API, anchors, Story view) is exercised for real.
  */
-import { spawn, execFileSync, type ChildProcess } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
-import process from "node:process";
 import { expect, test } from "@playwright/test";
 import {
   createJobAndWaitReview,
@@ -22,72 +17,9 @@ import {
   type DiffFile,
   type SeededProject,
 } from "./orchestration-support";
+import { OwnServer } from "./own-server";
 
 const PORT = 18770;
-const BASE = `http://127.0.0.1:${PORT}`;
-const REPO_ROOT = path.resolve("..");
-
-let server: ChildProcess | null = null;
-let output = "";
-
-async function startServer(home: string): Promise<void> {
-  server = spawn("uv", ["run", "--frozen", "cpl", "up", "--skip-preflight", "--dev", "--port", String(PORT)], {
-    cwd: REPO_ROOT,
-    env: { ...process.env, CODEPLANE_HOME: home, CODEPLANE_E2E_FAKE_AGENT: "1" },
-    stdio: ["ignore", "pipe", "pipe"],
-    detached: process.platform !== "win32",
-  });
-  const owned = server;
-  owned.stdout?.on("data", (chunk: { toString(): string }) => { output += chunk.toString(); });
-  owned.stderr?.on("data", (chunk: { toString(): string }) => { output += chunk.toString(); });
-  for (let count = 0; count < 240; count++) {
-    if (owned.exitCode !== null) throw new Error(`Server exited early:\n${output}`);
-    try {
-      if ((await fetch(`${BASE}/api/health`)).ok) return;
-    } catch {
-      /* Wait for this journey's own server. */
-    }
-    await new Promise((resolve) => setTimeout(resolve, 500));
-  }
-  throw new Error(`Server did not become ready:\n${output}`);
-}
-
-async function stopServer(): Promise<void> {
-  const owned = server;
-  server = null;
-  if (!owned || owned.exitCode !== null || owned.pid === undefined) return;
-  const exited = new Promise<void>((resolve) => owned.once("exit", () => resolve()));
-  if (process.platform === "win32") {
-    execFileSync("taskkill", ["/PID", String(owned.pid), "/T", "/F"], { stdio: "pipe" });
-  } else {
-    process.kill(-owned.pid, "SIGTERM");
-    const timer = setTimeout(() => { try { process.kill(-owned.pid!, "SIGKILL"); } catch { /* already gone */ } }, 15_000);
-    await exited;
-    clearTimeout(timer);
-  }
-  await exited;
-  // The port must be free before the restart reuses it.
-  await expect
-    .poll(async () => {
-      try {
-        await fetch(`${BASE}/api/health`);
-        return "listening";
-      } catch {
-        return "stopped";
-      }
-    }, { timeout: 20_000 })
-    .toBe("stopped");
-}
-
-/** Run a Python snippet against the stopped server's SQLite store. */
-function sqlite(home: string, script: string, env: Record<string, string>): string {
-  return execFileSync("uv", ["run", "--frozen", "python", "-"], {
-    cwd: REPO_ROOT,
-    input: script,
-    env: { ...process.env, CPL_DB: path.join(home, "data.db"), ...env },
-    encoding: "utf8",
-  });
-}
 
 const SEED_STORY_VERSION = String.raw`
 import json, os, sqlite3, uuid
@@ -119,11 +51,11 @@ interface StoryBlockOut {
 test.describe("Orchestration restart journey (own server)", () => {
   test("diff-snapshot-restart: diff, level-3 heading and file anchors survive a backend restart", async ({ page }) => {
     test.setTimeout(300_000);
-    const home = mkdtempSync(path.join(tmpdir(), "cpl-orch-restart-home-"));
-    writeFileSync(path.join(home, "config.yaml"), `server:\n  host: 127.0.0.1\n  port: ${PORT}\n`);
+    const own = new OwnServer(PORT, "orch-restart");
+    const BASE = own.base;
     let project: SeededProject | null = null;
     try {
-      await startServer(home);
+      await own.start();
       const api = page.request;
       const tag = uniqueTag();
       project = await createRepoAndProject(api, BASE, tag);
@@ -144,7 +76,7 @@ test.describe("Orchestration restart journey (own server)", () => {
         }, { timeout: 120_000, intervals: [2_000] })
         .toBe(true);
 
-      await stopServer();
+      await own.stop();
 
       const heading = `Sub-heading ${tag}`;
       const story = {
@@ -158,14 +90,14 @@ test.describe("Orchestration restart journey (own server)", () => {
         has_decisions: false,
         has_backtracks: false,
       };
-      const seededDb = JSON.parse(sqlite(home, SEED_STORY_VERSION, { CPL_JOB: job.id, CPL_STORY: JSON.stringify(story) })) as {
+      const seededDb = JSON.parse(own.python(SEED_STORY_VERSION, { CPL_JOB: job.id, CPL_STORY: JSON.stringify(story) })) as {
         snapshots: number;
         removedDiffEvents: number;
         version: number;
       };
       expect(seededDb.snapshots).toBeGreaterThanOrEqual(1);
 
-      await startServer(home);
+      await own.start();
 
       // G14: with diff.updated events gone and the worktree not live, only diff_snapshots can serve this.
       const after: DiffFile[] = await getDiff(api, BASE, job.id);
@@ -191,12 +123,8 @@ test.describe("Orchestration restart journey (own server)", () => {
       await expect(page.getByText("Files · 1")).toBeVisible();
       await expect(page.getByText(fileName).first()).toBeVisible();
     } finally {
-      await stopServer();
-      const serverLog = test.info().outputPath("restart-server.log");
-      writeFileSync(serverLog, output);
-      await test.info().attach("restart-server.log", { path: serverLog, contentType: "text/plain" });
+      await own.dispose(test.info(), "restart-server.log");
       project?.cleanup();
-      rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });
     }
   });
 });
