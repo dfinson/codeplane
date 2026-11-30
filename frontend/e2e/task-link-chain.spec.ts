@@ -90,14 +90,14 @@ test.describe("Task-link chain journey (own server)", () => {
       const current = chain.locator('li[aria-current="step"]');
       await expect(current).toHaveCount(1);
       await expect(current).toContainText(`${tag}-2-build (this task)`);
-      await expect(current).toContainText("waiting");
-      await expect(chainEntry(chain, `${tag}-1-design`)).toContainText("ready");
+      await expect(current.getByText("waiting", { exact: true })).toBeVisible();
+      await expect(chainEntry(chain, `${tag}-1-design`).getByText("ready", { exact: true })).toBeVisible();
       await expect(chainEntry(chain, `${tag}-1-design`).getByRole("link", { name: "Open Job" })).toHaveCount(0);
 
       // Unblocks lists the successor, and the predecessor card shows the unmet delivery condition.
       const unblocks = inspector.locator('section[aria-label="Unblocks"]');
       await expect(unblocks.getByRole("link", { name: `${tag}-3-ship` })).toBeVisible();
-      await expect(unblocks).toContainText("waiting");
+      await expect(unblocks.getByText("waiting", { exact: true })).toBeVisible();
       await expect(inspector.getByText("Not satisfied / No Job / No delivery resolution")).toBeVisible();
       await expect(inspector.getByRole("button", { name: "Start inspected task" })).toBeDisabled();
 
@@ -112,7 +112,8 @@ test.describe("Task-link chain journey (own server)", () => {
       await expect(page).toHaveURL(taskUrl(build.id));
       await expect(chain.locator('li[aria-current="step"]')).toContainText(`${tag}-2-build (this task)`);
 
-      // Start the root outside this page. The open chain view picks the change up live.
+      // Start the root outside this page. The open chain view picks the change up live, without a reload.
+      await page.evaluate(() => { (window as unknown as { __chainNoReload?: boolean }).__chainNoReload = true; });
       const startRes = await api.post(
         `${BASE}/api/settings/projects/${encodeURIComponent(project.id)}/task-links/${encodeURIComponent(design.id)}/start`,
       );
@@ -125,8 +126,10 @@ test.describe("Task-link chain journey (own server)", () => {
         `/jobs/${encodeURIComponent(designJobId!)}`,
         { timeout: 30_000 },
       );
-      await expect(designEntry).not.toContainText("ready");
+      await expect(designEntry.getByText("ready", { exact: true })).toHaveCount(0);
       await expect(inspector.getByRole("link", { name: "Open predecessor Job" })).toBeVisible({ timeout: 30_000 });
+      await expect(page).toHaveURL(taskUrl(build.id));
+      expect(await page.evaluate(() => (window as unknown as { __chainNoReload?: boolean }).__chainNoReload)).toBe(true);
 
       // Merging the root's Job is the delivery that unblocks the build task, which then spawns its own Job.
       await waitForState(api, BASE, designJobId!, "review", 120_000);
@@ -137,7 +140,7 @@ test.describe("Task-link chain journey (own server)", () => {
       expect(((await resolveRes.json()) as { resolution: string }).resolution).toBe("merged");
       expect((await getJob(api, BASE, designJobId!)).state).toBe("completed");
 
-      await expect(designEntry).toContainText("completed", { timeout: 60_000 });
+      await expect(designEntry.getByText("completed", { exact: true })).toBeVisible({ timeout: 60_000 });
       await expect(inspector.getByText("Satisfied / completed / merged")).toBeVisible({ timeout: 60_000 });
       const linkedJob = inspector.getByRole("link", { name: "Open linked Job" });
       await expect(linkedJob).toBeVisible({ timeout: 60_000 });
@@ -153,8 +156,11 @@ test.describe("Task-link chain journey (own server)", () => {
       };
       expect(tasks.items.find((t) => t.id === build.id)?.jobId).toBe(buildJobId);
     } finally {
-      await own.dispose(test.info(), "task-chain-server.log");
-      project?.cleanup();
+      try {
+        await own.dispose(test.info(), "task-chain-server.log");
+      } finally {
+        project?.cleanup();
+      }
     }
   });
 });

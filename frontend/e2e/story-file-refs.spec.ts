@@ -73,8 +73,13 @@ test("clicking a file in the story opens Changes at the anchored hunk", async ({
 
   await fileLink.click();
 
-  // Changes replaces the Story view and Monaco highlights the anchored lines.
-  await expect(page.locator(".story-anchor-line").first()).toBeVisible({ timeout: 20_000 });
-  await expect(page.locator(".story-anchor-line-margin").first()).toBeVisible();
-  await expect(page.locator('button[title^="Open README.md"]')).toHaveCount(0);
+  // Changes replaces the Story view, selects README.md and Monaco highlights exactly the anchored lines.
+  await expect(page.locator('button[title^="Open README.md"]')).toHaveCount(0, { timeout: 20_000 });
+  const selected = page.locator('[data-testid="diff-file-row"][aria-current="true"]');
+  await expect(selected).toHaveCount(1);
+  await expect(selected).toContainText("README.md");
+  const lineCount = anchor!.endLine - anchor!.startLine + 1;
+  await expect(page.locator(".story-anchor-line")).toHaveCount(lineCount, { timeout: 20_000 });
+  await expect(page.locator(".story-anchor-line-margin")).toHaveCount(lineCount);
+  await expect(page.locator(".story-anchor-line").first()).toBeVisible();
 });

@@ -8,9 +8,27 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import process from "node:process";
+import { fileURLToPath } from "node:url";
 import { expect, type TestInfo } from "@playwright/test";
 
-const REPO_ROOT = path.resolve("..");
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+
+async function answers(url: string): Promise<boolean> {
+  try {
+    await fetch(url);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function signalGroup(pid: number, signal: NodeJS.Signals): void {
+  try {
+    process.kill(-pid, signal);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "ESRCH") throw err;
+  }
+}
 
 export class OwnServer {
   readonly base: string;
@@ -25,6 +43,10 @@ export class OwnServer {
   }
 
   async start(): Promise<void> {
+    if (await answers(`${this.base}/api/health`)) {
+      throw new Error(`Port ${this.port} already answers, so this journey cannot own a server there.`);
+    }
+    this.output = "";
     const owned = spawn("uv", ["run", "--frozen", "cpl", "up", "--skip-preflight", "--dev", "--port", String(this.port)], {
       cwd: REPO_ROOT,
       env: { ...process.env, CODEPLANE_HOME: this.home, CODEPLANE_E2E_FAKE_AGENT: "1" },
@@ -49,35 +71,35 @@ export class OwnServer {
   async stop(): Promise<void> {
     const owned = this.server;
     this.server = null;
-    if (!owned || owned.exitCode !== null || owned.pid === undefined) return;
-    const exited = new Promise<void>((resolve) => owned.once("exit", () => resolve()));
-    if (process.platform === "win32") {
-      try {
-        execFileSync("taskkill", ["/PID", String(owned.pid), "/T", "/F"], { stdio: "pipe" });
-      } catch {
-        // taskkill /T exits non-zero when a tree member is already gone or refuses termination.
-        // The port poll below is the real check that the server stopped.
+    if (owned && owned.pid !== undefined) {
+      const pid = owned.pid;
+      const exited = owned.exitCode !== null || owned.signalCode !== null
+        ? Promise.resolve()
+        : new Promise<void>((resolve) => owned.once("exit", () => resolve()));
+      if (process.platform === "win32") {
         if (owned.exitCode === null) {
-          try { execFileSync("taskkill", ["/PID", String(owned.pid), "/F"], { stdio: "pipe" }); } catch { /* already gone */ }
+          try {
+            execFileSync("taskkill", ["/PID", String(pid), "/T", "/F"], { stdio: "pipe" });
+          } catch {
+            // taskkill /T exits non-zero when a tree member is already gone or refuses termination.
+            // The port poll below is the real check that the server stopped.
+            if (owned.exitCode === null) {
+              try { execFileSync("taskkill", ["/PID", String(pid), "/F"], { stdio: "pipe" }); } catch { /* already gone */ }
+            }
+          }
         }
+        await exited;
+      } else {
+        // Signal the whole group even when the uv parent already exited, so a surviving server child stops too.
+        signalGroup(pid, "SIGTERM");
+        const timer = setTimeout(() => signalGroup(pid, "SIGKILL"), 15_000);
+        await exited;
+        clearTimeout(timer);
       }
-    } else {
-      process.kill(-owned.pid, "SIGTERM");
-      const timer = setTimeout(() => { try { process.kill(-owned.pid!, "SIGKILL"); } catch { /* already gone */ } }, 15_000);
-      await exited;
-      clearTimeout(timer);
     }
-    await exited;
     // The port must be free before a restart reuses it.
     await expect
-      .poll(async () => {
-        try {
-          await fetch(`${this.base}/api/health`);
-          return "listening";
-        } catch {
-          return "stopped";
-        }
-      }, { timeout: 20_000 })
+      .poll(async () => ((await answers(`${this.base}/api/health`)) ? "listening" : "stopped"), { timeout: 20_000 })
       .toBe("stopped");
   }
 
@@ -93,10 +115,16 @@ export class OwnServer {
 
   /** Stop the server, attach its log to the test and delete the scratch home. */
   async dispose(info: TestInfo, logName: string): Promise<void> {
-    await this.stop();
-    const serverLog = info.outputPath(logName);
-    writeFileSync(serverLog, this.output);
-    await info.attach(logName, { path: serverLog, contentType: "text/plain" });
-    rmSync(this.home, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });
+    try {
+      await this.stop();
+    } finally {
+      try {
+        const serverLog = info.outputPath(logName);
+        writeFileSync(serverLog, this.output);
+        await info.attach(logName, { path: serverLog, contentType: "text/plain" });
+      } finally {
+        rmSync(this.home, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });
+      }
+    }
   }
 }

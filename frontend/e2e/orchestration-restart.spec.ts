@@ -123,8 +123,11 @@ test.describe("Orchestration restart journey (own server)", () => {
       await expect(page.getByText("Files · 1")).toBeVisible();
       await expect(page.getByText(fileName).first()).toBeVisible();
     } finally {
-      await own.dispose(test.info(), "restart-server.log");
-      project?.cleanup();
+      try {
+        await own.dispose(test.info(), "restart-server.log");
+      } finally {
+        project?.cleanup();
+      }
     }
   });
 });

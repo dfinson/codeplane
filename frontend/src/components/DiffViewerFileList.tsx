@@ -161,6 +161,8 @@ export function DiffViewerFileList({
           return (
             <div key={i} className="flex flex-col">
               <div
+                data-testid="diff-file-row"
+                aria-current={i === selectedIdx ? "true" : undefined}
                 className={cn(
                   "flex items-center gap-1.5 px-2 py-2 text-sm transition-colors w-full",
                   i === selectedIdx ? "bg-accent" : "hover:bg-accent/50",
