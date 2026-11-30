@@ -3058,10 +3058,10 @@ class RuntimeService:
             async with self._session_factory() as session:
                 canceled = await self._make_job_service(session).cancel_job(job_id)
                 await session.commit()
-        if job.source == JobSource.managed:
-            await self.cancel(job_id)
         attempted: set[str] = set()
         try:
+            if job.source == JobSource.managed:
+                await self.cancel(job_id)
             while cascade:
                 for child in descendants:
                     attempted.add(child.id)
@@ -3555,6 +3555,8 @@ class RuntimeService:
                     return
                 job, override_prompt, resume_sdk_session_id = candidate
                 tried.add(job.id)
+                if self._shutting_down:
+                    return
                 try:
                     await self._start_job(
                         job,
@@ -3562,13 +3564,20 @@ class RuntimeService:
                         resume_sdk_session_id=resume_sdk_session_id,
                     )
                 except Exception:
+                    if self._shutting_down:
+                        return
                     log.error("dequeue_start_failed", job_id=job.id, exc_info=True)
                 started = job.id in self._tasks
                 if not started:
                     log.info("dequeue_candidate_not_started", job_id=job.id)
                 # A queued job's resume context is kept until it starts, so a start
                 # that fails while the job stays queued can still resume it later.
-                if started or not await self._is_queued(job.id):
+                try:
+                    release_context = started or not await self._is_queued(job.id)
+                except Exception:
+                    log.error("dequeue_queued_check_failed", job_id=job.id, exc_info=True)
+                    release_context = False
+                if release_context:
                     self._queued_override_prompts.pop(job.id, None)
                     self._queued_resume_session_ids.pop(job.id, None)
 
