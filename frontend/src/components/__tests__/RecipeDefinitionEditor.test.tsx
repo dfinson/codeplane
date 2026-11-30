@@ -339,6 +339,8 @@ describe("RecipeDefinitionEditor", () => {
     expect(vi.mocked(createRecipeDraft).mock.calls[0]?.[0].steps?.[0]?.runner).toEqual({
       kind: "map", items: "files", itemKey: "path", maxIterations: 25, step: template,
     });
+    await waitFor(() => expect(fetchRecipe).toHaveBeenCalledWith("draft-1"));
+    await waitFor(() => expect(screen.queryByText("Loading recipe...")).not.toBeInTheDocument());
     await screen.findByText("Draft version 1");
     fireEvent.change(screen.getByLabelText("Runner kind"), { target: { value: "loop" } });
     expect(screen.queryByLabelText("Map items")).not.toBeInTheDocument();
