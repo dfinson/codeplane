@@ -84,7 +84,9 @@ class TelemetryAnalyticsRepository(BaseRepository):
 
         result = await self._session.execute(
             currency_query(
-                f"SELECT * FROM job_telemetry_summary{where} "  # noqa: S608
+                "SELECT job_telemetry_summary.*, "  # noqa: S608
+                "(SELECT pj.parent_job_id FROM main.jobs pj WHERE pj.id = job_telemetry_summary.job_id) "
+                f"AS parent_job_id FROM job_telemetry_summary{where} "
                 f"ORDER BY {sort_col} {direction} LIMIT :limit OFFSET :offset"
             ),
             params,

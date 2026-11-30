@@ -284,9 +284,11 @@ export interface StoryResponse {
   hasDecisions: boolean;
   hasBacktracks: boolean;
   pending?: boolean;
+  version?: number | null;
+  versionCount: number;
 }
 
-// --- Review signal types ---
+export type StoryVersionSummary = components["schemas"]["StoryVersionSummary"];
 
 export interface TestCoModification {
   turnId: string | null;

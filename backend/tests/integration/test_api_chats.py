@@ -314,6 +314,27 @@ class TestLaunchJobFromChat:
         assert resp_1.json()["id"] != resp_2.json()["id"]
 
     @pytest.mark.asyncio
+    async def test_chat_jobs_lists_launched_jobs_newest_first(self, client: AsyncClient, app: FastAPI) -> None:
+        chat_id = (await client.post("/api/chats", json={"title": "Launcher"})).json()["id"]
+        other_chat_id = (await client.post("/api/chats", json={"title": "Other"})).json()["id"]
+        first = (await client.post(f"/api/chats/{chat_id}/launch-job", json={"repo": "/test/repo"})).json()["id"]
+        second = (await client.post(f"/api/chats/{chat_id}/launch-job", json={"repo": "/test/repo"})).json()["id"]
+        await client.post(f"/api/chats/{other_chat_id}/launch-job", json={"repo": "/test/repo"})
+
+        resp = await client.get(f"/api/chats/{chat_id}/jobs")
+
+        assert resp.status_code == 200
+        jobs = resp.json()
+        assert [job["id"] for job in jobs] == [second, first]
+        assert {job["chatId"] for job in jobs} == {chat_id}
+        assert {job["projectId"] for job in jobs} == {self.project_id}
+
+    @pytest.mark.asyncio
+    async def test_chat_jobs_for_missing_chat_returns_404(self, client: AsyncClient, app: FastAPI) -> None:
+        resp = await client.get("/api/chats/does-not-exist/jobs")
+        assert resp.status_code == 404
+
+    @pytest.mark.asyncio
     async def test_launch_job_settles_null_project_id(self, client: AsyncClient, app: FastAPI) -> None:
         create_resp = await client.post("/api/chats", json={"title": "Global-nav chat"})
         chat_id = create_resp.json()["id"]
@@ -366,7 +387,6 @@ async def _seed_project_and_task_link(
                 project_id=project_id,
                 repo_path=repo_path,
                 story_node_id=story_node_id,
-                depends_on="[]",
                 job_id=None,
                 tracker_ticket_ref=None,
                 prompt_override=None,

@@ -1258,6 +1258,43 @@ class TestOnEventCallback:
         assert len(fc) == 1
 
     @pytest.mark.asyncio
+    async def test_subagent_lifecycle_maps_to_agent_events(self, adapter: CopilotAdapter) -> None:
+        from datetime import timedelta
+
+        sid, queue, session = await self._setup_session(adapter)
+
+        started = _FakeEventData(
+            tool_call_id="call-1",
+            agent_name="explore",
+            agent_display_name="Explorer",
+            agent_description="Reads code",
+            parent_id="call-0",
+        )
+        await self._fire(session, _FakeSdkSessionEvent("subagent.started", started))
+        await self._fire(
+            session,
+            _FakeSdkSessionEvent(
+                "subagent.completed", _FakeEventData(tool_call_id="call-1", duration=timedelta(seconds=2))
+            ),
+        )
+        await self._fire(
+            session,
+            _FakeSdkSessionEvent("subagent.failed", _FakeEventData(tool_call_id="call-2", error="boom")),
+        )
+        await self._fire(session, _FakeSdkSessionEvent("subagent.started", _FakeEventData(agent_name="no-id")))
+
+        agent_kinds = {EventKind.agent_spawned, EventKind.agent_completed, EventKind.agent_failed}
+        events = [e for e in self._drain_queue(queue) if e.kind in agent_kinds]
+        assert [e.kind for e in events] == [EventKind.agent_spawned, EventKind.agent_completed, EventKind.agent_failed]
+        assert events[0].payload["agent_id"] == "call-1"
+        assert events[0].payload["parent_agent_id"] == "call-0"
+        assert events[0].payload["name"] == "Explorer"
+        assert events[0].payload["description"] == "Reads code"
+        assert events[1].payload["duration_ms"] == 2000
+        assert events[2].payload["agent_id"] == "call-2"
+        assert events[2].payload["error"] == "boom"
+
+    @pytest.mark.asyncio
     async def test_unknown_event_type_ignored(self, adapter: CopilotAdapter) -> None:
         sid, queue, session = await self._setup_session(adapter)
 

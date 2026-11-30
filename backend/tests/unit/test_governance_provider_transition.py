@@ -10,8 +10,15 @@ from backend.cli import cli
 from backend.models.domain import StateConflictError
 from backend.models.execution_contracts import ImplementationPin
 from backend.services.action_policy.production import StandaloneGovernance
+from backend.tests.governance_db import application_db
 from backend.tests.unit.test_approval_service import session_factory as session_factory
 from backend.tests.unit.test_standalone_root import recovery_runtime as recovery_runtime
+
+
+@pytest.fixture(autouse=True)
+def governance_application_db(tmp_path):
+    """StandaloneGovernance keeps its ledger in tmp_path/data.db, which must exist before start()."""
+    return application_db(tmp_path, "job-1", "job-2")
 
 
 async def test_final_runtime_does_not_discover_or_construct_retained_policy(recovery_runtime):

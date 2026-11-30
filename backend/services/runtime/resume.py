@@ -9,6 +9,7 @@ This module handles:
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from dataclasses import replace as dataclass_replace
 from datetime import UTC, datetime
@@ -65,9 +66,29 @@ def _normalize_resume_instruction(instruction: str | None) -> str:
     return normalized or _DEFAULT_RESUME_INSTRUCTION
 
 
+_EXECUTION_RELEASE_WAIT_S = 10.0
+
+
 def _require_legacy_execution_released(host: RuntimeService, job_id: str) -> None:
     if job_id in host._tasks or job_id in host._starting_tasks:
         raise StateConflictError("The previous execution is still releasing this Job; a new admission cannot start yet")
+
+
+async def _await_legacy_execution_released(host: RuntimeService, job_id: str) -> None:
+    """Give a finishing execution a bounded window to release before admitting a new one.
+
+    A job reaches review before its task finishes teardown, so an immediate resume
+    would otherwise be refused. Never cancels the previous task.
+    """
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + _EXECUTION_RELEASE_WAIT_S
+    while True:
+        previous = host._tasks.get(job_id) or host._starting_tasks.get(job_id)
+        remaining = deadline - loop.time()
+        if previous is None or remaining <= 0:
+            break
+        await asyncio.wait({previous}, timeout=remaining)
+    _require_legacy_execution_released(host, job_id)
 
 
 async def ensure_resumable_worktree(host: RuntimeService, job_repo: JobRepository, job: Job) -> Job:
@@ -401,7 +422,7 @@ async def resume_job(host: RuntimeService, job_id: str, instruction: str | None 
     IntegrationPolicy(host._config).require_enabled(original.sdk)
     if original.source != JobSource.managed:
         raise StateConflictError("Native sessions must be resumed through their owning CLI")
-    _require_legacy_execution_released(host, job_id)
+    await _await_legacy_execution_released(host, job_id)
     normalized_instruction = _normalize_resume_instruction(instruction)
 
     async with host._session_factory() as session:
@@ -660,6 +681,14 @@ async def create_followup_job(host: RuntimeService, job_id: str, instruction: st
                     "summary": f"Continuing from parent job '{parent_label}'",
                     "content": override_prompt,
                 },
+            )
+        )
+        await host._event_bus.publish(
+            new_event(
+                session_id=original.id,
+                timestamp=datetime.now(UTC),
+                kind=EventKind.job_child_created,
+                payload={"child_job_id": followup.id, "origin": "follow_up", "task_link_id": None},
             )
         )
 

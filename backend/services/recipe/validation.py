@@ -14,6 +14,8 @@ from backend.models.schemas.recipes import (
     RecipeCommandRunner,
     RecipeHumanRunner,
     RecipeLiteralBinding,
+    RecipeLoopRunner,
+    RecipeMapRunner,
     RecipeOutputBinding,
     RecipeParameterBinding,
     RecipeValidationIssue,
@@ -311,9 +313,77 @@ def validate_definition(
                     "Required outputs need a successful producer or explicit human decision dependency.",
                 )
 
+    def check_template(step: RecipeStep, template: RecipeStep, path: str, bound: set[str]) -> None:
+        """Iterated templates run as one bounded, ungated node pinned under their map or loop."""
+        nested = template.runner
+        if isinstance(nested, RecipeHumanRunner | RecipeBlockRunner | RecipeMapRunner | RecipeLoopRunner):
+            error(f"{path}.runner", "invalid_template", "Iterated templates must use an agent or command runner.")
+        if not set(template.capabilities) <= set(step.capabilities):
+            error(f"{path}.capabilities", "template_capabilities", "Declare every template capability on this step.")
+        if template.retry.max_attempts != 1 or template.depends_on:
+            error(path, "template_control", "Iterated templates cannot retry or depend on other steps.")
+        if isinstance(nested, RecipeAgentRunner) and not template.instructions.strip():
+            error(f"{path}.instructions", "missing_instructions", "Agent steps need explicit instructions.")
+        if isinstance(nested, RecipeCommandRunner):
+            if not nested.argv or not isinstance(nested.argv[0], str) or not nested.argv[0]:
+                error(f"{path}.runner.argv", "missing_command", "Supply an executable and exact argument list.")
+            if any(not isinstance(arg, str) and arg.input not in template.inputs for arg in nested.argv):
+                error(f"{path}.runner.argv", "missing_command_input", "Command arguments must bind declared inputs.")
+            if "shell" not in template.capabilities:
+                error(f"{path}.capabilities", "missing_capability", "Command steps require the shell capability.")
+        if "write" in template.capabilities and template.workspace.mode not in {"mutable", "isolated"}:
+            error(f"{path}.workspace", "write_workspace", "Writers need a mutable or isolated workspace.")
+        for name, port in template.inputs.items():
+            binding = port.binding
+            if binding is None:
+                error(f"{path}.inputs.{name}", "missing_binding", "Bind this input to a parameter or literal.")
+            elif isinstance(binding, RecipeOutputBinding):
+                error(
+                    f"{path}.inputs.{name}",
+                    "template_output_binding",
+                    "Iterated templates cannot bind step outputs. Pass values through the parent's inputs.",
+                )
+            elif isinstance(binding, RecipeLiteralBinding):
+                if not value_matches(binding.value, port.type):
+                    error(f"{path}.inputs.{name}", "type_mismatch", f"Literal must be {port.type}.")
+            elif binding.parameter == "index" and "index" in bound:
+                if port.type not in {"integer", "number"}:
+                    error(f"{path}.inputs.{name}", "type_mismatch", "The iteration index is an integer.")
+            elif binding.parameter not in bound:
+                parameter = definition.parameters.get(binding.parameter)
+                if parameter is None:
+                    error(
+                        f"{path}.inputs.{name}", "unknown_parameter", f"Parameter '{binding.parameter}' does not exist."
+                    )
+                elif parameter.type != port.type:
+                    error(f"{path}.inputs.{name}", "type_mismatch", f"Parameter is {parameter.type}.")
+
     for step in definition.steps:
         for name, port in step.inputs.items():
             check_input(name, port, step)
+        if isinstance(step.runner, RecipeMapRunner):
+            runner_path = f"steps.{step.id}.runner"
+            check_template(step, step.runner.step, f"{runner_path}.step", {"item", "index"})
+            if isinstance(step.runner.items, list):
+                if len(step.runner.items) > step.runner.max_iterations:
+                    error(f"{runner_path}.items", "too_many_items", "Literal items exceed maxIterations.")
+            elif (items_input := step.inputs.get(step.runner.items)) is None or items_input.type != "array":
+                error(f"{runner_path}.items", "invalid_items", "Map items must name a declared array input.")
+            expected_outputs = {key: "array" for key in step.runner.step.outputs}
+            if {key: port.type for key, port in step.outputs.items()} != expected_outputs:
+                error(
+                    f"steps.{step.id}.outputs",
+                    "map_outputs",
+                    "Map outputs must be arrays named after the template's outputs.",
+                )
+        if isinstance(step.runner, RecipeLoopRunner):
+            runner_path = f"steps.{step.id}.runner"
+            check_template(step, step.runner.body, f"{runner_path}.body", {"index"})
+            if step.runner.until.output not in step.runner.body.outputs:
+                error(f"{runner_path}.until.output", "unknown_output", "The until condition must read a body output.")
+            expected_outputs = {key: port.type for key, port in step.runner.body.outputs.items()}
+            if {key: port.type for key, port in step.outputs.items()} != expected_outputs:
+                error(f"steps.{step.id}.outputs", "loop_outputs", "Loop outputs must match the body's outputs.")
         if isinstance(step.runner, RecipeBlockRunner):
             block = pinned.get(step.runner.revision_id)
             if block is None:

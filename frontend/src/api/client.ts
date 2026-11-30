@@ -728,6 +728,10 @@ export function fetchChatMessages(chatId: string): Promise<ChatMessage[]> {
   return request(`/chats/${encodeURIComponent(chatId)}/messages`);
 }
 
+export function fetchChatJobs(chatId: string): Promise<import("./types").Job[]> {
+  return request(`/chats/${encodeURIComponent(chatId)}/jobs`);
+}
+
 export function launchJobFromChat(
   chatId: string,
   body: import("./types").LaunchJobFromChatRequest,
@@ -1187,11 +1191,17 @@ export function fetchSharedTelemetry(token: string): Promise<Record<string, unkn
 export function fetchJobStory(
   jobId: string,
   regenerate = false,
+  version?: number,
 ): Promise<import("./types").StoryResponse> {
   const params = new URLSearchParams();
   if (regenerate) params.set("regenerate", "true");
+  if (version !== undefined) params.set("version", String(version));
   const qs = params.toString() ? `?${params.toString()}` : "";
   return request(`/jobs/${encodeURIComponent(jobId)}/story${qs}`);
+}
+
+export function fetchJobStoryVersions(jobId: string): Promise<import("./types").StoryVersionSummary[]> {
+  return request(`/jobs/${encodeURIComponent(jobId)}/story/versions`);
 }
 
 // Diff motivations

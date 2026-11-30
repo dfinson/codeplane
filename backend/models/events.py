@@ -139,6 +139,14 @@ class EventKind(StrEnum):
     secondary_session_completed = "secondary_session.completed"
     # --- Context handoff — emitted when context crosses a session boundary ---
     context_handoff = "context.handoff"
+    # --- Orchestration relationships (G5/G6) ---
+    job_child_created = "job.child_created"
+    agent_spawned = "agent.spawned"
+    agent_completed = "agent.completed"
+    agent_failed = "agent.failed"
+    peer_message_sent = "peer.message_sent"
+    chat_job_launched = "chat.job_launched"
+    task_link_updated = "task_link.updated"
     job_mode_changed = "job.mode_changed"
     # --- Internal housekeeping (not user-visible) ---
     reenrich_complete = "internal.reenrich_complete"
@@ -429,6 +437,48 @@ class TurnSummaryPayloadDict(_BasePayload, total=False):
     plan_item_id: str | None
 
 
+class JobChildCreatedPayloadDict(_BasePayload, total=False):
+    child_job_id: str
+    origin: str  # task_chain | follow_up
+    task_link_id: str | None
+
+
+class AgentSpawnedPayloadDict(_BasePayload, total=False):
+    agent_id: str
+    parent_agent_id: str | None
+    name: str | None
+    description: str | None
+
+
+class AgentCompletedPayloadDict(_BasePayload, total=False):
+    agent_id: str
+    duration_ms: int | None
+
+
+class AgentFailedPayloadDict(_BasePayload, total=False):
+    agent_id: str
+    error: str | None
+
+
+class PeerMessageSentPayloadDict(_BasePayload, total=False):
+    message_id: str
+    from_job_id: str
+    to_job_id: str
+    status: str
+
+
+class ChatJobLaunchedPayloadDict(_BasePayload, total=False):
+    chat_id: str
+    job_id: str
+
+
+class TaskLinkUpdatedPayloadDict(_BasePayload, total=False):
+    task_link_id: str
+    project_id: str
+    job_id: str | None
+    status: str
+
+
 # Union of all known payload shapes.  Used as the DomainEvent.payload type so
 # consumers get useful type information.
 EventPayload = (
@@ -461,6 +511,13 @@ EventPayload = (
     | PlanStepUpdatedPayloadDict
     | TurnSummaryPayloadDict
     | StepEntriesReassignedPayloadDict
+    | JobChildCreatedPayloadDict
+    | AgentSpawnedPayloadDict
+    | AgentCompletedPayloadDict
+    | AgentFailedPayloadDict
+    | PeerMessageSentPayloadDict
+    | ChatJobLaunchedPayloadDict
+    | TaskLinkUpdatedPayloadDict
     | EmptyPayloadDict
     | dict[str, Any]
 )

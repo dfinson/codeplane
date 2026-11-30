@@ -91,10 +91,10 @@ export const TaskLinkCard = memo(function TaskLinkCard({
     ? `Story ${taskLink.storyNodeId}`
     : `Tracker ${taskLink.trackerTicketRef}`;
   const navigable = Boolean(taskLink.jobId);
-  const dependencyViews = dependencies ?? taskLink.dependsOn.map((dependency) => ({
-    id: dependency,
-    label: dependency.split("::").pop() ?? dependency,
-    resolved: true,
+  const dependencyViews = dependencies ?? taskLink.dependsOn.map((taskLinkId) => ({
+    id: taskLinkId,
+    label: taskLinkId,
+    resolved: false,
   }));
 
   const openJob = () => {

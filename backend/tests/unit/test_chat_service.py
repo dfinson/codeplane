@@ -412,6 +412,18 @@ class TestChatServiceLaunchJob:
         await service.launch_job("c1", job_service, repo="/repos/test")
 
         repo.set_project_id.assert_awaited_once_with("c1", "proj-1")
+        (spec,), _ = job_service.create_job.await_args
+        assert spec.chat_id == "c1"
+        assert spec.project_id == "proj-1"
+
+    @pytest.mark.asyncio
+    async def test_list_jobs_returns_none_for_missing_chat(self):
+        repo = _mock_repo()
+        repo.get.return_value = None
+        job_repo = AsyncMock()
+
+        assert await ChatService(repo, job_repo=job_repo).list_jobs("missing") is None
+        job_repo.list_by_chat.assert_not_awaited()
 
     @pytest.mark.asyncio
     async def test_launch_job_rejects_repo_owned_by_different_project(self):

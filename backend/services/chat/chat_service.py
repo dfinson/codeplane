@@ -91,6 +91,13 @@ class ChatService:
         """Get a single chat by ID."""
         return await self._repo.get(chat_id)
 
+    async def list_jobs(self, chat_id: str) -> list[Job] | None:
+        """Jobs launched from this chat, newest first. ``None`` if the chat does not exist."""
+        assert self._job_repo is not None  # required collaborator for this operation
+        if await self._repo.get(chat_id) is None:
+            return None
+        return await self._job_repo.list_by_chat(chat_id)
+
     async def list_chats(self, project_id: str | None = None) -> list[Chat]:
         """List all chats."""
         if project_id is None:
@@ -190,10 +197,11 @@ class ChatService:
         the chat does not exist.
 
         The Chat itself is never consumed or transformed: it remains
-        ``"open"`` and can launch further, independent Jobs later. If its
-        ``project_id`` is still null, it is settled from ``repo`` at this
-        call (no ``ProjectRow``/Project registry exists yet in this
-        codebase, so ``project_id`` remains a plain nullable string).
+        ``"open"`` and can launch further, independent Jobs later. The
+        launched Job records the Chat in ``jobs.chat_id``. Chat and Job must
+        share a Project: the repository's owning Project must match the
+        Chat's ``project_id`` (a foreign key to ``projects.id``). If the
+        Chat has no Project yet, it is settled from ``repo`` at this call.
         """
         chat = await self._repo.get(chat_id)
         if chat is None:
@@ -217,6 +225,8 @@ class ChatService:
             branch=branch,
             model=model,
             sdk=sdk,
+            project_id=owner.id if owner is not None else chat.project_id,
+            chat_id=chat_id,
         )
         job = await job_service.create_job(spec)
 

@@ -28,8 +28,10 @@ from backend.persistence.project_board_repo import ProjectBoardRepository
 from backend.persistence.project_repo import ProjectRepository
 from backend.persistence.recipe_repo import RecipeRepository
 from backend.persistence.recipe_run_repo import RecipeRunRepository
+from backend.persistence.review_comment_repo import ReviewCommentRepository
 from backend.persistence.sidecar_template_repo import SidecarTemplateRepository
 from backend.persistence.step_repo import StepRepository
+from backend.persistence.story_version_repo import StoryVersionRepository
 from backend.persistence.task_link_repo import TaskLinkRepository
 from backend.persistence.telemetry_spans_repo import TelemetrySpansRepository
 from backend.persistence.telemetry_summary_repo import TelemetrySummaryRepository
@@ -40,6 +42,7 @@ from backend.services.analytics.model_pricing import ModelPricingService
 from backend.services.analytics.telemetry_query_service import TelemetryQueryService
 from backend.services.artifacts.artifact_service import ArtifactService
 from backend.services.artifacts.diff_service import DiffService
+from backend.services.artifacts.review_comment_service import ReviewCommentService
 from backend.services.chat.chat_service import ChatService
 from backend.services.completers.naming_service import NamingService
 from backend.services.completers.narrator_completer import NarratorCompleter
@@ -128,8 +131,13 @@ class AppProvider(Provider):
     task_execution_service = from_context(provides=TaskExecutionService)
 
     @provide
-    def diff_service(self, git_service: GitService, event_bus: EventBus) -> DiffService:
-        return DiffService(git_service=git_service, event_bus=event_bus)
+    def diff_service(
+        self,
+        git_service: GitService,
+        event_bus: EventBus,
+        sf: async_sessionmaker[AsyncSession],
+    ) -> DiffService:
+        return DiffService(git_service=git_service, event_bus=event_bus, session_factory=sf)
 
     @provide
     def story_service(
@@ -213,9 +221,20 @@ class RequestProvider(Provider):
                 nonlocal _flushed
                 _flushed = True
 
+            @sa_event.listens_for(session.sync_session, "after_commit")
+            @sa_event.listens_for(session.sync_session, "after_rollback")
+            def _clear_flushed(sync_session: Any) -> None:
+                nonlocal _flushed
+                _flushed = False
+
             try:
                 yield session
-                if session.dirty or session.new or session.deleted or _flushed:
+                if _flushed:
+                    # A flush already holds SQLite's write lock. Waiting on the
+                    # application lock now would invert serialized_write's lock
+                    # order and stall its holder on busy_timeout.
+                    await session.commit()
+                elif session.dirty or session.new or session.deleted:
                     async with get_write_lock():
                         await session.commit()
             except Exception:
@@ -354,6 +373,20 @@ class RequestProvider(Provider):
         git_service: GitService,
     ) -> ProjectService:
         return ProjectService(project_repo, config, git_service)
+
+    @provide
+    def story_version_repo(self, session: AsyncSession) -> StoryVersionRepository:
+        return StoryVersionRepository(session)
+
+    @provide
+    def review_comment_repo(self, session: AsyncSession) -> ReviewCommentRepository:
+        return ReviewCommentRepository(session)
+
+    @provide
+    def review_comment_service(
+        self, repo: ReviewCommentRepository, job_service: JobService, diff_service: DiffService
+    ) -> ReviewCommentService:
+        return ReviewCommentService(repo, job_service, diff_service)
 
     @provide
     def task_link_repo(self, session: AsyncSession) -> TaskLinkRepository:

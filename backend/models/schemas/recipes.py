@@ -117,8 +117,54 @@ class RecipeBlockRunner(RecipeModel):
     revision_id: str
 
 
+RECIPE_MAX_ITERATIONS = 1000
+
+
+class RecipeNestedModel(RecipeModel):
+    # Recursive models otherwise split into "-Input"/"-Output" OpenAPI schemas.
+    model_config = ConfigDict(json_schema_mode_override="validation")
+
+
+class RecipeMapRunner(RecipeNestedModel):
+    """Run one nested step template sequentially for each item of a list.
+
+    ``items`` is either a literal list or the name of a declared array input.
+    Inside the template, parameter bindings named ``item`` and ``index`` bind
+    the current element and its zero-based position.
+    """
+
+    kind: Literal["map"] = "map"
+    items: Annotated[list[JsonValue], Field(max_length=RECIPE_MAX_ITERATIONS)] | RecipeIdentifier
+    item_key: RecipeIdentifier | None = None
+    step: RecipeStep
+    max_iterations: int = Field(ge=1, le=RECIPE_MAX_ITERATIONS)
+
+
+class RecipeLoopCondition(RecipeModel):
+    output: RecipeIdentifier
+    equals: JsonValue
+
+
+class RecipeLoopRunner(RecipeNestedModel):
+    """Run a nested body step sequentially until its output meets ``until``.
+
+    Inside the body, a parameter binding named ``index`` binds the zero-based iteration.
+    """
+
+    kind: Literal["loop"] = "loop"
+    body: RecipeStep
+    until: RecipeLoopCondition
+    max_iterations: int = Field(ge=1, le=RECIPE_MAX_ITERATIONS)
+
+
 RecipeRunner = Annotated[
-    RecipeAgentRunner | RecipeCommandRunner | RecipeHumanRunner | RecipeBlockRunner, Field(discriminator="kind")
+    RecipeAgentRunner
+    | RecipeCommandRunner
+    | RecipeHumanRunner
+    | RecipeBlockRunner
+    | RecipeMapRunner
+    | RecipeLoopRunner,
+    Field(discriminator="kind"),
 ]
 
 
@@ -127,7 +173,7 @@ class RecipeDependency(RecipeModel):
     outcomes: list[str] = Field(default_factory=lambda: ["succeeded"], min_length=1, max_length=16)
 
 
-class RecipeStep(RecipeModel):
+class RecipeStep(RecipeNestedModel):
     id: RecipeIdentifier
     title: str = Field(min_length=1, max_length=200)
     instructions: str = Field(default="", max_length=50_000)
@@ -141,7 +187,11 @@ class RecipeStep(RecipeModel):
     retry: RecipeRetryPolicy = Field(default_factory=RecipeRetryPolicy)
 
 
-class RecipeDefinition(RecipeModel):
+RecipeMapRunner.model_rebuild()
+RecipeLoopRunner.model_rebuild()
+
+
+class RecipeDefinition(RecipeNestedModel):
     name: str = Field(min_length=1, max_length=200)
     description: str = Field(default="", max_length=5000)
     kind: Literal["recipe", "block"] = "recipe"
@@ -325,8 +375,25 @@ class RecipeBlockResult(RecipeModel):
     child_attempt_ids: list[str]
 
 
+class RecipeMapResult(RecipeModel):
+    kind: Literal["map"] = "map"
+    child_attempt_ids: list[str]
+
+
+class RecipeLoopResult(RecipeModel):
+    kind: Literal["loop"] = "loop"
+    child_attempt_ids: list[str]
+    iterations: int
+
+
 RecipeEvidence = Annotated[
-    RecipeCommandResult | RecipeAgentResult | RecipeHumanResult | RecipeBlockResult, Field(discriminator="kind")
+    RecipeCommandResult
+    | RecipeAgentResult
+    | RecipeHumanResult
+    | RecipeBlockResult
+    | RecipeMapResult
+    | RecipeLoopResult,
+    Field(discriminator="kind"),
 ]
 
 
@@ -365,6 +432,13 @@ class RecipeAttemptResponse(RecipeModel):
 class RecipeStepInstanceResponse(RecipeModel):
     id: str
     run_id: str
+    # The block, map or loop step instance whose attempt expanded this one;
+    # None for top-level steps. step_path stays the display/uniqueness key.
+    parent_step_instance_id: str | None = None
+    # Zero-based position of a map or loop iteration child; None otherwise.
+    iteration_index: int | None = None
+    # Map item key (the itemKey field value, or str(index)); str(index) for loop iterations.
+    iteration_key: str | None = None
     step_path: str
     definition: RecipeStep
     state: RecipeState

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import sqlite3
 from contextlib import closing
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
@@ -13,31 +12,15 @@ from backend.models.domain import StateConflictError
 from backend.models.execution_contracts import ExecutionContract, ExecutionContractPin
 from backend.persistence.event_repo import EventRepository
 from backend.persistence.execution_contract_repo import _identity
+from backend.persistence.governance_repo import attach_legacy_source, connect_application
 from backend.persistence.legacy_governance_repo import LEGACY_POLICY, _digest, _rows, _timestamp
 
 if TYPE_CHECKING:
+    import sqlite3
     from collections.abc import Mapping
     from pathlib import Path
 
     from backend.persistence.governance_ownership import GovernanceRuntimeLease
-
-
-def _initialize(connection: sqlite3.Connection) -> None:
-    for sql in (
-        """CREATE TABLE IF NOT EXISTS cp_provider_selection (
-            singleton INTEGER PRIMARY KEY CHECK(singleton=1), contract_json TEXT NOT NULL,
-            generation INTEGER NOT NULL, selected_at TEXT NOT NULL)""",
-        """CREATE TABLE IF NOT EXISTS cp_provider_jobs (
-            job_id TEXT PRIMARY KEY, contract_json TEXT NOT NULL, registered_at TEXT NOT NULL)""",
-        """CREATE TABLE IF NOT EXISTS cp_retained_forward (
-            receipt_id TEXT PRIMARY KEY, job_id TEXT NOT NULL, source_sha256 TEXT NOT NULL,
-            source_key TEXT NOT NULL UNIQUE, input_json TEXT NOT NULL, before_json TEXT NOT NULL,
-            receipt_sha256 TEXT NOT NULL, after_json TEXT,
-            status TEXT NOT NULL CHECK(status IN ('prepared','committed')))""",
-        """CREATE TABLE IF NOT EXISTS cp_retained_head (
-            singleton INTEGER PRIMARY KEY CHECK(singleton=1), rows_sha256 TEXT NOT NULL)""",
-    ):
-        connection.execute(sql)
 
 
 def _protected(rows: dict[str, list[dict[str, Any]]], job_id: str, source_key: str) -> str:
@@ -75,6 +58,8 @@ def _checked_receipt(row: sqlite3.Row) -> tuple[dict[str, Any], dict[str, Any]]:
 
 
 class GovernanceProviderRepository:
+    """Provider tables live in data.db; ``path`` is the attached read-only TF source (governance.db)."""
+
     def __init__(self, path: Path, application_database: Path) -> None:
         self.path = path.resolve()
         self.application_database = application_database.resolve()
@@ -84,13 +69,18 @@ class GovernanceProviderRepository:
             raise ValueError("Governance and application databases must be distinct")
 
     def _connect(self) -> sqlite3.Connection:
-        connection = sqlite3.connect(self.path, timeout=5)
-        connection.row_factory = sqlite3.Row
+        connection = connect_application(self.application_database)
+        try:
+            attach_legacy_source(connection, self.path)
+        except BaseException:
+            connection.close()
+            raise
         return connection
 
     def initialize(self) -> None:
-        with closing(self._connect()) as connection, connection:
-            _initialize(connection)
+        """Provider tables are Alembic-owned (0096); only require the application database."""
+        if not self.application_database.is_file():
+            raise StateConflictError("The application database must be migrated before provider selection")
 
     def selected(self, default: ExecutionContract) -> ExecutionContract:
         with closing(self._connect()) as connection:
@@ -148,9 +138,9 @@ class GovernanceProviderRepository:
         from backend.persistence.legacy_governance_repo import LegacyGovernanceRepository
 
         LegacyGovernanceRepository.verify_original_import(connection)
-        if not connection.execute("SELECT 1 FROM sqlite_master WHERE name='cp_legacy_budget'").fetchone():
-            return False
-        return connection.execute("SELECT 1 FROM cp_legacy_budget WHERE job_id=?", (job_id,)).fetchone() is not None
+        return (
+            connection.execute("SELECT 1 FROM main.cp_legacy_budget WHERE job_id=?", (job_id,)).fetchone() is not None
+        )
 
     @staticmethod
     def _retained_contract(legacy: ExecutionContract | None) -> ExecutionContract:
@@ -214,25 +204,20 @@ class GovernanceProviderRepository:
         lease.require_exclusive()
         if lease.directory != self.path.parent or available.get(target.id) != target:
             raise StateConflictError("Provider selection requires the exact home and available implementation")
-        with (
-            closing(sqlite3.connect(self.application_database.as_uri() + "?mode=ro", uri=True)) as app,
-            closing(self._connect()) as connection,
-            connection,
-        ):
-            app.row_factory = sqlite3.Row
-            app.execute("BEGIN")
-            jobs = app.execute("SELECT id,state FROM jobs WHERE observation_only=0 ORDER BY id").fetchall()
+        with closing(self._connect()) as connection, connection:
+            connection.execute("BEGIN IMMEDIATE")
+            app = connection
+            jobs = app.execute("SELECT id,state FROM main.jobs WHERE observation_only=0 ORDER BY id").fetchall()
             active = [row["id"] for row in jobs if row["state"] in {"running", "waiting_for_approval"}]
             if active:
                 raise StateConflictError(f"Drain, cancel or explicitly reconcile active Jobs first: {active}")
             unresolved = app.execute(
-                """SELECT event_id FROM events WHERE kind='execution.native.bound' AND NOT EXISTS (
-                    SELECT 1 FROM events AS ended
+                """SELECT event_id FROM main.events WHERE kind='execution.native.bound' AND NOT EXISTS (
+                    SELECT 1 FROM main.events AS ended
                     WHERE ended.event_id=REPLACE(events.event_id,':bound',':released')) LIMIT 1"""
             ).fetchone()
             if unresolved is not None:
                 raise StateConflictError("Native execution ownership requires reconciliation before provider selection")
-            connection.execute("BEGIN IMMEDIATE")
             LegacyGovernanceRepository(self.path, self.application_database).require_verified()
             control = connection.execute(
                 "SELECT generation,blocked FROM cp_admission_control WHERE singleton=1"
@@ -289,24 +274,22 @@ class GovernanceProviderRepository:
         LegacyGovernanceRepository.verify_original_import(connection)
         event = source["event"]
         job_id = event["session_id"]
-        with closing(sqlite3.connect(self.application_database.as_uri() + "?mode=ro", uri=True)) as app:
-            app.row_factory = sqlite3.Row
-            row = app.execute("SELECT * FROM events WHERE event_id=?", (event["id"],)).fetchone()
-            if row is None:
-                raise StateConflictError("Retained outcome has no persisted canonical receipt")
-            stored = EventRepository._to_domain(
-                EventRow(
-                    event_id=row["event_id"],
-                    job_id=row["job_id"],
-                    kind=row["kind"],
-                    timestamp=datetime.fromisoformat(row["timestamp"]),
-                    payload=row["payload"],
-                    event_metadata=row["event_metadata"],
-                    raw_event=row["raw_event"],
-                )
+        row = connection.execute("SELECT * FROM main.events WHERE event_id=?", (event["id"],)).fetchone()
+        if row is None:
+            raise StateConflictError("Retained outcome has no persisted canonical receipt")
+        stored = EventRepository._to_domain(
+            EventRow(
+                event_id=row["event_id"],
+                job_id=row["job_id"],
+                kind=row["kind"],
+                timestamp=datetime.fromisoformat(row["timestamp"]),
+                payload=row["payload"],
+                event_metadata=row["event_metadata"],
+                raw_event=row["raw_event"],
             )
-            if _digest(stored.model_dump(mode="json")) != _digest(event):
-                raise StateConflictError("Retained canonical receipt changed")
+        )
+        if _digest(stored.model_dump(mode="json")) != _digest(event):
+            raise StateConflictError("Retained canonical receipt changed")
         md = stored.metadata
         if md.integration_binding_id is not None or not md.execution_epoch or not md.execution_token:
             raise StateConflictError("Retained outcome has no managed execution ownership")
@@ -353,16 +336,8 @@ class GovernanceProviderRepository:
 
     @staticmethod
     def verify_forward_state(connection: sqlite3.Connection, rows: dict[str, list[dict[str, Any]]]) -> bool:
-        tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        journaled = (
-            "cp_retained_forward" in tables
-            and connection.execute("SELECT 1 FROM cp_retained_forward LIMIT 1").fetchone() is not None
-        )
-        if "cp_retained_head" not in tables:
-            if journaled:
-                raise StateConflictError("Retained forwarding evidence is incomplete")
-            return False
-        head = connection.execute("SELECT rows_sha256 FROM cp_retained_head WHERE singleton=1").fetchone()
+        journaled = connection.execute("SELECT 1 FROM main.cp_retained_forward LIMIT 1").fetchone() is not None
+        head = connection.execute("SELECT rows_sha256 FROM main.cp_retained_head WHERE singleton=1").fetchone()
         if head is None:
             if journaled:
                 raise StateConflictError("Retained forwarding evidence is incomplete")
@@ -398,7 +373,7 @@ class GovernanceProviderRepository:
                 raise StateConflictError("Retained reconciliation requires a prepared receipt")
             source, before = _checked_receipt(pending)
             self.verify_source(connection, source)
-            rows = _rows(connection)
+            rows = _rows(connection, "legacy")
             job_id, key = pending["job_id"], pending["source_key"]
             if _protected(rows, job_id, key) != before["protected_sha256"]:
                 raise StateConflictError("Unknown governance writer requires reconciliation")

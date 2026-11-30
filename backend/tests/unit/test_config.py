@@ -160,6 +160,36 @@ def test_load_config_returns_defaults_when_missing(tmp_path: Path) -> None:
     assert config.repos == []
 
 
+def test_default_log_file_follows_codeplane_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import backend.config as config_module
+
+    home = tmp_path / "scratch-home"
+    monkeypatch.setenv("CODEPLANE_HOME", str(home))
+    monkeypatch.setattr(config_module, "_codeplane_dir", None)
+
+    init_config()
+    config = load_config()
+
+    assert Path(config.logging.file) == home.resolve() / "logs" / "server.log"
+
+
+def test_save_config_does_not_pin_the_default_log_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import backend.config as config_module
+
+    monkeypatch.setenv("CODEPLANE_HOME", str(tmp_path / "home"))
+    monkeypatch.setattr(config_module, "_codeplane_dir", None)
+    default_path = tmp_path / "default.yaml"
+    custom_path = tmp_path / "custom.yaml"
+
+    save_config(CPLConfig(), default_path)
+    custom = CPLConfig()
+    custom.logging.file = str(tmp_path / "custom.log")
+    save_config(custom, custom_path)
+
+    assert "file" not in yaml.safe_load(default_path.read_text())["logging"]
+    assert yaml.safe_load(custom_path.read_text())["logging"]["file"] == str(tmp_path / "custom.log")
+
+
 def test_load_config_parses_yaml(tmp_path: Path) -> None:
     cfg_file = tmp_path / "config.yaml"
     cfg_file.write_text(

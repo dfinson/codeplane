@@ -580,6 +580,12 @@ class CopilotAdapter(BaseAgentAdapter):
             if file_path:
                 self._emit_tf(session_id, job_id, EventKind.file_edited, {"path": file_path})
 
+        # --- SDK sub-agent lifecycle (keyed by the spawning tool call) ---
+        elif kind_str in ("subagent.started", "subagent.completed", "subagent.failed"):
+            agent_id = getattr(data, "tool_call_id", None) if data else None
+            if agent_id:
+                self._emit_subagent(session_id, job_id, kind_str, agent_id, data)
+
         # --- Usage / telemetry (native TF usage record; DB rollups re-homed to
         #     the telemetry bus-subscriber that consumes telemetry.usage) ---
         elif kind_str == "assistant.usage":
@@ -748,6 +754,39 @@ class CopilotAdapter(BaseAgentAdapter):
                 self._emit_tf(session_id, job_id, EventKind.job_failed, err_payload)
             with contextlib.suppress(asyncio.QueueFull):
                 queue.put_nowait(None)
+
+    def _emit_subagent(self, session_id: str, job_id: str, kind_str: str, agent_id: str, data: object) -> None:
+        """Map an SDK ``subagent.*`` notification onto the ``agent.*`` event kinds."""
+        duration = getattr(data, "duration", None)
+        duration_ms = int(duration.total_seconds() * 1000) if duration is not None else None
+        if kind_str == "subagent.started":
+            self._emit_tf(
+                session_id,
+                job_id,
+                EventKind.agent_spawned,
+                {
+                    "agent_id": agent_id,
+                    "parent_agent_id": getattr(data, "parent_id", None),
+                    "name": getattr(data, "agent_display_name", None) or getattr(data, "agent_name", None),
+                    "description": getattr(data, "agent_description", None),
+                },
+            )
+        elif kind_str == "subagent.completed":
+            self._emit_tf(
+                session_id,
+                job_id,
+                EventKind.agent_completed,
+                {"agent_id": agent_id, "duration_ms": duration_ms},
+                duration_ms=duration_ms,
+            )
+        else:
+            self._emit_tf(
+                session_id,
+                job_id,
+                EventKind.agent_failed,
+                {"agent_id": agent_id, "error": getattr(data, "error", None)},
+                duration_ms=duration_ms,
+            )
 
     def _record_quota_observation(self, observation: ProviderQuotaState, job_id: str) -> None:
         """Normalize an SDK budget observation into the existing quota transport."""

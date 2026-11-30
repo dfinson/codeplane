@@ -198,6 +198,10 @@ class SessionCoordination:
                 ):
                     raise StateConflictError("Message ID already belongs to a different request")
                 return existing
+            if request.recipient_attempt_id and not await repo.attempt_belongs_to_job(
+                request.recipient_attempt_id, recipient.id
+            ):
+                raise StateConflictError("Recipient attempt does not belong to the recipient job")
             if request.reply_to:
                 reply = await repo.get(request.reply_to)
                 if reply is None or {reply.sender_job_id, reply.recipient_job_id} != {sender.id, recipient.id}:
@@ -311,6 +315,20 @@ class SessionCoordination:
                         "sender_attempt_id": receipt.sender_attempt_id,
                         "recipient_attempt_id": receipt.recipient_attempt_id,
                         "origin": origin,
+                    },
+                )
+            )
+        if receipt.status != "rejected":
+            await self._runtime.publish_coordination_event(
+                new_event(
+                    session_id=sender.id,
+                    timestamp=receipt.created_at,
+                    kind=EventKind.peer_message_sent,
+                    payload={
+                        "message_id": receipt.message_id,
+                        "from_job_id": sender.id,
+                        "to_job_id": recipient.id,
+                        "status": receipt.status,
                     },
                 )
             )

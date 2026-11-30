@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import json
+from datetime import UTC, datetime
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
@@ -167,25 +169,41 @@ class TestBuildPrompt:
 
 
 def _make_session_mock(
-    story_text: str | None = None,
+    stored_story: dict[str, Any] | None = None,
     unsummarized_count: int = 0,
+    refresh_requested: bool = False,
 ) -> AsyncMock:
-    """Build a mock AsyncSession that returns controlled query results."""
-    session = AsyncMock()
+    """Build a mock AsyncSession that returns controlled query results.
 
-    # We need to track calls to route different SQL queries
-    call_count = {"n": 0}
+    ``stored_story`` is the payload of the job's latest ``job_story_versions``
+    row. Rows the service appends are recorded on ``session.added``.
+    """
+    session = AsyncMock()
+    session.added = []
+    session.add = MagicMock(side_effect=session.added.append)
 
     async def fake_execute(query, params=None):
         sql = str(query) if not isinstance(query, str) else query
         result = MagicMock()
 
-        if "story_text" in sql and "SELECT" in sql.upper():
-            result.scalar_one_or_none.return_value = story_text
-            # After first generation, return the cached value for re-check
-            if call_count["n"] > 0 and story_text is None:
-                result.scalar_one_or_none.return_value = None
-            call_count["n"] += 1
+        if sql.lstrip().upper().startswith("SELECT") and "story_refresh_requested_at" in sql:
+            result.scalar_one_or_none.return_value = datetime.now(UTC) if refresh_requested else None
+            return result
+        if "job_story_versions" in sql and sql.lstrip().upper().startswith("SELECT"):
+            if "max(" in sql.lower():
+                result.scalar_one.return_value = (1 if stored_story is not None else 0) + 1
+                return result
+            row = None
+            if stored_story is not None:
+                row = MagicMock(
+                    id="v1",
+                    job_id="j1",
+                    version=1,
+                    story_json=json.dumps(stored_story),
+                    model="test",
+                    created_at=datetime.now(UTC),
+                )
+            result.scalar_one_or_none.return_value = row
             return result
         if "write_summary IS NULL" in sql:
             result.scalar.return_value = unsummarized_count
@@ -252,27 +270,46 @@ def _make_session_mock(
 
     session.execute = AsyncMock(side_effect=fake_execute)
     session.commit = AsyncMock()
+    session.flush = AsyncMock()
     return session
 
 
 class TestStoryServiceCache:
     @pytest.mark.asyncio
-    async def test_returns_cached_story(self):
-        cached = '{"blocks": [{"type": "narrative", "text": "cached"}]}'
-        session = _make_session_mock(story_text=cached)
-        svc = StoryService(FakeCompleter([]))
+    async def test_returns_latest_stored_version(self):
+        session = _make_session_mock(stored_story={"blocks": [{"type": "narrative", "text": "cached"}]})
+        completer = FakeCompleter([])
+        svc = StoryService(completer)
         result = await svc.get_or_generate(session, "j1")
         assert result == {"blocks": [{"type": "narrative", "text": "cached"}], "_from_cache": True}
+        assert completer.call_count == 0
+        assert session.added == []
 
     @pytest.mark.asyncio
-    async def test_generates_when_no_cache(self):
-        session = _make_session_mock(story_text=None)
+    async def test_generates_first_version_when_none_stored(self):
+        session = _make_session_mock()
         completer = FakeCompleter(["I started by [[1]] then [[2]]."])
         svc = StoryService(completer)
         result = await svc.get_or_generate(session, "j1")
         assert result is not None
         assert len(result["blocks"]) > 0
         assert completer.call_count == 1
+        [row] = session.added
+        assert (row.job_id, row.version) == ("j1", 1)
+        assert json.loads(row.story_json)["blocks"] == result["blocks"]
+
+    @pytest.mark.asyncio
+    async def test_refresh_request_appends_next_version(self):
+        """A stale story is regenerated as the next version, not overwritten."""
+        session = _make_session_mock(
+            stored_story={"blocks": [{"type": "narrative", "text": "old"}]},
+            refresh_requested=True,
+        )
+        completer = FakeCompleter(["I started by [[1]] then [[2]]."])
+        result = await StoryService(completer).get_or_generate(session, "j1")
+        assert result is not None and "_from_cache" not in result
+        [row] = session.added
+        assert row.version == 2
 
     @pytest.mark.asyncio
     async def test_concurrent_requests_single_generation(self):
@@ -287,7 +324,7 @@ class TestStoryServiceCache:
                 await asyncio.sleep(0.05)
                 return original_response
 
-        session = _make_session_mock(story_text=None)
+        session = _make_session_mock()
         svc = StoryService(SlowCompleter())
 
         # Fire two concurrent calls
@@ -305,22 +342,22 @@ class TestStoryServiceStaleness:
     @pytest.mark.asyncio
     async def test_skips_cache_when_motivations_pending(self):
         """Story should NOT be cached when unsummarized file_write spans exist."""
-        session = _make_session_mock(story_text=None, unsummarized_count=5)
+        session = _make_session_mock(unsummarized_count=5)
         completer = FakeCompleter(["I started by [[1]] then [[2]]."])
         svc = StoryService(completer)
         result = await svc.get_or_generate(session, "j1")
         assert result is not None
-        # Verify no UPDATE was issued for caching (commit should not be called
-        # for the story cache write). With pending motivations, we skip caching.
-        # The story is still returned, just not persisted.
+        # With pending motivations the story is returned but no version is stored.
+        assert session.added == []
 
     @pytest.mark.asyncio
     async def test_caches_when_motivations_complete(self):
-        session = _make_session_mock(story_text=None, unsummarized_count=0)
+        session = _make_session_mock(unsummarized_count=0)
         completer = FakeCompleter(["I started by [[1]] then [[2]]."])
         svc = StoryService(completer)
         result = await svc.get_or_generate(session, "j1")
         assert result is not None
+        assert len(session.added) == 1
 
 
 # ---------------------------------------------------------------------------
@@ -402,6 +439,9 @@ def local_story_encoding(monkeypatch):
             special_tokens={},
         )
         monkeypatch.setattr(tiktoken, "get_encoding", lambda _: encoding)
+        # Warm the cache so generation counts in-process instead of spawning the
+        # cold tokenizer worker, whose startup can exceed its deadline on slow hosts.
+        get_tokenizer()
     yield
     get_tokenizer.cache_clear()
 
@@ -508,7 +548,7 @@ class TestMultiPassGeneration:
     @pytest.mark.asyncio
     async def test_single_pass_when_fits(self):
         """When prompt fits in context, uses single LLM call."""
-        session = _make_session_mock(story_text=None)
+        session = _make_session_mock()
         completer = FakeCompleter(["I fixed [[1]] then [[2]]."])
         svc = StoryService(completer)
         result = await svc.get_or_generate(session, "j1")

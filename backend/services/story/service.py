@@ -8,9 +8,12 @@ The LLM generates the prose that connects them, weaving in trail beats
 (decisions, backtracks, insights, verifications) as inline narrative
 turning points.
 
-Stories are generated on demand and cached as JSON on the ``jobs.story_text``
-column.  When trail enrichment is still pending, stories are returned
-uncached — enabling live rolling generation as the agent works.
+Stories are generated on demand and stored as numbered versions in
+``job_story_versions``; the highest version is the current story.  When trail
+enrichment is still pending, stories are returned without being stored —
+enabling live rolling generation as the agent works.  Regeneration and trail
+invalidation mark the job's story stale (``jobs.story_refresh_requested_at``)
+and the next generation appends a new version.
 """
 
 from __future__ import annotations
@@ -25,6 +28,7 @@ from typing import TYPE_CHECKING, Any, TypedDict, cast
 import httpx
 import structlog
 
+from backend.persistence.story_version_repo import StoryVersionRepository
 from backend.services.story.tokenizer import count_tokens
 
 if TYPE_CHECKING:
@@ -330,10 +334,6 @@ _STORY_SYSTEM = (
     "Beat markers ({{DECIDE}}, {{BACKTRACK}}, {{INSIGHT}}, {{VERIFY}}) go "
     "on their own line before the relevant prose."
 )
-
-
-# DB column for cached story text
-_STORY_COLUMN = "story_text"
 
 
 # ---------------------------------------------------------------------------
@@ -1018,33 +1018,18 @@ async def invalidate_story_cache_for_jobs(
     session_factory: Any,
     job_ids: set[str],
 ) -> None:
-    """NULL story cache columns for jobs whose trail data has changed.
+    """Mark stories stale for jobs whose trail data has changed.
 
-    Only affects jobs in review/completed state that currently have cached
-    stories.  The drain loop will regenerate them on next sweep.
+    Only affects jobs in review/completed state that already have a story.
+    The drain loop appends a new version on its next sweep; the previous
+    versions are kept.
     """
     if not job_ids:
         return
 
-    from sqlalchemy import text
-
-    # Build positional placeholders for IN clause (SQLite-safe)
-    placeholders = ", ".join(f":id_{i}" for i in range(len(job_ids)))
-    params = {f"id_{i}": jid for i, jid in enumerate(job_ids)}
-
     async with session_factory() as session:
-        result = await session.execute(
-            text(
-                f"UPDATE jobs "  # noqa: S608
-                f"SET story_text = NULL "
-                f"WHERE id IN ({placeholders}) "
-                f"AND state IN ('review', 'completed') "
-                f"AND story_text IS NOT NULL"
-            ),
-            params,
-        )
+        rowcount = await StoryVersionRepository(session).request_refresh(job_ids, only_stale_candidates=True)
         await session.commit()
-        rowcount = int(getattr(result, "rowcount", 0) or 0)
         if rowcount:
             log.info("story_cache_invalidated", count=rowcount, job_ids=sorted(job_ids))
 
@@ -1084,76 +1069,61 @@ class StoryService:
         session: AsyncSession,
         job_id: str,
     ) -> dict[str, Any] | None:
-        """Return cached story blocks, or generate and cache them."""
-        from sqlalchemy import text
-
-        col = _STORY_COLUMN
-
-        # Check cache
-        row = await session.execute(
-            text(f"SELECT {col} FROM jobs WHERE id = :jid"),  # noqa: S608
-            {"jid": job_id},
-        )
-        cached = row.scalar_one_or_none()
-        if cached:
-            try:
-                result = cast("dict[str, Any]", json.loads(cached))
-                result["_from_cache"] = True
-                # Enrich cached stories with diffs if missing
-                await self._ensure_diffs(session, job_id, result, col)
-                return result
-            except (json.JSONDecodeError, TypeError):
-                log.debug("story_cache_decode_failed", job_id=job_id)  # stale plain-text → regenerate
+        """Return the current story version, or generate and store a new one."""
+        repo = StoryVersionRepository(session)
+        current = await self._current_story(session, repo, job_id)
+        if current is not None:
+            return current
 
         # Serialize generation per job to avoid duplicate LLM calls.
         lock_key = job_id
         lock = self._gen_locks.setdefault(lock_key, asyncio.Lock())
         async with lock:
-            # Re-check cache — another coroutine may have populated it.
-            row = await session.execute(
-                text(f"SELECT {col} FROM jobs WHERE id = :jid"),  # noqa: S608
-                {"jid": job_id},
-            )
-            cached = row.scalar_one_or_none()
-            if cached:
-                try:
-                    result = cast("dict[str, Any]", json.loads(cached))
-                    result["_from_cache"] = True
-                    await self._ensure_diffs(session, job_id, result, col)
-                    return result
-                except (json.JSONDecodeError, TypeError):
-                    log.debug("story_cache_parse_failed", job_id=job_id)
-                    pass
+            # Re-check — another coroutine may have stored a version.
+            current = await self._current_story(session, repo, job_id)
+            if current is not None:
+                return current
             try:
                 return await self._generate(session, job_id)
             finally:
                 self._gen_locks.pop(lock_key, None)
+
+    async def _current_story(
+        self,
+        session: AsyncSession,
+        repo: StoryVersionRepository,
+        job_id: str,
+    ) -> dict[str, Any] | None:
+        """Return the latest stored version unless it has been marked stale."""
+        if await repo.refresh_requested(job_id):
+            return None
+        latest = await repo.latest(job_id)
+        if latest is None:
+            return None
+        result = dict(latest.story)
+        # Enrich stored stories with diffs if missing
+        await self._ensure_diffs(session, job_id, result, latest.id)
+        result["_from_cache"] = True
+        return result
 
     async def regenerate(
         self,
         session: AsyncSession,
         job_id: str,
     ) -> dict[str, Any] | None:
-        """Force regeneration, ignoring cache."""
-        from sqlalchemy import text
-
-        col = _STORY_COLUMN
-
+        """Force generation of a new story version, ignoring the current one."""
         # Acquire the same lock as get_or_generate to prevent races (#3)
         lock_key = job_id
         lock = self._gen_locks.setdefault(lock_key, asyncio.Lock())
         async with lock:
-            await session.execute(
-                text(f"UPDATE jobs SET {col} = NULL WHERE id = :jid"),  # noqa: S608
-                {"jid": job_id},
-            )
-            # Don't commit the NULL separately — _generate will commit
-            # with the new value, or we commit below on failure (#14)
+            # Mark the current version stale first so a failed or uncached
+            # generation leaves the drain loop to append the new version.
+            # Commit before generating: the UPDATE opens SQLite's write
+            # transaction, which must not stay open across the model call.
+            await StoryVersionRepository(session).request_refresh([job_id])
+            await session.commit()
             try:
                 return await self._generate(session, job_id)
-            except Exception:
-                await session.commit()  # persist the NULL on failure
-                raise
             finally:
                 self._gen_locks.pop(lock_key, None)
 
@@ -1162,9 +1132,9 @@ class StoryService:
         session: AsyncSession,
         job_id: str,
         payload: dict[str, Any],
-        col: str,
+        version_id: str,
     ) -> None:
-        """Enrich a cached story payload with git diffs if any refs are missing snippets."""
+        """Enrich a stored story payload with git diffs if any refs are missing snippets."""
         from sqlalchemy import text
 
         blocks = payload.get("blocks", [])
@@ -1186,14 +1156,11 @@ class StoryService:
         if after > before:
             log.info("story_diffs_enriched", job_id=job_id, added=after - before)
 
-        # If any snippets were added, persist the updated cache
+        # If any snippets were added, persist them on the same version
         if after > before:
-            # Remove transient keys before caching
-            cache_payload = {k: v for k, v in payload.items() if not k.startswith("_")}
-            await session.execute(
-                text(f"UPDATE jobs SET {col} = :story WHERE id = :jid"),  # noqa: S608
-                {"jid": job_id, "story": json.dumps(cache_payload)},
-            )
+            # Remove transient keys before storing
+            stored_payload = {k: v for k, v in payload.items() if not k.startswith("_")}
+            await StoryVersionRepository(session).replace_story(version_id, stored_payload)
             await session.commit()
 
     async def _enrich_refs_with_diffs(
@@ -1334,14 +1301,10 @@ class StoryService:
             "has_backtracks": has_backtracks,
         }
 
-        # Only cache when all enrichment is ready — otherwise the next
-        # request will regenerate with richer trail and motivation data.
+        # Only store a version when all enrichment is ready — otherwise the
+        # next request will regenerate with richer trail and motivation data.
         if pending_motivations == 0 and pending_enrichment == 0:
-            col = _STORY_COLUMN
-            await session.execute(
-                text(f"UPDATE jobs SET {col} = :story WHERE id = :jid"),  # noqa: S608
-                {"jid": job_id, "story": json.dumps(payload)},
-            )
+            await StoryVersionRepository(session).append(job_id, payload, model=model_name or None)
             await session.commit()
         else:
             log.info(
@@ -1363,11 +1326,10 @@ class StoryService:
         """Run forever, generating stories for jobs in review state.
 
         Periodically scans for jobs that entered review but don't yet have
-        a cached story, then generates them in the background.  This ensures
-        the frontend GET is always a simple DB read.
+        a story (or whose story was marked stale), then generates a new
+        version in the background.  This ensures the frontend GET is always
+        a simple DB read.
         """
-        from sqlalchemy import text
-
         if not self._session_factory:
             log.warning("story_drain_loop_no_session_factory")
             return
@@ -1375,16 +1337,7 @@ class StoryService:
         while True:
             try:
                 async with self._session_factory() as session:
-                    # Find jobs in review/completed state missing cached story
-                    rows = await session.execute(
-                        text(
-                            "SELECT id FROM jobs WHERE state IN ('review', 'completed') AND "
-                            "  story_text IS NULL "
-                            "AND EXISTS (SELECT 1 FROM trail_nodes WHERE trail_nodes.job_id = jobs.id)"
-                            " LIMIT 4"
-                        )
-                    )
-                    job_ids = [r[0] for r in rows.fetchall()]
+                    job_ids = await StoryVersionRepository(session).jobs_needing_story(limit=4)
 
                 for job_id in job_ids:
                     try:

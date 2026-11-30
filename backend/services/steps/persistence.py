@@ -6,6 +6,8 @@ import json
 from datetime import datetime
 from typing import TYPE_CHECKING, cast
 
+import structlog
+
 from backend.models.db import StepRow
 from backend.models.events import (
     EventKind,
@@ -17,13 +19,16 @@ from backend.models.events import (
 if TYPE_CHECKING:
     from backend.persistence.step_repo import StepRepository
 
+log = structlog.get_logger()
+
 
 class StepPersistenceSubscriber:
     """Listens for step events and persists them via StepRepository.
 
-    Registered as an EventBus subscriber — receives ALL events.
-    Filters to step_started / step_completed internally and early-returns
-    on all other event kinds to minimize async overhead.
+    Registered as a *required* EventBus subscriber so the ``steps`` row is
+    committed before concurrent subscribers write trail nodes or artifacts
+    whose ``step_id`` foreign keys reference it. Persistence failures are
+    logged rather than raised so they never abort the publisher.
     """
 
     def __init__(self, step_repo: StepRepository) -> None:
@@ -31,11 +36,13 @@ class StepPersistenceSubscriber:
 
     async def __call__(self, event: SessionEvent) -> None:
         """EventBus entry point — dispatches to kind-specific handlers."""
-        if event.kind == EventKind.step_started:
-            await self._on_step_started(event)
-        elif event.kind == EventKind.step_completed:
-            await self._on_step_completed(event)
-        # All other event kinds: early return (no-op)
+        try:
+            if event.kind == EventKind.step_started:
+                await self._on_step_started(event)
+            elif event.kind == EventKind.step_completed:
+                await self._on_step_completed(event)
+        except Exception:
+            log.exception("step_persistence_failed", job_id=event.session_id, kind=str(event.kind))
 
     async def _on_step_started(self, event: SessionEvent) -> None:
         p = cast("StepStartedPayloadDict", event.payload)

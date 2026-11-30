@@ -2,19 +2,25 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 import pytest
 from sqlalchemy import event as sa_event
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 
-from backend.models.db import Base, TrackerLinkRow
+from backend.models.db import Base, ProjectRow, TrackerLinkRow
 from backend.persistence.credential_repo import CredentialReferencedError, CredentialRepository
 from backend.persistence.database import _set_sqlite_pragmas
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
     from pathlib import Path
+
+
+def _add_project(session: AsyncSession) -> None:
+    now = datetime.now(UTC)
+    session.add(ProjectRow(id="proj-1", name="Project", repo_paths="[]", created_at=now, updated_at=now))
 
 
 @pytest.fixture(autouse=True)
@@ -162,6 +168,7 @@ class TestDelete:
     async def test_delete_blocked_while_referenced_by_tracker_link(self, session: AsyncSession) -> None:
         repo = CredentialRepository(session)
         await repo.create(credential_id="cred-1", provider="github", label="GH", base_url="https://x", pat="p")
+        _add_project(session)
         session.add(
             TrackerLinkRow(
                 id="link-1",
@@ -183,6 +190,7 @@ class TestDelete:
     async def test_delete_succeeds_after_referencing_tracker_link_removed(self, session: AsyncSession) -> None:
         repo = CredentialRepository(session)
         await repo.create(credential_id="cred-1", provider="github", label="GH", base_url="https://x", pat="p")
+        _add_project(session)
         link = TrackerLinkRow(
             id="link-1",
             project_id="proj-1",

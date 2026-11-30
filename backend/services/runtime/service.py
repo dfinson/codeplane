@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import structlog
-from sqlalchemy.exc import DBAPIError
+from sqlalchemy.exc import DBAPIError, OperationalError
 
 from backend.config import build_session_config
 from backend.models.api_schemas import ExecutionPhase
@@ -237,6 +237,8 @@ _SERVER_RESTART_RECOVERY_INSTRUCTION = (
 
 # Heartbeat configuration
 _HEARTBEAT_INTERVAL_S = 30
+_FAIL_JOB_MAX_ATTEMPTS = 5
+_FAIL_JOB_RETRY_DELAY_S = 0.2
 
 # Stall detection — after this many seconds of tool inactivity, ask the sidecar
 # session whether the tool is likely stuck or legitimately slow.
@@ -347,6 +349,7 @@ class RuntimeService:
         self._telemetry_subscriber: TelemetrySubscriber | None = None
         self._standalone_governance: StandaloneGovernance | None = None
         self._tasks: dict[str, asyncio.Task[Any]] = {}
+        self._queue_advance_tasks: set[asyncio.Task[None]] = set()
         self._recipe_controllers: dict[str, RecipeExecutor] = {}
         self._recipe_runner_slots = asyncio.Semaphore(config.runtime.max_concurrent_jobs)
         self._legacy_runner_slots: set[str] = set()
@@ -3026,7 +3029,24 @@ class RuntimeService:
         await self._event_bus.publish(receipt)
         return True
 
-    async def cancel_job(self, job_id: str) -> Job:
+    async def cancel_job(self, job_id: str, *, cascade: bool = True, advance_queue: bool = True) -> Job:
+        """Cancel ``job_id`` and, when ``cascade``, every active descendant job.
+
+        Descendants are listed before the parent is canceled (the same set
+        ``GET /jobs/{id}/cancel-preview`` reports) and each is canceled
+        individually; a descendant that finished meanwhile is skipped. The
+        tree is re-read after each pass so a child spawned while the cascade
+        runs is canceled too.
+        """
+
+        async def active_descendants() -> list[Job]:
+            async with self._session_factory() as session:
+                with contextlib.suppress(JobNotFoundError):
+                    rows = await self._make_job_service(session).cancel_cascade_preview(job_id, limit=None)
+                    return [child for child, _depth, _count in rows]
+            return []
+
+        descendants = await active_descendants() if cascade else []
         async with self._execution_control.hold(job_id):
             job = await self._get_job(job_id)
             if job is None:
@@ -3038,9 +3058,41 @@ class RuntimeService:
             async with self._session_factory() as session:
                 canceled = await self._make_job_service(session).cancel_job(job_id)
                 await session.commit()
-        if job.source == JobSource.managed:
-            await self.cancel(job_id)
+        attempted: set[str] = set()
+        try:
+            if job.source == JobSource.managed:
+                await self.cancel(job_id)
+            while cascade:
+                for child in descendants:
+                    attempted.add(child.id)
+                    try:
+                        # The queue advances once after the whole tree, so a
+                        # queued descendant is not started only to be canceled.
+                        await self.cancel_job(child.id, cascade=False, advance_queue=False)
+                    except (StateConflictError, JobNotFoundError):
+                        log.debug("cancel_cascade_child_skipped", job_id=job_id, child_job_id=child.id)
+                    except NativeDeliveryError:
+                        log.warning("cancel_cascade_child_delivery_failed", job_id=job_id, child_job_id=child.id)
+                # Always re-read after the parent's cancel commits, even when the first
+                # read was empty: a child that passed its lineage check before that
+                # commit is only caught here.
+                descendants = [child for child in await active_descendants() if child.id not in attempted]
+                if not descendants:
+                    break
+        finally:
+            # Canceling a queued or waiting job frees no task slot, so nothing else
+            # would advance the queue behind it.
+            if advance_queue:
+                self._schedule_dequeue()
         return canceled
+
+    def _schedule_dequeue(self) -> None:
+        """Advance the queue without making the caller own the next job's startup."""
+        if self._shutting_down:
+            return
+        task = asyncio.create_task(self._dequeue_next(), name="queue-advance")
+        self._queue_advance_tasks.add(task)
+        task.add_done_callback(self._queue_advance_tasks.discard)
 
     async def cancel(self, job_id: str) -> None:
         """Cancel a running job by cancelling its asyncio task.
@@ -3051,6 +3103,11 @@ class RuntimeService:
         """
         await self._native_executions.cancel_job(job_id)
         self._queued_session_tokens.pop(job_id, None)
+        # A waiting entry must not outlive the cancel: claim_for_start accepts
+        # canceled rows (for resume), so dequeuing it would restart the job.
+        self._pending_starts.pop(job_id, None)
+        self._queued_override_prompts.pop(job_id, None)
+        self._queued_resume_session_ids.pop(job_id, None)
         self._legacy_recoveries.pop(job_id, None)
         self._legacy_handoffs.pop(job_id, None)
         task = self._tasks.get(job_id)
@@ -3294,6 +3351,10 @@ class RuntimeService:
     async def publish_peer_note(self, event: SessionEvent) -> None:
         await self._event_bus.publish(event)
 
+    async def publish_coordination_event(self, event: SessionEvent) -> None:
+        """Publish an orchestration lifecycle event (not a recipient-visible note)."""
+        await self._event_bus.publish(event)
+
     async def resolve_policy_batch(
         self,
         job_id: str,
@@ -3475,41 +3536,76 @@ class RuntimeService:
             log.info("sidecar_gate_resolved_reject", job_id=job_id)
 
     async def _dequeue_next(self) -> None:
-        """Start the next queued job if capacity allows."""
+        """Fill free capacity from waiting resumes first, then queued jobs.
+
+        A candidate that does not start (its claim was lost, it vanished, or
+        its start raised) is skipped so the jobs behind it are still tried.
+        """
         if self._shutting_down:
             return
         async with self._dequeue_lock:
-            if self.running_count >= self.max_concurrent:
-                return
-            try:
-                if self._pending_starts:
-                    job_id, (override_prompt, resume_sdk_session_id) = next(iter(self._pending_starts.items()))
-                    self._pending_starts.pop(job_id, None)
-                    async with self._session_factory() as session:
-                        job = await JobRepository(session).get(job_id)
-                    if job is not None:
-                        await self._start_job(
-                            job,
-                            override_prompt=override_prompt,
-                            resume_sdk_session_id=resume_sdk_session_id,
-                        )
+            tried: set[str] = set()
+            while self.running_count < self.max_concurrent and not self._shutting_down:
+                try:
+                    candidate = await self._next_dequeue_candidate(tried)
+                except Exception:
+                    log.error("dequeue_failed", exc_info=True)
                     return
-
-                async with self._session_factory() as session:
-                    svc = self._make_job_service(session)
-                    queued_jobs = await svc.list_jobs(state=JobState.queued, limit=1)
-                    jobs, _, _ = queued_jobs
-                if jobs:
-                    job = jobs[0]
-                    override_prompt = self._queued_override_prompts.pop(job.id, None)
-                    resume_sdk_session_id = self._queued_resume_session_ids.pop(job.id, None)
+                if candidate is None:
+                    return
+                job, override_prompt, resume_sdk_session_id = candidate
+                tried.add(job.id)
+                if self._shutting_down:
+                    return
+                try:
                     await self._start_job(
                         job,
                         override_prompt=override_prompt,
                         resume_sdk_session_id=resume_sdk_session_id,
                     )
-            except Exception:
-                log.error("dequeue_failed", exc_info=True)
+                except Exception:
+                    if self._shutting_down:
+                        return
+                    log.error("dequeue_start_failed", job_id=job.id, exc_info=True)
+                started = job.id in self._tasks
+                if not started:
+                    log.info("dequeue_candidate_not_started", job_id=job.id)
+                # A queued job's resume context is kept until it starts, so a start
+                # that fails while the job stays queued can still resume it later.
+                try:
+                    release_context = started or not await self._is_queued(job.id)
+                except Exception:
+                    log.error("dequeue_queued_check_failed", job_id=job.id, exc_info=True)
+                    release_context = False
+                if release_context:
+                    self._queued_override_prompts.pop(job.id, None)
+                    self._queued_resume_session_ids.pop(job.id, None)
+
+    async def _is_queued(self, job_id: str) -> bool:
+        async with self._session_factory() as session:
+            job = await JobRepository(session).get(job_id)
+        return job is not None and job.state == JobState.queued
+
+    async def _next_dequeue_candidate(self, tried: set[str]) -> tuple[Job, str | None, str | None] | None:
+        while self._pending_starts:
+            job_id, (override_prompt, resume_sdk_session_id) = next(iter(self._pending_starts.items()))
+            self._pending_starts.pop(job_id, None)
+            if job_id in tried:
+                continue
+            async with self._session_factory() as session:
+                job = await JobRepository(session).get(job_id)
+            # Resumes are reset to running before they wait, so a terminal row
+            # here ended while waiting and must not be claimed back to running.
+            if job is not None and job.state not in TERMINAL_STATES:
+                return job, override_prompt, resume_sdk_session_id
+        async with self._session_factory() as session:
+            jobs, _, _ = await self._make_job_service(session).list_jobs(state=JobState.queued, limit=len(tried) + 1)
+        for job in jobs:
+            if job.id not in tried:
+                override_prompt = self._queued_override_prompts.get(job.id)
+                resume_sdk_session_id = self._queued_resume_session_ids.get(job.id)
+                return job, override_prompt, resume_sdk_session_id
+        return None
 
     async def _fail_job(self, job_id: str, reason: str) -> None:
         """Transition a job to failed state and publish the event.
@@ -3520,11 +3616,21 @@ class RuntimeService:
         """
 
         async def _do_fail() -> None:
-            async with self._session_factory() as session:
-                svc = self._make_job_service(session)
-                await svc.get_job(job_id)
-                await svc.transition_state(job_id, JobState.failed, failure_reason=reason)
-                await session.commit()
+            # A lock timeout here would leave the job queued or running with no
+            # task behind it, so transient SQLite lock errors are retried.
+            for attempt in range(_FAIL_JOB_MAX_ATTEMPTS):
+                try:
+                    async with self._session_factory() as session:
+                        svc = self._make_job_service(session)
+                        await svc.get_job(job_id)
+                        await svc.transition_state(job_id, JobState.failed, failure_reason=reason)
+                        await session.commit()
+                        return
+                except OperationalError as exc:
+                    if "database is locked" not in str(exc).lower() or attempt == _FAIL_JOB_MAX_ATTEMPTS - 1:
+                        raise
+                    log.warning("fail_job_retrying_after_lock", job_id=job_id, attempt=attempt + 1)
+                    await asyncio.sleep(_FAIL_JOB_RETRY_DELAY_S * (2**attempt))
 
         try:
             await asyncio.shield(_do_fail())
@@ -3815,7 +3921,12 @@ class RuntimeService:
         for job_id in {binding.job_id for binding in self._attempt_bindings.all()}:
             await self._stop_attempt_executions(job_id)
         # Wait briefly for tasks to complete
-        tasks = list(set(self._tasks.values()) | set(self._starting_tasks.values()) | set(self._scout_tasks.values()))
+        tasks = list(
+            set(self._tasks.values())
+            | set(self._starting_tasks.values())
+            | set(self._scout_tasks.values())
+            | self._queue_advance_tasks
+        )
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
         await self.external_gates.close()

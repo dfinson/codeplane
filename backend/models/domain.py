@@ -140,6 +140,14 @@ class StateConflictError(CodePlaneError):
     """Raised when a job action conflicts with its current state."""
 
 
+class ChildDepthExceededError(StateConflictError):
+    """Raised when an automated spawn would exceed ``runtime.max_child_depth``."""
+
+
+class ReviewCommentNotFoundError(CodePlaneError):
+    """Raised when a review comment does not exist on the given job."""
+
+
 class RepoNotAllowedError(CodePlaneError):
     """Raised when a repo path is not in the allowlist."""
 
@@ -282,13 +290,46 @@ SIDECAR_ENRICHER = "enricher"  # trail enrichment + activity titles
 
 
 @dataclass
+class StoryVersion:
+    """One append-only generated code-review story for a job (``job_story_versions``)."""
+
+    id: str
+    job_id: str
+    version: int
+    story: dict[str, Any]
+    model: str | None
+    created_at: datetime
+
+
+@dataclass
+class ReviewComment:
+    """An inline review comment on a job's diff (``review_comments``)."""
+
+    id: str
+    job_id: str
+    file_path: str
+    hunk_key: str | None
+    side: str
+    line: int | None
+    end_line: int | None
+    body: str
+    author: str
+    parent_comment_id: str | None
+    resolved: bool
+    resolved_at: datetime | None
+    created_at: datetime
+    updated_at: datetime
+
+
+@dataclass
 class Chat:
     """A persistent, purely conversational Chat with no git footprint.
 
     ``project_id`` is nullable — a Chat started from global nav has none
-    until a Job is launched from it or it is attached to a chain (Stories
-    5.2/5.3 settle it then). This dataclass and everything that produces
-    it (``chat_service.py``) must never depend on ``GitService`` (AD-12).
+    until a Job is launched from it or it is attached to a chain, which
+    settles it. When set it references an existing Project (FK). This
+    dataclass and everything that produces it (``chat_service.py``) must
+    never depend on ``GitService`` (AD-12).
     """
 
     id: str
@@ -462,6 +503,8 @@ class TelemetrySummaryRow(TypedDict, total=False):
     # Latency attribution fields
     parallelism_ratio: float
     idle_ms: int
+    # Joined from jobs by TelemetryAnalyticsRepository.query()
+    parent_job_id: str | None
 
 
 # -- Analytics aggregation TypedDicts -----------------------------------------
@@ -741,6 +784,7 @@ class JobSpec:
     enable_plan_tracking: bool | None = None
     parent_job_id: str | None = None
     parent_job_context: str | None = None
+    chat_id: str | None = None
     mode: JobMode = JobMode.standard
     recipe: RecipeSelection | None = None
 
@@ -794,8 +838,8 @@ class TaskLink:
     A thin, Project-scoped correlation row — never a parallel execution
     model competing with ``Job``. Exactly one of ``story_node_id`` /
     ``tracker_ticket_ref`` is guaranteed non-null at creation. ``depends_on``
-    holds composite ``"{repo_path}::{story_node_id}"`` strings since
-    ``story_node_id`` is only unique within one repo.
+    holds the IDs of predecessor TaskLinks in the same project, read from the
+    ``task_link_dependencies`` table in declared order.
     """
 
     id: str
@@ -897,6 +941,7 @@ class Job:
     enable_plan_tracking: bool | None = None
     version: int = 1
     parent_job_id: str | None = None
+    chat_id: str | None = None
     source: str = "managed"
     external_session_id: str | None = None
     integration_binding_id: str | None = None

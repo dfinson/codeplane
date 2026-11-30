@@ -20,6 +20,7 @@ from backend.services.adapters.contracts import ExecutionIdentity
 from backend.services.events.event_bus import EventBus
 from backend.services.job.approval_service import ApprovalService
 from backend.services.runtime.execution_contracts import ExecutionContracts
+from backend.tests.governance_db import application_db
 from backend.tests.unit.test_approval_service import session_factory as session_factory
 
 
@@ -38,7 +39,9 @@ async def _services(tmp_path, session_factory):
         selected_for_new=contract.id,
     )
     pin = await contracts.fresh("job-1", "admission")
-    ledger = GovernanceLedger(tmp_path / "governance.db", application_database=tmp_path / "data.db")
+    ledger = GovernanceLedger(
+        application_db(tmp_path, "job-1", "job-2", state="running"), legacy_source=tmp_path / "governance.db"
+    )
     await ledger.initialize()
     audit = GovernanceAudit(tmp_path / "audit", ledger)
     await audit.initialize()
@@ -187,6 +190,14 @@ def _read_arguments(pin, settings):
         ),
         savepoint=AsyncMock(return_value="checkpoint"),
     )
+
+
+async def _wait_for_pending_batches(batcher, count: int, timeout: float = 2) -> None:
+    # Poll with a real sleep: a sleep(0) spin keeps the loop and GIL busy and
+    # starves the aiosqlite worker thread the authorization is waiting on.
+    async with asyncio.timeout(timeout):
+        while len(batcher.get_pending_batches("job-1")) != count:
+            await asyncio.sleep(0.005)
 
 
 @pytest.mark.parametrize(
@@ -372,9 +383,7 @@ async def test_full_batch_approval_never_releases_or_grants_an_unseen_later_memb
         with ledger._connect() as connection:
             connection.execute("INSERT INTO cp_governance_totals VALUES('job-1','epoch',750,0)")
         later = asyncio.create_task(authority.authorize(**_read_arguments(pin, settings), batcher=batcher))
-        async with asyncio.timeout(2):
-            while len(batcher.get_pending_batches("job-1")) != 2:
-                await asyncio.sleep(0)
+        await _wait_for_pending_batches(batcher, 2)
         hidden = next(batch for batch in batcher.get_pending_batches("job-1") if batch.id != event.payload["batch_id"])
         assert hidden.displayed is None
         assert not batcher.resolve_batch(hidden.id, BatchResolution.approved)
@@ -406,9 +415,7 @@ async def test_explicit_job_trust_is_distinct_from_unpublished_full_batch_approv
     batcher = ApprovalBatcher(events, batch_window_seconds=30)
     pending = asyncio.create_task(authority.authorize(**_read_arguments(pin, settings), batcher=batcher))
     try:
-        async with asyncio.timeout(2):
-            while not batcher.get_pending_batches("job-1"):
-                await asyncio.sleep(0)
+        await _wait_for_pending_batches(batcher, 1)
         (batch,) = batcher.get_pending_batches("job-1")
         assert batch.displayed is None
         assert not batcher.resolve_batch(batch.id, BatchResolution.approved)

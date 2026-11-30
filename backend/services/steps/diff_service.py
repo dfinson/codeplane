@@ -5,8 +5,6 @@ Extracted from the ``get_step_diff`` API handler to keep route handlers thin.
 
 from __future__ import annotations
 
-import contextlib
-import json
 from typing import TYPE_CHECKING, Any
 
 import structlog
@@ -18,9 +16,9 @@ from backend.models.api_schemas import (
 )
 from backend.models.events import EventKind
 from backend.services.artifacts.diff_service import DiffService
+from backend.services.artifacts.motivation_anchors import anchor_span_edits, set_file_motivation
 
 if TYPE_CHECKING:
-    from backend.models.domain import TelemetrySpanRow
     from backend.persistence.step_repo import StepRepository
     from backend.persistence.telemetry_spans_repo import TelemetrySpansRepository
     from backend.services.git.git_service import GitService
@@ -161,6 +159,7 @@ class StepDiffService:
                 changed_paths = {f.path for f in changed_files}
                 spans = [s for s in all_spans if _rel(s.get("tool_target") or "") in changed_paths]
 
+            files_by_path = {f.path: f for f in changed_files}
             for span in spans:
                 target = _rel(span.get("tool_target") or "")
                 summary = span.get("motivation_summary")
@@ -169,91 +168,15 @@ class StepDiffService:
                 lines = summary.strip().split("\n", 1)
                 title = lines[0].strip()
                 why = lines[1].strip() if len(lines) > 1 else ""
-                file_motivations[target] = FileMotivation(title=title, why=why)
-
-                self._extract_hunk_motivations(
+                set_file_motivation(file_motivations, target, title, why)
+                anchor_span_edits(
                     span,
                     target,
-                    changed_files,
+                    files_by_path.get(target),
                     file_motivations,
                     hunk_motivations,
-                    job_id,
                 )
         except (KeyError, ValueError, IndexError, TypeError):
             log.debug("motivation_annotation_failed", job_id=job_id, step_id=step_id, exc_info=True)
 
         return step_context, file_motivations, hunk_motivations
-
-    @staticmethod
-    def _extract_hunk_motivations(
-        span: TelemetrySpanRow,
-        target: str,
-        changed_files: list[Any],
-        file_motivations: dict[str, FileMotivation],
-        hunk_motivations: dict[str, HunkMotivation],
-        job_id: str,
-    ) -> None:
-        """Extract hunk-level motivations from a span's edit_motivations."""
-        edit_mots_raw = span.get("edit_motivations")
-        if not edit_mots_raw:
-            return
-        try:
-            edit_mots = json.loads(edit_mots_raw) if isinstance(edit_mots_raw, str) else edit_mots_raw
-        except (json.JSONDecodeError, TypeError):
-            log.debug("edit_motivation_parse_failed", job_id=job_id, exc_info=True)
-            return
-        if not isinstance(edit_mots, list) or not edit_mots:
-            return
-
-        tool_args_raw = span.get("tool_args_json")
-        parsed_args: dict[str, Any] = {}
-        if tool_args_raw:
-            with contextlib.suppress(json.JSONDecodeError, TypeError):
-                parsed_args = json.loads(tool_args_raw) if isinstance(tool_args_raw, str) else tool_args_raw
-
-        old_str = str(
-            parsed_args.get("old_str", "")
-            or parsed_args.get("oldString", "")
-            or parsed_args.get("old_string", "")
-            or ""
-        )
-
-        matched_hunk_idx: int | None = None
-        for cf in changed_files:
-            if cf.path != target:
-                continue
-            if old_str and len(cf.hunks) > 1:
-                old_lines = [ln.strip() for ln in old_str.strip().splitlines() if ln.strip()]
-                if old_lines:
-                    best_idx, best_ratio = 0, 0.0
-                    for hi, hunk in enumerate(cf.hunks):
-                        del_content = " ".join(ln.content.strip() for ln in hunk.lines if ln.type == "deletion")
-                        hits = sum(1 for ol in old_lines if ol in del_content)
-                        ratio = hits / len(old_lines)
-                        if ratio > best_ratio:
-                            best_ratio = ratio
-                            best_idx = hi
-                    if best_ratio >= 0.5:
-                        matched_hunk_idx = best_idx
-            elif len(cf.hunks) == 1:
-                matched_hunk_idx = 0
-            break
-
-        em = edit_mots[0]
-        em_summary = em.get("summary", "")
-        em_lines = em_summary.strip().split("\n", 1)
-        em_title = em_lines[0].strip()
-        em_why = em_lines[1].strip() if len(em_lines) > 1 else ""
-        edit_key = em.get("edit_key", "")
-
-        if matched_hunk_idx is not None:
-            hunk_motivations[f"{target}:{matched_hunk_idx}"] = HunkMotivation(
-                edit_key=edit_key,
-                title=em_title,
-                why=em_why,
-            )
-        else:
-            if target in file_motivations:
-                file_motivations[target].unmatched_edits.append(
-                    HunkMotivation(edit_key=edit_key, title=em_title, why=em_why),
-                )

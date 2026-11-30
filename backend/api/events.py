@@ -14,11 +14,18 @@ from starlette.responses import StreamingResponse
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
 
+from backend.models.api_schemas import OrchestrationEventSchemas
 from backend.services.events.sse_manager import SSEConnection, SSEManager
 
 log = structlog.get_logger()
 
 router = APIRouter(tags=["events"], route_class=DishkaRoute)
+
+
+@router.get("/events/schema", response_model=OrchestrationEventSchemas)
+async def event_payload_schemas() -> OrchestrationEventSchemas:
+    """Type-only endpoint publishing orchestration SSE payload shapes to OpenAPI."""
+    return OrchestrationEventSchemas()
 
 
 @router.get("/events", response_model=None, response_class=StreamingResponse)

@@ -522,7 +522,8 @@ def _init_event_infrastructure(
     # Step persistence subscriber — persists step_started/step_completed events
     step_repo = StepRepository(session_factory)
     step_persistence = StepPersistenceSubscriber(step_repo)
-    event_bus.subscribe(step_persistence)
+    # Required so steps rows exist before trail/artifact rows reference them.
+    event_bus.subscribe(step_persistence, required=True)
 
     retry_task = asyncio.create_task(_dead_letter_retry_loop(), name="dead-letter-retry")
     return event_bus, sse_manager, retry_task
@@ -572,7 +573,7 @@ async def _wire_core_services(
         config=config,
     )
     git_service = GitService(config)
-    diff_service = DiffService(git_service=git_service, event_bus=event_bus)
+    diff_service = DiffService(git_service=git_service, event_bus=event_bus, session_factory=session_factory)
     platform_registry = PlatformRegistry(platform_configs=config.platforms)
     merge_service = MergeService(
         git_service=git_service,
@@ -661,6 +662,7 @@ async def _wire_core_services(
         git_service=git_service,
         approval_service=approval_service,
         tracker_write_service=tracker_write_service,
+        event_bus=event_bus,
     )
 
     # Wire the preflight curator

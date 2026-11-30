@@ -70,6 +70,21 @@ function newRunner(kind: RecipeRunner["kind"]): RecipeRunner {
       return { kind, proposedAction: "", decisions: ["approved", "rejected"] };
     case "block":
       return { kind, revisionId: "" };
+    case "map":
+      return {
+        kind,
+        items: [],
+        itemKey: null,
+        step: newStep("item", "Item"),
+        maxIterations: 10,
+      };
+    case "loop":
+      return {
+        kind,
+        body: newStep("body", "Iteration"),
+        until: { output: "done", equals: true },
+        maxIterations: 10,
+      };
   }
 }
 

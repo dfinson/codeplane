@@ -255,8 +255,9 @@ class TestDeleteCredential:
         self, client: AsyncClient, session_factory: object
     ) -> None:
         import uuid
+        from datetime import UTC, datetime
 
-        from backend.models.db import TrackerLinkRow
+        from backend.models.db import ProjectRow, TrackerLinkRow
 
         created = (
             await client.post(
@@ -266,6 +267,9 @@ class TestDeleteCredential:
         ).json()
 
         async with session_factory() as session:  # type: ignore[operator]
+            now = datetime.now(UTC)
+            session.add(ProjectRow(id="proj-1", name="Project", repo_paths="[]", created_at=now, updated_at=now))
+            await session.flush()
             session.add(
                 TrackerLinkRow(
                     id=str(uuid.uuid4()),

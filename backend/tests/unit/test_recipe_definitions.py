@@ -29,6 +29,9 @@ from backend.models.schemas.recipes import (
     RecipeHumanRunner,
     RecipeInput,
     RecipeLiteralBinding,
+    RecipeLoopCondition,
+    RecipeLoopRunner,
+    RecipeMapRunner,
     RecipeOutput,
     RecipeOutputBinding,
     RecipeParameter,
@@ -81,6 +84,36 @@ def received(step_id: str, *, optional: bool = False) -> RecipeInput:
 
 def issue_codes(definition: RecipeDefinition) -> set[str]:
     return {issue.code for issue in validate_definition(definition).issues}
+
+
+def iterated(step_id: str, runner: RecipeMapRunner | RecipeLoopRunner, outputs: dict[str, RecipeOutput]) -> RecipeStep:
+    return RecipeStep(
+        id=step_id,
+        title=step_id.title(),
+        runner=runner,
+        capabilities=["read"],
+        outputs=outputs,
+        routes={"succeeded": RecipeRoute(terminal="succeeded"), "failed": RecipeRoute(terminal="failed")},
+    )
+
+
+def map_step(items: list | str, *, max_iterations: int = 3, item_type: str = "string") -> RecipeStep:
+    template = agent("each")
+    template.inputs = {
+        "item": RecipeInput(type=item_type, binding=RecipeParameterBinding(parameter="item")),
+        "position": RecipeInput(type="integer", binding=RecipeParameterBinding(parameter="index")),
+    }
+    runner = RecipeMapRunner(items=items, step=template, max_iterations=max_iterations)
+    return iterated("fan", runner, {"result": RecipeOutput(type="array")})
+
+
+def loop_step(*, max_iterations: int = 3) -> RecipeStep:
+    body = agent("attempt")
+    body.inputs = {"round": RecipeInput(type="integer", binding=RecipeParameterBinding(parameter="index"))}
+    runner = RecipeLoopRunner(
+        body=body, until=RecipeLoopCondition(output="result", equals="done"), max_iterations=max_iterations
+    )
+    return iterated("repeat", runner, {"result": RecipeOutput(type="string")})
 
 
 @pytest.mark.parametrize("plan_first", [False, True])
@@ -257,6 +290,73 @@ def test_attempt_bounds_and_runner_outcomes_are_not_prose() -> None:
     assert validate_definition(definition).valid
     definition.steps[0].routes["looks_good"] = RecipeRoute(terminal="succeeded")
     assert "unknown_outcome" in issue_codes(definition)
+
+
+def test_map_and_loop_runners_parse_by_kind_and_require_bounded_iterations() -> None:
+    definition = RecipeDefinition(name="Iterate", entry_steps=["fan", "repeat"], steps=[map_step(["a"]), loop_step()])
+    parsed = RecipeDefinition.model_validate(definition.model_dump(mode="json", by_alias=True))
+    assert [type(step.runner) for step in parsed.steps] == [RecipeMapRunner, RecipeLoopRunner]
+    assert parsed.steps[0].runner.max_iterations == 3
+    raw = definition.steps[0].runner.model_dump(mode="json", by_alias=True)
+    assert raw["kind"] == "map" and raw["maxIterations"] == 3
+    for bound in (0, 1001):
+        with pytest.raises(ValidationError):
+            RecipeMapRunner.model_validate({**raw, "maxIterations": bound})
+    without_bound = {key: value for key, value in raw.items() if key != "maxIterations"}
+    with pytest.raises(ValidationError):
+        RecipeMapRunner.model_validate(without_bound)
+    with pytest.raises(ValidationError):
+        RecipeMapRunner.model_validate({**raw, "items": list(range(1001))})
+    loop = definition.steps[1].runner.model_dump(mode="json", by_alias=True)
+    with pytest.raises(ValidationError):
+        RecipeLoopRunner.model_validate({**loop, "maxIterations": 0})
+    with pytest.raises(ValidationError):
+        RecipeStep.model_validate(
+            {**definition.steps[1].model_dump(mode="json", by_alias=True), "runner": {"kind": "repeat"}}
+        )
+
+
+def test_valid_map_and_loop_definitions_publish_their_iteration_contracts() -> None:
+    fan = map_step("names")
+    fan.inputs["names"] = RecipeInput(type="array", binding=RecipeParameterBinding(parameter="names"))
+    definition = RecipeDefinition(
+        name="Iterate",
+        parameters={"names": RecipeParameter(type="array")},
+        entry_steps=["fan", "repeat"],
+        steps=[fan, loop_step()],
+    )
+    result = validate_definition(definition)
+    assert result.valid, result.issues
+
+
+def test_map_validation_rejects_unbounded_items_and_unsafe_templates() -> None:
+    too_many = map_step(["a", "b", "c", "d"], max_iterations=3)
+    assert "too_many_items" in issue_codes(RecipeDefinition(name="Map", entry_steps=["fan"], steps=[too_many]))
+    undeclared = map_step("names")
+    assert "invalid_items" in issue_codes(RecipeDefinition(name="Map", entry_steps=["fan"], steps=[undeclared]))
+    nested = map_step(["a"])
+    nested.runner.step = loop_step()
+    assert "invalid_template" in issue_codes(RecipeDefinition(name="Map", entry_steps=["fan"], steps=[nested]))
+    controlled = map_step(["a"])
+    controlled.runner.step.retry = RecipeRetryPolicy(max_attempts=2, retry_on=["failed"])
+    controlled.runner.step.capabilities = ["read", "write"]
+    controlled.runner.step.inputs["prior"] = received("other")
+    codes = issue_codes(RecipeDefinition(name="Map", entry_steps=["fan"], steps=[controlled]))
+    assert {"template_control", "template_capabilities", "template_output_binding"} <= codes
+    mistyped = map_step(["a"])
+    mistyped.outputs = {"result": RecipeOutput(type="string")}
+    mistyped.runner.step.inputs["position"].type = "string"
+    codes = issue_codes(RecipeDefinition(name="Map", entry_steps=["fan"], steps=[mistyped]))
+    assert {"map_outputs", "type_mismatch"} <= codes
+
+
+def test_loop_validation_requires_a_body_output_condition_and_matching_outputs() -> None:
+    unknown = loop_step()
+    unknown.runner.until.output = "missing"
+    assert "unknown_output" in issue_codes(RecipeDefinition(name="Loop", entry_steps=["repeat"], steps=[unknown]))
+    mismatched = loop_step()
+    mismatched.outputs = {"result": RecipeOutput(type="array")}
+    assert "loop_outputs" in issue_codes(RecipeDefinition(name="Loop", entry_steps=["repeat"], steps=[mismatched]))
 
 
 def test_command_arguments_and_workspace_bind_exact_typed_inputs() -> None:
@@ -441,7 +541,7 @@ def test_migration_matches_recipe_models_and_preserves_legacy_rows(tmp_path: Pat
                     id="approval", job_id="legacy", description="Pending tracker action", requested_at=now
                 )
             )
-        command.upgrade(config, "0078")
+        command.upgrade(config, "head")
         with engine.connect() as connection:
             context = MigrationContext.configure(
                 connection,

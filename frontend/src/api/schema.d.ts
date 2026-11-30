@@ -141,6 +141,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/jobs/{job_id}/graph": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Job Graph
+         * @description Return the full parent/child job tree that contains ``job_id`` with its relation edges.
+         */
+        get: operations["get_job_graph_api_jobs__job_id__graph_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/jobs/{job_id}/cancel-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Cancel Preview
+         * @description List the active descendants that canceling ``job_id`` would also cancel.
+         */
+        get: operations["get_cancel_preview_api_jobs__job_id__cancel_preview_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/jobs/{job_id}/interrupt": {
         parameters: {
             query?: never;
@@ -658,16 +698,37 @@ export interface paths {
         };
         /**
          * Get Job Story
-         * @description Return a cached code-review story for a job.
+         * @description Return a stored code-review story version for a job.
          *
-         *     Stories are pre-generated in the background as soon as a job enters
-         *     review state.  This endpoint reads from the DB cache only — it never
-         *     blocks on LLM generation.
+         *     Stories are generated in the background once a job enters review and are
+         *     stored as numbered versions. This endpoint only reads stored versions; it
+         *     never blocks on LLM generation.
          *
-         *     Pass ?regenerate=true to force a fresh generation (fire-and-forget;
-         *     returns empty immediately and the background loop will populate it).
+         *     Pass ?version=N for a prior version. Pass ?regenerate=true to request a
+         *     new version (fire-and-forget; the background loop appends it and earlier
+         *     versions are kept).
          */
         get: operations["get_job_story_api_jobs__job_id__story_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/jobs/{job_id}/story/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Job Story Versions
+         * @description List a job's stored story versions, newest first.
+         */
+        get: operations["list_job_story_versions_api_jobs__job_id__story_versions_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -685,7 +746,11 @@ export interface paths {
         };
         /**
          * Get Job Motivations
-         * @description Return all motivation annotations for a job's changed files.
+         * @description Return motivation annotations for a job's changed files.
+         *
+         *     ``hunkMotivations`` is keyed by ``<filePath>#<hunkKey>`` against the job's
+         *     current diff. Edits that match no hunk are kept as the file's
+         *     ``unmatchedEdits``.
          */
         get: operations["get_job_motivations_api_jobs__job_id__motivations_get"];
         put?: never;
@@ -757,6 +822,26 @@ export interface paths {
          * @description Release a pre-warmed session the user didn't use.
          */
         delete: operations["release_utility_session_api_utility_sessions__token__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/events/schema": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Event Payload Schemas
+         * @description Type-only endpoint publishing orchestration SSE payload shapes to OpenAPI.
+         */
+        get: operations["event_payload_schemas_api_events_schema_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -2000,33 +2085,33 @@ export interface paths {
          * Preview Proxy
          * @description Reverse-proxy a request to a local development server.
          */
-        get: operations["preview_proxy_api_preview__port___path__get"];
+        get: operations["preview_proxy_api_preview__port___path__patch"];
         /**
          * Preview Proxy
          * @description Reverse-proxy a request to a local development server.
          */
-        put: operations["preview_proxy_api_preview__port___path__get"];
+        put: operations["preview_proxy_api_preview__port___path__patch"];
         /**
          * Preview Proxy
          * @description Reverse-proxy a request to a local development server.
          */
-        post: operations["preview_proxy_api_preview__port___path__get"];
+        post: operations["preview_proxy_api_preview__port___path__patch"];
         /**
          * Preview Proxy
          * @description Reverse-proxy a request to a local development server.
          */
-        delete: operations["preview_proxy_api_preview__port___path__get"];
+        delete: operations["preview_proxy_api_preview__port___path__patch"];
         options?: never;
         /**
          * Preview Proxy
          * @description Reverse-proxy a request to a local development server.
          */
-        head: operations["preview_proxy_api_preview__port___path__get"];
+        head: operations["preview_proxy_api_preview__port___path__patch"];
         /**
          * Preview Proxy
          * @description Reverse-proxy a request to a local development server.
          */
-        patch: operations["preview_proxy_api_preview__port___path__get"];
+        patch: operations["preview_proxy_api_preview__port___path__patch"];
         trace?: never;
     };
     "/api/jobs/{job_id}/share": {
@@ -2709,6 +2794,26 @@ export interface paths {
          *     independent Jobs later (Story 5.2).
          */
         post: operations["launch_job_from_chat_api_chats__chat_id__launch_job_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/chats/{chat_id}/jobs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Chat Jobs
+         * @description Jobs launched from this Chat, newest first.
+         */
+        get: operations["list_chat_jobs_api_chats__chat_id__jobs_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -3742,6 +3847,42 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/jobs/{job_id}/review-comments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Review Comments */
+        get: operations["list_review_comments_api_jobs__job_id__review_comments_get"];
+        put?: never;
+        /** Create Review Comment */
+        post: operations["create_review_comment_api_jobs__job_id__review_comments_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/jobs/{job_id}/review-comments/{comment_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Review Comment */
+        delete: operations["delete_review_comment_api_jobs__job_id__review_comments__comment_id__delete"];
+        options?: never;
+        head?: never;
+        /** Update Review Comment */
+        patch: operations["update_review_comment_api_jobs__job_id__review_comments__comment_id__patch"];
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -3834,6 +3975,34 @@ export interface components {
             role: "user";
             /** Content */
             content: string;
+        };
+        /** AgentCompletedPayload */
+        AgentCompletedPayload: {
+            /** Agentid */
+            agentId: string;
+            /** Durationms */
+            durationMs?: number | null;
+        };
+        /** AgentFailedPayload */
+        AgentFailedPayload: {
+            /** Agentid */
+            agentId: string;
+            /** Error */
+            error?: string | null;
+        };
+        /**
+         * AgentSpawnedPayload
+         * @description ``agent.spawned``: an SDK sub-agent started inside a job's session.
+         */
+        AgentSpawnedPayload: {
+            /** Agentid */
+            agentId: string;
+            /** Parentagentid */
+            parentAgentId?: string | null;
+            /** Name */
+            name?: string | null;
+            /** Description */
+            description?: string | null;
         };
         /** AnalyticsJobsResponse */
         AnalyticsJobsResponse: {
@@ -4153,6 +4322,15 @@ export interface components {
              */
             jobCount: number;
         };
+        /** CancelPreviewResponse */
+        CancelPreviewResponse: {
+            /** Rootjobid */
+            rootJobId: string;
+            /** Depthcap */
+            depthCap: number;
+            /** Cascade */
+            cascade: components["schemas"]["JobGraphNode"][];
+        };
         /** CanonicalSessionEvent */
         CanonicalSessionEvent: {
             /** Id */
@@ -4191,6 +4369,16 @@ export interface components {
             jobId: string | null;
             /** Jobstate */
             jobState: string | null;
+        };
+        /**
+         * ChatJobLaunchedPayload
+         * @description ``chat.job_launched``: published on the launched job's stream.
+         */
+        ChatJobLaunchedPayload: {
+            /** Chatid */
+            chatId: string;
+            /** Jobid */
+            jobId: string;
         };
         /** ChatListResponse */
         ChatListResponse: {
@@ -4492,6 +4680,40 @@ export interface components {
             /** Name */
             name: string;
         };
+        /**
+         * CreateReviewCommentRequest
+         * @description Create a review comment, or a reply when ``parentCommentId`` is set.
+         *
+         *     A root comment anchors to ``filePath`` in the job's current diff and,
+         *     optionally, to a hunk (``hunkKey`` from DiffHunkModel) and a line range on
+         *     one ``side``. A reply inherits its thread's anchor, so anchor fields are
+         *     omitted.
+         */
+        CreateReviewCommentRequest: {
+            /** Body */
+            body: string;
+            /** Parentcommentid */
+            parentCommentId?: string | null;
+            /** Filepath */
+            filePath?: string | null;
+            /** Hunkkey */
+            hunkKey?: string | null;
+            /**
+             * Side
+             * @default new
+             * @enum {string}
+             */
+            side: "new" | "old";
+            /** Line */
+            line?: number | null;
+            /** Endline */
+            endLine?: number | null;
+            /**
+             * Author
+             * @default operator
+             */
+            author: string;
+        };
         /** CreateSidecarTemplateRequest */
         CreateSidecarTemplateRequest: {
             /** Name */
@@ -4671,6 +4893,11 @@ export interface components {
             newLines: number;
             /** Lines */
             lines: components["schemas"]["DiffLineModel"][];
+            /**
+             * Hunkkey
+             * @default
+             */
+            hunkKey: string;
         };
         /** DiffLineModel */
         DiffLineModel: {
@@ -5240,6 +5467,9 @@ export interface components {
         /**
          * HunkMotivation
          * @description Per-hunk motivation annotation.
+         *
+         *     In ``hunk_motivations`` maps the key is ``<filePath>#<hunkKey>``, matching
+         *     ``DiffHunkModel.hunk_key``. ``hunk_key`` is empty for unmatched edits.
          */
         HunkMotivation: {
             /** Editkey */
@@ -5248,6 +5478,16 @@ export interface components {
             title: string;
             /** Why */
             why: string;
+            /**
+             * Filepath
+             * @default
+             */
+            filePath: string;
+            /**
+             * Hunkkey
+             * @default
+             */
+            hunkKey: string;
         };
         /** IntegrationDependencyReadiness */
         IntegrationDependencyReadiness: {
@@ -5372,6 +5612,21 @@ export interface components {
              */
             header: string;
         };
+        /**
+         * JobChildCreatedPayload
+         * @description ``job.child_created``: published on the parent job's stream.
+         */
+        JobChildCreatedPayload: {
+            /** Childjobid */
+            childJobId: string;
+            /**
+             * Origin
+             * @enum {string}
+             */
+            origin: "task_chain" | "follow_up";
+            /** Tasklinkid */
+            taskLinkId?: string | null;
+        };
         /** JobContextFlag */
         JobContextFlag: {
             /** Type */
@@ -5451,6 +5706,50 @@ export interface components {
              * @default []
              */
             flags: components["schemas"]["JobContextFlag"][];
+        };
+        /** JobGraphEdge */
+        JobGraphEdge: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "parent" | "peer_message" | "task_dependency";
+            /** Sourcejobid */
+            sourceJobId: string;
+            /** Targetjobid */
+            targetJobId: string;
+            /** Ref */
+            ref?: string | null;
+        };
+        /** JobGraphNode */
+        JobGraphNode: {
+            /** Id */
+            id: string;
+            /** Title */
+            title: string | null;
+            /** State */
+            state: string;
+            /** Parentjobid */
+            parentJobId: string | null;
+            /** Chatid */
+            chatId: string | null;
+            /** Depth */
+            depth: number;
+            /** Childcount */
+            childCount: number;
+            /** Totalcostusd */
+            totalCostUsd?: number | null;
+        };
+        /** JobGraphResponse */
+        JobGraphResponse: {
+            /** Rootjobid */
+            rootJobId: string;
+            /** Depthcap */
+            depthCap: number;
+            /** Nodes */
+            nodes: components["schemas"]["JobGraphNode"][];
+            /** Edges */
+            edges?: components["schemas"]["JobGraphEdge"][];
         };
         /** JobListResponse */
         JobListResponse: {
@@ -5591,6 +5890,8 @@ export interface components {
             enablePlanTracking?: boolean | null;
             /** Parentjobid */
             parentJobId?: string | null;
+            /** Chatid */
+            chatId?: string | null;
             /**
              * Source
              * @default managed
@@ -5666,6 +5967,11 @@ export interface components {
              * @default []
              */
             verificationResults: components["schemas"]["VerificationResultResponse"][];
+            /**
+             * Orchestrationevents
+             * @default []
+             */
+            orchestrationEvents: components["schemas"]["OrchestrationEventEntry"][];
         };
         /**
          * JobState
@@ -6443,6 +6749,44 @@ export interface components {
             exportedSpans: number;
         };
         /**
+         * OrchestrationEventEntry
+         * @description A persisted job-scoped orchestration event replayed in the job snapshot.
+         *
+         *     ``payload`` is the raw snake_case wire payload, matching the SSE frame.
+         */
+        OrchestrationEventEntry: {
+            /** Id */
+            id: string;
+            /** Kind */
+            kind: string;
+            /**
+             * Timestamp
+             * Format: date-time
+             */
+            timestamp: string;
+            /** Payload */
+            payload: {
+                [key: string]: unknown;
+            };
+        };
+        /**
+         * OrchestrationEventSchemas
+         * @description Catalog of orchestration SSE payloads, keyed by event kind.
+         *
+         *     Exists so the payload shapes reach the OpenAPI schema and generated
+         *     frontend types. Payload keys arrive snake_case on the wire and are
+         *     camelized by the frontend ingestion adapter.
+         */
+        OrchestrationEventSchemas: {
+            jobChildCreated?: components["schemas"]["JobChildCreatedPayload"] | null;
+            agentSpawned?: components["schemas"]["AgentSpawnedPayload"] | null;
+            agentCompleted?: components["schemas"]["AgentCompletedPayload"] | null;
+            agentFailed?: components["schemas"]["AgentFailedPayload"] | null;
+            peerMessageSent?: components["schemas"]["PeerMessageSentPayload"] | null;
+            chatJobLaunched?: components["schemas"]["ChatJobLaunchedPayload"] | null;
+            taskLinkUpdated?: components["schemas"]["TaskLinkUpdatedPayload"] | null;
+        };
+        /**
          * OtlpExportResponse
          * @description Empty successful OTLP ExportTraceServiceResponse (no partial acceptance).
          */
@@ -6556,6 +6900,23 @@ export interface components {
              * Format: date-time
              */
             createdAt: string;
+        };
+        /**
+         * PeerMessageSentPayload
+         * @description ``peer.message_sent``: published on the sender job's stream.
+         */
+        PeerMessageSentPayload: {
+            /** Messageid */
+            messageId: string;
+            /** Fromjobid */
+            fromJobId: string;
+            /** Tojobid */
+            toJobId: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "accepted" | "unknown";
         };
         /** PhaseSegment */
         PhaseSegment: {
@@ -7039,7 +7400,7 @@ export interface components {
                 [key: string]: components["schemas"]["RecipeInputReceipt"];
             };
             /** Runner */
-            runner: components["schemas"]["RecipeAgentRunner"] | components["schemas"]["RecipeCommandRunner"] | components["schemas"]["RecipeHumanRunner"] | components["schemas"]["RecipeBlockRunner"];
+            runner: components["schemas"]["RecipeAgentRunner"] | components["schemas"]["RecipeCommandRunner"] | components["schemas"]["RecipeHumanRunner"] | components["schemas"]["RecipeBlockRunner"] | components["schemas"]["RecipeMapRunner"] | components["schemas"]["RecipeLoopRunner"];
             /** Capabilities */
             capabilities: ("read" | "write" | "shell" | "delegate" | "external_access")[];
             workspace: components["schemas"]["RecipeResolvedWorkspace"];
@@ -7059,7 +7420,7 @@ export interface components {
             /** Outcome */
             outcome: string;
             /** Evidence */
-            evidence: components["schemas"]["RecipeCommandResult"] | components["schemas"]["RecipeAgentResult"] | components["schemas"]["RecipeHumanResult"] | components["schemas"]["RecipeBlockResult"];
+            evidence: components["schemas"]["RecipeCommandResult"] | components["schemas"]["RecipeAgentResult"] | components["schemas"]["RecipeHumanResult"] | components["schemas"]["RecipeBlockResult"] | components["schemas"]["RecipeMapResult"] | components["schemas"]["RecipeLoopResult"];
             /** Reason */
             reason: string | null;
             /**
@@ -7435,6 +7796,73 @@ export interface components {
             source: "literal";
             value: components["schemas"]["JsonValue"];
         };
+        /** RecipeLoopCondition */
+        RecipeLoopCondition: {
+            /** Output */
+            output: string;
+            equals: components["schemas"]["JsonValue"];
+        };
+        /** RecipeLoopResult */
+        RecipeLoopResult: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "loop";
+            /** Childattemptids */
+            childAttemptIds: string[];
+            /** Iterations */
+            iterations: number;
+        };
+        /**
+         * RecipeLoopRunner
+         * @description Run a nested body step sequentially until its output meets ``until``.
+         *
+         *     Inside the body, a parameter binding named ``index`` binds the zero-based iteration.
+         */
+        RecipeLoopRunner: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "loop";
+            body: components["schemas"]["RecipeStep"];
+            until: components["schemas"]["RecipeLoopCondition"];
+            /** Maxiterations */
+            maxIterations: number;
+        };
+        /** RecipeMapResult */
+        RecipeMapResult: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "map";
+            /** Childattemptids */
+            childAttemptIds: string[];
+        };
+        /**
+         * RecipeMapRunner
+         * @description Run one nested step template sequentially for each item of a list.
+         *
+         *     ``items`` is either a literal list or the name of a declared array input.
+         *     Inside the template, parameter bindings named ``item`` and ``index`` bind
+         *     the current element and its zero-based position.
+         */
+        RecipeMapRunner: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "map";
+            /** Items */
+            items: components["schemas"]["JsonValue"][] | string;
+            /** Itemkey */
+            itemKey?: string | null;
+            step: components["schemas"]["RecipeStep"];
+            /** Maxiterations */
+            maxIterations: number;
+        };
         /** RecipeMessageReceipt */
         RecipeMessageReceipt: {
             /** Jobid */
@@ -7671,6 +8099,8 @@ export interface components {
             enablePlanTracking?: boolean | null;
             /** Parentjobid */
             parentJobId?: string | null;
+            /** Chatid */
+            chatId?: string | null;
             /**
              * Source
              * @default managed
@@ -7834,7 +8264,7 @@ export interface components {
              */
             instructions: string;
             /** Runner */
-            runner: components["schemas"]["RecipeAgentRunner"] | components["schemas"]["RecipeCommandRunner"] | components["schemas"]["RecipeHumanRunner"] | components["schemas"]["RecipeBlockRunner"];
+            runner: components["schemas"]["RecipeAgentRunner"] | components["schemas"]["RecipeCommandRunner"] | components["schemas"]["RecipeHumanRunner"] | components["schemas"]["RecipeBlockRunner"] | components["schemas"]["RecipeMapRunner"] | components["schemas"]["RecipeLoopRunner"];
             /** Capabilities */
             capabilities?: ("read" | "write" | "shell" | "delegate" | "external_access")[];
             workspace?: components["schemas"]["RecipeWorkspacePolicy"];
@@ -7870,6 +8300,12 @@ export interface components {
             id: string;
             /** Runid */
             runId: string;
+            /** Parentstepinstanceid */
+            parentStepInstanceId?: string | null;
+            /** Iterationindex */
+            iterationIndex?: number | null;
+            /** Iterationkey */
+            iterationKey?: string | null;
             /** Steppath */
             stepPath: string;
             definition: components["schemas"]["RecipeStep"];
@@ -8074,6 +8510,8 @@ export interface components {
             totalCostUsd?: number | null;
             /** Model */
             model?: string | null;
+            /** Parentjobid */
+            parentJobId?: string | null;
         };
         /** RepoListResponse */
         RepoListResponse: {
@@ -8301,6 +8739,55 @@ export interface components {
             attempt: components["schemas"]["RecipeAttemptResponse"];
             /** Checksum */
             checksum: string;
+        };
+        /**
+         * ReviewCommentResponse
+         * @description One inline review comment. Replies carry ``parentCommentId``.
+         *
+         *     ``outdated`` is true when the anchor no longer exists in the job's
+         *     current diff: the file left the diff, or its ``hunkKey`` no longer
+         *     matches any hunk of that file.
+         */
+        ReviewCommentResponse: {
+            /** Id */
+            id: string;
+            /** Jobid */
+            jobId: string;
+            /** Filepath */
+            filePath: string;
+            /** Hunkkey */
+            hunkKey?: string | null;
+            /**
+             * Side
+             * @enum {string}
+             */
+            side: "new" | "old";
+            /** Line */
+            line?: number | null;
+            /** Endline */
+            endLine?: number | null;
+            /** Body */
+            body: string;
+            /** Author */
+            author: string;
+            /** Parentcommentid */
+            parentCommentId?: string | null;
+            /** Resolved */
+            resolved: boolean;
+            /** Resolvedat */
+            resolvedAt?: string | null;
+            /**
+             * Createdat
+             * Format: date-time
+             */
+            createdAt: string;
+            /**
+             * Updatedat
+             * Format: date-time
+             */
+            updatedAt: string;
+            /** Outdated */
+            outdated: boolean;
         };
         /** ReviewEventSnapshot */
         ReviewEventSnapshot: {
@@ -8599,6 +9086,8 @@ export interface components {
             id: string;
             /** Kind */
             kind: string;
+            /** Sidecartemplateid */
+            sidecarTemplateId?: string | null;
             /** Name */
             name: string;
             /** Icon */
@@ -8961,6 +9450,29 @@ export interface components {
             items: components["schemas"]["PlanStepPayload"][];
         };
         /**
+         * StoryAnchor
+         * @description Where a story reference lands in the job's current diff.
+         *
+         *     ``hunk_key`` is None for a file-level anchor (the reference could not be
+         *     narrowed to a hunk). Lines are on ``side`` ("new" or "old").
+         */
+        StoryAnchor: {
+            /** Filepath */
+            filePath: string;
+            /** Hunkkey */
+            hunkKey?: string | null;
+            /**
+             * Side
+             * @default new
+             * @enum {string}
+             */
+            side: "new" | "old";
+            /** Startline */
+            startLine?: number | null;
+            /** Endline */
+            endLine?: number | null;
+        };
+        /**
          * StoryBlock
          * @description A single block in a structured code-review story.
          *
@@ -8975,6 +9487,8 @@ export interface components {
             type: string;
             /** Text */
             text?: string | null;
+            /** Level */
+            level?: number | null;
             /** Beatkind */
             beatKind?: string | null;
             /** Spanid */
@@ -8995,6 +9509,8 @@ export interface components {
             snippet?: string | null;
             /** Action */
             action?: string | null;
+            /** Anchors */
+            anchors?: components["schemas"]["StoryAnchor"][] | null;
         };
         /**
          * StoryResponse
@@ -9034,6 +9550,28 @@ export interface components {
              * @default false
              */
             pending: boolean;
+            /** Version */
+            version?: number | null;
+            /**
+             * Versioncount
+             * @default 0
+             */
+            versionCount: number;
+        };
+        /**
+         * StoryVersionSummary
+         * @description One stored story version for a job.
+         */
+        StoryVersionSummary: {
+            /** Version */
+            version: number;
+            /**
+             * Createdat
+             * Format: date-time
+             */
+            createdAt: string;
+            /** Model */
+            model?: string | null;
         };
         /** SubscriptionRequest */
         SubscriptionRequest: {
@@ -9064,12 +9602,19 @@ export interface components {
             /** Worktreename */
             worktreeName: string;
         };
-        /** TaskDependencyStatus */
+        /**
+         * TaskDependencyStatus
+         * @description One predecessor edge from ``task_link_dependencies`` with its delivery status.
+         */
         TaskDependencyStatus: {
-            /** Key */
-            key: string;
             /** Tasklinkid */
-            taskLinkId: string | null;
+            taskLinkId: string;
+            /** Repopath */
+            repoPath: string;
+            /** Storynodeid */
+            storyNodeId: string | null;
+            /** Trackerticketref */
+            trackerTicketRef: string | null;
             /** Jobid */
             jobId: string | null;
             /** Jobstate */
@@ -9126,7 +9671,10 @@ export interface components {
             repoPath: string;
             /** Storynodeid */
             storyNodeId: string | null;
-            /** Dependson */
+            /**
+             * Dependson
+             * @description Predecessor TaskLink IDs, in declared order.
+             */
             dependsOn: string[];
             /** Chainrootid */
             chainRootId: string;
@@ -9157,6 +9705,20 @@ export interface components {
              * Format: date-time
              */
             updatedAt: string;
+        };
+        /**
+         * TaskLinkUpdatedPayload
+         * @description ``task_link.updated``: broadcast (no job scope) on task-chain progress.
+         */
+        TaskLinkUpdatedPayload: {
+            /** Tasklinkid */
+            taskLinkId: string;
+            /** Projectid */
+            projectId: string;
+            /** Jobid */
+            jobId?: string | null;
+            /** Status */
+            status: string;
         };
         /** TelemetryCostBucket */
         TelemetryCostBucket: {
@@ -10281,6 +10843,16 @@ export interface components {
             confirmRepoRemoval: boolean;
         };
         /**
+         * UpdateReviewCommentRequest
+         * @description Edit a comment's body or resolve/reopen a thread (root comments only).
+         */
+        UpdateReviewCommentRequest: {
+            /** Body */
+            body?: string | null;
+            /** Resolved */
+            resolved?: boolean | null;
+        };
+        /**
          * UpdateSettingsRequest
          * @description Structured settings update — only include fields to change.
          */
@@ -10716,6 +11288,68 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["JobResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_job_graph_api_jobs__job_id__graph_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobGraphResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_cancel_preview_api_jobs__job_id__cancel_preview_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CancelPreviewResponse"];
                 };
             };
             /** @description Validation Error */
@@ -11553,6 +12187,8 @@ export interface operations {
         parameters: {
             query?: {
                 regenerate?: boolean;
+                /** @description Story version; latest when omitted */
+                version?: number | null;
             };
             header?: never;
             path: {
@@ -11569,6 +12205,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["StoryResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_job_story_versions_api_jobs__job_id__story_versions_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StoryVersionSummary"][];
                 };
             };
             /** @description Validation Error */
@@ -11689,6 +12356,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    event_payload_schemas_api_events_schema_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrchestrationEventSchemas"];
                 };
             };
         };
@@ -13591,7 +14278,7 @@ export interface operations {
             };
         };
     };
-    preview_proxy_api_preview__port___path__get: {
+    preview_proxy_api_preview__port___path__patch: {
         parameters: {
             query?: never;
             header?: never;
@@ -13621,7 +14308,7 @@ export interface operations {
             };
         };
     };
-    preview_proxy_api_preview__port___path__get: {
+    preview_proxy_api_preview__port___path__patch: {
         parameters: {
             query?: never;
             header?: never;
@@ -13651,7 +14338,7 @@ export interface operations {
             };
         };
     };
-    preview_proxy_api_preview__port___path__get: {
+    preview_proxy_api_preview__port___path__patch: {
         parameters: {
             query?: never;
             header?: never;
@@ -13681,7 +14368,7 @@ export interface operations {
             };
         };
     };
-    preview_proxy_api_preview__port___path__get: {
+    preview_proxy_api_preview__port___path__patch: {
         parameters: {
             query?: never;
             header?: never;
@@ -13711,7 +14398,7 @@ export interface operations {
             };
         };
     };
-    preview_proxy_api_preview__port___path__get: {
+    preview_proxy_api_preview__port___path__patch: {
         parameters: {
             query?: never;
             header?: never;
@@ -13741,7 +14428,7 @@ export interface operations {
             };
         };
     };
-    preview_proxy_api_preview__port___path__get: {
+    preview_proxy_api_preview__port___path__patch: {
         parameters: {
             query?: never;
             header?: never;
@@ -15118,6 +15805,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CreateJobResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_chat_jobs_api_chats__chat_id__jobs_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                chat_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobResponse"][];
                 };
             };
             /** @description Validation Error */
@@ -17358,6 +18076,140 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ReviewRecord"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_review_comments_api_jobs__job_id__review_comments_get: {
+        parameters: {
+            query?: {
+                filePath?: string | null;
+            };
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewCommentResponse"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_review_comment_api_jobs__job_id__review_comments_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateReviewCommentRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewCommentResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_review_comment_api_jobs__job_id__review_comments__comment_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+                comment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_review_comment_api_jobs__job_id__review_comments__comment_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+                comment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateReviewCommentRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewCommentResponse"];
                 };
             };
             /** @description Validation Error */

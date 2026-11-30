@@ -6,8 +6,16 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import and_, or_, select, update
+from sqlalchemy.orm import aliased
 
-from backend.models.db import DiffSnapshotRow, JobRow, RecipeRunRow
+from backend.models.db import (
+    DiffSnapshotRow,
+    JobRow,
+    PeerMessageRow,
+    RecipeRunRow,
+    TaskLinkDependencyRow,
+    TaskLinkRow,
+)
 from backend.models.domain import (
     GitMergeOutcome,
     Job,
@@ -182,6 +190,7 @@ class JobRepository(BaseRepository):
             enable_plan_tracking=row.enable_plan_tracking,
             version=row.version or 1,
             parent_job_id=row.parent_job_id,
+            chat_id=row.chat_id,
             source=row.source or "managed",
             external_session_id=row.external_session_id,
             integration_binding_id=row.integration_binding_id,
@@ -232,6 +241,7 @@ class JobRepository(BaseRepository):
             enable_stall_detection=job.enable_stall_detection,
             enable_plan_tracking=job.enable_plan_tracking,
             parent_job_id=job.parent_job_id,
+            chat_id=job.chat_id,
             source=job.source,
             external_session_id=job.external_session_id,
             integration_binding_id=job.integration_binding_id,
@@ -388,6 +398,112 @@ class JobRepository(BaseRepository):
         result = await self._session.execute(stmt.order_by(JobRow.created_at, JobRow.id).offset(offset).limit(limit))
         return [self._to_domain(row) for row in result.scalars()]
 
+    async def lineage_root(self, job_id: str) -> tuple[str, int]:
+        """Return the topmost ancestor ID and the job's depth below it (root = 0).
+
+        Walks ``parent_job_id`` upward with a cycle guard, so a corrupt link
+        cannot loop forever.
+        """
+        current, depth, seen = job_id, 0, {job_id}
+        while True:
+            parent = (
+                await self._session.execute(select(JobRow.parent_job_id).where(JobRow.id == current))
+            ).scalar_one_or_none()
+            if parent is None or parent in seen:
+                return current, depth
+            seen.add(parent)
+            current, depth = parent, depth + 1
+
+    async def canceled_ancestor(self, job_id: str) -> str | None:
+        """Return the nearest canceled job in ``job_id``'s lineage (itself included), if any."""
+        current: str | None = job_id
+        seen: set[str] = set()
+        while current is not None and current not in seen:
+            seen.add(current)
+            row = (
+                await self._session.execute(select(JobRow.parent_job_id, JobRow.state).where(JobRow.id == current))
+            ).one_or_none()
+            if row is None:
+                return None
+            if row.state == JobState.canceled:
+                return current
+            current = row.parent_job_id
+        return None
+
+    async def descendants(self, job_id: str, *, limit: int | None = 500) -> builtins.list[tuple[Job, int]]:
+        """Breadth-first descendants of a job with their depth below it (children = 1).
+
+        The root itself is excluded. ``limit`` bounds the result so a
+        pathological tree cannot exhaust a display payload; ``None`` walks the
+        whole tree, which state-changing callers such as the cancel cascade
+        need. Cycles are skipped.
+        """
+        found: builtins.list[tuple[Job, int]] = []
+        seen = {job_id}
+        frontier, depth = [job_id], 0
+        while frontier and (limit is None or len(found) < limit):
+            depth += 1
+            rows = (
+                (
+                    await self._session.execute(
+                        select(JobRow).where(JobRow.parent_job_id.in_(frontier)).order_by(JobRow.created_at, JobRow.id)
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            frontier = []
+            for row in rows:
+                if row.id in seen:
+                    continue
+                seen.add(row.id)
+                found.append((self._to_domain(row), depth))
+                frontier.append(row.id)
+                if limit is not None and len(found) >= limit:
+                    break
+        return found
+
+    async def relation_edges(self, job_ids: builtins.list[str]) -> builtins.list[tuple[str, str, str, str | None]]:
+        """Non-parent job-to-job edges among ``job_ids`` as (kind, source, target, ref).
+
+        ``peer_message`` edges come from durable peer receipts (ref = message id).
+        ``task_dependency`` edges point from the predecessor task's job to the
+        dependent task's job (ref = dependent task link id).
+        """
+        if not job_ids:
+            return []
+        edges: builtins.list[tuple[str, str, str, str | None]] = []
+        peers = await self._session.execute(
+            select(PeerMessageRow.sender_job_id, PeerMessageRow.recipient_job_id, PeerMessageRow.message_id)
+            .where(PeerMessageRow.sender_job_id.in_(job_ids), PeerMessageRow.recipient_job_id.in_(job_ids))
+            .order_by(PeerMessageRow.created_at, PeerMessageRow.message_id)
+        )
+        edges.extend(("peer_message", sender, recipient, message_id) for sender, recipient, message_id in peers)
+        dependent = aliased(TaskLinkRow)
+        predecessor = aliased(TaskLinkRow)
+        deps = await self._session.execute(
+            select(predecessor.job_id, dependent.job_id, dependent.id)
+            .select_from(TaskLinkDependencyRow)
+            .join(
+                dependent,
+                and_(
+                    dependent.project_id == TaskLinkDependencyRow.project_id,
+                    dependent.id == TaskLinkDependencyRow.task_link_id,
+                ),
+            )
+            .join(
+                predecessor,
+                and_(
+                    predecessor.project_id == TaskLinkDependencyRow.project_id,
+                    predecessor.id == TaskLinkDependencyRow.depends_on_task_link_id,
+                ),
+            )
+            .where(dependent.job_id.in_(job_ids), predecessor.job_id.in_(job_ids))
+            .order_by(dependent.id, TaskLinkDependencyRow.position)
+        )
+        edges.extend(("task_dependency", source, target, link_id) for source, target, link_id in deps)
+        return edges
+
     async def list_all(
         self,
         state: str | None = None,
@@ -405,6 +521,12 @@ class JobRepository(BaseRepository):
             stmt = stmt.where(JobRow.archived_at.is_(None))
         elif include_archived is True:
             stmt = stmt.where(JobRow.archived_at.is_not(None))
+        result = await self._session.execute(stmt)
+        return [self._to_domain(row) for row in result.scalars().all()]
+
+    async def list_by_chat(self, chat_id: str) -> builtins.list[Job]:
+        """List jobs launched from a chat, newest first."""
+        stmt = select(JobRow).where(JobRow.chat_id == chat_id).order_by(JobRow.created_at.desc(), JobRow.id.desc())
         result = await self._session.execute(stmt)
         return [self._to_domain(row) for row in result.scalars().all()]
 

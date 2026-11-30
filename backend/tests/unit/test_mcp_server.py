@@ -166,7 +166,9 @@ class TestNativeBindingMCP:
         elif case == "uncertain":
             stack.post.side_effect = httpx.ReadTimeout("PRIVATE-DIAGNOSTIC")
         cancel = AsyncMock(return_value=make_job(id=stack.job.id, state="canceled"))
-        stack.runtime._make_job_service = MagicMock(return_value=MagicMock(cancel_job=cancel))
+        stack.runtime._make_job_service = MagicMock(
+            return_value=MagicMock(cancel_job=cancel, cancel_cascade_preview=AsyncMock(return_value=[]))
+        )
         mock_runtime.send_operator_message.side_effect = stack.runtime.send_operator_message
         mock_runtime.cancel_job.side_effect = stack.runtime.cancel_job
         result = await _tool(mcp_server, "codeplane_job")(

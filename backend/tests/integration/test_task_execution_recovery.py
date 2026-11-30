@@ -540,9 +540,7 @@ async def test_concurrent_completion_notifications_attach_one_job(task_db):
 
 
 async def test_manual_successor_uses_exact_prompt_override(task_db):
-    import json
-
-    from backend.models.db import TaskLinkRow
+    from backend.models.db import TaskLinkDependencyRow, TaskLinkRow
 
     factory, _, engine, path = task_db
     root = (await _behavior_graph(task_db, [("root", [])]))["root"]
@@ -556,7 +554,14 @@ async def test_manual_successor_uses_exact_prompt_override(task_db):
             prompt_override=prompt,
         )
         row = await session.get(TaskLinkRow, manual.id)
-        row.depends_on = json.dumps([f"{path}::root"])
+        session.add(
+            TaskLinkDependencyRow(
+                task_link_id=manual.id,
+                depends_on_task_link_id=root.id,
+                project_id="project",
+                position=0,
+            )
+        )
         row.chain_root_id = root.id
         row.state = TaskLinkState.waiting
         await session.commit()
@@ -594,6 +599,173 @@ async def test_invalid_successor_does_not_block_valid_sibling(task_db):
     assert tasks[links["invalid"].id].job_id is None
     assert tasks[links["invalid"].id].state == TaskLinkState.ready
     assert len(jobs) == 2
+
+
+def _recording_bus():
+    bus = EventBus()
+    seen = []
+
+    async def record(event):
+        seen.append(event)
+
+    bus.subscribe(record)
+    return bus, seen
+
+
+async def _seed_successor_under(task_db, *, grandparent_state):
+    links = await _behavior_graph(task_db, [("root", []), ("next", ["root"])])
+    await _behavior_job(task_db, "grandparent", state=grandparent_state, resolution=None)
+    await _behavior_job(task_db, "parent-job", task_id=links["root"].id)
+    await _change_behavior_job(task_db, "parent-job", parent_job_id="grandparent")
+    return links
+
+
+async def test_successor_of_job_under_canceled_ancestor_is_failed_not_spawned(task_db):
+    from backend.models.events import EventKind
+    from backend.services.task_execution_service import TaskExecutionService
+
+    factory, config, engine, _ = task_db
+    links = await _seed_successor_under(task_db, grandparent_state="canceled")
+    bus, seen = _recording_bus()
+    execution = TaskExecutionService(factory, config, git_service=_git(), event_bus=bus)
+
+    assert await execution.handle_job_completed("parent-job", resolution="merged") == []
+
+    await engine.dispose()
+    tasks, jobs = await _behavior_evidence(task_db)
+    assert tasks[links["next"].id].state == TaskLinkState.failed
+    assert tasks[links["next"].id].job_id is None
+    assert set(jobs) == {"grandparent", "parent-job"}
+    updates = {e.payload["task_link_id"]: e.payload for e in seen if e.kind == EventKind.task_link_updated}
+    assert updates[links["next"].id]["status"] == TaskLinkState.failed.value
+
+
+async def test_successor_past_child_depth_cap_is_failed_not_spawned(task_db):
+    from backend.models.events import EventKind
+    from backend.services.task_execution_service import TaskExecutionService
+
+    factory, config, engine, _ = task_db
+    config.runtime.max_child_depth = 1
+    links = await _seed_successor_under(task_db, grandparent_state="completed")
+    bus, seen = _recording_bus()
+    execution = TaskExecutionService(factory, config, git_service=_git(), event_bus=bus)
+
+    assert await execution.handle_job_completed("parent-job", resolution="merged") == []
+
+    await engine.dispose()
+    tasks, jobs = await _behavior_evidence(task_db)
+    assert tasks[links["next"].id].state == TaskLinkState.failed
+    assert tasks[links["next"].id].job_id is None
+    assert set(jobs) == {"grandparent", "parent-job"}
+    updates = {e.payload["task_link_id"]: e.payload for e in seen if e.kind == EventKind.task_link_updated}
+    assert updates[links["next"].id]["status"] == TaskLinkState.failed.value
+
+
+async def test_ancestor_canceled_during_preflight_is_rechecked_under_writer(task_db):
+    factory, _, engine, _ = task_db
+    links = await _seed_successor_under(task_db, grandparent_state="running")
+    git = _git()
+
+    async def cancel_grandparent_mid_preflight(_):
+        await _change_behavior_job(task_db, "grandparent", state="canceled")
+        return "main"
+
+    git.get_default_branch.side_effect = cancel_grandparent_mid_preflight
+    execution = _execution_for_behavior(task_db, git=git)
+
+    assert await execution.handle_job_completed("parent-job", resolution="merged") == []
+
+    await engine.dispose()
+    tasks, jobs = await _behavior_evidence(task_db)
+    git.get_default_branch.assert_awaited_once()
+    assert tasks[links["next"].id].state == TaskLinkState.failed
+    assert tasks[links["next"].id].job_id is None
+    assert set(jobs) == {"grandparent", "parent-job"}
+
+
+async def test_cancel_cascade_cancels_child_spawned_while_parent_cancels(task_db, monkeypatch):
+    factory, config, engine, _ = task_db
+    await _behavior_job(task_db, "root", state="running", resolution=None)
+    await _behavior_job(task_db, "early", state="running", resolution=None)
+    await _change_behavior_job(task_db, "early", parent_job_id="root")
+    runtime = RuntimeService(factory, EventBus(), AdapterRegistry(), config, git_service=_git())
+    original = runtime.cancel
+
+    async def cancel_then_spawn_late_child(job_id):
+        await original(job_id)
+        if job_id == "root":
+            await _behavior_job(task_db, "late", state="running", resolution=None)
+            await _change_behavior_job(task_db, "late", parent_job_id="early")
+
+    monkeypatch.setattr(runtime, "cancel", cancel_then_spawn_late_child)
+
+    await runtime.cancel_job("root")
+
+    await engine.dispose()
+    _, jobs = await _behavior_evidence(task_db)
+    assert {job_id: job.state.value for job_id, job in jobs.items()} == {
+        "root": "canceled",
+        "early": "canceled",
+        "late": "canceled",
+    }
+
+
+async def test_cancel_cascade_cancels_child_spawned_when_parent_had_no_children(task_db, monkeypatch):
+    factory, config, engine, _ = task_db
+    await _behavior_job(task_db, "root", state="running", resolution=None)
+    runtime = RuntimeService(factory, EventBus(), AdapterRegistry(), config, git_service=_git())
+    original = runtime.cancel
+
+    async def cancel_then_spawn_child(job_id):
+        await original(job_id)
+        if job_id == "root":
+            await _behavior_job(task_db, "spawned", state="running", resolution=None)
+            await _change_behavior_job(task_db, "spawned", parent_job_id="root")
+
+    monkeypatch.setattr(runtime, "cancel", cancel_then_spawn_child)
+
+    await runtime.cancel_job("root")
+
+    await engine.dispose()
+    _, jobs = await _behavior_evidence(task_db)
+    assert {job_id: job.state.value for job_id, job in jobs.items()} == {
+        "root": "canceled",
+        "spawned": "canceled",
+    }
+
+
+async def test_cancel_cascade_reaches_descendants_beyond_the_preview_cap(task_db):
+    factory, config, engine, path = task_db
+    await _behavior_job(task_db, "root", state="running", resolution=None)
+    now = datetime.now(UTC)
+    child_ids = [f"child-{index:03d}" for index in range(501)]
+    async with factory() as session:
+        session.add_all(
+            JobRow(
+                id=child_id,
+                project_id="project",
+                repo=str(path),
+                prompt=f"Seed {child_id}",
+                state="queued",
+                base_ref="main",
+                created_at=now,
+                updated_at=now,
+                parent_job_id="root",
+                session_count=0,
+            )
+            for child_id in child_ids
+        )
+        await session.commit()
+    runtime = RuntimeService(factory, EventBus(), AdapterRegistry(), config, git_service=_git())
+    async with factory() as session:
+        assert len(await runtime._make_job_service(session).cancel_cascade_preview("root")) == 500
+
+    await runtime.cancel_job("root")
+
+    await engine.dispose()
+    _, jobs = await _behavior_evidence(task_db)
+    assert {job.state.value for job_id, job in jobs.items() if job_id in child_ids} == {"canceled"}
+    assert len([job_id for job_id in jobs if job_id in child_ids]) == 501
 
 
 @pytest.mark.parametrize("persist_gate", [False, True])

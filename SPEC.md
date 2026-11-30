@@ -519,6 +519,17 @@ pins, provider ownership and policy-scoped grants remain unchanged across
 continuations and restarts. An unavailable pinned implementation requires
 reconciliation, not fallback to another provider.
 
+CodePlane's own governance ledger (every `cp_*` table: reason grants, provider
+selection and Job ownership, admission control, retained receipts, legacy import
+evidence) lives in the application database `data.db`. Alembic owns it (0096),
+and job-scoped rows carry foreign keys to `jobs.id`. `governance.db` keeps only
+TraceForge's own tables (`session_state`, `budget_counters`, `processed_events`,
+`trust_grants`) and is attached read-only as schema `legacy`. On first start
+after 0096, rows from an older `governance.db` ledger are merged into `data.db`
+once. Rows for unknown Jobs are kept in `cp_governance_orphans` and a source
+digest is recorded in `cp_governance_merge`. A later change to those source
+rows is refused as a state conflict rather than merged again.
+
 In the preserved transition release, the retained provider uses the same working
 `governance.db`. Its registered
 canonical outcomes and exact authorizations are journaled before accounting.
@@ -646,6 +657,28 @@ Nested block instances are scoped to the exact wrapper attempt, such as
 inheriting completed children. Parameter handoffs retain the caller's exact
 source receipt, including explicitly degraded diagnostic provenance, while
 typed defaults have no fictional producing attempt.
+
+`map` and `loop` runners iterate one nested agent or command template.
+A map runner has `items`, `itemKey`, `step` and `maxIterations`. `items` is a
+literal list or the name of a declared array input. `itemKey` optionally names
+the object field that keys each item. A loop runner has `body`, an
+`until: {output, equals}` condition and `maxIterations`. Both bounds are required
+and must be between 1 and 1000. Templates cannot be human, block, map or loop
+steps. They cannot retry, depend on other steps or bind step outputs, and their
+capabilities must be declared on the parent step. Inside a template, parameter
+bindings named `item` and `index` bind the current element and its zero-based
+position. Map outputs are arrays named after the template's outputs. Loop outputs
+match the body's outputs and come from its last iteration.
+Iterations run sequentially and deterministically, with no concurrency. Each
+iteration is a child step instance scoped to the parent attempt, such as
+`fan@1#2`. It records `parentStepInstanceId`, `iterationIndex` and
+`iterationKey`. The key is the item's `itemKey` value, or otherwise the index
+as a string. A map with more items than `maxIterations` fails before creating
+any child, rather than truncating. Duplicate keys, mistyped items and any
+unsuccessful iteration also fail the map. A loop succeeds when an iteration's
+`until.output` equals `until.equals`. Reaching `maxIterations` without that
+condition fails the loop with an explicit error. Migration 0097 adds the
+iteration columns.
 
 An unfinished agent can resume within its existing attempt only after an
 app-owned confirmed-safe stop receipt. Recovery checks the current execution
@@ -911,6 +944,9 @@ transport of an ordinary JWT, not a restart-scoped server credential.
 24. [Execution Strategy Model](#24-execution-strategy-model)
 25. [Ross Review: Open Questions](#25-ross-review-open-questions)
 26. [MCP Orchestration Server](#26-mcp-orchestration-server)
+27. [Projects](#27-projects)
+28. [Chats](#28-chats)
+29. [Task Chains](#29-task-chains)
 
 ---
 
@@ -2526,7 +2562,7 @@ trail:
 
 logging:
   level: info
-  file: ~/.codeplane/logs/server.log
+  file: ~/.codeplane/logs/server.log   # default: logs/server.log under CODEPLANE_HOME
   max_file_size_mb: 50
   backup_count: 3
 
@@ -2887,6 +2923,15 @@ After reaching `review`, the job enters a resolution lifecycle managed by `POST 
 
 Rerunning a job creates a new job record. The original job is not mutated. The new job copies the original's `repo`, `prompt`, and `base_ref`.
 
+### 12.4 Job Hierarchy
+
+`jobs.parent_job_id` links a child Job to the Job that produced it: a follow-up (`origin: follow_up`), an approved spawn, or a task-chain successor (`origin: task_chain`). Lineage depth counts `parent_job_id` hops from the topmost ancestor, which has depth 0.
+
+- **Depth cap.** Automated task-chain spawns refuse to create a child deeper than `runtime.max_child_depth` (default 5). The TaskLink then fails instead of starting a Job.
+- **Cancel cascade.** `POST /api/jobs/{id}/cancel` also cancels every non-terminal descendant. `GET /api/jobs/{id}/cancel-preview` lists those descendants with their depth below the canceled Job, so the UI can confirm before canceling.
+- **Graph.** `GET /api/jobs/{id}/graph` returns the whole tree containing the Job, rooted at its topmost ancestor. Each node carries its depth, child count and aggregate cost. `edges` lists `parent` links, `peer_message` edges from durable peer receipts and `task_dependency` edges from predecessor task Jobs to dependent task Jobs, limited to Jobs in the tree.
+- **Events.** Creating a child emits `job.child_created` on the parent's stream. SDK sub-agents inside a Job emit `agent.spawned`, `agent.completed` and `agent.failed`. Peer delivery emits `peer.message_sent`, launching a Job from a Chat emits `chat.job_launched` and TaskLink state changes emit `task_link.updated`. `GET /api/events/schema` publishes each payload's shape so frontend types are generated.
+
 ---
 
 ## 13. Execution Phases
@@ -3120,15 +3165,42 @@ CREATE TABLE jobs (
     enable_stall_detection BOOLEAN DEFAULT TRUE,
     enable_plan_tracking BOOLEAN DEFAULT TRUE,
     version INTEGER NOT NULL DEFAULT 0,
+    project_id TEXT NOT NULL,
     parent_job_id TEXT,
+    chat_id TEXT,                      -- Chat that launched the job (§28)
     source TEXT NOT NULL DEFAULT 'managed',
     external_session_id TEXT,
     tail_offset INTEGER NOT NULL DEFAULT 0,
-    story_text TEXT,
+    story_refresh_requested_at TEXT,   -- set by ?regenerate=true, cleared when a new story version is stored
     trail_state_snapshot TEXT,         -- JSON
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
-    completed_at TEXT
+    completed_at TEXT,
+    FOREIGN KEY (project_id) REFERENCES projects(id),
+    FOREIGN KEY (parent_job_id) REFERENCES jobs(id),
+    CONSTRAINT fk_jobs_chat_id FOREIGN KEY (chat_id) REFERENCES chats(id) ON DELETE SET NULL
+);
+CREATE INDEX ix_jobs_chat_id ON jobs(chat_id);
+```
+
+`parent_job_id` is the only parent/child link between jobs. `chat_id` records the Chat a job was launched from (§28.2); deleting the Chat leaves the job and clears the link.
+
+#### job_story_versions
+
+The code-review story (§17.2) is versioned. Each generation appends a row; the highest `version` is the current story. Regeneration never overwrites or clears an earlier version.
+
+```sql
+CREATE TABLE job_story_versions (
+    id TEXT PRIMARY KEY,
+    job_id TEXT NOT NULL,
+    version INTEGER NOT NULL,        -- 1-based, per job
+    story_json TEXT NOT NULL,        -- blocks, beat_count, has_decisions, has_backtracks
+    model TEXT,                      -- narrator model, when known
+    created_at TEXT NOT NULL,
+    CONSTRAINT fk_job_story_versions_job_id FOREIGN KEY (job_id) REFERENCES jobs(id) ON DELETE CASCADE,
+    CONSTRAINT uq_job_story_versions_job_id_version UNIQUE (job_id, version),
+    CONSTRAINT ck_job_story_versions_version CHECK (version >= 1),
+    CONSTRAINT ck_job_story_versions_story_json CHECK (json_valid(story_json))
 );
 ```
 
@@ -3183,7 +3255,8 @@ CREATE TABLE artifacts (
     phase TEXT NOT NULL,
     step_id TEXT,                     -- which plan step produced this artifact
     created_at TEXT NOT NULL,
-    FOREIGN KEY (job_id) REFERENCES jobs(id)
+    FOREIGN KEY (job_id) REFERENCES jobs(id),
+    CONSTRAINT fk_artifacts_step_id FOREIGN KEY (step_id) REFERENCES steps(id) ON DELETE SET NULL
 );
 ```
 
@@ -3230,15 +3303,17 @@ per §20.5. One pair per session for multi-session jobs.
 
 #### diff_snapshots
 
+One row per job holds its final diff (§19.4).
+
 ```sql
 CREATE TABLE diff_snapshots (
     id TEXT PRIMARY KEY,
     job_id TEXT NOT NULL,
     snapshot_at TEXT NOT NULL,
     diff_json TEXT NOT NULL,      -- serialized list of DiffFile
-    FOREIGN KEY (job_id) REFERENCES jobs(id)
+    CONSTRAINT fk_diff_snapshots_job_id FOREIGN KEY (job_id) REFERENCES jobs(id) ON DELETE CASCADE,
+    CONSTRAINT uq_diff_snapshots_job_id UNIQUE (job_id)
 );
-CREATE INDEX idx_diff_snapshots_job_id ON diff_snapshots(job_id);
 ```
 
 #### steps
@@ -3430,7 +3505,11 @@ CREATE TABLE trail_nodes (
     files TEXT,                   -- JSON array
     start_sha TEXT,
     end_sha TEXT,
-    FOREIGN KEY (job_id) REFERENCES jobs(id)
+    supersedes TEXT,              -- trail node this one replaces
+    FOREIGN KEY (job_id) REFERENCES jobs(id),
+    CONSTRAINT fk_trail_nodes_parent_id FOREIGN KEY (parent_id) REFERENCES trail_nodes(id) ON DELETE SET NULL,
+    CONSTRAINT fk_trail_nodes_step_id FOREIGN KEY (step_id) REFERENCES steps(id) ON DELETE SET NULL,
+    CONSTRAINT fk_trail_nodes_supersedes FOREIGN KEY (supersedes) REFERENCES trail_nodes(id) ON DELETE SET NULL
 );
 ```
 
@@ -3566,7 +3645,7 @@ The health endpoint does **not** require authentication. It returns:
 | Method | Path | Description |
 |---|---|---|
 | `GET` | `/api/jobs/{job_id}/logs` | Get job log lines |
-| `GET` | `/api/jobs/{job_id}/diff` | Get current diff files |
+| `GET` | `/api/jobs/{job_id}/diff` | Get current diff files (stored final diff when the worktree is gone) |
 | `GET` | `/api/jobs/{job_id}/transcript` | Get agent transcript |
 | `GET` | `/api/jobs/{job_id}/transcript/search` | Full-text search transcript |
 | `GET` | `/api/jobs/{job_id}/steps` | Get plan steps |
@@ -3574,7 +3653,8 @@ The health endpoint does **not** require authentication. It returns:
 | `GET` | `/api/jobs/{job_id}/timeline` | Get progress headline timeline |
 | `GET` | `/api/jobs/{job_id}/snapshot` | Full state hydration (for reconnect/refresh) |
 | `GET` | `/api/jobs/{job_id}/telemetry` | Get job telemetry data |
-| `GET` | `/api/jobs/{job_id}/story` | Get narrative story of job execution |
+| `GET` | `/api/jobs/{job_id}/story` | Get the latest code-review story version (`?version=N` for an earlier one, `?regenerate=true` to request a new one) |
+| `GET` | `/api/jobs/{job_id}/story/versions` | List stored story versions, newest first |
 | `GET` | `/api/jobs/{job_id}/trail` | Get structured intent graph (audit trail) |
 | `GET` | `/api/jobs/{job_id}/trail/summary` | Get lightweight trail summary |
 
@@ -4211,9 +4291,11 @@ Diff recalculation is triggered by the adapter's `file_changed` events (emitted 
 
 ### 19.4 Diff Snapshots
 
-At job completion, a final diff snapshot is stored in the `diff_snapshots` table. This snapshot represents the full set of changes produced by the job.
+The final diff of a job is stored in the `diff_snapshots` table, one row per job. `DiffService.finalize()` computes it from the worktree and writes it through `DiffSnapshotRepository` when a session ends and again just before job resolution removes the worktree. Each write replaces the previous row. If git cannot compute the diff, the stored snapshot is left as it was.
 
-Diff snapshots are not exposed via a dedicated REST endpoint. The frontend receives live diffs via SSE `diff.updated` events during execution, and the final diff is available as a `diff_snapshot` artifact via `GET /api/jobs/{job_id}/artifacts`. Historical intermediate snapshots are stored for future features (e.g., diff timeline playback) but are not served in v1.
+`GET /api/jobs/{job_id}/diff`, `GET /api/jobs/{job_id}/diff-file` and the job snapshot (§17.2) compute the diff from the worktree while the job is running or waiting for approval. Otherwise they serve the stored snapshot, and fall back to the last `diff.updated` event only for jobs that have no snapshot row. Live diffs during execution still arrive as SSE `diff.updated` events. Intermediate diffs are not stored.
+
+Deleting a job deletes its snapshot, and retention cleanup (§16.4) deletes snapshots of old terminal jobs.
 
 ### 19.5 Frontend Diff Rendering
 
@@ -4258,7 +4340,7 @@ Every log line carries:
 
 #### Log Rotation
 
-Backend logs are written to `~/.codeplane/logs/server.log` using Python's `RotatingFileHandler`:
+Backend logs are written to `logs/server.log` under the CodePlane home (`CODEPLANE_HOME`, default `~/.codeplane`) unless `logging.file` overrides it, using Python's `RotatingFileHandler`:
 
 | Parameter | Default |
 |---|---|
@@ -4277,7 +4359,7 @@ Stdout does not show raw log lines. Instead, `cpl up` renders a live status disp
 - Aggregate metrics: jobs running, queued, completed, failed
 - Last few significant events (job created, completed, failed, approval requested)
 
-This provides an at-a-glance operational view without overwhelming the terminal. Full logs remain in `~/.codeplane/logs/server.log`.
+This provides an at-a-glance operational view without overwhelming the terminal. Full logs remain in the server log file (`logging.file`).
 
 ### 20.3 Failure Diagnostics
 
@@ -4337,7 +4419,7 @@ path `~/.codeplane/artifacts/{job_id}/`.
 
 #### 20.5.2 Server Log Collection
 
-The backend already writes all log output to `~/.codeplane/logs/server.log`.
+The backend already writes all log output to the server log file (`logging.file`).
 Per-job server log artifacts add **job-scoped extraction** on top of that:
 
 1. **During execution**, every structlog record that carries a `job_id` context
@@ -5023,3 +5105,208 @@ The MCP server is always enabled and mounted at `/mcp`. These are hardcoded cons
 - Tool calls are subject to the same validation as REST requests (repository allowlist, state machine rules).
 - Rate limiting and capacity enforcement from `RuntimeService` apply equally to MCP-initiated jobs.
 - The MCP server does **not** expose raw database access, shell execution, or filesystem paths outside registered repositories.
+
+---
+
+## 27. Projects
+
+### 27.1 Purpose
+
+A Project groups the repositories that belong to one product or workstream. It is the sole owner of repository membership (AD-5): every Job, TaskLink and TrackerLink belongs to exactly one Project, and a Chat belongs to at most one. A single-repository Project is an ordinary Project with one entry in `repo_paths`.
+
+### 27.2 Schema
+
+```sql
+CREATE TABLE projects (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    repo_paths TEXT NOT NULL DEFAULT '[]',   -- JSON list of resolved repository paths
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE tracker_links (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL,
+    credential_id TEXT NOT NULL,
+    external_ref TEXT NOT NULL,              -- tracker project / board reference
+    created_at TEXT NOT NULL,
+    CONSTRAINT fk_tracker_links_project_id FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE,
+    FOREIGN KEY (credential_id) REFERENCES credentials(id)
+);
+CREATE INDEX ix_tracker_links_project_id ON tracker_links(project_id);
+```
+
+### 27.3 Relationships
+
+| Child | Column | On Project delete |
+|---|---|---|
+| `jobs` | `project_id` (NOT NULL) | Rejected by the foreign key while jobs exist |
+| `task_links` | `project_id` (NOT NULL) | Rejected by the foreign key while task links exist |
+| `tracker_links` | `project_id` (NOT NULL) | Cascades: a link has no meaning without its Project |
+| `chats` | `project_id` (nullable) | Set to NULL: the Chat and its transcript survive |
+
+A TrackerLink joins a Project to a stored Credential. Deleting a Credential is rejected while a TrackerLink references it.
+
+A repository path resolves to its owning Project through `repo_paths`. Launching a Job from a Chat (§28.2) uses that lookup to check that the Chat and the Job share a Project.
+
+### 27.4 API
+
+| Method | Path | Description |
+|---|---|---|
+| `POST` | `/api/settings/projects` | Create a Project |
+| `GET` | `/api/settings/projects` | List Projects |
+| `GET` | `/api/settings/projects/summary` | Overview counts (active, awaiting input, failed) and last activity for every Project |
+| `GET` | `/api/settings/projects/{project_id}` | Get a Project |
+| `PATCH` | `/api/settings/projects/{project_id}` | Rename a Project or change its repositories |
+| `GET` | `/api/settings/projects/{project_id}/task-links` | List the Project's TaskLinks (§29) |
+| `POST` | `/api/settings/projects/{project_id}/task-links` | Create a TaskLink for an existing tracker ticket |
+| `GET` | `/api/settings/projects/{project_id}/task-links/{task_link_id}` | Inspect a TaskLink, its dependencies and its start eligibility |
+| `POST` | `/api/settings/projects/{project_id}/task-links/{task_link_id}/start` | Claim and start one ready TaskLink |
+| `GET` | `/api/settings/projects/{project_id}/board` | Project board totals and columns |
+| `GET` | `/api/settings/projects/{project_id}/board/columns/{column}` | One page of a board column |
+| `GET` | `/api/settings/projects/{project_id}/board/approvals` | Pending approvals for the Project |
+| `GET` | `/api/settings/projects/{project_id}/board/deliveries` | Tracker deliveries for the Project |
+
+---
+
+## 28. Chats
+
+### 28.1 Purpose
+
+A Chat is a persistent conversation with no git footprint. It never provisions a worktree, branch or Job by itself, and no chat code may reference `GitService` (AD-12). A Chat can launch any number of independent Jobs and can be attached to one task chain (§29).
+
+### 28.2 Schema
+
+```sql
+CREATE TABLE chats (
+    id TEXT PRIMARY KEY,
+    project_id TEXT,                          -- settled on first launch-job or attach-chain
+    title TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    last_message_at TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'open',
+    task_link_id TEXT,                        -- attached chain entry (§29)
+    CONSTRAINT fk_chats_project_id FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE SET NULL,
+    FOREIGN KEY (task_link_id) REFERENCES task_links(id)
+);
+CREATE INDEX ix_chats_project_id ON chats(project_id);
+CREATE INDEX ix_chats_task_link_id ON chats(task_link_id);
+
+CREATE TABLE chat_messages (
+    id TEXT PRIMARY KEY,
+    chat_id TEXT NOT NULL,
+    role TEXT NOT NULL,                       -- user | assistant
+    content TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (chat_id) REFERENCES chats(id)
+);
+CREATE INDEX ix_chat_messages_chat_id ON chat_messages(chat_id);
+```
+
+Messages are append-only. A Chat may start without a Project, for example from global navigation. Its `project_id` is settled by whichever happens first: launching a Job or attaching a chain.
+
+Jobs launched from a Chat record it in `jobs.chat_id` (§15.1), a nullable foreign key with `ON DELETE SET NULL`. A Chat therefore lists its Jobs with one indexed query, and a Job shows the Chat it came from.
+
+`ChatService.launch_job` enforces these rules:
+
+- The repository must belong to a Project. Otherwise the request is rejected with a state conflict.
+- If the Chat already has a Project, the repository's Project must match it. Otherwise the request is rejected.
+- If the Chat has no Project yet, it takes the repository's Project.
+- The Job's prompt is the Chat transcript. The Chat stays `open` and can launch more Jobs.
+
+Attaching a chain follows the same rule: the TaskLink's Project must match the Chat's Project, or settles it.
+
+### 28.3 API
+
+| Method | Path | Description |
+|---|---|---|
+| `POST` | `/api/chats` | Create a Chat, optionally in a Project |
+| `GET` | `/api/chats` | List Chats, optionally filtered by `project_id` |
+| `GET` | `/api/chats/{chat_id}` | Get a Chat |
+| `POST` | `/api/chats/{chat_id}/messages` | Append a message |
+| `GET` | `/api/chats/{chat_id}/messages` | List messages in order |
+| `POST` | `/api/chats/{chat_id}/turns` | Append a user message and generate the assistant reply |
+| `POST` | `/api/chats/{chat_id}/launch-job` | Create a Job from the transcript (returns `CreateJobResponse`, 201) |
+| `GET` | `/api/chats/{chat_id}/jobs` | Jobs launched from the Chat, newest first (`list[JobResponse]`) |
+| `POST` | `/api/chats/{chat_id}/attach-chain` | Attach the Chat to a chain through its entry TaskLink (`taskLinkId`) |
+| `POST` | `/api/chats/{chat_id}/detach-chain` | Detach the Chat from its chain |
+| `GET` | `/api/chats/{chat_id}/chain-status` | Read-only status of the attached TaskLink and its Job |
+
+`JobResponse.chatId` carries the launching Chat on every job read.
+
+---
+
+## 29. Task Chains
+
+### 29.1 Purpose
+
+A TaskLink is a thin, Project-scoped correlation between a unit of planned work, the Job that executes it and, optionally, a tracker ticket. TaskLinks connected by dependency edges form a task chain. A TaskLink starts only after every predecessor has been delivered.
+
+### 29.2 Schema
+
+```sql
+CREATE TABLE task_links (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL,
+    repo_path TEXT NOT NULL,
+    story_node_id TEXT,                 -- source story node; NULL for manual tracker assignments
+    chain_root_id TEXT NOT NULL DEFAULT '',
+    state TEXT NOT NULL DEFAULT 'waiting',
+    job_id TEXT,
+    tracker_link_id TEXT,
+    tracker_ticket_ref TEXT,
+    prompt_override TEXT,
+    epic_id TEXT,
+    output_routes TEXT NOT NULL DEFAULT '[]',   -- JSON array
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    FOREIGN KEY (project_id) REFERENCES projects(id),
+    FOREIGN KEY (job_id) REFERENCES jobs(id),
+    FOREIGN KEY (tracker_link_id) REFERENCES tracker_links(id) ON DELETE SET NULL,
+    CONSTRAINT uq_task_links_project_id_id UNIQUE (project_id, id),
+    CONSTRAINT ck_task_links_state CHECK (state IN ('waiting','ready','starting','running','completed','failed')),
+    CONSTRAINT ck_task_links_story_node_id CHECK (story_node_id IS NULL OR length(trim(story_node_id)) > 0),
+    CONSTRAINT ck_task_links_epic_id CHECK (epic_id IS NULL OR length(trim(epic_id)) > 0),
+    CONSTRAINT ck_task_links_output_routes CHECK (json_valid(output_routes) AND json_type(output_routes) = 'array')
+);
+CREATE UNIQUE INDEX ix_task_links_project_repo_node ON task_links(project_id, repo_path, story_node_id);
+
+CREATE TABLE task_link_dependencies (
+    task_link_id TEXT NOT NULL,             -- the dependent TaskLink
+    depends_on_task_link_id TEXT NOT NULL,  -- its predecessor
+    project_id TEXT NOT NULL,
+    position INTEGER NOT NULL DEFAULT 0,    -- declared order, for display
+    PRIMARY KEY (task_link_id, depends_on_task_link_id),
+    CONSTRAINT fk_task_link_dependencies_task_link FOREIGN KEY (project_id, task_link_id)
+        REFERENCES task_links(project_id, id) ON DELETE CASCADE,
+    CONSTRAINT fk_task_link_dependencies_depends_on FOREIGN KEY (project_id, depends_on_task_link_id)
+        REFERENCES task_links(project_id, id) ON DELETE CASCADE,
+    CONSTRAINT ck_task_link_dependencies_no_self_edge CHECK (task_link_id != depends_on_task_link_id),
+    CONSTRAINT ck_task_link_dependencies_position CHECK (position >= 0)
+);
+CREATE INDEX ix_task_link_dependencies_depends_on ON task_link_dependencies(depends_on_task_link_id);
+```
+
+Both ends of a dependency edge are composite foreign keys over `(project_id, id)`, so an edge cannot cross Projects and deleting either TaskLink removes it. The primary key prevents duplicate edges and the check prevents self-edges.
+
+`output_routes` may contain only `tracker_write`. Writers trim `story_node_id` and `epic_id` and reject blank values. Story-backed TaskLinks are upserted by `(project_id, repo_path, story_node_id)`. A dependency given on upsert is either a predecessor TaskLink ID or a `{repo_path}::{story_node_id}` key. It must resolve to a TaskLink of the same Project; an unresolvable reference or a self-reference rejects the batch. Upserting an entry replaces its edges.
+
+`chain_root_id` identifies the chain. It is the smallest ID among the root TaskLinks (those with no predecessors) of the connected component formed by the edges, and it is recomputed on every upsert.
+
+### 29.3 Lifecycle
+
+| State | Meaning |
+|---|---|
+| `waiting` | At least one predecessor has not been delivered |
+| `ready` | Every predecessor has been delivered, or there are none |
+| `starting` | Claimed for start; the Job is being created |
+| `running` | The Job exists and is executing |
+| `completed` | The Job completed |
+| `failed` | The Job failed |
+
+A predecessor counts as delivered only when its Job is `completed` with resolution `merged` or `pr_created`. When a Job completes, its successors are re-evaluated and move from `waiting` to `ready`. Starting a TaskLink atomically claims it (`ready` → `starting`) so that it cannot start twice. A TaskLink with predecessors in a chain that has an open, attached Chat (§28) is gated behind an operator approval instead of starting directly.
+
+### 29.4 API
+
+TaskLinks are read and started through the Project routes (§27.4). `TaskLink.dependsOn` lists predecessor TaskLink IDs in declared order. The inspection response lists each predecessor as a `TaskDependencyStatus` with `taskLinkId`, `repoPath`, `storyNodeId`, `trackerTicketRef`, `jobId`, `jobState`, `resolution` and `satisfied`.

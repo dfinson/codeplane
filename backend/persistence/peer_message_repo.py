@@ -5,7 +5,7 @@ from datetime import UTC
 from sqlalchemy import or_, select, update
 
 from backend.models.api_schemas import PeerMessageResponse
-from backend.models.db import PeerMessageRow
+from backend.models.db import PeerMessageRow, RecipeAttemptRow, RecipeRunRow, RecipeStepInstanceRow
 from backend.persistence.repository import BaseRepository
 
 
@@ -20,6 +20,15 @@ class PeerMessageRepository(BaseRepository):
     async def get(self, message_id: str) -> PeerMessageResponse | None:
         row = await self._session.get(PeerMessageRow, message_id)
         return _response(row) if row else None
+
+    async def attempt_belongs_to_job(self, attempt_id: str, job_id: str) -> bool:
+        found = await self._session.execute(
+            select(RecipeAttemptRow.id)
+            .join(RecipeStepInstanceRow, RecipeStepInstanceRow.id == RecipeAttemptRow.step_instance_id)
+            .join(RecipeRunRow, RecipeRunRow.id == RecipeStepInstanceRow.run_id)
+            .where(RecipeAttemptRow.id == attempt_id, RecipeRunRow.job_id == job_id)
+        )
+        return found.first() is not None
 
     async def create(self, receipt: PeerMessageResponse) -> None:
         self._session.add(PeerMessageRow(**receipt.model_dump()))

@@ -6,10 +6,11 @@ import pytest
 
 from backend.persistence.governance_repo import GovernanceLedger
 from backend.services.action_policy.audit import AuditIntegrityError, GovernanceAudit
+from backend.tests.governance_db import application_db
 
 
 async def _services(tmp_path):
-    ledger = GovernanceLedger(tmp_path / "governance.db", application_database=tmp_path / "data.db")
+    ledger = GovernanceLedger(application_db(tmp_path, "job"), legacy_source=tmp_path / "governance.db")
     await ledger.initialize()
     audit = GovernanceAudit(tmp_path / "audit", ledger)
     await audit.initialize()

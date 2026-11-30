@@ -39,7 +39,7 @@ log = structlog.get_logger()
 class StandaloneGovernance:
     def __init__(self, host: RuntimeService, directory: Path) -> None:
         self._host = host
-        self._ledger = GovernanceLedger(directory / "governance.db", application_database=directory / "data.db")
+        self._ledger = GovernanceLedger(directory / "data.db", legacy_source=directory / "governance.db")
         self._runtime_ownership = GovernanceRuntimeLease(directory)
         self._providers = GovernanceProviderRepository(directory / "governance.db", directory / "data.db")
         self._audit = GovernanceAudit(directory / "audit", self._ledger)
@@ -65,15 +65,17 @@ class StandaloneGovernance:
     async def _start(self) -> None:
         from backend.persistence.legacy_governance_repo import LegacyGovernanceRepository
 
-        await asyncio.to_thread(
-            LegacyGovernanceRepository(self._ledger.path, self._ledger.path.parent / "data.db").require_verified
-        )
-        contract = await asyncio.to_thread(standalone_contract)
+        # Merge a pre-0096 governance.db ledger first: its cp_legacy_* import
+        # receipts must be in data.db before verification reads them.
         try:
             await self._ledger.initialize()
         except (OSError, sqlite3.DatabaseError, asyncio.CancelledError):
             await self._ledger.close()
             raise
+        await asyncio.to_thread(
+            LegacyGovernanceRepository(self._ledger.legacy_source, self._ledger.path).require_verified
+        )
+        contract = await asyncio.to_thread(standalone_contract)
         try:
             await self._audit.initialize()
         except (AuditIntegrityError, OSError) as exc:

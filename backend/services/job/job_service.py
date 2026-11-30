@@ -13,6 +13,7 @@ import structlog
 from backend.models.domain import (
     ACTIVE_STATES,
     TERMINAL_STATES,
+    ChildDepthExceededError,
     InvalidStateTransitionError,
     Job,
     JobNotFoundError,
@@ -392,6 +393,7 @@ class JobService:
                 model=spec.model,
                 failure_reason=f"Naming failed: {exc}",
                 parent_job_id=spec.parent_job_id,
+                chat_id=spec.chat_id,
             )
 
         assert worktree_name is not None
@@ -430,6 +432,7 @@ class JobService:
             enable_stall_detection=spec.enable_stall_detection,
             enable_plan_tracking=spec.enable_plan_tracking,
             parent_job_id=spec.parent_job_id,
+            chat_id=spec.chat_id,
             mode=spec.mode,
         )
 
@@ -627,6 +630,60 @@ class JobService:
 
         log.info("job_state_changed", job_id=job_id, new_state=new_state)
         return job
+
+    async def check_child_depth(self, parent_job_id: str) -> int:
+        """Return the depth a new child of ``parent_job_id`` would have.
+
+        Raises ChildDepthExceededError past ``runtime.max_child_depth``.
+        """
+        _, parent_depth = await self._job_repo.lineage_root(parent_job_id)
+        depth = parent_depth + 1
+        cap = self._config.runtime.max_child_depth
+        if depth > cap:
+            raise ChildDepthExceededError(
+                f"Spawning a child of job {parent_job_id} would reach depth {depth}, "
+                f"beyond runtime.max_child_depth={cap}."
+            )
+        return depth
+
+    async def job_graph(
+        self, job_id: str
+    ) -> tuple[str, list[tuple[Job, int, int]], list[tuple[str, str, str, str | None]]]:
+        """Return the lineage root ID, every job in its tree as (job, depth, child_count), and its edges.
+
+        Edges are (kind, source_job_id, target_job_id, ref): ``parent`` links
+        from the tree itself plus peer-message and task-dependency relations
+        whose endpoints are both in the tree.
+        """
+        await self.get_job(job_id)
+        root_id, _ = await self._job_repo.lineage_root(job_id)
+        root = await self.get_job(root_id)
+        nodes = [(root, 0), *await self._job_repo.descendants(root_id)]
+        child_counts: dict[str, int] = {}
+        edges: list[tuple[str, str, str, str | None]] = []
+        for node, _depth in nodes:
+            if node.parent_job_id is not None:
+                child_counts[node.parent_job_id] = child_counts.get(node.parent_job_id, 0) + 1
+                edges.append(("parent", node.parent_job_id, node.id, None))
+        edges.extend(await self._job_repo.relation_edges([node.id for node, _ in nodes]))
+        return root_id, [(node, depth, child_counts.get(node.id, 0)) for node, depth in nodes], edges
+
+    async def cancel_cascade_preview(self, job_id: str, *, limit: int | None = 500) -> list[tuple[Job, int, int]]:
+        """Return the active descendants a cancel of ``job_id`` would also cancel.
+
+        ``limit`` caps the tree walk for display; the cascade itself passes ``None``.
+        """
+        await self.get_job(job_id)
+        descendants = await self._job_repo.descendants(job_id, limit=limit)
+        child_counts: dict[str, int] = {}
+        for node, _depth in descendants:
+            if node.parent_job_id is not None:
+                child_counts[node.parent_job_id] = child_counts.get(node.parent_job_id, 0) + 1
+        return [
+            (node, depth, child_counts.get(node.id, 0))
+            for node, depth in descendants
+            if node.state not in TERMINAL_STATES
+        ]
 
     async def cancel_job(self, job_id: str) -> Job:
         """Cancel a running or queued job and auto-archive it.

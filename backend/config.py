@@ -89,6 +89,7 @@ runtime:
     default_sdk: copilot
     copilot_only: true
     suppressed_preflight_agent_prompts: []
+    max_child_depth: 5  # Deepest parent_job_id lineage an automated task-chain spawn may create
 
 retention:
   artifact_retention_days: 30
@@ -101,7 +102,7 @@ native_mappings:
 
 logging:
   level: info
-  file: ~/.codeplane/logs/server.log
+  # file: defaults to logs/server.log under CODEPLANE_HOME (or ~/.codeplane)
   max_file_size_mb: 50
   backup_count: 3
 
@@ -128,10 +129,15 @@ class RuntimeConfig:
     copilot_only: bool = True
     suppressed_preflight_agent_prompts: list[str] = field(default_factory=list)
     cli_sidecars: list[str] | None = None  # sidecar names for CLI sessions; None = built-in defaults
+    max_child_depth: int = 5  # deepest parent_job_id lineage an automated task spawn may create
 
     def __post_init__(self) -> None:
         if not isinstance(self.copilot_only, bool):
             raise ValueError("runtime.copilot_only must be a boolean")
+        if isinstance(self.max_child_depth, bool) or not isinstance(self.max_child_depth, int):
+            raise ValueError("runtime.max_child_depth must be an integer")
+        if self.max_child_depth < 1:
+            raise ValueError("runtime.max_child_depth must be at least 1")
         if self.utility_sdk is not None and (not isinstance(self.utility_sdk, str) or not self.utility_sdk.strip()):
             raise ValueError("runtime.utility_sdk must be a nonempty adapter ID or null")
         if not self.utility_model or not self.utility_model.strip():
@@ -153,7 +159,7 @@ class RetentionConfig:
 @dataclass
 class LoggingConfig:
     level: str = "info"
-    file: str = "~/.codeplane/logs/server.log"
+    file: str = field(default_factory=lambda: str(get_codeplane_dir() / "logs" / "server.log"))
     max_file_size_mb: int = 50
     backup_count: int = 3
 
@@ -468,7 +474,11 @@ def save_config(config: CPLConfig, path: Path | None = None) -> None:
     existing["server"] = _to_dict(config.server)
     existing["runtime"] = _to_dict(config.runtime)
     existing["retention"] = _to_dict(config.retention)
-    existing["logging"] = _to_dict(config.logging)
+    logging_section = _to_dict(config.logging)
+    if logging_section.get("file") == LoggingConfig().file:
+        # The default follows CODEPLANE_HOME, so persisting it would pin today's home.
+        logging_section.pop("file")
+    existing["logging"] = logging_section
     existing["rate_limits"] = _to_dict(config.rate_limits)
     existing["completion"] = _to_dict(config.completion)
     if (

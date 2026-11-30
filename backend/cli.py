@@ -918,7 +918,7 @@ def quiesce_governance_command() -> None:
     directory = backend_config.get_codeplane_dir()
 
     async def quiesce() -> dict[str, object]:
-        ledger = GovernanceLedger(directory / "governance.db", application_database=directory / "data.db")
+        ledger = GovernanceLedger(directory / "data.db", legacy_source=directory / "governance.db")
         try:
             state = await ledger.admission_state()
             return asdict(
