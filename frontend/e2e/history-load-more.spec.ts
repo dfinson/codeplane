@@ -56,8 +56,8 @@ test.beforeAll(async () => {
   newest = children[children.length - 1];
 });
 
-test.afterAll(async ({}, testInfo) => {
-  testInfo.setTimeout(CLEANUP_TIMEOUT_MS);
+test.afterAll(async () => {
+  test.info().setTimeout(CLEANUP_TIMEOUT_MS);
   await cleanupSeeds([parent], [repo]);
 });
 

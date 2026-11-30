@@ -29,8 +29,8 @@ let suffix = "";
 let parent: RealJob;
 let child: RealJob;
 
-test.beforeAll(async ({}, testInfo) => {
-  testInfo.setTimeout(REAL_BACKEND_TEST_MS);
+test.beforeAll(async () => {
+  test.info().setTimeout(REAL_BACKEND_TEST_MS);
   ({ projectId, repo, suffix } = await createRepoProject("lineage"));
   const created = await createJob(repo, `Lineage parent ${suffix}`, projectId);
   parent = await waitForState(created.id, ["review"]);
@@ -39,8 +39,8 @@ test.beforeAll(async ({}, testInfo) => {
   child = await getJob(followUp.id);
 });
 
-test.afterAll(async ({}, testInfo) => {
-  testInfo.setTimeout(CLEANUP_TIMEOUT_MS);
+test.afterAll(async () => {
+  test.info().setTimeout(CLEANUP_TIMEOUT_MS);
   await cleanupSeeds([child, parent], [repo]);
 });
 

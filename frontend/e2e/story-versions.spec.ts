@@ -28,8 +28,8 @@ interface StoryResponse {
 const repos: string[] = [];
 const jobs: RealJob[] = [];
 
-test.afterAll(async ({}, testInfo) => {
-  testInfo.setTimeout(CLEANUP_TIMEOUT_MS);
+test.afterAll(async () => {
+  test.info().setTimeout(CLEANUP_TIMEOUT_MS);
   await cleanupSeeds(jobs, repos);
 });
 

@@ -32,6 +32,8 @@ vi.mock("@monaco-editor/react", () => ({
       return () => {
         state.disposed = true;
       };
+      // Monaco calls onMount once per editor mount, regardless of prop identity.
+      // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
     return <div data-testid="diff-editor" />;
   },

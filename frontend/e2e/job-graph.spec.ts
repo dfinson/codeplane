@@ -29,8 +29,8 @@ function jobHref(id: string): string {
   return `a[href="/jobs/${encodeURIComponent(id)}"]`;
 }
 
-test.afterAll(async ({}, testInfo) => {
-  testInfo.setTimeout(CLEANUP_TIMEOUT_MS);
+test.afterAll(async () => {
+  test.info().setTimeout(CLEANUP_TIMEOUT_MS);
   await cleanupSeeds([...jobs].reverse(), [repo]);
 });
 

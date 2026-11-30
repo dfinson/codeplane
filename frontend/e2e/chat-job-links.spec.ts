@@ -34,8 +34,8 @@ function chatPath(chat: RealChat): string {
   return `/projects/id/${encodeURIComponent(chat.projectId ?? "")}/chats/${encodeURIComponent(chat.id)}`;
 }
 
-test.afterAll(async ({}, testInfo) => {
-  testInfo.setTimeout(CLEANUP_TIMEOUT_MS);
+test.afterAll(async () => {
+  test.info().setTimeout(CLEANUP_TIMEOUT_MS);
   await cleanupSeeds([...jobs].reverse(), [repo]);
 });
 

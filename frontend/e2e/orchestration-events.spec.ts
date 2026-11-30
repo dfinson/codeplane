@@ -32,8 +32,8 @@ test.beforeAll(async () => {
   ({ projectId, repo, suffix } = await createRepoProject("orchestration"));
 });
 
-test.afterAll(async ({}, testInfo) => {
-  testInfo.setTimeout(CLEANUP_TIMEOUT_MS);
+test.afterAll(async () => {
+  test.info().setTimeout(CLEANUP_TIMEOUT_MS);
   await cleanupSeeds([...jobs].reverse(), [repo]);
 });
 
