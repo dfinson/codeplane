@@ -351,6 +351,8 @@ export function JobCreationScreen() {
     voiceState === "recording" && "stop voice recording",
     voiceState === "transcribing" && "wait for voice transcription",
     !!effectiveCredentialId && accountModelsLoading && "wait for account models to load",
+    !!effectiveCredentialId && accountModelsError && "choose an available account",
+    !!sdkNotReady && "set up the selected agent",
   ].filter((r): r is string => typeof r === "string");
 
   return (

@@ -266,6 +266,17 @@ describe("JobCreationScreen", () => {
     expect(screen.getByRole("button", { name: "Create Job" })).toHaveAttribute("aria-describedby", "create-job-requirements");
   });
 
+  it("explains a disabled Create Job button when the selected agent is not ready", async () => {
+    vi.mocked(fetchSDKs).mockResolvedValue({
+      default: "copilot",
+      sdks: [{ id: "copilot", name: "Copilot", enabled: true, status: "not_configured", authenticated: false, hint: "" }],
+    });
+    await renderScreen();
+
+    expect(screen.getByRole("button", { name: "Create Job" })).toBeDisabled();
+    expect(screen.getByTestId("create-job-requirements")).toHaveTextContent(/set up the selected agent/);
+  });
+
   it("renders Create Job button", async () => {
     await renderScreen();
     await selectRepository();
