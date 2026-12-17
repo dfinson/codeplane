@@ -82,6 +82,24 @@ describe("SettingsScreen", () => {
     expect(screen.getByText("2 repositories")).toBeInTheDocument();
   });
 
+  it("shows a non-hover chevron cue and focus ring on Project rows", async () => {
+    const { fetchProjects } = await import("../../api/client");
+    vi.mocked(fetchProjects).mockResolvedValueOnce({
+      items: [{ id: "p1", name: "Solo", repoPaths: ["/a"] }],
+    } as any);
+    render(
+      <MemoryRouter>
+        <SettingsScreen />
+      </MemoryRouter>,
+    );
+    const link = (await screen.findByText("Solo")).closest("a")!;
+    expect(link).toHaveAttribute("href", "/projects/id/p1/settings");
+    expect(link.className).toContain("focus-visible:ring-2");
+    const chevron = link.querySelector('[data-testid="project-row-chevron"]');
+    expect(chevron).not.toBeNull();
+    expect(chevron).toHaveAttribute("aria-hidden", "true");
+  });
+
   it("shows error toast when settings fail to load", async () => {
     const { toast } = await import("sonner");
     vi.mocked(fetchSettings).mockRejectedValueOnce(new Error("fail"));
