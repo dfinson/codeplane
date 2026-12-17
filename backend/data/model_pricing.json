@@ -243,12 +243,12 @@
     "provider": "openai"
   },
   "daybreak-blue-latest": {
-    "cache_read": 0.4,
-    "cache_write": 5.0,
-    "input": 4.0,
+    "cache_read": 0.5,
+    "cache_write": 6.25,
+    "input": 5.0,
     "max_input_tokens": 922000,
     "max_output_tokens": 128000,
-    "output": 20.0,
+    "output": 30.0,
     "provider": "openai"
   },
   "daybreak-red-latest": {
@@ -864,12 +864,12 @@
     "provider": "openai"
   },
   "gpt-5.6": {
-    "cache_read": 0.4,
-    "cache_write": 5.0,
-    "input": 4.0,
+    "cache_read": 0.5,
+    "cache_write": 6.25,
+    "input": 5.0,
     "max_input_tokens": 922000,
     "max_output_tokens": 128000,
-    "output": 20.0,
+    "output": 30.0,
     "provider": "openai"
   },
   "gpt-5.6-cyber": {
@@ -891,12 +891,12 @@
     "provider": "openai"
   },
   "gpt-5.6-sol": {
-    "cache_read": 0.4,
-    "cache_write": 5.0,
-    "input": 4.0,
+    "cache_read": 0.5,
+    "cache_write": 6.25,
+    "input": 5.0,
     "max_input_tokens": 922000,
     "max_output_tokens": 128000,
-    "output": 20.0,
+    "output": 30.0,
     "provider": "openai"
   },
   "gpt-5.6-terra": {
@@ -1005,6 +1005,15 @@
     "max_input_tokens": 922000,
     "max_output_tokens": 128000,
     "output": 10.0,
+    "provider": "openai"
+  },
+  "gpt-6.3-astra": {
+    "cache_read": 0.4,
+    "cache_write": 10.0,
+    "input": 8.0,
+    "max_input_tokens": 922000,
+    "max_output_tokens": 128000,
+    "output": 40.0,
     "provider": "openai"
   },
   "gpt-audio": {
