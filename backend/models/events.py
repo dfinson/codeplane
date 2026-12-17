@@ -33,7 +33,7 @@ class EventKind(StrEnum):
     """CodePlane control-plane event kinds as open dotted TraceForge kinds.
 
     These are CodePlane's own kinds expressed in TraceForge's open dotted-string
-    ``kind`` grammar. ``traceforge.SessionEvent.kind`` is a free-form string; this
+    ``kind`` grammar. ``SessionEvent.kind`` is a free-form string; this
     enum is just symbol-safe named constants for the kinds CodePlane emits — not a
     translation layer. The wire/persistence carry these dotted values verbatim.
     """
@@ -534,7 +534,7 @@ def new_event(
     event_id: str | None = None,
     raw_event: dict[str, Any] | None = None,
 ) -> SessionEvent:
-    """Construct a canonical ``traceforge.SessionEvent`` for a CodePlane job.
+    """Construct a canonical ``SessionEvent`` for a CodePlane job.
 
     Single construction point that replaces the retired ``DomainEvent`` dataclass.
     ``session_id`` carries the CodePlane job id (``""`` for job-less/global events).

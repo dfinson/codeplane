@@ -1,4 +1,4 @@
-"""Read-side telemetry persistence subscriber for canonical TraceForge events."""
+"""Read-side telemetry persistence subscriber for canonical SessionEvents."""
 
 from __future__ import annotations
 
@@ -27,7 +27,7 @@ log = structlog.get_logger()
 
 
 class TelemetrySubscriber:
-    """Persist CodePlane telemetry from the canonical ``traceforge.SessionEvent`` stream."""
+    """Persist CodePlane telemetry from the canonical ``SessionEvent`` stream."""
 
     _TRANSCRIPT_BUFFER_SIZE = 10
 
@@ -99,7 +99,7 @@ class TelemetrySubscriber:
         event_bus.subscribe(self.handle_event)
 
     async def handle_event(self, event: SessionEvent) -> None:
-        """Handle a single canonical TraceForge event."""
+        """Handle a single canonical SessionEvent."""
         job_id = event.session_id
         if not job_id:
             return

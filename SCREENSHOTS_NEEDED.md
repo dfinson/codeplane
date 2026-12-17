@@ -6,17 +6,22 @@ volume for the captures.
 
 ## Current State
 
-All existing screenshots under `docs/images/screenshots/` are **1×1 px placeholders**.
-Only 3 images are currently referenced by live docs:
+Real captures now exist under `docs/images/screenshots/`. No 1×1 placeholders
+remain. Measured dimensions:
 
-| File | Referenced by |
-|------|---------------|
-| `hero-dashboard.png` | `index.md`, `README.md` |
-| `job-running-transcript.png` | `index.md`, `quick-start.md` |
-| `job-diff-viewer.png` | `quick-start.md` |
+- `desktop/`: 13 PNG screenshots at 1440×900, plus 3 GIFs
+  (`create-job-flow.gif` and `transcript-streaming.gif` at 1920×912,
+  `job-diff-viewer.gif` at 1172×730).
+- `mobile/`: 15 PNG screenshots and 3 GIFs. Most PNGs are 390×844 and the GIFs
+  are 480×1040. Two outliers: `mobile-job-transcript.png` is 1170×2532 and
+  `mobile-voice-input.png` is 1440×900 (a desktop-sized capture in the mobile
+  folder).
 
-Everything else was deleted. New assets get created when a doc page is wired
-to use them.
+No page under `docs/` and no section of `README.md` embeds a screenshot yet.
+`README.md` and `docs/index.md` show only the logo. The only consumer is
+`demo-video/DELIVERABLES.md`, which uses desktop `hero-dashboard.png`,
+`analytics-dashboard.png`, `analytics-scorecard.png` and the three desktop GIFs
+as video inputs.
 
 ---
 
@@ -81,12 +86,12 @@ permission_mode: auto          # default; override per-job for approval shots
 
 ## Capture Standard
 
-1. Desktop: **1280×800** viewport, crop browser chrome, **2× retina** export.
-2. Mobile: **iPhone 14 Pro** viewport via DevTools, 2× export.
-3. GIFs: max **15 seconds**, **12 fps**, 800 px wide (use `gifski` or ScreenToGif for quality).
+1. Desktop: **1440×900** viewport, crop browser chrome, 1× export (matches the existing desktop PNGs).
+2. Mobile: **390×844** viewport (iPhone 14 Pro logical size), 1× export (matches the existing mobile PNGs and `demo-video/capture/capture-screenshots.ts`).
+3. GIFs: max **15 seconds**, **12 fps** (use `gifski` or ScreenToGif for quality). Existing GIFs vary in width: desktop 1920×912 and 1172×730, mobile 480×1040.
 4. Keep prompts, repo names, branch names consistent — use exactly the prompts above.
 5. Prefer full-screen product scenes over cropped fragments.
-6. Terminal captures (e.g. `cpl info`): use terminal screenshot tool or DevTools, same 2× retina.
+6. Terminal captures (e.g. `cpl info`): use terminal screenshot tool or DevTools, same 1× desktop export.
 
 ---
 
@@ -185,14 +190,14 @@ All assets live under `docs/images/screenshots/`. Desktop in `desktop/`, mobile 
 
 ## Completion Checklist
 
-- [ ] Demo repos reset to clean main branches before capture session
-- [ ] `docs/images/screenshots/mobile/` directory created
-- [ ] All desktop assets captured (16 files: 10 screenshots + 6 GIFs)
-- [ ] All mobile assets captured (6 files: 5 screenshots + 1 GIF)
-- [ ] 1×1 placeholders replaced — docs pages render real images
+- [ ] Demo repos reset to main branches with no local changes before capture session
+- [x] `docs/images/screenshots/mobile/` directory created
+- [ ] All desktop assets captured. 16 files are on disk (13 PNG screenshots + 3 GIFs). The desktop tables above list 5 GIFs and the mobile table lists 1, a 6-GIF target. Missing from `desktop/`: `plan-tab.png`, `approval-flow.gif`, `cpl-info-output.png`, `settings-page.png`, `command-palette.gif`, `merge-resolve.gif`, `terminal-drawer.png`
+- [ ] All mobile assets captured. 18 files are on disk (15 PNG screenshots + 3 GIFs). Missing from `mobile/`: `mobile-dashboard.png`, `mobile-diff.png`, `mobile-merge.png`, `mobile-voice-input.gif`
+- [x] 1×1 placeholders replaced (no docs page embeds a screenshot yet, see wiring items below)
 - [ ] New assets wired into guide.md and configuration.md (add `<div>` image tags)
 - [ ] Mobile shots added to Remote & Mobile Access section
 - [ ] README hero image renders on GitHub
-- [ ] All GIFs under 2 MB (compress with `gifsicle -O3` if needed)
-- [ ] No remaining 1×1 placeholder PNGs in the repo
+- [ ] All GIFs under 2 MB (compress with `gifsicle -O3` if needed). Over the limit: `desktop/job-diff-viewer.gif` (3.59 MB) and `mobile/job-diff-viewer.gif` (4.96 MB)
+- [x] No remaining 1×1 placeholder PNGs in the repo
 - [ ] Analytics screenshot shows real cost data from 10+ jobs across both agents

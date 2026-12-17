@@ -43,9 +43,9 @@ export function resetSeenEventIds(): void {
   seenEventIds.clear();
 }
 
-// Handle named event types. Each name is a traceforge dotted event kind
+// Handle named event types. Each name is a dotted SessionEvent kind
 // serialized on the SSE `event:` line (except `snapshot`, a bespoke
-// camelCase frame). The listener unwraps the traceforge envelope and
+// camelCase frame). The listener unwraps the SessionEvent envelope and
 // normalizes the payload before dispatching (see ../store/sseNormalize).
 const STORE_EVENT_TYPES = [
   // Job lifecycle
@@ -117,7 +117,7 @@ const STORE_EVENT_TYPES = [
   "peer.message_sent",
   "chat.job_launched",
   "task_link.updated",
-  // Bespoke camelCase snapshot frame (not a traceforge event)
+  // Bespoke camelCase snapshot frame (not a SessionEvent)
   "snapshot",
 ];
 const LEGACY_EVENT_ALIASES: Record<string, string> = {
@@ -151,7 +151,7 @@ export function attachStoreEventListeners(es: EventSource, options: StoreEventLi
           const { dispatchSSEEvent } = useStore.getState();
           const mappedEventType = LEGACY_EVENT_ALIASES[eventType] ?? eventType;
 
-          // `snapshot` is a bespoke camelCase frame, not a traceforge
+          // `snapshot` is a bespoke camelCase frame, not a SessionEvent
           // event — dispatch it through untouched.
           if (eventType === "snapshot") {
             dispatchSSEEvent(eventType, data as Record<string, unknown>);

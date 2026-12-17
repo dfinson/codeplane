@@ -1,7 +1,7 @@
 """Tool-call display enrichment for the preflight-scout secondary session.
 
 Post event-core-collapse, transcript events are produced natively as
-``traceforge.SessionEvent`` by the managed adapters and the imported ingest
+``backend.models.session_event.SessionEvent`` by the managed adapters and the imported ingest
 sources, so the old shared enrichment path (and its ``ToolEventEnricher``
 start/complete pairing) is gone.  The one remaining caller is the preflight
 scout, which records tool calls into its own secondary-session entry schema and

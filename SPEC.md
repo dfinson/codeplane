@@ -1285,7 +1285,7 @@ backend/
 │   ├── artifact_service.py    # Artifact storage and retrieval
 │   ├── diff_service.py        # Diff generation and parsing
 │   ├── merge_service/         # Merge-back, PR creation, conflict handling
-│   ├── action_policy/         # Action policy router over traceforge.governance
+│   ├── action_policy/         # Action policy router (agent-governance-toolkit backed)
 │   ├── permission_policy.py   # SPEC §18.2 hard-gate command detection
 │   ├── platform_adapter.py    # Per-platform integration (GitHub, etc.)
 │   ├── retention_service.py   # Artifact and worktree retention cleanup
@@ -1382,7 +1382,7 @@ class MCPServerConfig:
     args: list[str]
     env: dict[str, str] | None = None
 
-from traceforge.types import SessionEvent
+from backend.models.session_event import SessionEvent
 
 # SessionEvent.kind is an open string. CodePlane emits and preserves dotted
 # TraceForge kinds such as "message.assistant" and "permission.requested".
@@ -1481,7 +1481,7 @@ The `ClaudeAdapter` wraps the Claude Agent SDK (`pip install claude-code-sdk`, i
 
 ##### Message Iterator Pattern
 
-Unlike Copilot's callback bridge, the Claude SDK yields messages natively as an async iterator. The adapter consumes messages in a background task that normalizes them into canonical TraceForge `SessionEvent` items:
+Unlike Copilot's callback bridge, the Claude SDK yields messages natively as an async iterator. The adapter consumes messages in a background task that normalizes them into canonical `SessionEvent` items (`backend.models.session_event`):
 
 - `AssistantMessage` with `TextBlock` → `message.assistant`
 - `ToolUseBlock` → `tool.call.started` + start time tracking
@@ -1940,7 +1940,7 @@ data: {json_payload}
 
 ### 5.3 Event Types
 
-Runtime events are `traceforge.SessionEvent` objects (see §11). The SSE wire carries them **as-is** — there is no translation to a separate SSE vocabulary:
+Runtime events are `SessionEvent` objects from `backend.models.session_event` (see §11). The SSE wire carries them **as-is** — there is no translation to a separate SSE vocabulary:
 
 - **`event:`** — the event's dotted `kind` (e.g. `job.created`, `message.assistant`, `tool.call.completed`, `permission.requested`). This is the same `EventKind` value used on the event bus and in persistence.
 - **`data:`** — the `SessionEvent` serialized verbatim (`SessionEvent.model_dump_json()`):
@@ -1952,7 +1952,7 @@ Runtime events are `traceforge.SessionEvent` objects (see §11). The SSE wire ca
   "timestamp": "<event timestamp>",
   "kind": "job.created",
   "payload": { "...": "kind-specific fields — see §11.1" },
-  "metadata": { "sequence": 12, "turn_id": "...", "...": "TraceForge annotations" }
+  "metadata": { "sequence": 12, "turn_id": "...", "...": "enrichment annotations (phase, classification, motivation, governance)" }
 }
 ```
 
@@ -2051,7 +2051,7 @@ When a job is created:
 5. If at capacity, job transitions to `queued`; otherwise proceeds immediately
 6. `RuntimeService` creates an asyncio task and job transitions to `running`
 7. The task starts the agent session and consumes yielded events
-8. Each canonical TraceForge event is published to the event bus
+8. Each canonical `SessionEvent` is published to the event bus
 9. When the session completes, the job transitions to `review`, `failed`, or `canceled`
 
 ### 6.2 Runtime Service
@@ -2601,9 +2601,13 @@ This override applies to assessment, titles, monitoring, narration and text side
 not tool-using Scout or agentic sidecar execution. Those retain their execution
 binding and existing model override precedence.
 The enforcement recommendation contract preserves the five existing wire values
-without importing TraceForge's title runtime. This removes the import dependency
-from monitor/router construction, not the still-pending production governance and
-enrichment cutover.
+without importing TraceForge's title runtime. The governance and enrichment cutover
+is complete: governance runs on `agent-governance-toolkit-core[mcp]==5.0.0`
+(`backend/services/action_policy/agt_policy.py`), and the backend imports no
+TraceForge runtime. Event and trace-format definitions are owned locally under
+`backend/models/session_event.py` and `backend/compat/traceformats/`. The earlier
+TraceForge migration plan was superseded by this standalone runtime (issue #28,
+closed as not planned).
 
 Entries support glob patterns via Python's `glob.glob`. Each pattern is expanded at startup and re-expanded when the config is reloaded. Only directories that are valid git repositories (contain `.git`) are included after expansion.
 
@@ -2710,12 +2714,12 @@ Provided in the job creation request body:
 
 ## 11. Canonical Internal Event Model
 
-All runtime activity is represented as `traceforge.SessionEvent` objects — the single canonical event model, end to end (event bus, persistence, and the SSE wire). CodePlane defines no bespoke event dataclass; it uses TraceForge's `SessionEvent` + `EventMetadata` directly. Event `kind` is an open dotted string in TraceForge's grammar; CodePlane's own control-plane kinds are named constants in the `EventKind` StrEnum (TraceForge-canonical strings are reused where semantics match — e.g. `log`, `message.*`, `tool.call.*`, `permission.*`):
+All runtime activity is represented as `SessionEvent` objects (`backend.models.session_event`) — the single canonical event model, end to end (event bus, persistence, and the SSE wire). CodePlane owns these definitions locally; they keep the field layout and open dotted `kind` grammar of TraceForge 0.1.5 for history compatibility, with no vendor runtime imported. Event `kind` is an open dotted string; CodePlane's own control-plane kinds are named constants in the `EventKind` StrEnum (TraceForge-canonical strings are reused where semantics match — e.g. `log`, `message.*`, `tool.call.*`, `permission.*`):
 
 ```python
 from enum import StrEnum
 
-from traceforge.types import EventMetadata, SessionEvent
+from backend.models.session_event import EventMetadata, SessionEvent
 
 
 class EventKind(StrEnum):
@@ -2789,14 +2793,14 @@ class EventKind(StrEnum):
     job_mode_changed = "job.mode_changed"
 ```
 
-The `SessionEvent` envelope (from `traceforge.types`) carries `id`, `session_id`
+The `SessionEvent` envelope (from `backend.models.session_event`) carries `id`, `session_id`
 (the CodePlane job id), `timestamp`, `kind` (an open dotted string), `payload`
 (CodePlane's event-specific fields), and `metadata` (including producer
-sequence, turn correlation, and TraceForge annotations). Fields that once lived
+sequence, turn correlation, and CodePlane enrichment annotations such as phase, classification, motivation and governance). Fields that once lived
 on a bespoke `DomainEvent` now ride `payload`; `turn_id` lives on
 `metadata.turn_id`. Persistence preserves this envelope and `kind` verbatim, as does SSE for kinds
 that pass its delivery rules; the constants below are the kinds CodePlane
-currently emits, not a closed enumeration of permitted TraceForge kinds.
+currently emits, not a closed enumeration of permitted kinds.
 
 ### 11.1 Event Types
 
