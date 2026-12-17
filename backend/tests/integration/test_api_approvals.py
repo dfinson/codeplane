@@ -297,6 +297,34 @@ class TestResolveApproval:
         mock_runtime_service.setup_and_start.assert_awaited_once()
 
     @pytest.mark.asyncio
+    async def test_spawn_failure_returns_recorded_approval_with_spawn_error(
+        self,
+        client: AsyncClient,
+        approval_service: ApprovalService,
+        mock_runtime_service: AsyncMock,
+        seed_job: SeedJobFn,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        from backend.services.recipe.recipe_service import RecipeService
+
+        async def boom(self: object, task_link_id: str, *, parent_job_id: str | None) -> None:
+            raise RuntimeError("worktree busy")
+
+        monkeypatch.setattr(RecipeService, "spawn_approved_task_link", boom)
+        job_id = await seed_job()
+        approval = await approval_service.create_request(job_id, "Ready to spawn", proposed_action="spawn_task:tl-x")
+
+        resp = await client.post(f"/api/approvals/{approval.id}/resolve", json={"resolution": "approved"})
+
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["resolution"] == "approved"
+        assert "worktree busy" in body["spawnError"]
+        assert body["spawnedJobId"] is None
+        mock_runtime_service.setup_and_start.assert_not_awaited()
+        assert (await approval_service.get(approval.id)).resolution == "approved"
+
+    @pytest.mark.asyncio
     async def test_rejecting_gated_spawn_task_link_never_spawns(
         self,
         client: AsyncClient,

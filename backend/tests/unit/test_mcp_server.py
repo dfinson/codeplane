@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -208,6 +209,31 @@ class TestMCPServerCreation:
         assert "ingest_tasks" not in (tool.description or "")
         with pytest.raises(ToolError, match="ingest_tasks"):
             await mcp_server.call_tool("codeplane_project", {"action": "ingest_tasks", "project_id": "project"})
+
+    @pytest.mark.asyncio
+    async def test_error_result_is_flagged_as_tool_error(self, mcp_server) -> None:
+        result = await mcp_server.call_tool("codeplane_approval", {"action": "list"})
+        assert result.isError is True
+        assert "error" in result.structuredContent
+
+    @pytest.mark.asyncio
+    async def test_error_result_is_flagged_over_the_protocol(self, mcp_server) -> None:
+        """Goes through a real MCP client session so an SDK change to the override hook fails here."""
+        from mcp.shared.memory import create_connected_server_and_client_session
+
+        async with create_connected_server_and_client_session(mcp_server) as client:
+            failed = await client.call_tool("codeplane_approval", {"action": "list"})
+            ok = await client.call_tool("codeplane_approval", {"action": "list", "job_id": "job-123"})
+        assert failed.isError is True
+        assert "error" in json.loads(failed.content[0].text)
+        assert ok.isError is False
+
+    @pytest.mark.asyncio
+    async def test_success_result_is_not_flagged(self, mcp_server, mock_approval) -> None:
+        from mcp.types import CallToolResult
+
+        result = await mcp_server.call_tool("codeplane_approval", {"action": "list", "job_id": "job-123"})
+        assert not isinstance(result, CallToolResult)
 
     def test_creates_server_with_tools(self, mcp_server) -> None:
         assert mcp_server is not None
@@ -642,6 +668,33 @@ class TestApprovalTool:
         result = await _tool(mcp_server, "codeplane_approval")(action="resolve", approval_id=None, resolution=None)
         assert "error" in result
 
+    @pytest.mark.asyncio
+    async def test_resolve_spawn_failure_still_reports_persisted_approval(
+        self, mock_session_factory, mock_runtime, mock_approval, mock_merge_service
+    ) -> None:
+        execution = AsyncMock()
+        execution.spawn_approved_task_link = AsyncMock(side_effect=RuntimeError("link gone"))
+        server = create_mcp_server(
+            session_factory=mock_session_factory,
+            runtime_service=mock_runtime,
+            approval_service=mock_approval,
+            merge_service=mock_merge_service,
+            task_execution_service=execution,
+        )
+        resolved = _make_approval(
+            resolved_at=datetime.now(UTC), resolution="approved", proposed_action="spawn_task:link-1"
+        )
+        mock_approval.resolve = AsyncMock(return_value=resolved)
+
+        result = await _tool(server, "codeplane_approval")(action="resolve", approval_id="apr-1", resolution="approved")
+
+        assert "error" not in result
+        assert result["id"] == "apr-1"
+        assert result["resolution"] == "approved"
+        assert "link gone" in result["spawn_error"]
+        assert "spawnError" not in result
+        assert result["spawned_job_id"] is None
+
 
 # ── Workspace tool ───────────────────────────────────────────────────
 
@@ -968,24 +1021,84 @@ class TestHealthTool:
             assert result["active_jobs"] == 2
             assert result["queued_jobs"] == 1
 
-    @pytest.mark.asyncio
-    async def test_cleanup(self, mcp_server) -> None:
-        with (
-            patch("backend.mcp.server.GitService") as mock_git_cls,
-            patch("backend.mcp.server.load_config") as mock_cfg,
+    @staticmethod
+    def _cleanup_patches(active: list[str], names: list[str] | None = None):
+        from contextlib import ExitStack
+
+        stack = ExitStack()
+        mock_git_cls = stack.enter_context(patch("backend.mcp.server.GitService"))
+        mock_cfg = stack.enter_context(patch("backend.mcp.server.load_config"))
+        stack.enter_context(
             patch(
                 "backend.persistence.project_repo.ProjectRepository.list_all_repo_paths",
                 new=AsyncMock(return_value={"/test/project-only": "proj-1"}),
-            ),
-        ):
-            cfg = MagicMock()
-            cfg.repos = ["/test/repo"]
-            mock_cfg.return_value = cfg
-            git = AsyncMock()
-            git.cleanup_worktrees = AsyncMock(return_value=3)
-            mock_git_cls.return_value = git
+            )
+        )
+        stack.enter_context(
+            patch(
+                "backend.persistence.job_repo.JobRepository.list_active_worktree_keep",
+                new=AsyncMock(return_value=(active, names or [])),
+            )
+        )
+        cfg = MagicMock()
+        cfg.repos = ["/test/repo"]
+        mock_cfg.return_value = cfg
+        git = AsyncMock()
+        git.cleanup_worktrees = AsyncMock(return_value=3)
+        git.worktree_cleanup_candidates = MagicMock(side_effect=lambda repo, keep, names: [f"{repo}/.wt/done"])
+        mock_git_cls.return_value = git
+        return stack, git
 
+    @pytest.mark.asyncio
+    async def test_cleanup_confirmed_keeps_active_worktrees(self, mcp_server) -> None:
+        stack, git = self._cleanup_patches(["/test/repo/.wt/running"], ["preparing-job"])
+        with stack:
+            result = await _tool(mcp_server, "codeplane_health")(action="cleanup", confirm=True)
+        assert result["removed"] == 6
+        cleaned = {call.args[0] for call in git.cleanup_worktrees.await_args_list}
+        assert cleaned == {"/test/repo", "/test/project-only"}
+        for call in git.cleanup_worktrees.await_args_list:
+            assert list(call.args[1]) == ["/test/repo/.wt/running"]
+            assert list(call.args[2]) == ["preparing-job"]
+
+    @pytest.mark.asyncio
+    async def test_cleanup_dry_run_reports_broken_repo_and_continues(self, mcp_server) -> None:
+        from backend.services.git.git_service import GitError
+
+        stack, git = self._cleanup_patches([])
+
+        def candidates(repo, keep, names):
+            if repo == "/test/repo":
+                raise GitError("broken")
+            return [f"{repo}/.wt/done"]
+
+        git.worktree_cleanup_candidates = MagicMock(side_effect=candidates)
+        with stack:
             result = await _tool(mcp_server, "codeplane_health")(action="cleanup")
-            assert result["removed"] == 6
-            cleaned = {call.args[0] for call in git.cleanup_worktrees.await_args_list}
-            assert cleaned == {"/test/repo", "/test/project-only"}
+        assert result["dryRun"] is True
+        assert result["wouldRemove"] == ["/test/project-only/.wt/done"]
+        assert result["failedRepos"] == ["/test/repo"]
+
+    @pytest.mark.asyncio
+    async def test_cleanup_confirmed_reports_unreadable_repo_and_continues(self, mcp_server) -> None:
+        stack, git = self._cleanup_patches([])
+
+        async def cleanup(repo, keep, names):
+            if repo == "/test/repo":
+                raise PermissionError("denied")
+            return 2
+
+        git.cleanup_worktrees = AsyncMock(side_effect=cleanup)
+        with stack:
+            result = await _tool(mcp_server, "codeplane_health")(action="cleanup", confirm=True)
+        assert result == {"removed": 2, "failedRepos": ["/test/repo"]}
+
+    @pytest.mark.asyncio
+    async def test_cleanup_without_confirm_is_dry_run(self, mcp_server) -> None:
+        stack, git = self._cleanup_patches([])
+        with stack:
+            result = await _tool(mcp_server, "codeplane_health")(action="cleanup")
+        git.cleanup_worktrees.assert_not_awaited()
+        assert result["dryRun"] is True
+        assert result["count"] == 2
+        assert set(result["wouldRemove"]) == {"/test/repo/.wt/done", "/test/project-only/.wt/done"}

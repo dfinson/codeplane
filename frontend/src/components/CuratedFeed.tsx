@@ -246,7 +246,10 @@ export function InlineApprovalCard({ approval }: { approval: ApprovalRequest }) 
     setResolving(resolution);
     try {
       const notes = feedbackText.trim() || undefined;
-      await resolveApproval(approval.id, resolution, notes);
+      const result = await resolveApproval(approval.id, resolution, notes);
+      if (result?.spawnError) {
+        toast.warning(result.spawnError);
+      }
     } catch (err) {
       toast.error("Failed to resolve approval");
       console.error("Failed to resolve approval:", err);

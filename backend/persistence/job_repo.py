@@ -768,6 +768,28 @@ class JobRepository(BaseRepository):
     # Retention helpers
     # ------------------------------------------------------------------
 
+    async def list_active_worktree_keep(self) -> tuple[builtins.list[str], builtins.list[str]]:
+        """Return (worktree paths, worktree directory names) owned by non-terminal jobs.
+
+        The directory name (``worktree_name or id``) covers jobs whose worktree
+        exists on disk before ``worktree_path`` is persisted (setup, resume).
+        """
+        from backend.models.domain import TERMINAL_STATES
+
+        stmt = select(JobRow.id, JobRow.worktree_name, JobRow.worktree_path).where(
+            JobRow.state.not_in(TERMINAL_STATES),
+        )
+        result = await self._session.execute(stmt)
+        paths: builtins.list[str] = []
+        names: builtins.list[str] = []
+        for job_id, worktree_name, worktree_path in result.all():
+            names.append(worktree_name or job_id)
+            if job_id != (worktree_name or job_id):
+                names.append(job_id)
+            if worktree_path:
+                paths.append(worktree_path)
+        return paths, names
+
     async def list_terminal_before(self, cutoff: datetime) -> builtins.list[Job]:
         """Return terminal-state jobs completed before *cutoff*."""
         from backend.models.domain import TERMINAL_STATES

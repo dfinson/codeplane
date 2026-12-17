@@ -19,9 +19,15 @@ from backend.models.domain import CodePlaneError
 from backend.services.auth.workspace_paths import workspace_target
 
 if TYPE_CHECKING:
+    from collections.abc import Collection
+
     from backend.config import CPLConfig
 
 log = structlog.get_logger()
+
+
+def _normalize_path(path: str | Path) -> str:
+    return os.path.normcase(str(Path(path).resolve()))
 
 
 class GitError(CodePlaneError):
@@ -778,20 +784,49 @@ class GitService:
 
         log.info("worktree_removed", repo=repo_path, worktree=worktree_path)
 
-    async def cleanup_worktrees(self, repo_path: str) -> int:
-        """Remove all secondary worktrees for a repo. Returns count removed."""
+    def worktree_cleanup_candidates(
+        self,
+        repo_path: str,
+        keep: Collection[str] = (),
+        keep_names: Collection[str] = (),
+    ) -> list[str]:
+        """List secondary worktree directories eligible for removal.
+
+        Directories whose path is in *keep* or whose name is in *keep_names*
+        (e.g. worktrees owned by non-terminal jobs) are excluded.
+        """
+        worktrees_dir = Path(repo_path) / self._worktrees_dirname
+        if not worktrees_dir.exists():
+            return []
+        keep_resolved = {_normalize_path(p) for p in keep}
+        keep_named = {os.path.normcase(n) for n in keep_names}
+        candidates: list[str] = []
+        for entry in worktrees_dir.iterdir():
+            if entry.is_symlink() or entry.is_junction():
+                log.warning("worktree_symlink_skipped", path=str(entry))
+                continue
+            if not entry.is_dir():
+                continue
+            if os.path.normcase(entry.name) in keep_named or _normalize_path(entry) in keep_resolved:
+                continue
+            candidates.append(str(entry))
+        return candidates
+
+    async def cleanup_worktrees(
+        self,
+        repo_path: str,
+        keep: Collection[str] = (),
+        keep_names: Collection[str] = (),
+    ) -> int:
+        """Remove secondary worktrees for a repo, skipping kept paths and names. Returns count removed."""
         worktrees_dir = Path(repo_path) / self._worktrees_dirname
         if not worktrees_dir.exists():
             return 0
 
         removed = 0
-        for entry in worktrees_dir.iterdir():
-            if entry.is_symlink() or entry.is_junction():
-                log.warning("worktree_symlink_skipped", path=str(entry))
-                continue
-            if entry.is_dir():
-                await self.remove_worktree(repo_path, str(entry))
-                removed += 1
+        for entry in self.worktree_cleanup_candidates(repo_path, keep, keep_names):
+            await self.remove_worktree(repo_path, entry)
+            removed += 1
 
         # Remove the worktrees directory if empty
         if worktrees_dir.exists() and not any(worktrees_dir.iterdir()):

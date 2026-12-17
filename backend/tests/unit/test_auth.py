@@ -605,19 +605,26 @@ class TestSessionInvalidation:
 
 
 class TestClientIPExtraction:
-    def test_client_ip_from_x_forwarded_for(self) -> None:
+    def test_client_ip_uses_tunnel_appended_entry(self) -> None:
         req = _make_request(
-            client_host="10.0.0.1",
-            headers={"x-forwarded-for": "203.0.113.50, 10.0.0.1"},
+            client_host="127.0.0.1",
+            headers={"x-forwarded-for": "198.51.100.1, 203.0.113.50"},
         )
         assert auth._client_ip(req) == "203.0.113.50"
 
     def test_client_ip_single_forwarded_for(self) -> None:
         req = _make_request(
-            client_host="10.0.0.1",
+            client_host="127.0.0.1",
             headers={"x-forwarded-for": "203.0.113.99"},
         )
         assert auth._client_ip(req) == "203.0.113.99"
+
+    def test_client_ip_ignores_forwarded_for_from_non_loopback_peer(self) -> None:
+        req = _make_request(
+            client_host="10.0.0.1",
+            headers={"x-forwarded-for": "203.0.113.50"},
+        )
+        assert auth._client_ip(req) == "10.0.0.1"
 
     def test_client_ip_falls_back_to_client_host(self) -> None:
         req = _make_request(client_host="192.168.1.5")
@@ -631,23 +638,29 @@ class TestClientIPExtraction:
 
     def test_client_ip_empty_forwarded_for(self) -> None:
         req = _make_request(
-            client_host="10.0.0.1",
+            client_host="127.0.0.1",
             headers={"x-forwarded-for": ""},
         )
-        assert auth._client_ip(req) == "10.0.0.1"
+        assert auth._client_ip(req) == "127.0.0.1"
 
     @pytest.mark.asyncio
-    async def test_rate_limiting_uses_forwarded_ip(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def test_rotating_spoofed_forwarded_for_cannot_bypass_rate_limit(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         _reset_auth_state(monkeypatch)
         auth.set_password("correct")
         real_ip = "203.0.113.77"
-        proxy_ip = "10.0.0.1"
-        for _ in range(auth._RATE_LIMIT_MAX):
-            auth._record_attempt(real_ip)
+        for attempt in range(auth._RATE_LIMIT_MAX):
+            req = _make_request(
+                client_host="127.0.0.1",
+                json_body={"password": "wrong"},
+                headers={"x-forwarded-for": f"198.51.100.{attempt}, {real_ip}"},
+            )
+            assert (await auth.authenticate_login_request(req)).status_code == 401
         req = _make_request(
-            client_host=proxy_ip,
+            client_host="127.0.0.1",
             json_body={"password": "correct"},
-            headers={"x-forwarded-for": f"{real_ip}, {proxy_ip}"},
+            headers={"x-forwarded-for": f"198.51.100.200, {real_ip}"},
         )
         resp = await auth.authenticate_login_request(req)
         assert resp.status_code == 429
@@ -657,15 +670,14 @@ class TestClientIPExtraction:
         _reset_auth_state(monkeypatch)
         auth.set_password("correct")
         real_ip = "203.0.113.88"
-        proxy_ip = "10.0.0.1"
         req = _make_request(
-            client_host=proxy_ip,
+            client_host="127.0.0.1",
             json_body={"password": "wrong"},
             headers={"x-forwarded-for": real_ip},
         )
         await auth.authenticate_login_request(req)
         assert len(auth._login_attempts[real_ip]) == 1
-        assert len(auth._login_attempts[proxy_ip]) == 0
+        assert len(auth._login_attempts["127.0.0.1"]) == 0
 
 
 # ---------------------------------------------------------------------------

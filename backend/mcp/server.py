@@ -10,6 +10,7 @@ single tool name, keeping the total tool count low for LLM clients.
 from __future__ import annotations
 
 import asyncio
+import json
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -17,7 +18,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 import structlog
 from mcp.server.fastmcp import FastMCP
-from mcp.types import ToolAnnotations
+from mcp.types import CallToolResult, ContentBlock, TextContent, ToolAnnotations
 from pydantic import ValidationError
 from typing_extensions import TypedDict
 
@@ -59,6 +60,8 @@ from backend.services.tracker_resolution import TrackerResolutionError, resolve_
 from backend.services.tracker_write_service import TrackerWriteAction, TrackerWriteRequest, TrackerWriteService
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
     from backend.config import CPLConfig
@@ -91,6 +94,31 @@ class McpErrorDict(TypedDict):
 # reflects Pydantic's own return signature; ``McpErrorDict`` captures the
 # error path so callers can narrow on the ``"error"`` key.
 type McpToolResult = McpErrorDict | dict[str, Any]
+
+
+class _CodePlaneMCP(FastMCP):
+    """FastMCP that flags handler error dicts as protocol-level tool errors.
+
+    Tool handlers report domain failures as ``{"error": "..."}``. Without this,
+    MCP clients receive them with ``isError=false`` and treat them as success.
+    """
+
+    # The lowlevel server passes a CallToolResult through unchanged; FastMCP's
+    # annotation is narrower than what its dispatcher accepts.
+    async def call_tool(  # type: ignore[override]
+        self, name: str, arguments: dict[str, Any]
+    ) -> Sequence[ContentBlock] | dict[str, Any] | CallToolResult:
+        tool = self._tool_manager.get_tool(name)
+        if tool is None:
+            return await super().call_tool(name, arguments)
+        result = await self._tool_manager.call_tool(name, arguments, context=self.get_context(), convert_result=False)
+        if isinstance(result, dict) and set(result) == {"error"}:
+            return CallToolResult(
+                content=[TextContent(type="text", text=json.dumps(result))],
+                structuredContent=result,
+                isError=True,
+            )
+        return tool.fn_metadata.convert_result(result)  # type: ignore[no-any-return]
 
 
 @dataclass(frozen=True)
@@ -181,7 +209,7 @@ def create_mcp_server(
         task_execution_service=task_execution_service,
     )
 
-    mcp = FastMCP(
+    mcp = _CodePlaneMCP(
         "CodePlane",
         instructions="CodePlane — control plane for running and supervising coding agents.",
         stateless_http=True,
@@ -570,15 +598,32 @@ def _register_approval_tool(mcp: FastMCP, mcp_state: MCPState) -> None:
                 return {"error": str(exc)}
             if mcp_state.tracker_write_service is not None:
                 mcp_state.tracker_write_service.notify_approval_resolved(a)
+            response = ApprovalResponse(
+                id=a.id,
+                job_id=a.job_id,
+                description=a.description,
+                proposed_action=a.proposed_action,
+                requested_at=a.requested_at,
+                resolved_at=a.resolved_at,
+                resolution=a.resolution,
+                requires_explicit_approval=a.requires_explicit_approval,
+            ).model_dump(mode="json")
+            # The decision is already persisted; spawn failures must not mask it.
             spawn_action = parse_spawn_action(a.proposed_action)
             if a.resolution == ApprovalResolution.approved and spawn_action is not None:
                 execution = mcp_state.task_execution_service
                 if execution is None:
-                    return {"error": "Task execution service is not configured"}
-                job = await execution.spawn_approved_task_link(
-                    spawn_action["taskLinkId"],
-                    parent_job_id=a.job_id,
-                )
+                    response["spawn_error"] = "Task execution service is not configured"
+                    return response
+                try:
+                    job = await execution.spawn_approved_task_link(
+                        spawn_action["taskLinkId"],
+                        parent_job_id=a.job_id,
+                    )
+                except Exception as exc:
+                    log.exception("mcp_task_spawn_link_failed", approval_id=a.id)
+                    response["spawn_error"] = f"Approval recorded but task spawn failed: {exc}"
+                    return response
                 if job is not None:
 
                     async def _start() -> None:
@@ -590,16 +635,8 @@ def _register_approval_tool(mcp: FastMCP, mcp_state: MCPState) -> None:
                     task = asyncio.create_task(_start(), name=f"mcp-task-spawn-{job.id}")
                     _background_tasks.add(task)
                     task.add_done_callback(_background_tasks.discard)
-            return ApprovalResponse(
-                id=a.id,
-                job_id=a.job_id,
-                description=a.description,
-                proposed_action=a.proposed_action,
-                requested_at=a.requested_at,
-                resolved_at=a.resolved_at,
-                resolution=a.resolution,
-                requires_explicit_approval=a.requires_explicit_approval,
-            ).model_dump(mode="json")
+                    response["spawned_job_id"] = job.id
+            return response
 
 
 # ---------------------------------------------------------------------------
@@ -856,7 +893,9 @@ def _register_repo_tool(mcp: FastMCP, mcp_state: MCPState) -> None:
     @mcp.tool(
         name="codeplane_repo",
         title="Manage Repositories",
-        annotations=ToolAnnotations(title="Manage Repositories", destructiveHint=True, openWorldHint=True),
+        annotations=ToolAnnotations(
+            title="Manage Repositories", readOnlyHint=True, idempotentHint=True, openWorldHint=False
+        ),
         description=(
             "Inspect repositories managed by Projects. Actions: list, get. "
             "Create and update repository membership through codeplane_project."
@@ -1013,15 +1052,26 @@ def _register_health_tool(mcp: FastMCP, mcp_state: MCPState) -> None:
     @mcp.tool(
         name="codeplane_health",
         title="Health & Maintenance",
-        annotations=ToolAnnotations(title="Health & Maintenance"),
+        annotations=ToolAnnotations(
+            title="Health & Maintenance",
+            readOnlyHint=False,
+            destructiveHint=True,
+            idempotentHint=False,
+            openWorldHint=False,
+        ),
         description=(
             "Service health and maintenance. Actions: check, cleanup."
             "\n\n"
             "- check: returns status, uptime, active/queued job counts"
-            "\n- cleanup: remove worktrees for completed jobs"
+            "\n- cleanup: remove job worktrees not owned by an active job. Recipe"
+            " worktrees are not protected. Without confirm=true it is a dry run"
+            " that lists the worktrees it would remove."
         ),
     )
-    async def codeplane_health(action: Literal["check", "cleanup"] = "check") -> McpToolResult:
+    async def codeplane_health(
+        action: Literal["check", "cleanup"] = "check",
+        confirm: bool = False,
+    ) -> McpToolResult:
         config = load_config()
 
         if action == "check":
@@ -1040,16 +1090,38 @@ def _register_health_tool(mcp: FastMCP, mcp_state: MCPState) -> None:
 
         if action == "cleanup":
             git = GitService(config)
+            from backend.persistence.job_repo import JobRepository
             from backend.persistence.project_repo import ProjectRepository
             from backend.services.project.repo_membership import list_managed_repo_paths
 
             async with mcp_state.session_factory() as session:
                 repo_paths = await list_managed_repo_paths(config, ProjectRepository(session))
+                keep, keep_names = await JobRepository(session).list_active_worktree_keep()
+
+            if not confirm:
+                candidates: list[str] = []
+                preview_errors: list[str] = []
+                for repo in repo_paths:
+                    try:
+                        candidates.extend(git.worktree_cleanup_candidates(repo, keep, keep_names))
+                    except (GitError, OSError):
+                        log.warning("cleanup_worktrees_preview_failed", repo=repo)
+                        preview_errors.append(repo)
+                preview: dict[str, Any] = {"dryRun": True, "wouldRemove": candidates, "count": len(candidates)}
+                if preview_errors:
+                    preview["failedRepos"] = preview_errors
+                return preview
+
             total = 0
+            cleanup_errors: list[str] = []
             for repo in repo_paths:
                 try:
-                    count = await git.cleanup_worktrees(repo)
+                    count = await git.cleanup_worktrees(repo, keep, keep_names)
                     total += count
-                except GitError:
+                except (GitError, OSError):
                     log.warning("cleanup_worktrees_failed", repo=repo)
-            return {"removed": total}
+                    cleanup_errors.append(repo)
+            removed: dict[str, Any] = {"removed": total}
+            if cleanup_errors:
+                removed["failedRepos"] = cleanup_errors
+            return removed

@@ -47,3 +47,17 @@ class TestJobRepository:
         assert fetched is not None
         assert fetched.project_id == "proj-1"
         assert fetched.repo == "/repos/test"
+
+    @pytest.mark.asyncio
+    async def test_active_worktree_keep_names_preparing_job_without_path(self, session: AsyncSession) -> None:
+        await ProjectRepository(session).create("proj-1", "Payments", ["/repos/test"])
+        repo = JobRepository(session)
+        await repo.create(make_job(id="job-prep", state=JobState.preparing, worktree_name="named-wt"))
+        await repo.create(make_job(id="job-run", state=JobState.running, worktree_path="/repos/test/.wt/job-run"))
+        await repo.create(make_job(id="job-done", state=JobState.completed, worktree_path="/repos/test/.wt/job-done"))
+        await session.commit()
+
+        paths, names = await repo.list_active_worktree_keep()
+
+        assert paths == ["/repos/test/.wt/job-run"]
+        assert set(names) == {"named-wt", "job-prep", "job-run"}
