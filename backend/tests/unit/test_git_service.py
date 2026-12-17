@@ -1087,6 +1087,22 @@ class TestCleanupWorktrees:
         assert result == 2
 
     @pytest.mark.asyncio
+    async def test_cleanup_skips_kept_worktrees(self, git_service: GitService, tmp_path: Path) -> None:
+        wt_dir = tmp_path / ".codeplane-worktrees"
+        wt_dir.mkdir()
+        (wt_dir / "done").mkdir()
+        (wt_dir / "running").mkdir()
+
+        with patch.object(git_service, "remove_worktree", new=AsyncMock()) as remove:
+            result = await git_service.cleanup_worktrees(str(tmp_path), keep=[str(wt_dir / "running")])
+
+        assert result == 1
+        remove.assert_awaited_once_with(str(tmp_path), str(wt_dir / "done"))
+        assert git_service.worktree_cleanup_candidates(str(tmp_path), keep=[str(wt_dir / "running")]) == [
+            str(wt_dir / "done")
+        ]
+
+    @pytest.mark.asyncio
     async def test_cleanup_skips_symlinks(self, git_service: GitService, tmp_path: Path) -> None:
         import os
         import subprocess

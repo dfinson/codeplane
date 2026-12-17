@@ -7,9 +7,9 @@ hide:
 
 Most AI coding tools *consume* MCP tools. CodePlane is different — it **exposes itself as** an MCP server. This means external agents can delegate coding tasks to CodePlane and monitor them programmatically, turning CodePlane into a composable building block for agent-to-agent orchestration.
 
-CodePlane exposes an [MCP](https://modelcontextprotocol.io/) server that lets external agents orchestrate coding jobs, handle approvals, browse workspaces, and manage repositories — 7 tools in total.
+CodePlane exposes an [MCP](https://modelcontextprotocol.io/) server that lets external agents orchestrate coding jobs, handle approvals, browse workspaces, and manage repositories — 10 tools in total.
 
-**Endpoint:** `http://localhost:8080/mcp` (Streamable HTTP transport)
+**Endpoint:** `http://localhost:8080/mcp` (Streamable HTTP transport, stateless mode)
 
 ---
 
@@ -67,7 +67,7 @@ When **remote access** is enabled (`--remote`), replace `localhost:8080` with yo
 
 ## Tools
 
-CodePlane exposes **7 MCP tools**, each using an `action` parameter to multiplex related operations under a single tool name — keeping the tool count low for LLM clients.
+CodePlane exposes **10 MCP tools**, each using an `action` parameter to multiplex related operations under a single tool name — keeping the tool count low for LLM clients.
 
 ### `codeplane_job` — Manage Coding Jobs
 
@@ -121,25 +121,43 @@ Path validation enforces relative paths within the worktree — no `.git` access
 
 Updatable settings: `max_concurrent_jobs`, `auto_push`, `cleanup_worktree`, `delete_branch_after_merge`, `artifact_retention_days`, `max_artifact_size_mb`, `auto_archive_days`, `verify`, `self_review`, `max_turns`, `verify_prompt`, `self_review_prompt`.
 
+### `codeplane_pr` — Request a Pull Request
+
+| Required Params | Description |
+|----------------|-------------|
+| `job_id` | Request a PR for a running job. Idempotent per job: an existing PR is returned instead of a duplicate |
+
+### `codeplane_tracker` — Tracker Operations
+
+| Action | Required Params | Optional Params | Description |
+|--------|----------------|-----------------|-------------|
+| `comment` | `job_id`, `value` | `request_id` | Propose a comment on the job's paired ticket |
+| `transition` | `job_id`, `value` | `request_id` | Propose a state transition on the paired ticket |
+| `status` | `job_id`, `operation_id` | — | Get a tracker operation's status |
+| `list` | `job_id` | — | List tracker operations for a job |
+
+### `codeplane_project` — Manage Projects
+
+| Action | Required Params | Optional Params | Description |
+|--------|----------------|-----------------|-------------|
+| `list` | — | — | List projects |
+| `get` | `project_id` | — | Get a project |
+| `create` | `name`, `repo_paths` | — | Create a project |
+| `update` | `project_id` | `name`, `repo_paths`, `confirm_repo_removal` | Update a project (`repo_paths` replaces the membership list) |
+| `list_task_links` | `project_id` | — | List the project's task links |
+
 ### `codeplane_health` — Health & Maintenance
 
 | Action | Description |
 |--------|-------------|
 | `check` | Returns status, version, uptime, active/queued job counts |
-| `cleanup` | Remove worktrees for completed jobs |
+| `cleanup` | Without `confirm`, a dry run that lists the worktrees it would remove (`wouldRemove`). With `confirm: true`, removes them. Worktrees of active jobs are never removed |
 
 ---
 
-## Server-Initiated Notifications
+## Notifications
 
-When connected via Streamable HTTP (SSE stream on `GET /mcp`), the server pushes real-time notifications:
-
-| Notification | Payload | Fires When |
-|-------------|---------|------------|
-| `cpl/job_state_changed` | `job_id`, `old_state`, `new_state` | A job transitions state |
-| `cpl/approval_requested` | `approval_id`, `job_id`, `description` | An approval is pending |
-| `cpl/job_completed` | `job_id`, `resolution` | A job reaches a terminal state |
-| `cpl/agent_message` | `job_id`, `content` | The agent sends a message |
+The server runs in stateless HTTP mode, so it does not push server-initiated notifications. Poll `codeplane_job` (`get` or `list`) and `codeplane_approval` (`list`) to track job state and pending approvals.
 
 ---
 

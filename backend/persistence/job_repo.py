@@ -768,6 +768,17 @@ class JobRepository(BaseRepository):
     # Retention helpers
     # ------------------------------------------------------------------
 
+    async def list_active_worktree_paths(self) -> builtins.list[str]:
+        """Return worktree paths owned by non-terminal jobs."""
+        from backend.models.domain import TERMINAL_STATES
+
+        stmt = select(JobRow.worktree_path).where(
+            JobRow.state.not_in(TERMINAL_STATES),
+            JobRow.worktree_path.is_not(None),
+        )
+        result = await self._session.execute(stmt)
+        return [p for p in result.scalars().all() if p]
+
     async def list_terminal_before(self, cutoff: datetime) -> builtins.list[Job]:
         """Return terminal-state jobs completed before *cutoff*."""
         from backend.models.domain import TERMINAL_STATES

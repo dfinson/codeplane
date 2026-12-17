@@ -58,12 +58,37 @@ Path validation enforces relative paths within the worktree — no `.git` access
 
 Updatable settings: `max_concurrent_jobs`, `auto_push`, `cleanup_worktree`, `delete_branch_after_merge`, `artifact_retention_days`, `max_artifact_size_mb`, `auto_archive_days`, `verify`, `self_review`, `max_turns`, `verify_prompt`, `self_review_prompt`.
 
+### `codeplane_pr` — Request a Pull Request
+
+| Required Params | Description |
+|----------------|-------------|
+| `job_id` | Request a PR for a running job. Idempotent per job: an existing PR is returned instead of a duplicate |
+
+### `codeplane_tracker` — Tracker Operations
+
+| Action | Required Params | Optional Params | Description |
+|--------|----------------|-----------------|-------------|
+| `comment` | `job_id`, `value` | `request_id` | Propose a comment on the job's paired ticket |
+| `transition` | `job_id`, `value` | `request_id` | Propose a state transition on the paired ticket |
+| `status` | `job_id`, `operation_id` | — | Get a tracker operation's status |
+| `list` | `job_id` | — | List tracker operations for a job |
+
+### `codeplane_project` — Manage Projects
+
+| Action | Required Params | Optional Params | Description |
+|--------|----------------|-----------------|-------------|
+| `list` | — | — | List projects |
+| `get` | `project_id` | — | Get a project |
+| `create` | `name`, `repo_paths` | — | Create a project |
+| `update` | `project_id` | `name`, `repo_paths`, `confirm_repo_removal` | Update a project (`repo_paths` replaces the membership list) |
+| `list_task_links` | `project_id` | — | List the project's task links |
+
 ### `codeplane_health` — Health & Maintenance
 
 | Action | Description |
 |--------|-------------|
 | `check` | Returns status, version, uptime, active/queued job counts |
-| `cleanup` | Remove worktrees for completed jobs |
+| `cleanup` | Without `confirm`, a dry run that lists the worktrees it would remove (`wouldRemove`). With `confirm: true`, removes them. Worktrees of active jobs are never removed |
 
 ## Example: Create and Monitor a Job
 

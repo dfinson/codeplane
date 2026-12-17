@@ -41,6 +41,7 @@ from backend.models.api_schemas import (
 )
 from backend.models.db import JobRow
 from backend.models.domain import ACTIVE_STATES
+from backend.persistence.job_repo import JobRepository
 from backend.persistence.project_repo import ProjectRepository
 from backend.services.adapters.platform_adapter import PlatformRegistry, detect_platform
 from backend.services.git.git_service import GitError, GitService
@@ -348,13 +349,15 @@ def unregister_repo_endpoint(
 async def cleanup_worktrees(
     config: FromDishka[CPLConfig],
     project_repo: FromDishka[ProjectRepository],
+    job_repo: FromDishka[JobRepository],
     git_service: FromDishka[GitService],
 ) -> CleanupWorktreesResponse:
-    """Clean up completed job worktrees for all managed repositories."""
+    """Clean up worktrees not owned by an active job for all managed repositories."""
+    keep = await job_repo.list_active_worktree_paths()
     total = 0
     for repo in await list_managed_repo_paths(config, project_repo):
         try:
-            count = await git_service.cleanup_worktrees(repo)
+            count = await git_service.cleanup_worktrees(repo, keep)
             total += count
         except GitError:
             structlog.get_logger().warning("cleanup_worktrees_failed", repo=repo)

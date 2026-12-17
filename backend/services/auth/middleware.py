@@ -382,14 +382,21 @@ def _is_https_request(request: Request) -> bool:
 
 
 def _client_ip(request: Request) -> str:
-    """Extract the real client IP, respecting X-Forwarded-For behind tunnels."""
-    forwarded = request.headers.get("x-forwarded-for")
-    if forwarded:
-        # First entry is the original client
-        ip = forwarded.split(",")[0].strip()
-        if ip:
-            return ip
-    return request.client.host if request.client else "unknown"
+    """Extract the client IP for rate limiting.
+
+    ``X-Forwarded-For`` is honoured only when the peer is a local tunnel
+    (cloudflared/devtunnel run on loopback), and only its rightmost entry, which
+    the tunnel appends. Earlier entries are client-controlled and rotating them
+    would bypass the login rate limit.
+    """
+    peer = request.client.host if request.client else None
+    if peer in LOCALHOST_ADDRS:
+        forwarded = request.headers.get("x-forwarded-for")
+        if forwarded:
+            entries = [part.strip() for part in forwarded.split(",") if part.strip()]
+            if entries:
+                return entries[-1]
+    return peer or "unknown"
 
 
 async def authenticate_login_request(request: Request) -> Response:
