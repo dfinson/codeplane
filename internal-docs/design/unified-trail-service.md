@@ -387,7 +387,7 @@ As deferred migrations complete, entries are removed from the allowlist.
 |-------|-------|--------|---------------|
 | 1 | Trail projection methods | ✅ Done | `trail_repo.py`, `test_trail_repo_projections.py` |
 | 2a | CostAttribution: raw SQL → repo | ✅ Done | `cost_attribution.py`, `trail_repo.py` |
-| 2b | RuntimeHandoff → trail repo | ✅ Done | `runtime_handoff.py` |
+| 2b | RuntimeHandoff → trail repo | ✅ Done | `runtime/handoff.py` |
 | 2c | SummarizationService snapshot | ✅ Done | `summarization_service.py`, `trail_repo.py`, `test_architecture.py` |
 | 2d | StoryService | ✅ Done | `story_service.py`, `trail_repo.py` |
 | 2e | MotivationService | ✅ Done | `enricher.py`, `trail_repo.py` |
