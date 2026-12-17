@@ -190,7 +190,7 @@ All assets live under `docs/images/screenshots/`. Desktop in `desktop/`, mobile 
 
 ## Completion Checklist
 
-- [ ] Demo repos reset to clean main branches before capture session
+- [ ] Demo repos reset to main branches with no local changes before capture session
 - [x] `docs/images/screenshots/mobile/` directory created
 - [ ] All desktop assets captured. 16 files are on disk (13 PNG screenshots + 3 GIFs). The desktop tables above list 5 GIFs and the mobile table lists 1, a 6-GIF target. Missing from `desktop/`: `plan-tab.png`, `approval-flow.gif`, `cpl-info-output.png`, `settings-page.png`, `command-palette.gif`, `merge-resolve.gif`, `terminal-drawer.png`
 - [ ] All mobile assets captured. 18 files are on disk (15 PNG screenshots + 3 GIFs). Missing from `mobile/`: `mobile-dashboard.png`, `mobile-diff.png`, `mobile-merge.png`, `mobile-voice-input.gif`

@@ -242,7 +242,7 @@ These services correctly read adapted projections:
 
 ### 6.2 Violating Consumers
 
-These services bypassed the trail and accessed raw data directly when this audit was written. Phase 2 (§7) migrated them; the descriptions below record the original state, and each Phase 2 subsection records the current state.
+These services bypassed the trail and accessed raw data directly when this audit was written. The descriptions below record that original state, and the Phase 2 subsections (§7) record the outcome. Phase 2 migrated CostAttribution, Summarization, Story and Motivation. JobService and SSE replay stay on `EventRepository` by design (2f, 2g, §6.3). Transcript search in `backend/api/job_artifacts.py` still calls `EventRepository.search_transcript()` directly, because no trail-backed search projection exists.
 
 **CostAttributionService** — executes raw SQL directly on the `trail_nodes` table (`SELECT SUM(diff_additions) ... FROM trail_nodes`) instead of going through `TrailNodeRepository`. This bypasses the repository abstraction.
 *Migration*: Add `TrailNodeRepository.get_diff_line_counts()` and call it instead.
@@ -335,11 +335,11 @@ diff_added, diff_removed = await trail_repo.get_diff_line_counts(job_id)
 
 #### 2b. RuntimeHandoffService ✅ COMPLETE
 
-**Status**: Already migrated. `runtime_handoff.py` uses `TrailNodeRepository.get_all_changed_files()`. No `EventRepository` import exists in this file.
+**Status**: Already migrated. `backend/services/runtime/handoff.py` uses `TrailNodeRepository.get_all_changed_files()`. No `EventRepository` import exists in this file.
 
 #### 2c. SummarizationService — `save_snapshot_to_disk()` ✅ COMPLETE
 
-**File**: `backend/services/summarization_service.py`
+**File**: `backend/services/completers/summarization_service.py`
 
 **Implementation**: `save_snapshot_to_disk()` migrated from EventRepository queries to trail nodes. Transcript turns reconstructed from:
 - Step nodes (modify/shell/explore) with `agent_message` → assistant turns
@@ -373,22 +373,9 @@ New repo method: `get_snapshot_turns(job_id)` returns all transcript-relevant tr
 
 **Status**: Shipped. Architecture test exists at `backend/tests/unit/test_architecture.py`.
 
-The test parses ASTs and verifies that only allowlisted modules import `EventRepository`. Test files are excluded. The current allowlist includes all modules that legitimately use `EventRepository` today:
+The test parses ASTs and verifies that only allowlisted modules import `EventRepository`. Test files are excluded.
 
-```python
-ALLOWED_EVENT_REPO_CONSUMERS = {
-    "backend/persistence/event_repo.py",          # self
-    "backend/services/trail/service.py",           # rehydration on session_resumed
-    "backend/services/trail/node_builder.py",      # rehydration on session_resumed
-    "backend/services/runtime_service.py",         # hot-path event translation
-    "backend/services/runtime_telemetry.py",       # infrastructure: log_line_emitted
-    "backend/di.py",                               # DI wiring
-    "backend/lifespan.py",                         # lifecycle wiring
-    "backend/api/job_artifacts.py",                # infrastructure: API plumbing
-    "backend/services/job_service.py",             # infrastructure: API plumbing
-    "backend/services/sse_manager.py",             # infrastructure: SSE replay
-}
-```
+The allowlist is `ALLOWED_EVENT_REPO_CONSUMERS` in `backend/tests/unit/test_architecture.py`. It is the source of truth and is not duplicated here, because module paths have moved since this document was written.
 
 As deferred migrations complete, entries are removed from the allowlist.
 
