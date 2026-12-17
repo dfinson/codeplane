@@ -1,6 +1,6 @@
 ---
 title: "Trail Service: Canonical Provenance Authority"
-status: in-progress
+status: implemented
 ---
 
 # Trail Service: Canonical Provenance Authority
@@ -283,7 +283,7 @@ RuntimeTelemetry queries `EventRepository` for `log_line_emitted` events. This i
 
 ## 7. Implementation Plan
 
-Three phases, executed sequentially. Phases 1 and 2b are complete. Each phase is independently shippable — the system is correct after every phase, just not fully consolidated until Phase 3.
+Three phases, executed sequentially. All three phases are complete (see the Phase Summary below). Each phase is independently shippable — the system is correct after every phase, just not fully consolidated until Phase 3.
 
 ### Phase 1: Trail Projection Methods ✅ COMPLETE
 

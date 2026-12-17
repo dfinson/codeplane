@@ -1,6 +1,6 @@
 ---
 title: "Cost Analytics Enhancements — Design Document"
-description: "End-to-end design for 17 cost analytics improvements derived from competitive audit of CodeBurn, toktrack, aider-cost, and other OSS token-spend analysis tools."
+description: "End-to-end design for 18 cost analytics improvements (Items 1-10 and 12-19) derived from competitive audit of CodeBurn, toktrack, aider-cost, and other OSS token-spend analysis tools."
 author: CodePlane Team
 ms.date: 2026-07-24
 ms.topic: concept
@@ -14,17 +14,46 @@ estimated_reading_time: 30
 
 ## Overview
 
-This document specifies 17 enhancements to CodePlane's cost analytics subsystem.
+This document specifies 18 enhancements to CodePlane's cost analytics subsystem,
+numbered 1-10 and 12-19. Item 11 was never assigned, and Item 19 was added after
+the summary tables at the end of the document.
 Each item is traced from competitive research (primarily CodeBurn, toktrack,
 aider-cost) through every layer: DB schema, Alembic migration, backend services,
 API endpoints, Pydantic response models, frontend API client, and React UI
 components.
 
-Items 1–12 are derived from competitive analysis (CodeBurn, toktrack, aider-cost).
-Items 13–18 are original CodePlane differentiators designed from a data-uniqueness
+Items 1-10 and 12 are derived from competitive analysis (CodeBurn, toktrack, aider-cost).
+Items 13-19 are original CodePlane differentiators designed from a data-uniqueness
 audit — breakdowns that no competitor can replicate because they require
 CodePlane's unique telemetry (trail nodes, file access logs, execution phases,
 resolution outcomes, per-span motivations).
+
+### Implementation status (main `908ea16e`)
+
+This document mixes delivered work with proposals. The table records what the
+code actually ships. Anything not marked delivered remains a proposal, and the
+per-item sections below describe the original design, not current behavior.
+
+| Item | Topic | Status | Evidence |
+|------|-------|--------|----------|
+| 1 | Waste detectors | Partial | `statistical_analysis.run_analysis` wires three detectors (tool failures, retry waste, cache-efficiency regression). The `unproductive_exploration_jobs` and `high_delegation_jobs` queries exist but no detector uses them. |
+| 2 | Yield | Delivered | `/analytics/yield`, `YieldCard.tsx` |
+| 3 | Implementation sub-classification | Superseded | Alembic `0039` and `0040` collapsed `debugging` and the legacy sub-buckets back into `implementation` |
+| 4 | Per-repo breakdown | Delivered | `/analytics/repos`, `RepoBreakdown.tsx` |
+| 5 | Budget burn-down | Delivered | `BudgetCard.tsx` |
+| 6 | Per-model efficiency | Delivered | Alembic `0034` `model` column, `/analytics/model-efficiency` |
+| 7 | Cache efficiency by phase and activity | Delivered | `/analytics/cache-efficiency`, `CacheEfficiencyChart.tsx` |
+| 8 | Token-type disaggregation | Partial | Alembic `0034` adds `cache_read_tokens` and `cache_write_tokens` counts. No per-token-type cost columns. |
+| 9 | Cost per line | Partial | Scorecard exposes `total_diff_lines`. No `cost_per_line` field. |
+| 10 | Export | Delivered | `/analytics/export`, CSV and JSON links in `AnalyticsScreen.tsx` |
+| 12 | Conversation-heavy detector | Partial | `communication_heavy_jobs` query only. No detector. |
+| 13 | Hierarchical taxonomy | Not implemented | No hierarchy code or component |
+| 14 | Per-file cost | Backend only | Alembic `0036`, `file_cost_repo.py`, `/analytics/file-cost`. No UI. |
+| 15 | Outcome x cost matrix | Backend and API client only | `/analytics/outcome-matrix`, `fetchOutcomeMatrix`. No UI component. |
+| 16 | Activity x phase heatmap | Backend only | `/analytics/activity-phase-matrix`. No heatmap component. |
+| 17 | Motivation breakdown | Delivered | `_classify_motivation` in `cost_attribution.py`, `MotivationBreakdown.tsx` |
+| 18 | Executive summary | Delivered | `/analytics/executive-summary`, `ExecutiveSummary.tsx` |
+| 19 | Action x purpose matrix | Backend and API client only | Alembic `0037`, `/analytics/action-purpose-matrix`, `fetchActionPurposeMatrix`. No UI component. |
 
 ### Source audit summary
 
@@ -44,7 +73,7 @@ resolution outcomes, per-span motivations).
 * **Spans table**: already stores `cache_read_tokens`, `cache_write_tokens` per span — data exists, attribution ignores it.
 * **TelemetrySummaryRow**: has `diff_lines_added`, `diff_lines_removed`, `total_cost_usd`.
 * **Model comparison query**: joins `job_telemetry_summary` with `jobs` table, computes `cache_hit_rate`, `cost_per_turn`, `cost_per_tool_call` — but no one-shot/retry/self-correction metrics.
-* **Statistical analysis** (`statistical_analysis.py`): 6 anomaly detectors writing to `cost_observations`.
+* **Statistical analysis** (`statistical_analysis.py`): anomaly detectors writing to `cost_observations` (as of main `908ea16e`, `run_analysis` wires three).
 * **BudgetCard** (`BudgetCard.tsx`): daily limit progress bar, quota % from Copilot, SDK breakdown.
 * **Config** (`TelemetryConfig`): `claude_monthly_budget_usd`, `copilot_premium_entitlement`, `daily_spend_limit_usd`.
 

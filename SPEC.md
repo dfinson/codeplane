@@ -2601,9 +2601,13 @@ This override applies to assessment, titles, monitoring, narration and text side
 not tool-using Scout or agentic sidecar execution. Those retain their execution
 binding and existing model override precedence.
 The enforcement recommendation contract preserves the five existing wire values
-without importing TraceForge's title runtime. This removes the import dependency
-from monitor/router construction, not the still-pending production governance and
-enrichment cutover.
+without importing TraceForge's title runtime. The governance and enrichment cutover
+is complete: governance runs on `agent-governance-toolkit-core[mcp]==5.0.0`
+(`backend/services/action_policy/agt_policy.py`), and the backend imports no
+TraceForge runtime. Event and trace-format definitions are owned locally under
+`backend/models/session_event.py` and `backend/compat/traceformats/`. The earlier
+TraceForge migration plan was superseded by this standalone runtime (issue #28,
+closed as not planned).
 
 Entries support glob patterns via Python's `glob.glob`. Each pattern is expanded at startup and re-expanded when the config is reloaded. Only directories that are valid git repositories (contain `.git`) are included after expansion.
 
