@@ -16,6 +16,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Push with the PAT when set so updates to an open pricing PR trigger CI.
+          token: ${{ secrets.PRICING_PR_TOKEN || github.token }}
 
       - uses: actions/setup-python@v5
         with:
