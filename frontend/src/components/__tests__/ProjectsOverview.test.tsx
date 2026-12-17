@@ -121,6 +121,39 @@ describe("ProjectsOverview", () => {
     expect(screen.getByRole("button", { name: /New Project/i })).toBeInTheDocument();
   });
 
+  it("shows an error state with Retry instead of the empty state when loading fails", async () => {
+    vi.mocked(fetchProjectsSummary).mockRejectedValueOnce(new Error("boom"));
+
+    render(
+      <MemoryRouter>
+        <ProjectsOverview />
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText("Could not load Projects")).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toBeInTheDocument();
+    expect(screen.queryByText("No Projects registered")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Retry/i })).toBeInTheDocument();
+  });
+
+  it("retries the load and renders projects after a failed load", async () => {
+    vi.mocked(fetchProjectsSummary)
+      .mockRejectedValueOnce(new Error("boom"))
+      .mockResolvedValueOnce({ items: [makeSummary({ id: "proj-1", name: "Alpha" })] } as any);
+
+    render(
+      <MemoryRouter>
+        <ProjectsOverview />
+      </MemoryRouter>,
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: /Retry/i }));
+
+    expect(await screen.findByText("Alpha")).toBeInTheDocument();
+    expect(screen.queryByText("Could not load Projects")).not.toBeInTheDocument();
+    expect(fetchProjectsSummary).toHaveBeenCalledTimes(2);
+  });
+
   it("opens the Create Project dialog and creates a project from the empty-state CTA", async () => {
     vi.mocked(fetchProjectsSummary)
       .mockResolvedValueOnce({ items: [] } as any)
