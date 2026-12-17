@@ -1,7 +1,7 @@
 /**
- * TraceForge SSE ingestion adapter.
+ * SessionEvent SSE ingestion adapter.
  *
- * The backend serializes each `traceforge.SessionEvent` to the SSE wire as-is:
+ * The backend serializes each `SessionEvent` to the SSE wire as-is:
  *   - the SSE `event:` line is the dotted kind (e.g. "job.state_changed",
  *     "tool.call.completed", "permission.requested");
  *   - the SSE `data:` line is the full event envelope
@@ -19,10 +19,10 @@
  *      from the dotted kind (`deriveJobStateFrame`).
  *
  * There is no reverse (camel -> snake) path and no old-wire vocabulary: the
- * wire speaks TraceForge; this adapter is purely the FE's own domain mapping.
+ * wire speaks the SessionEvent envelope; this adapter is purely the FE's own domain mapping.
  */
 
-/** Minimal shape of a serialized `traceforge.SessionEvent` on the SSE wire. */
+/** Minimal shape of a serialized `SessionEvent` on the SSE wire. */
 export interface TFSessionEvent {
   id?: string;
   kind: string;

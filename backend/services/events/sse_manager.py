@@ -144,12 +144,12 @@ def _format_sse(event_id: str | None, event_type: str, data: str) -> str:
 
 
 # ---------------------------------------------------------------------------
-# TraceForge event serialization
+# SessionEvent serialization
 # ---------------------------------------------------------------------------
 
 
 def _serialize_tf_event(event: SessionEvent) -> str:
-    """Serialize a traceforge ``SessionEvent`` to the SSE ``data:`` field as-is.
+    """Serialize a ``SessionEvent`` to the SSE ``data:`` field as-is.
 
     The wire carries the event's own shape — its dotted ``kind``, ``payload``,
     and ``metadata`` — with no translation to any legacy payload model. The
@@ -202,7 +202,7 @@ class SSEManager:
         """Event bus subscriber — serialize a TF event to the SSE wire as-is.
 
         The ``event:`` type is the event's dotted ``kind`` and ``data:`` is the
-        TraceForge ``SessionEvent`` serialized verbatim. Kinds outside the
+        ``SessionEvent`` serialized verbatim. Kinds outside the
         broadcast allowlist are internal-only and dropped here. The optional SSE
         resume cursor is storage-local and never changes event metadata.
         """

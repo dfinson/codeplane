@@ -242,7 +242,7 @@ These services correctly read adapted projections:
 
 ### 6.2 Violating Consumers
 
-These services bypass the trail and access raw data directly:
+These services bypassed the trail and accessed raw data directly when this audit was written. Phase 2 (§7) migrated them; the descriptions below record the original state, and each Phase 2 subsection records the current state.
 
 **CostAttributionService** — executes raw SQL directly on the `trail_nodes` table (`SELECT SUM(diff_additions) ... FROM trail_nodes`) instead of going through `TrailNodeRepository`. This bypasses the repository abstraction.
 *Migration*: Add `TrailNodeRepository.get_diff_line_counts()` and call it instead.
@@ -306,10 +306,10 @@ Note: The original design proposed filtering by `kind='step'` and `kind='transcr
 
 #### 2a. CostAttributionService ✅ COMPLETE
 
-**File**: `backend/services/cost_attribution.py`
-**Method**: `_compute_attribution()` (~line 333)
+**File**: `backend/services/analytics/cost_attribution.py`
+**Method**: `_compute_attribution()`
 
-**What changed**: Replaced inline raw SQL (`SELECT SUM(diff_additions) ... FROM trail_nodes`) with `TrailNodeRepository.get_diff_line_counts(job_id)`. The function signature now accepts a `session_factory` parameter to construct the repository.
+**What changed**: Replaced inline raw SQL (`SELECT SUM(diff_additions) ... FROM trail_nodes`) with `TrailNodeRepository.get_diff_line_counts(job_id)`. `compute_attribution()` accepts a `session_factory` parameter and builds the repository from it. When no `session_factory` is supplied (`trail_repo is None`), `_compute_attribution()` still falls back to the raw SQL query shown below.
 
 **Before** (raw SQL):
 

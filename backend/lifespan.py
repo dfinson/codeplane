@@ -438,7 +438,7 @@ def _init_event_infrastructure(
     dead_letter: asyncio.Queue[tuple[SessionEvent, int]] = asyncio.Queue()
 
     # Persist-then-broadcast subscriber: keeps the storage-local SSE resume
-    # cursor separate from the canonical TraceForge event envelope.
+    # cursor separate from the canonical SessionEvent envelope.
     async def _persist_and_broadcast(event: SessionEvent) -> None:
         # message.delta events are ephemeral streaming chunks — broadcast
         # immediately without writing to DB (the complete agent message
@@ -1158,7 +1158,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
     # --- Copilot ingest source (auto-discover Copilot --remote sessions) ---
     # TF-native ingestion: FileWatchSource tail + MappedJsonAdapter parse feeds
-    # traceforge.SessionEvent straight into the shared EventProcessor funnel.
+    # SessionEvent straight into the shared EventProcessor funnel.
     from backend.services.ingest.copilot_source import SessionStateWatcher
 
     session_state_watcher = SessionStateWatcher(

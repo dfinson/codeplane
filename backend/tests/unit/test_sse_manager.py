@@ -1,6 +1,6 @@
 """Tests for the SSE manager — connection tracking, broadcast, selective streaming, replay.
 
-Post-nuke contract: the SSE wire carries the ``traceforge.SessionEvent`` as-is —
+Post-nuke contract: the SSE wire carries the ``SessionEvent`` as-is —
 ``event:`` is the dotted ``kind`` and ``data:`` is the TF event serialized verbatim
 (snake_case ``session_id`` / ``payload`` / ``metadata``). There is no translation to any
 legacy payload model, and no derived ``job_state_changed`` frames (the frontend derives

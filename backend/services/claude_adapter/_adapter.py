@@ -45,7 +45,7 @@ class ClaudeAdapter(BaseAgentAdapter):
 
     Each session is backed by a ``ClaudeSDKClient`` instance that maintains
     conversation context.  A background asyncio task consumes the SDK's
-    async message iterator and builds native ``traceforge.SessionEvent``
+    async message iterator and builds native ``SessionEvent``
     objects (via the shared base ``_emit_tf`` helper) onto a queue that
     ``stream_events()`` yields from.
     """

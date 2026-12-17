@@ -87,8 +87,8 @@ permission_mode: auto          # default; override per-job for approval shots
 ## Capture Standard
 
 1. Desktop: **1440×900** viewport, crop browser chrome, 1× export (matches the existing desktop PNGs).
-2. Mobile: **iPhone 14 Pro** viewport via DevTools, 2× export.
-3. GIFs: max **15 seconds**, **12 fps**, 800 px wide (use `gifski` or ScreenToGif for quality).
+2. Mobile: **390×844** viewport (iPhone 14 Pro logical size), 1× export (matches the existing mobile PNGs and `demo-video/capture/capture-screenshots.ts`).
+3. GIFs: max **15 seconds**, **12 fps** (use `gifski` or ScreenToGif for quality). Existing GIFs vary in width: desktop 1920×912 and 1172×730, mobile 480×1040.
 4. Keep prompts, repo names, branch names consistent — use exactly the prompts above.
 5. Prefer full-screen product scenes over cropped fragments.
 6. Terminal captures (e.g. `cpl info`): use terminal screenshot tool or DevTools, same 1× desktop export.

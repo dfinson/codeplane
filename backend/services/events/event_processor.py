@@ -192,8 +192,8 @@ class EventProcessor:
             if self._activity_projection is not None:
                 await self._activity_projection.push(event)
 
-        # ── TraceForge enrichment ──
-        # Run the TF enricher before any CodePlane annotation so that
+        # ── Event enrichment ──
+        # Run the EventEnrichment stage before any CodePlane annotation so that
         # classification, visibility, phases, duration_ms, and risk are
         # stamped on the event metadata.  The enricher is stateful (tool
         # start/complete pairing), so it may buffer a tool_start (returns
@@ -390,12 +390,12 @@ class EventProcessor:
                     RECONSTRUCTING_EVENTS.reset(token)
 
     async def on_job_terminal(self, job_id: str, outcome: str) -> None:
-        """Notify step tracker and finalize this job's session through TraceForge.
+        """Notify step tracker and finalize this job's session through the enrichment stage.
 
         Called from both managed and imported terminal paths. Uses the public
-        per-session APIs added in TraceForge 0.1.5:
-        - ``Enricher.flush_session(session_id)`` — drains orphan tool-starts
-        - ``EventPipeline.finalize_session(session_id)`` — emits final activity
+        per-session APIs of the local ``EventEnrichment`` and ``TitlePipeline`` contracts:
+        - ``EventEnrichment.flush_session(session_id)`` — drains orphan tool-starts
+        - ``TitlePipeline.finalize_session(session_id)`` — emits final activity
           titles for this session without affecting concurrent sessions.
         """
         # Flush before closing steps, otherwise an orphan start can reopen one.
