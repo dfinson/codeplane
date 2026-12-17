@@ -1,6 +1,6 @@
 import { useEffect, useState, useCallback, useMemo } from "react";
 import { useNavigate, useOutletContext } from "react-router-dom";
-import { FolderGit2, PlayCircle, Clock, AlertTriangle, Plus } from "lucide-react";
+import { FolderGit2, PlayCircle, Clock, AlertTriangle, Plus, RotateCw } from "lucide-react";
 import { toast } from "sonner";
 import { fetchProjectsSummary } from "../api/client";
 import type { ProjectSummaryResponse } from "../api/types";
@@ -74,6 +74,7 @@ export function ProjectsOverview() {
   const [projects, setProjects] = useState<ProjectSummaryResponse[]>([]);
   const [filterQuery, setFilterQuery] = useState("");
   const [createOpen, setCreateOpen] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
 
   // Combined cross-Project attention signal (Story 2.4): summed awaiting+failed
   // across all Projects, derived from the same batch summary fetch as Story 2.2
@@ -85,10 +86,12 @@ export function ProjectsOverview() {
 
   const load = useCallback(async () => {
     setLoading(true);
+    setLoadFailed(false);
     try {
       const res = await fetchProjectsSummary();
       setProjects(res.items);
     } catch {
+      setLoadFailed(true);
       toast.error("Failed to load Projects overview");
     } finally {
       setLoading(false);
@@ -105,6 +108,21 @@ export function ProjectsOverview() {
     return (
       <div className="flex items-center justify-center h-64">
         <Spinner size="lg" />
+      </div>
+    );
+  }
+
+  if (loadFailed) {
+    return (
+      <div role="alert" className="flex items-center justify-center h-64 text-muted-foreground">
+        <div className="text-center space-y-3">
+          <AlertTriangle size={32} className="mx-auto text-red-400" />
+          <p className="text-sm">Could not load Projects</p>
+          <Button variant="outline" onClick={() => { void load(); }}>
+            <RotateCw size={14} />
+            Retry
+          </Button>
+        </div>
       </div>
     );
   }
