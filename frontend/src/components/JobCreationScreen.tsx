@@ -344,6 +344,16 @@ export function JobCreationScreen() {
   const currentSdkInfo = sdks.find((s) => s.id === activeSdk);
   const sdkNotReady = currentSdkInfo && currentSdkInfo.status !== "ready"
     && !(effectiveCredentialId && currentSdkInfo.status === "not_configured");
+  const createRequirements = [
+    !repo && "select a repository",
+    !prompt.trim() && "enter a prompt",
+    !recipeSelection && "choose a recipe",
+    voiceState === "recording" && "stop voice recording",
+    voiceState === "transcribing" && "wait for voice transcription",
+    !!effectiveCredentialId && accountModelsLoading && "wait for account models to load",
+    !!effectiveCredentialId && accountModelsError && "choose an available account",
+    !!sdkNotReady && "set up the selected agent",
+  ].filter((r): r is string => typeof r === "string");
 
   return (
     <div className="max-w-3xl mx-auto">
@@ -567,13 +577,20 @@ export function JobCreationScreen() {
             </div>
           )}
 
+          {!submitting && createRequirements.length > 0 && (
+            <p id="create-job-requirements" className="text-xs text-muted-foreground text-right" data-testid="create-job-requirements">
+              {`To create a job, ${createRequirements.join(", ")}.`}
+            </p>
+          )}
+
           <div className="flex justify-end gap-2 mt-1">
             <Button variant="ghost" onClick={() => navigate("/")}>
               Cancel
             </Button>
             <Button
-              disabled={!repo || !prompt.trim() || !recipeSelection || voiceState !== "idle" || !!sdkNotReady || (!!effectiveCredentialId && (accountModelsLoading || accountModelsError))}
+              disabled={createRequirements.length > 0}
               loading={submitting}
+              aria-describedby={!submitting && createRequirements.length > 0 ? "create-job-requirements" : undefined}
               onClick={handleSubmit}
             >
               <PlaneTakeoff size={16} />

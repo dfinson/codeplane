@@ -375,6 +375,26 @@ class TestCORSDevMode:
             assert "access-control-allow-origin" not in resp.headers
 
 
+class TestCSPConnectSrc:
+    @pytest.mark.asyncio
+    async def test_dev_and_tunnel_sources_share_one_connect_src_directive(self) -> None:
+        app = FastAPI()
+        _configure_middleware(app, dev=True, tunnel_origin="https://cpl.example.com", password=None, remote=False)
+
+        @app.get("/ping")
+        async def _ping() -> dict[str, bool]:
+            return {"ok": True}
+
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
+            resp = await c.get("/ping")
+        assert resp.status_code == 200
+        directives = [d.strip() for d in resp.headers["content-security-policy"].split(";")]
+        connect = [d for d in directives if d.startswith("connect-src")]
+        assert connect == [
+            "connect-src 'self' ws://localhost:5173 http://localhost:5173 wss://cpl.example.com https://cpl.example.com"
+        ]
+
+
 # ── Content-Type abuse ───────────────────────────────────────────
 
 

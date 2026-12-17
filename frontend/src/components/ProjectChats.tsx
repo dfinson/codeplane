@@ -411,7 +411,7 @@ export function ProjectChats() {
             <option key={project.id} value={project.id}>{project.name}</option>
           ))}
         </select>
-        <Button onClick={() => void startChat()}>Start</Button>
+        <Button onClick={() => void startChat()} disabled={!title.trim()}>Start</Button>
       </div>
       <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)]">
         <div className="rounded-lg border border-border bg-card p-2 space-y-1">

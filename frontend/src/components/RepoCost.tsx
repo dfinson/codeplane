@@ -110,7 +110,7 @@ export function RepoCost() {
 
           {/* Model comparison */}
           {models.length > 0 && (
-            <div className="rounded-lg border border-border bg-card overflow-hidden">
+            <div className="rounded-lg border border-border bg-card overflow-x-auto">
               <div className="px-4 py-3 border-b border-border">
                 <span className="text-sm font-semibold flex items-center gap-2">
                   <BarChart3 size={14} className="text-muted-foreground" />

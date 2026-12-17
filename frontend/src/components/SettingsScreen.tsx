@@ -1,5 +1,5 @@
 import { useEffect, useId, useState, useCallback } from "react";
-import { Save, Bell } from "lucide-react";
+import { Save, Bell, ChevronRight } from "lucide-react";
 import { toast } from "sonner";
 import {
   fetchSettings, updateSettings,
@@ -222,9 +222,10 @@ export function SettingsScreen() {
         ) : (
           <div className="space-y-1">
             {projects.map((project) => (
-              <Link key={project.id} to={`/projects/id/${encodeURIComponent(project.id)}/settings`} className="flex items-center justify-between rounded-md px-3 py-2 hover:bg-accent">
+              <Link key={project.id} to={`/projects/id/${encodeURIComponent(project.id)}/settings`} className="flex items-center justify-between gap-2 rounded-md border border-border/60 px-3 py-2 hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                 <span className="text-sm">{project.name}</span>
-                <span className="text-xs text-muted-foreground">{project.repoPaths.length} repos</span>
+                <span className="ml-auto text-xs text-muted-foreground">{project.repoPaths.length} {project.repoPaths.length === 1 ? "repository" : "repositories"}</span>
+                <ChevronRight size={14} aria-hidden="true" data-testid="project-row-chevron" className="shrink-0 text-muted-foreground" />
               </Link>
             ))}
           </div>

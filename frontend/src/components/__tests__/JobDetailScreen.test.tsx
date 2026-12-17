@@ -163,6 +163,32 @@ beforeEach(() => {
 });
 
 describe("JobDetailScreen", () => {
+  it("distinguishes a server error from a missing job", async () => {
+    vi.mocked(fetchJob).mockRejectedValueOnce(new ApiError(500, "Internal Server Error"));
+    const { unmount } = render(
+      <MemoryRouter initialEntries={["/jobs/job-1"]}>
+        <Routes>
+          <Route path="/jobs/:jobId" element={<JobDetailScreen />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText("Couldn't load this job")).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("Internal Server Error");
+    expect(screen.queryByText("Job not found")).not.toBeInTheDocument();
+    unmount();
+
+    vi.mocked(fetchJob).mockRejectedValueOnce(new ApiError(404, "Job not found"));
+    render(
+      <MemoryRouter initialEntries={["/jobs/job-1"]}>
+        <Routes>
+          <Route path="/jobs/:jobId" element={<JobDetailScreen />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText("Job not found")).toBeInTheDocument();
+    expect(screen.queryByText("Couldn't load this job")).not.toBeInTheDocument();
+  });
+
   it("shows an unavailable-project breadcrumb for legacy jobs without projectId", async () => {
     useStore.setState({ jobs: { "job-1": makeJob({ projectId: null }) } });
     vi.mocked(fetchJob).mockResolvedValueOnce(makeJob({ projectId: null }) as any);

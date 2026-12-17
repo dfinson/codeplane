@@ -69,6 +69,7 @@ export function JobDetailScreen() {
   const job: JobSummary | undefined = jobId ? jobs[jobId] : undefined;
   const recipeRun = useStore((state) => jobId ? state.recipeCurrentRuns[jobId] : undefined);
   const [loading, setLoading] = useState(!job);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [showSkeleton, setShowSkeleton] = useState(false);
   const [actionLoading, setActionLoading] = useState(false);
   const [resolveLoading, setResolveLoading] = useState<string | null>(null);
@@ -374,12 +375,17 @@ export function JobDetailScreen() {
     const existing = useStore.getState().jobs[jobId];
     if (existing) setLoading(false);
     const readSeq = beginJobRead();
+    setLoadError(null);
     fetchJob(jobId)
       .then((f) => {
         if (cancelled) return;
         useStore.getState().upsertJobs([f as JobSummary], readSeq);
       })
-      .catch((err) => console.error("Failed to fetch job", err))
+      .catch((err) => {
+        console.error("Failed to fetch job", err);
+        if (cancelled || (err instanceof ApiError && err.status === 404)) return;
+        setLoadError(err instanceof Error ? err.message : String(err));
+      })
       .finally(() => {
         if (!cancelled && !existing) setLoading(false);
       });
@@ -567,7 +573,14 @@ export function JobDetailScreen() {
   if (!job) {
     return (
       <div className="flex flex-col items-center gap-3 py-16">
-        <p className="text-muted-foreground">Job not found</p>
+        {loadError ? (
+          <>
+            <h2 className="text-base font-semibold text-foreground">Couldn't load this job</h2>
+            <p className="text-sm text-muted-foreground" role="alert">{loadError}</p>
+          </>
+        ) : (
+          <p className="text-muted-foreground">Job not found</p>
+        )}
         <Button variant="ghost" onClick={() => navigate("/projects")}>
           <ArrowLeft size={16} />
           Back to Projects

@@ -266,6 +266,14 @@ describe("ProjectChats", () => {
     expect(launchJobFromChat).not.toHaveBeenCalled();
   });
 
+  it("disables Start until a chat title is entered", async () => {
+    renderChats();
+    const start = await screen.findByRole("button", { name: "Start" });
+    expect(start).toBeDisabled();
+    fireEvent.change(screen.getByPlaceholderText("New chat title"), { target: { value: "Plan" } });
+    expect(start).toBeEnabled();
+  });
+
   it("loads a deep-linked Chat within its owning Project", async () => {
     renderChats();
 

@@ -146,22 +146,24 @@ def _configure_middleware(
         )
 
     # --- Security headers middleware ---
+    # Browsers honour only the first occurrence of a directive, so every
+    # connect-src source must be merged into a single directive.
+    connect_sources = ["'self'"]
+    if dev:
+        # Allow Vite HMR WebSocket and hot-update fetches
+        connect_sources += ["ws://localhost:5173", "http://localhost:5173"]
+    if tunnel_origin:
+        parsed = urlparse(tunnel_origin)
+        ws_scheme = "wss" if parsed.scheme == "https" else "ws"
+        connect_sources += [f"{ws_scheme}://{parsed.netloc}", tunnel_origin]
     csp_parts = [
         "default-src 'self'",
         "script-src 'self'",
         "style-src 'self' 'unsafe-inline'",
         "img-src 'self' data:",
         "font-src 'self' data:",
-        "connect-src 'self'",
+        "connect-src " + " ".join(dict.fromkeys(connect_sources)),
     ]
-    if dev:
-        # Allow Vite HMR WebSocket and hot-update fetches
-        csp_parts.append("connect-src 'self' ws://localhost:5173 http://localhost:5173")
-    if tunnel_origin:
-        parsed = urlparse(tunnel_origin)
-        ws_scheme = "wss" if parsed.scheme == "https" else "ws"
-        ws_origin = f"{ws_scheme}://{parsed.netloc}"
-        csp_parts.append(f"connect-src 'self' {ws_origin} {tunnel_origin}")
     csp_value = "; ".join(csp_parts)
 
     @app.middleware("http")
