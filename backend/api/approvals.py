@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+import structlog
 from dishka.integrations.fastapi import DishkaRoute, FromDishka
 from fastapi import APIRouter, BackgroundTasks, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -30,6 +31,7 @@ if TYPE_CHECKING:
     from backend.models.domain import Approval
 
 router = APIRouter(tags=["approvals"], route_class=DishkaRoute)
+log = structlog.get_logger()
 
 
 def _to_response(approval: Approval) -> ApprovalResponse:
@@ -79,15 +81,25 @@ async def resolve_approval(
     approval = await approval_service.resolve(approval_id, body.resolution, notes=body.notes)
 
     tracker_write_service.notify_approval_resolved(approval)
+    response = _to_response(approval)
+    # The decision is already persisted; spawn failures must not mask it.
     spawn_action = parse_spawn_action(approval.proposed_action)
     if approval.resolution == "approved" and spawn_action is not None:
         task_link_id = spawn_action["taskLinkId"]
-        job = await recipe_service.spawn_approved_task_link(task_link_id, parent_job_id=approval.job_id)
+        try:
+            job = await recipe_service.spawn_approved_task_link(task_link_id, parent_job_id=approval.job_id)
+            if job is not None:
+                await session.commit()
+        except Exception as exc:
+            log.exception("approval_task_spawn_failed", approval_id=approval.id)
+            await session.rollback()
+            response.spawn_error = f"Approval recorded but task spawn failed: {exc}"
+            return response
         if job is not None:
-            await session.commit()
+            response.spawned_job_id = job.id
             background_tasks.add_task(runtime_service.setup_and_start, job)
 
-    return _to_response(approval)
+    return response
 
 
 @router.post("/jobs/{job_id}/approvals/trust", response_model=TrustJobResponse)

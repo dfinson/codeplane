@@ -353,11 +353,11 @@ async def cleanup_worktrees(
     git_service: FromDishka[GitService],
 ) -> CleanupWorktreesResponse:
     """Clean up worktrees not owned by an active job for all managed repositories."""
-    keep = await job_repo.list_active_worktree_paths()
+    keep, keep_names = await job_repo.list_active_worktree_keep()
     total = 0
     for repo in await list_managed_repo_paths(config, project_repo):
         try:
-            count = await git_service.cleanup_worktrees(repo, keep)
+            count = await git_service.cleanup_worktrees(repo, keep, keep_names)
             total += count
         except GitError:
             structlog.get_logger().warning("cleanup_worktrees_failed", repo=repo)

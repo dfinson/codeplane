@@ -515,6 +515,9 @@ class ApprovalResponse(CamelModel):
     # git reset --hard) that cannot be auto-resolved by a trust grant.
     requires_explicit_approval: bool = False
     notes: str | None = None
+    # Set by resolve when an approved gated spawn fails after the decision is persisted.
+    spawn_error: str | None = None
+    spawned_job_id: str | None = None
 
 
 class ArtifactResponse(CamelModel):

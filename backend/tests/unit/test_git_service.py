@@ -1103,6 +1103,38 @@ class TestCleanupWorktrees:
         ]
 
     @pytest.mark.asyncio
+    async def test_cleanup_keeps_worktree_of_preparing_job_by_name(
+        self, git_service: GitService, tmp_path: Path
+    ) -> None:
+        import subprocess
+
+        repo = tmp_path / "repo"
+        repo.mkdir()
+        for cmd in (
+            ["git", "init", "-b", "main"],
+            ["git", "config", "user.email", "t@example.com"],
+            ["git", "config", "user.name", "t"],
+            ["git", "commit", "--allow-empty", "-m", "init"],
+        ):
+            subprocess.run(cmd, cwd=repo, check=True, capture_output=True)
+        wt_root = repo / ".codeplane-worktrees"
+        for name in ("Preparing-Job", "stale-job"):
+            subprocess.run(
+                ["git", "worktree", "add", "-b", f"cpl/{name}", str(wt_root / name)],
+                cwd=repo,
+                check=True,
+                capture_output=True,
+            )
+
+        # A preparing job has no saved worktree_path yet; only its name protects it.
+        names = ["preparing-job"] if os.name == "nt" else ["Preparing-Job"]
+        removed = await git_service.cleanup_worktrees(str(repo), keep=[], keep_names=names)
+
+        assert removed == 1
+        assert (wt_root / "Preparing-Job").is_dir()
+        assert not (wt_root / "stale-job").exists()
+
+    @pytest.mark.asyncio
     async def test_cleanup_skips_symlinks(self, git_service: GitService, tmp_path: Path) -> None:
         import os
         import subprocess

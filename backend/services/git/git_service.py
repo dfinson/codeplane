@@ -26,6 +26,10 @@ if TYPE_CHECKING:
 log = structlog.get_logger()
 
 
+def _normalize_path(path: str | Path) -> str:
+    return os.path.normcase(str(Path(path).resolve()))
+
+
 class GitError(CodePlaneError):
     """Raised when a git subprocess fails."""
 
@@ -780,15 +784,22 @@ class GitService:
 
         log.info("worktree_removed", repo=repo_path, worktree=worktree_path)
 
-    def worktree_cleanup_candidates(self, repo_path: str, keep: Collection[str] = ()) -> list[str]:
+    def worktree_cleanup_candidates(
+        self,
+        repo_path: str,
+        keep: Collection[str] = (),
+        keep_names: Collection[str] = (),
+    ) -> list[str]:
         """List secondary worktree directories eligible for removal.
 
-        Paths in *keep* (e.g. worktrees owned by non-terminal jobs) are excluded.
+        Directories whose path is in *keep* or whose name is in *keep_names*
+        (e.g. worktrees owned by non-terminal jobs) are excluded.
         """
         worktrees_dir = Path(repo_path) / self._worktrees_dirname
         if not worktrees_dir.exists():
             return []
-        keep_resolved = {str(Path(p).resolve()) for p in keep}
+        keep_resolved = {_normalize_path(p) for p in keep}
+        keep_named = {os.path.normcase(n) for n in keep_names}
         candidates: list[str] = []
         for entry in worktrees_dir.iterdir():
             if entry.is_symlink() or entry.is_junction():
@@ -796,19 +807,24 @@ class GitService:
                 continue
             if not entry.is_dir():
                 continue
-            if str(entry.resolve()) in keep_resolved:
+            if os.path.normcase(entry.name) in keep_named or _normalize_path(entry) in keep_resolved:
                 continue
             candidates.append(str(entry))
         return candidates
 
-    async def cleanup_worktrees(self, repo_path: str, keep: Collection[str] = ()) -> int:
-        """Remove secondary worktrees for a repo, skipping paths in *keep*. Returns count removed."""
+    async def cleanup_worktrees(
+        self,
+        repo_path: str,
+        keep: Collection[str] = (),
+        keep_names: Collection[str] = (),
+    ) -> int:
+        """Remove secondary worktrees for a repo, skipping kept paths and names. Returns count removed."""
         worktrees_dir = Path(repo_path) / self._worktrees_dirname
         if not worktrees_dir.exists():
             return 0
 
         removed = 0
-        for entry in self.worktree_cleanup_candidates(repo_path, keep):
+        for entry in self.worktree_cleanup_candidates(repo_path, keep, keep_names):
             await self.remove_worktree(repo_path, entry)
             removed += 1
 

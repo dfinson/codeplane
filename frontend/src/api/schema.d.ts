@@ -4205,6 +4205,10 @@ export interface components {
             requiresExplicitApproval: boolean;
             /** Notes */
             notes?: string | null;
+            /** Spawnerror */
+            spawnError?: string | null;
+            /** Spawnedjobid */
+            spawnedJobId?: string | null;
         };
         /** ArtifactListResponse */
         ArtifactListResponse: {

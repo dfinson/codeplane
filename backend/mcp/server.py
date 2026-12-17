@@ -1093,18 +1093,26 @@ def _register_health_tool(mcp: FastMCP, mcp_state: MCPState) -> None:
 
             async with mcp_state.session_factory() as session:
                 repo_paths = await list_managed_repo_paths(config, ProjectRepository(session))
-                keep = await JobRepository(session).list_active_worktree_paths()
+                keep, keep_names = await JobRepository(session).list_active_worktree_keep()
 
             if not confirm:
                 candidates: list[str] = []
+                preview_errors: list[str] = []
                 for repo in repo_paths:
-                    candidates.extend(git.worktree_cleanup_candidates(repo, keep))
-                return {"dryRun": True, "wouldRemove": candidates, "count": len(candidates)}
+                    try:
+                        candidates.extend(git.worktree_cleanup_candidates(repo, keep, keep_names))
+                    except (GitError, OSError):
+                        log.warning("cleanup_worktrees_preview_failed", repo=repo)
+                        preview_errors.append(repo)
+                preview: dict[str, Any] = {"dryRun": True, "wouldRemove": candidates, "count": len(candidates)}
+                if preview_errors:
+                    preview["failedRepos"] = preview_errors
+                return preview
 
             total = 0
             for repo in repo_paths:
                 try:
-                    count = await git.cleanup_worktrees(repo, keep)
+                    count = await git.cleanup_worktrees(repo, keep, keep_names)
                     total += count
                 except GitError:
                     log.warning("cleanup_worktrees_failed", repo=repo)
