@@ -746,28 +746,73 @@ class TestArtifactTool:
 
 
 class TestSettingsTool:
-    @pytest.mark.asyncio
-    async def test_get(self, mcp_server) -> None:
-        with patch("backend.mcp.server.SettingsResponse") as mock_resp:
-            mock_resp.return_value.model_dump.return_value = {
-                "max_concurrent_jobs": 3,
-                "completion_strategy": "merge",
-            }
-            result = await _tool(mcp_server, "codeplane_settings")(action="get")
-            assert "max_concurrent_jobs" in result
+    @pytest.fixture
+    def shared_config(self):
+        from backend.config import CPLConfig
+
+        return CPLConfig()
+
+    @pytest.fixture
+    def settings_tool(self, shared_config, mock_session_factory, mock_runtime, mock_approval, mock_merge_service):
+        server = create_mcp_server(
+            session_factory=mock_session_factory,
+            runtime_service=mock_runtime,
+            approval_service=mock_approval,
+            merge_service=mock_merge_service,
+            config=shared_config,
+        )
+        return _tool(server, "codeplane_settings")
 
     @pytest.mark.asyncio
-    async def test_update(self, mcp_server) -> None:
+    async def test_get_reads_shared_config(self, settings_tool, shared_config) -> None:
+        shared_config.runtime.cli_sidecars = ["sidecar-a"]
+        with patch("backend.mcp.server.load_config") as mock_load:
+            result = await settings_tool(action="get")
+
+        mock_load.assert_not_called()
+        assert "error" not in result
+        assert result["cli_sidecars"] == ["sidecar-a"]
+        assert result["max_concurrent_jobs"] == shared_config.runtime.max_concurrent_jobs
+
+    @pytest.mark.asyncio
+    async def test_update_mutates_shared_config_and_saves(self, settings_tool, shared_config) -> None:
         with (
-            patch("backend.config.save_config"),
-            patch("backend.mcp.server.SettingsResponse") as mock_resp,
+            patch("backend.mcp.server.load_config") as mock_load,
+            patch("backend.config.save_config") as mock_save,
         ):
-            mock_resp.return_value.model_dump.return_value = {
-                "max_concurrent_jobs": 5,
-                "completion_strategy": "merge",
-            }
-            result = await _tool(mcp_server, "codeplane_settings")(action="update", max_concurrent_jobs=5)
-            assert result["max_concurrent_jobs"] == 5
+            result = await settings_tool(action="update", max_turns=3, cli_sidecars=["x"])
+            after = await settings_tool(action="get")
+
+        mock_load.assert_not_called()
+        mock_save.assert_called_once_with(shared_config)
+        assert result["max_turns"] == 3
+        assert result["cli_sidecars"] == ["x"]
+        assert shared_config.verification.max_turns == 3
+        assert shared_config.runtime.cli_sidecars == ["x"]
+        assert after["max_turns"] == 3
+
+    @pytest.mark.asyncio
+    async def test_update_invalid_is_rejected_without_saving(self, settings_tool, shared_config) -> None:
+        original = shared_config.runtime.max_concurrent_jobs
+        original_turns = shared_config.verification.max_turns
+        with patch("backend.config.save_config") as mock_save:
+            result = await settings_tool(action="update", max_concurrent_jobs=99, max_turns=3)
+
+        assert "error" in result
+        mock_save.assert_not_called()
+        assert shared_config.runtime.max_concurrent_jobs == original
+        assert shared_config.verification.max_turns == original_turns
+
+    @pytest.mark.asyncio
+    async def test_without_shared_config_falls_back_to_load_config(self, mcp_server) -> None:
+        from backend.config import CPLConfig
+
+        config = CPLConfig()
+        config.runtime.cli_sidecars = ["disk"]
+        with patch("backend.mcp.server.load_config", return_value=config):
+            result = await _tool(mcp_server, "codeplane_settings")(action="get")
+
+        assert result["cli_sidecars"] == ["disk"]
 
 
 # ── Repo tool ────────────────────────────────────────────────────────
