@@ -103,7 +103,9 @@ class _CodePlaneMCP(FastMCP):
     MCP clients receive them with ``isError=false`` and treat them as success.
     """
 
-    async def call_tool(
+    # The lowlevel server passes a CallToolResult through unchanged; FastMCP's
+    # annotation is narrower than what its dispatcher accepts.
+    async def call_tool(  # type: ignore[override]
         self, name: str, arguments: dict[str, Any]
     ) -> Sequence[ContentBlock] | dict[str, Any] | CallToolResult:
         tool = self._tool_manager.get_tool(name)
