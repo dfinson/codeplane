@@ -613,7 +613,7 @@ def _register_approval_tool(mcp: FastMCP, mcp_state: MCPState) -> None:
             if a.resolution == ApprovalResolution.approved and spawn_action is not None:
                 execution = mcp_state.task_execution_service
                 if execution is None:
-                    response["spawnError"] = "Task execution service is not configured"
+                    response["spawn_error"] = "Task execution service is not configured"
                     return response
                 try:
                     job = await execution.spawn_approved_task_link(
@@ -622,7 +622,7 @@ def _register_approval_tool(mcp: FastMCP, mcp_state: MCPState) -> None:
                     )
                 except Exception as exc:
                     log.exception("mcp_task_spawn_link_failed", approval_id=a.id)
-                    response["spawnError"] = f"Approval recorded but task spawn failed: {exc}"
+                    response["spawn_error"] = f"Approval recorded but task spawn failed: {exc}"
                     return response
                 if job is not None:
 
@@ -635,7 +635,7 @@ def _register_approval_tool(mcp: FastMCP, mcp_state: MCPState) -> None:
                     task = asyncio.create_task(_start(), name=f"mcp-task-spawn-{job.id}")
                     _background_tasks.add(task)
                     task.add_done_callback(_background_tasks.discard)
-                    response["spawnedJobId"] = job.id
+                    response["spawned_job_id"] = job.id
             return response
 
 

@@ -144,6 +144,8 @@ export interface ApprovalRequest {
   resolution: string | null;
   requiresExplicitApproval: boolean;
   notes: string | null;
+  spawnedJobId?: string | null;
+  spawnError?: string | null;
 }
 
 // --- Action Policy batch types ---

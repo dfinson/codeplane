@@ -691,7 +691,9 @@ class TestApprovalTool:
         assert "error" not in result
         assert result["id"] == "apr-1"
         assert result["resolution"] == "approved"
-        assert "link gone" in result["spawnError"]
+        assert "link gone" in result["spawn_error"]
+        assert "spawnError" not in result
+        assert result["spawned_job_id"] is None
 
 
 # ── Workspace tool ───────────────────────────────────────────────────
