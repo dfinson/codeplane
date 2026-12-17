@@ -567,6 +567,12 @@ export function JobCreationScreen() {
             </div>
           )}
 
+          {!submitting && (!repo || !prompt.trim() || !recipeSelection) && (
+            <p className="text-xs text-muted-foreground text-right" data-testid="create-job-requirements">
+              {`To create a job, ${[!repo && "select a repository", !prompt.trim() && "enter a prompt", !recipeSelection && "choose a recipe"].filter(Boolean).join(", ")}.`}
+            </p>
+          )}
+
           <div className="flex justify-end gap-2 mt-1">
             <Button variant="ghost" onClick={() => navigate("/")}>
               Cancel

@@ -65,6 +65,23 @@ describe("SettingsScreen", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("pluralizes Project repository counts", async () => {
+    const { fetchProjects } = await import("../../api/client");
+    vi.mocked(fetchProjects).mockResolvedValueOnce({
+      items: [
+        { id: "p1", name: "Solo", repoPaths: ["/a"] },
+        { id: "p2", name: "Pair", repoPaths: ["/a", "/b"] },
+      ],
+    } as any);
+    render(
+      <MemoryRouter>
+        <SettingsScreen />
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText("1 repository")).toBeInTheDocument();
+    expect(screen.getByText("2 repositories")).toBeInTheDocument();
+  });
+
   it("shows error toast when settings fail to load", async () => {
     const { toast } = await import("sonner");
     vi.mocked(fetchSettings).mockRejectedValueOnce(new Error("fail"));

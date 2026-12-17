@@ -70,7 +70,7 @@ function ProjectBoard({ projectId, taskId }: { projectId: string; taskId?: strin
     {board && <>
       <div className="rounded-lg border border-border bg-card p-3 text-sm" aria-label="Persisted Project totals">
         <p>{board.totals.taskCount} tasks / {board.totals.linkedJobCount} linked Jobs / {board.totals.standaloneJobCount} standalone Jobs / {board.totals.reviewJobCount} Jobs in review / {board.totals.pendingApprovalCount} pending approvals</p>
-        <p className="mt-1 text-xs text-muted-foreground">Full persisted Project scope, not the loaded pages. A linked Job is included in its task card, not counted as another work item. Recipe steps are detail inside that Job.</p>
+        <p className="mt-1 text-xs text-muted-foreground">Totals cover the whole Project, including cards not loaded below. A Job linked to a task is counted on that task's card, not as a separate item.</p>
       </div>
       {taskId && <div><TaskLinkInspector projectId={projectId} taskId={taskId} /><Button asChild size="sm" variant="ghost"><Link to={`/projects/id/${encodeURIComponent(projectId)}/board`}>Close task inspector</Link></Button></div>}
       <div className="grid items-start gap-3 sm:grid-cols-2 xl:grid-cols-4">

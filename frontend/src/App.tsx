@@ -110,6 +110,16 @@ function RouteFallback() {
   );
 }
 
+function NotFoundScreen() {
+  return (
+    <div className="flex flex-col items-center gap-3 py-16 text-center">
+      <h1 className="text-lg font-semibold text-foreground">Page not found</h1>
+      <p className="text-sm text-muted-foreground">This address doesn't match any CodePlane page.</p>
+      <Link to="/projects" className="text-sm text-primary hover:underline">Go to Projects</Link>
+    </div>
+  );
+}
+
 /**
  * Resolves a legacy `/projects/:repoPath[/...]` URL (repo-path-as-routing-key,
  * pre project-id routing) to its canonical `/projects/id/:projectId[/...]` URL.
@@ -267,6 +277,7 @@ export function App() {
                 <Route path=":repoPath/cost" element={<LegacyRepoRedirect suffix="/cost" repoScoped />} />
               </Route>
               <Route path="/settings" element={<SettingsScreen />} />
+              <Route path="*" element={<NotFoundScreen />} />
               {/* Share disabled — read-only view not useful yet
               <Route path="/shared/:token" element={<SharedJobView />} />
               */}

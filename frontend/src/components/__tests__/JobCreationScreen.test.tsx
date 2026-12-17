@@ -262,6 +262,7 @@ describe("JobCreationScreen", () => {
     expect(screen.getByTestId("combo-Repository")).toHaveValue("");
     expect(screen.getByText(/will not select one automatically/i)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Create Job" })).toBeDisabled();
+    expect(screen.getByTestId("create-job-requirements")).toHaveTextContent(/select a repository, enter a prompt/);
   });
 
   it("renders Create Job button", async () => {

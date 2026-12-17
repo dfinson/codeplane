@@ -224,7 +224,7 @@ export function SettingsScreen() {
             {projects.map((project) => (
               <Link key={project.id} to={`/projects/id/${encodeURIComponent(project.id)}/settings`} className="flex items-center justify-between rounded-md px-3 py-2 hover:bg-accent">
                 <span className="text-sm">{project.name}</span>
-                <span className="text-xs text-muted-foreground">{project.repoPaths.length} repos</span>
+                <span className="text-xs text-muted-foreground">{project.repoPaths.length} {project.repoPaths.length === 1 ? "repository" : "repositories"}</span>
               </Link>
             ))}
           </div>

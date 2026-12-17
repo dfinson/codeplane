@@ -265,6 +265,7 @@ export function AnalyticsScreen() {
           <select
             value={period}
             onChange={(e) => setPeriod(Number(e.target.value))}
+            aria-label="Analytics period"
             className="rounded-md border border-border bg-background px-3 py-1.5 text-sm text-foreground"
           >
             <option value={1}>Last 24h</option>

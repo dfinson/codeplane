@@ -117,6 +117,12 @@ describe("App", () => {
     await waitFor(() => expect(screen.getByTestId("repo-board")).toBeInTheDocument());
   });
 
+  it("renders a not-found page for unknown routes", async () => {
+    await renderApp("/no-such-page");
+    expect(await screen.findByRole("heading", { name: "Page not found" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Go to Projects" })).toHaveAttribute("href", "/projects");
+  });
+
   it("redirects a legacy repository path containing a percent sign without decoding twice", async () => {
     const repoPath = String.raw`C:\repos\100%done`;
     vi.mocked(fetchProjects).mockResolvedValue({
