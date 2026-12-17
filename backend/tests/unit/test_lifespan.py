@@ -36,13 +36,14 @@ async def test_optional_startup_never_discovers_provider_models() -> None:
     mcp.session_manager.run.return_value.__aenter__ = AsyncMock()
     mcp.session_manager.run.return_value.__aexit__ = AsyncMock()
     with (
-        patch("backend.mcp.server.create_mcp_server", return_value=mcp),
+        patch("backend.mcp.server.create_mcp_server", return_value=mcp) as create_mcp,
         patch("backend.lifespan.RetentionService") as retention,
         patch("backend.services.copilot_adapter._models.fetch_copilot_models_raw", new_callable=AsyncMock) as fetch,
     ):
         retention.return_value.daily_loop = AsyncMock()
         optional = await _init_optional_services(FastAPI(), config, factory, services)
         try:
+            assert create_mcp.call_args.kwargs["config"] is config
             fetch.assert_not_awaited()
             assert optional.cached_models_by_sdk["copilot"] == []
             assert optional.cached_models_by_sdk["claude"]
