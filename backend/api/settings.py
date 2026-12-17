@@ -13,8 +13,6 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from backend.config import (
-    DEFAULT_SELF_REVIEW_PROMPT,
-    DEFAULT_VERIFY_PROMPT,
     CPLConfig,
     load_config,
     register_repo,
@@ -47,6 +45,7 @@ from backend.persistence.project_repo import ProjectRepository
 from backend.services.adapters.platform_adapter import PlatformRegistry, detect_platform
 from backend.services.git.git_service import GitError, GitService
 from backend.services.project.repo_membership import list_managed_repo_paths
+from backend.services.settings_service import apply_settings_update, config_to_settings_response
 
 router = APIRouter(tags=["settings"], route_class=DishkaRoute)
 
@@ -56,30 +55,12 @@ async def _is_project_member(repo_path: str, project_repo: ProjectRepository) ->
     return any(resolved in project.repo_paths for project in await project_repo.list())
 
 
-def _config_to_response(config: CPLConfig) -> SettingsResponse:
-    return SettingsResponse(
-        max_concurrent_jobs=config.runtime.max_concurrent_jobs,
-        auto_push=config.completion.auto_push,
-        cleanup_worktree=config.completion.cleanup_worktree,
-        delete_branch_after_merge=config.completion.delete_branch_after_merge,
-        artifact_retention_days=config.retention.artifact_retention_days,
-        max_artifact_size_mb=config.retention.max_artifact_size_mb,
-        auto_archive_days=config.retention.auto_archive_days,
-        verify=config.verification.verify,
-        self_review=config.verification.self_review,
-        max_turns=config.verification.max_turns,
-        verify_prompt=config.verification.verify_prompt or DEFAULT_VERIFY_PROMPT,
-        self_review_prompt=config.verification.self_review_prompt or DEFAULT_SELF_REVIEW_PROMPT,
-        cli_sidecars=config.runtime.cli_sidecars,
-    )
-
-
 @router.get("/settings", response_model=SettingsResponse)
 def get_settings(
     config: FromDishka[CPLConfig],
 ) -> SettingsResponse:
     """Get current settings as structured data."""
-    return _config_to_response(config)
+    return config_to_settings_response(config)
 
 
 @router.put("/settings", response_model=SettingsResponse)
@@ -94,32 +75,9 @@ async def update_settings(
     to ``GET /settings`` and to any running services holding a reference to
     this same config object — not just after the next server restart.
     """
-    updates = body.model_dump(exclude_none=True)
-
-    # Declarative mapping: request field → (config section, config attribute)
-    _FIELD_MAP: dict[str, tuple[str, str]] = {  # noqa: N806
-        "max_concurrent_jobs": ("runtime", "max_concurrent_jobs"),
-        "auto_push": ("completion", "auto_push"),
-        "cleanup_worktree": ("completion", "cleanup_worktree"),
-        "delete_branch_after_merge": ("completion", "delete_branch_after_merge"),
-        "artifact_retention_days": ("retention", "artifact_retention_days"),
-        "max_artifact_size_mb": ("retention", "max_artifact_size_mb"),
-        "auto_archive_days": ("retention", "auto_archive_days"),
-        "verify": ("verification", "verify"),
-        "self_review": ("verification", "self_review"),
-        "max_turns": ("verification", "max_turns"),
-        "verify_prompt": ("verification", "verify_prompt"),
-        "self_review_prompt": ("verification", "self_review_prompt"),
-        "cli_sidecars": ("runtime", "cli_sidecars"),
-    }
-
-    for field, (section, attr) in _FIELD_MAP.items():
-        if field in updates:
-            setattr(getattr(config, section), attr, updates[field])
-
+    apply_settings_update(config, body)
     save_config(config)
-
-    return _config_to_response(config)
+    return config_to_settings_response(config)
 
 
 @router.get("/settings/repos", response_model=RepoListResponse)

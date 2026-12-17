@@ -747,27 +747,50 @@ class TestArtifactTool:
 
 class TestSettingsTool:
     @pytest.mark.asyncio
-    async def test_get(self, mcp_server) -> None:
-        with patch("backend.mcp.server.SettingsResponse") as mock_resp:
-            mock_resp.return_value.model_dump.return_value = {
-                "max_concurrent_jobs": 3,
-                "completion_strategy": "merge",
-            }
+    async def test_get_returns_full_settings(self, mcp_server) -> None:
+        from backend.config import CPLConfig
+
+        config = CPLConfig()
+        config.runtime.cli_sidecars = ["sidecar-a"]
+        with patch("backend.mcp.server.load_config", return_value=config):
             result = await _tool(mcp_server, "codeplane_settings")(action="get")
-            assert "max_concurrent_jobs" in result
+
+        assert "error" not in result
+        assert result["cli_sidecars"] == ["sidecar-a"]
+        assert result["max_concurrent_jobs"] == config.runtime.max_concurrent_jobs
 
     @pytest.mark.asyncio
-    async def test_update(self, mcp_server) -> None:
+    async def test_update_valid_saves_and_returns_settings(self, mcp_server) -> None:
+        from backend.config import CPLConfig
+
+        config = CPLConfig()
         with (
-            patch("backend.config.save_config"),
-            patch("backend.mcp.server.SettingsResponse") as mock_resp,
+            patch("backend.mcp.server.load_config", return_value=config),
+            patch("backend.config.save_config") as mock_save,
         ):
-            mock_resp.return_value.model_dump.return_value = {
-                "max_concurrent_jobs": 5,
-                "completion_strategy": "merge",
-            }
-            result = await _tool(mcp_server, "codeplane_settings")(action="update", max_concurrent_jobs=5)
-            assert result["max_concurrent_jobs"] == 5
+            result = await _tool(mcp_server, "codeplane_settings")(action="update", max_turns=3, cli_sidecars=["x"])
+
+        mock_save.assert_called_once_with(config)
+        assert result["max_turns"] == 3
+        assert result["cli_sidecars"] == ["x"]
+        assert config.verification.max_turns == 3
+
+    @pytest.mark.asyncio
+    async def test_update_invalid_is_rejected_without_saving(self, mcp_server) -> None:
+        from backend.config import CPLConfig
+
+        config = CPLConfig()
+        original = config.runtime.max_concurrent_jobs
+        with (
+            patch("backend.mcp.server.load_config", return_value=config),
+            patch("backend.config.save_config") as mock_save,
+        ):
+            result = await _tool(mcp_server, "codeplane_settings")(action="update", max_concurrent_jobs=99, max_turns=3)
+
+        assert "error" in result
+        mock_save.assert_not_called()
+        assert config.runtime.max_concurrent_jobs == original
+        assert config.verification.max_turns != 3
 
 
 # ── Repo tool ────────────────────────────────────────────────────────

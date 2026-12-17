@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any, Literal
 import structlog
 from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
+from pydantic import ValidationError
 from typing_extensions import TypedDict
 
 from backend import __version__
@@ -34,7 +35,7 @@ from backend.models.api_schemas import (  # type: ignore[attr-defined]
     JobListResponse,
     JobResponse,
     SendMessageResponse,
-    SettingsResponse,
+    UpdateSettingsRequest,
     WorkspaceEntry,
     WorkspaceEntryType,
     WorkspaceListResponse,
@@ -50,6 +51,7 @@ from backend.persistence.tracker_operation_repo import TrackerOperationNotFoundE
 from backend.services.artifacts.artifact_service import ArtifactService
 from backend.services.git.git_service import GitError, GitService
 from backend.services.job.job_service import JobService
+from backend.services.settings_service import apply_settings_update, config_to_settings_response
 from backend.services.task_execution_service import TaskExecutionService, parse_spawn_action
 from backend.services.tracker_adapter import TrackerAdapterError
 from backend.services.tracker_resolution import TrackerResolutionError, resolve_tracker_for_job
@@ -776,7 +778,9 @@ def _register_settings_tool(mcp: FastMCP) -> None:
             " auto_push, cleanup_worktree,"
             " delete_branch_after_merge, artifact_retention_days,"
             " max_artifact_size_mb, auto_archive_days,"
-            " verify, self_review, max_turns, verify_prompt, self_review_prompt"
+            " verify, self_review, max_turns, verify_prompt, self_review_prompt,"
+            " cli_sidecars. Values are validated; invalid updates are rejected"
+            " and nothing is saved."
         ),
     )
     async def codeplane_settings(
@@ -793,62 +797,44 @@ def _register_settings_tool(mcp: FastMCP) -> None:
         max_turns: int | None = None,
         verify_prompt: str | None = None,
         self_review_prompt: str | None = None,
+        cli_sidecars: list[str] | None = None,
     ) -> McpToolResult:
-        config = load_config()
-
         if action == "get":
-            return SettingsResponse(
-                max_concurrent_jobs=config.runtime.max_concurrent_jobs,
-                auto_push=config.completion.auto_push,
-                cleanup_worktree=config.completion.cleanup_worktree,
-                delete_branch_after_merge=config.completion.delete_branch_after_merge,
-                artifact_retention_days=config.retention.artifact_retention_days,
-                max_artifact_size_mb=config.retention.max_artifact_size_mb,
-                auto_archive_days=config.retention.auto_archive_days,
-                verify=config.verification.verify,
-                self_review=config.verification.self_review,
-                max_turns=config.verification.max_turns,
-                verify_prompt=config.verification.verify_prompt,
-                self_review_prompt=config.verification.self_review_prompt,
-            ).model_dump(mode="json")
+            return config_to_settings_response(load_config()).model_dump(mode="json")
 
         if action == "update":
+            provided = {
+                key: value
+                for key, value in {
+                    "max_concurrent_jobs": max_concurrent_jobs,
+                    "auto_push": auto_push,
+                    "cleanup_worktree": cleanup_worktree,
+                    "delete_branch_after_merge": delete_branch_after_merge,
+                    "artifact_retention_days": artifact_retention_days,
+                    "max_artifact_size_mb": max_artifact_size_mb,
+                    "auto_archive_days": auto_archive_days,
+                    "verify": verify,
+                    "self_review": self_review,
+                    "max_turns": max_turns,
+                    "verify_prompt": verify_prompt,
+                    "self_review_prompt": self_review_prompt,
+                    "cli_sidecars": cli_sidecars,
+                }.items()
+                if value is not None
+            }
+            # Validate with the REST request model before touching config, so
+            # invalid values are rejected and never persisted.
+            try:
+                body = UpdateSettingsRequest.model_validate(provided)
+            except ValidationError as exc:
+                return {"error": f"Invalid settings update: {exc}"}
+
             from backend.config import save_config
 
-            field_map: dict[str, tuple[str, str, Any]] = {
-                "max_concurrent_jobs": ("runtime", "max_concurrent_jobs", max_concurrent_jobs),
-                "auto_push": ("completion", "auto_push", auto_push),
-                "cleanup_worktree": ("completion", "cleanup_worktree", cleanup_worktree),
-                "delete_branch_after_merge": ("completion", "delete_branch_after_merge", delete_branch_after_merge),
-                "artifact_retention_days": ("retention", "artifact_retention_days", artifact_retention_days),
-                "max_artifact_size_mb": ("retention", "max_artifact_size_mb", max_artifact_size_mb),
-                "auto_archive_days": ("retention", "auto_archive_days", auto_archive_days),
-                "verify": ("verification", "verify", verify),
-                "self_review": ("verification", "self_review", self_review),
-                "max_turns": ("verification", "max_turns", max_turns),
-                "verify_prompt": ("verification", "verify_prompt", verify_prompt),
-                "self_review_prompt": ("verification", "self_review_prompt", self_review_prompt),
-            }
-            for _key, (section_name, attr, value) in field_map.items():
-                if value is not None:
-                    section = getattr(config, section_name)
-                    setattr(section, attr, value)
+            config = load_config()
+            apply_settings_update(config, body)
             save_config(config)
-            # Return updated settings
-            return SettingsResponse(
-                max_concurrent_jobs=config.runtime.max_concurrent_jobs,
-                auto_push=config.completion.auto_push,
-                cleanup_worktree=config.completion.cleanup_worktree,
-                delete_branch_after_merge=config.completion.delete_branch_after_merge,
-                artifact_retention_days=config.retention.artifact_retention_days,
-                max_artifact_size_mb=config.retention.max_artifact_size_mb,
-                auto_archive_days=config.retention.auto_archive_days,
-                verify=config.verification.verify,
-                self_review=config.verification.self_review,
-                max_turns=config.verification.max_turns,
-                verify_prompt=config.verification.verify_prompt,
-                self_review_prompt=config.verification.self_review_prompt,
-            ).model_dump(mode="json")
+            return config_to_settings_response(config).model_dump(mode="json")
 
 
 # ---------------------------------------------------------------------------
