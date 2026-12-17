@@ -588,7 +588,7 @@ export function JobCreationScreen() {
               Cancel
             </Button>
             <Button
-              disabled={!repo || !prompt.trim() || !recipeSelection || voiceState !== "idle" || !!sdkNotReady || (!!effectiveCredentialId && (accountModelsLoading || accountModelsError))}
+              disabled={createRequirements.length > 0}
               loading={submitting}
               aria-describedby={!submitting && createRequirements.length > 0 ? "create-job-requirements" : undefined}
               onClick={handleSubmit}
