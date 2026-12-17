@@ -44,14 +44,14 @@ per-item sections below describe the original design, not current behavior.
 | 6 | Per-model efficiency | Delivered | Alembic `0034` `model` column, `/analytics/model-efficiency` |
 | 7 | Cache efficiency by phase and activity | Delivered | `/analytics/cache-efficiency`, `CacheEfficiencyChart.tsx` |
 | 8 | Token-type disaggregation | Partial | Alembic `0034` adds `cache_read_tokens` and `cache_write_tokens` counts. No per-token-type cost columns. |
-| 9 | Cost per line | Partial | Scorecard exposes `total_diff_lines`. No `cost_per_line` field. |
+| 9 | Cost per line | Delivered | Scorecard `cost_per_diff_line` (`analytics_service.py`) and model-comparison `cost_per_diff_line` (`telemetry_analytics_repo.py`), typed as `costPerDiffLine` in `client-analytics.ts`. Rendered as the "Cost per line" KPI in `BudgetCard.tsx` and a column in `ModelComparison.tsx`, both mounted in `AnalyticsScreen.tsx`. |
 | 10 | Export | Delivered | `/analytics/export`, CSV and JSON links in `AnalyticsScreen.tsx` |
 | 12 | Conversation-heavy detector | Partial | `communication_heavy_jobs` query only. No detector. |
 | 13 | Hierarchical taxonomy | Not implemented | No hierarchy code or component |
-| 14 | Per-file cost | Backend only | Alembic `0036`, `file_cost_repo.py`, `/analytics/file-cost`. No UI. |
+| 14 | Per-file cost | Backend and API client only | Alembic `0036`, `file_cost_repo.py`, `/analytics/file-cost`, `fetchFileCost`. No UI component. |
 | 15 | Outcome x cost matrix | Backend and API client only | `/analytics/outcome-matrix`, `fetchOutcomeMatrix`. No UI component. |
-| 16 | Activity x phase heatmap | Backend only | `/analytics/activity-phase-matrix`. No heatmap component. |
-| 17 | Motivation breakdown | Delivered | `_classify_motivation` in `cost_attribution.py`, `MotivationBreakdown.tsx` |
+| 16 | Activity x phase heatmap | Backend and API client only | `/analytics/activity-phase-matrix`, `fetchActivityPhaseMatrix`. No heatmap component. |
+| 17 | Motivation breakdown | Not wired | `_classify_motivation` in `cost_attribution.py` and `MotivationBreakdown.tsx` exist and are unit-tested, but `compute_attribution` produces no motivation dimension and no page renders the component. |
 | 18 | Executive summary | Delivered | `/analytics/executive-summary`, `ExecutiveSummary.tsx` |
 | 19 | Action x purpose matrix | Backend and API client only | Alembic `0037`, `/analytics/action-purpose-matrix`, `fetchActionPurposeMatrix`. No UI component. |
 

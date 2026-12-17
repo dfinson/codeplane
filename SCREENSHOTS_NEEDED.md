@@ -86,12 +86,12 @@ permission_mode: auto          # default; override per-job for approval shots
 
 ## Capture Standard
 
-1. Desktop: **1280×800** viewport, crop browser chrome, **2× retina** export.
+1. Desktop: **1440×900** viewport, crop browser chrome, 1× export (matches the existing desktop PNGs).
 2. Mobile: **iPhone 14 Pro** viewport via DevTools, 2× export.
 3. GIFs: max **15 seconds**, **12 fps**, 800 px wide (use `gifski` or ScreenToGif for quality).
 4. Keep prompts, repo names, branch names consistent — use exactly the prompts above.
 5. Prefer full-screen product scenes over cropped fragments.
-6. Terminal captures (e.g. `cpl info`): use terminal screenshot tool or DevTools, same 2× retina.
+6. Terminal captures (e.g. `cpl info`): use terminal screenshot tool or DevTools, same 1× desktop export.
 
 ---
 
@@ -192,8 +192,8 @@ All assets live under `docs/images/screenshots/`. Desktop in `desktop/`, mobile 
 
 - [ ] Demo repos reset to clean main branches before capture session
 - [x] `docs/images/screenshots/mobile/` directory created
-- [x] All desktop assets captured (16 files on disk: 13 PNG screenshots + 3 GIFs; the 6-GIF target was not met)
-- [x] All mobile assets captured (18 files on disk: 15 PNG screenshots + 3 GIFs)
+- [ ] All desktop assets captured. 16 files are on disk (13 PNG screenshots + 3 GIFs). The desktop tables above list 5 GIFs and the mobile table lists 1, a 6-GIF target. Missing from `desktop/`: `plan-tab.png`, `approval-flow.gif`, `cpl-info-output.png`, `settings-page.png`, `command-palette.gif`, `merge-resolve.gif`, `terminal-drawer.png`
+- [ ] All mobile assets captured. 18 files are on disk (15 PNG screenshots + 3 GIFs). Missing from `mobile/`: `mobile-dashboard.png`, `mobile-diff.png`, `mobile-merge.png`, `mobile-voice-input.gif`
 - [x] 1×1 placeholders replaced (no docs page embeds a screenshot yet, see wiring items below)
 - [ ] New assets wired into guide.md and configuration.md (add `<div>` image tags)
 - [ ] Mobile shots added to Remote & Mobile Access section

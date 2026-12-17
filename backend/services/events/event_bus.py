@@ -13,12 +13,12 @@ from backend.models.session_event import SessionEvent
 
 log = structlog.get_logger()
 
-# Subscriber signature: async callable accepting a traceforge SessionEvent
+# Subscriber signature: async callable accepting a canonical SessionEvent
 Subscriber = Callable[[SessionEvent], Coroutine[Any, Any, None]]
 
 
 class EventBus:
-    """In-process async pub/sub for canonical ``traceforge.SessionEvent``s.
+    """In-process async pub/sub for canonical ``backend.models.session_event.SessionEvent``s.
 
     Subscribers are async callables. Publishing fans out to all subscribers
     concurrently via ``asyncio.gather``. Subscriber exceptions are logged
