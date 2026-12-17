@@ -794,6 +794,7 @@ async def _init_optional_services(
         sidecar_sessions=services.sidecar_sessions,
         task_execution_service=services.task_execution_service,
         tracker_write_service=services.tracker_write_service,
+        config=config,
     )
     mcp_app = mcp_server.streamable_http_app()
 

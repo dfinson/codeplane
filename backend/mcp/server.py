@@ -23,6 +23,7 @@ from typing_extensions import TypedDict
 
 from backend import __version__
 from backend.config import (
+    CPLConfig,
     load_config,
 )
 from backend.models.api_schemas import (  # type: ignore[attr-defined]
@@ -158,8 +159,14 @@ def create_mcp_server(
     sidecar_sessions: SidecarSessionManager | None = None,
     tracker_write_service: TrackerWriteService | None = None,
     task_execution_service: TaskExecutionService | None = None,
+    config: CPLConfig | None = None,
 ) -> FastMCP:
-    """Create and configure the MCP server with all CodePlane tools."""
+    """Create and configure the MCP server with all CodePlane tools.
+
+    ``config`` should be the app-scoped config singleton so settings updates
+    made through MCP take effect in the running server, exactly like the REST
+    settings route.
+    """
     state = MCPState(
         session_factory=session_factory,
         runtime_service=runtime_service,
@@ -187,7 +194,7 @@ def create_mcp_server(
     _register_approval_tool(mcp, state)
     _register_workspace_tool(mcp, state)
     _register_artifact_tool(mcp, state)
-    _register_settings_tool(mcp)
+    _register_settings_tool(mcp, config)
     _register_repo_tool(mcp, state)
     _register_project_tool(mcp)
     _register_health_tool(mcp, state)
@@ -765,7 +772,10 @@ def _register_artifact_tool(mcp: FastMCP, mcp_state: MCPState) -> None:
 # ---------------------------------------------------------------------------
 
 
-def _register_settings_tool(mcp: FastMCP) -> None:
+def _register_settings_tool(mcp: FastMCP, shared_config: CPLConfig | None) -> None:
+    def _config() -> CPLConfig:
+        return shared_config if shared_config is not None else load_config()
+
     @mcp.tool(
         name="codeplane_settings",
         title="Global Settings",
@@ -800,7 +810,7 @@ def _register_settings_tool(mcp: FastMCP) -> None:
         cli_sidecars: list[str] | None = None,
     ) -> McpToolResult:
         if action == "get":
-            return config_to_settings_response(load_config()).model_dump(mode="json")
+            return config_to_settings_response(_config()).model_dump(mode="json")
 
         if action == "update":
             provided = {
@@ -831,7 +841,7 @@ def _register_settings_tool(mcp: FastMCP) -> None:
 
             from backend.config import save_config
 
-            config = load_config()
+            config = _config()
             apply_settings_update(config, body)
             save_config(config)
             return config_to_settings_response(config).model_dump(mode="json")
