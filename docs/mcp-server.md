@@ -151,7 +151,7 @@ Updatable settings: `max_concurrent_jobs`, `auto_push`, `cleanup_worktree`, `del
 | Action | Description |
 |--------|-------------|
 | `check` | Returns status, version, uptime, active/queued job counts |
-| `cleanup` | Without `confirm`, a dry run that lists the worktrees it would remove (`wouldRemove`). With `confirm: true`, removes them. The dry run lists repositories it could not inspect in `failedRepos`. Worktrees of jobs that have not reached a terminal state, including jobs still preparing, are never removed |
+| `cleanup` | Without `confirm`, a dry run that lists the worktrees it would remove (`wouldRemove`). With `confirm: true`, removes them. Both list repositories they could not process in `failedRepos`. Worktrees of jobs that have not reached a terminal state, including jobs still preparing, are never removed. Recipe worktrees are not protected |
 
 ---
 

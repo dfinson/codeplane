@@ -1078,6 +1078,20 @@ class TestHealthTool:
         assert result["failedRepos"] == ["/test/repo"]
 
     @pytest.mark.asyncio
+    async def test_cleanup_confirmed_reports_unreadable_repo_and_continues(self, mcp_server) -> None:
+        stack, git = self._cleanup_patches([])
+
+        async def cleanup(repo, keep, names):
+            if repo == "/test/repo":
+                raise PermissionError("denied")
+            return 2
+
+        git.cleanup_worktrees = AsyncMock(side_effect=cleanup)
+        with stack:
+            result = await _tool(mcp_server, "codeplane_health")(action="cleanup", confirm=True)
+        assert result == {"removed": 2, "failedRepos": ["/test/repo"]}
+
+    @pytest.mark.asyncio
     async def test_cleanup_without_confirm_is_dry_run(self, mcp_server) -> None:
         stack, git = self._cleanup_patches([])
         with stack:

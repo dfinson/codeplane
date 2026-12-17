@@ -359,7 +359,7 @@ async def cleanup_worktrees(
         try:
             count = await git_service.cleanup_worktrees(repo, keep, keep_names)
             total += count
-        except GitError:
+        except (GitError, OSError):
             structlog.get_logger().warning("cleanup_worktrees_failed", repo=repo)
     return CleanupWorktreesResponse(removed=total)
 

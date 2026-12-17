@@ -1063,8 +1063,9 @@ def _register_health_tool(mcp: FastMCP, mcp_state: MCPState) -> None:
             "Service health and maintenance. Actions: check, cleanup."
             "\n\n"
             "- check: returns status, uptime, active/queued job counts"
-            "\n- cleanup: remove worktrees not owned by an active job. Without"
-            " confirm=true it is a dry run that lists the worktrees it would remove."
+            "\n- cleanup: remove job worktrees not owned by an active job. Recipe"
+            " worktrees are not protected. Without confirm=true it is a dry run"
+            " that lists the worktrees it would remove."
         ),
     )
     async def codeplane_health(
@@ -1112,10 +1113,15 @@ def _register_health_tool(mcp: FastMCP, mcp_state: MCPState) -> None:
                 return preview
 
             total = 0
+            cleanup_errors: list[str] = []
             for repo in repo_paths:
                 try:
                     count = await git.cleanup_worktrees(repo, keep, keep_names)
                     total += count
-                except GitError:
+                except (GitError, OSError):
                     log.warning("cleanup_worktrees_failed", repo=repo)
-            return {"removed": total}
+                    cleanup_errors.append(repo)
+            removed: dict[str, Any] = {"removed": total}
+            if cleanup_errors:
+                removed["failedRepos"] = cleanup_errors
+            return removed
