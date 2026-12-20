@@ -13,7 +13,7 @@ import { pathBasename } from "../lib/paths";
 import { sumKnown } from "../lib/currency";
 
 function formatCost(usd: number | null | undefined): string {
-  if (usd == null) return "Unknown USD";
+  if (usd == null) return "\u2014";
   if (usd === 0) return "$0";
   if (usd < 0.01) return "<$0.01";
   return `$${usd.toFixed(2)}`;

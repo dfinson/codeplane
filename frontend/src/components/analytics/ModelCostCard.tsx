@@ -39,7 +39,7 @@ export function ModelCostCard({ scorecard }: { scorecard: ScorecardResponse }) {
             <span className="cursor-help">{formatUsd(avgCostPerMtok)}</span>
           </Tooltip>
         ) : (
-          <span className="text-muted-foreground">Unknown USD</span>
+          <span className="text-muted-foreground">{formatUsd(null)}</span>
         )}
       </div>
 
@@ -77,7 +77,7 @@ export function ModelCostCard({ scorecard }: { scorecard: ScorecardResponse }) {
       )}
 
       {!hasData && (
-        <p className="text-xs text-muted-foreground">No verified USD per-token rate in this period</p>
+        <p className="text-xs text-muted-foreground">No verified per-token rate in this period</p>
       )}
     </div>
   );

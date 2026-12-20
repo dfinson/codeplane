@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
-import { Menu, TerminalSquare, BarChart3, History, Settings, ExternalLink, FolderGit2, MessageSquare, Workflow } from "lucide-react";
+import { Menu, LayoutGrid, TerminalSquare, BarChart3, History, Settings, ExternalLink, FolderGit2, MessageSquare, Workflow } from "lucide-react";
 import { Sheet } from "./ui/sheet";
 import { Tooltip } from "./ui/tooltip";
 import { useStore } from "../store";
@@ -47,6 +47,22 @@ export function NavMenuSlideout() {
 
       <Sheet open={open} onClose={() => setOpen(false)} title="Navigation">
         <nav className="flex flex-col gap-1" aria-label="Main navigation">
+          <button
+            onClick={() => closeAndNavigate("/")}
+            className={cn(
+              "w-full flex items-center gap-3 px-3 py-2.5 rounded-md text-sm transition-colors",
+              location.pathname === "/"
+                ? "text-foreground bg-accent"
+                : "text-muted-foreground hover:text-foreground hover:bg-accent",
+            )}
+          >
+            <LayoutGrid size={15} className="shrink-0" />
+            <span className="flex-1 text-left font-medium">Jobs</span>
+            <kbd className="hidden sm:inline rounded border border-border px-1.5 py-0.5 font-mono text-xs text-muted-foreground/70">
+              Alt+J
+            </kbd>
+          </button>
+
           <button
             onClick={handleTerminalClick}
             className={cn(

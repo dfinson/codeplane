@@ -3,7 +3,7 @@ import { sumKnown } from "../lib/currency";
 import { useParams, Link, Navigate } from "react-router-dom";
 import {
   Activity, DollarSign,
-  Briefcase, LayoutGrid,
+  Briefcase,
 } from "lucide-react";
 import { toast } from "sonner";
 import { fetchRepoSummary, fetchProject } from "../api/client";
@@ -47,7 +47,7 @@ function stateColor(state: string): string {
 }
 
 function formatCost(usd: number | null | undefined): string {
-  if (usd == null) return "Unknown USD";
+  if (usd == null) return "\u2014";
   if (usd === 0) return "$0.00";
   if (usd < 0.01) return "<$0.01";
   return `$${usd.toFixed(2)}`;
@@ -162,20 +162,8 @@ export function RepoOverview() {
   }
 
   return (
-    <div className="max-w-4xl mx-auto space-y-5">
-      {/* Header */}
+    <div className="space-y-5">
       <div className="space-y-1">
-        <div className="flex items-center justify-between gap-3">
-          <h1 className="text-xl font-semibold text-foreground">{project.name}</h1>
-          <p className="text-xs text-muted-foreground">{project.repoPaths.length} member repositories</p>
-          <Link
-            to={`/projects/id/${encodeURIComponent(project.id)}/board`}
-            className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground transition-colors shrink-0"
-          >
-            <LayoutGrid size={12} />
-            Board
-          </Link>
-        </div>
         {summary && (
           <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
             {summary.activeJobCount > 0 && (
@@ -187,7 +175,7 @@ export function RepoOverview() {
             {failedRepoCount > 0 && <span className="text-amber-500">{failedRepoCount} unavailable</span>}
           </div>
         )}
-        <div className="flex flex-wrap gap-1.5 pt-2">
+        <div className="flex flex-wrap gap-1.5">
           {project.repoPaths.map((path) => (
             <span key={path} className="rounded-full bg-muted px-2 py-0.5 text-[10px] font-mono">{pathBasename(path) || path}</span>
           ))}
@@ -266,7 +254,7 @@ export function RepoOverview() {
               <DollarSign size={14} className="text-muted-foreground" />
               Cost (7d)
             </span>
-            <span className="text-xs text-muted-foreground">Select a repository above for details</span>
+            <span className="text-xs text-muted-foreground">All repositories</span>
           </div>
           <div className="space-y-2">
             <div className="text-2xl font-bold text-foreground">

@@ -147,17 +147,17 @@ export function PolicySettingsPanel() {
       <div className="space-y-2">
         <Label>Spend ceilings (verified USD)</Label>
         <table className="w-full text-xs text-left">
-          <thead><tr><th>Preset</th><th>Warn at ($)</th><th>Escalate at ($)</th></tr></thead>
+          <thead><tr className="text-muted-foreground"><th className="pb-1 pr-3 font-medium">Preset</th><th className="pb-1 pr-2 font-medium">Warn at ($)</th><th className="pb-1 font-medium">Escalate at ($)</th></tr></thead>
           <tbody>
             {PRESETS.map((preset) => {
               const edit = ceilings[preset.value] ?? { warn: "", ceiling: "" };
               return (
                 <tr key={preset.value}>
-                  <th scope="row" className="font-normal">{preset.label}</th>
-                  <td><Input type="number" min="0" step="0.01" placeholder="none"
+                  <th scope="row" className="py-1 pr-3 font-normal">{preset.label}</th>
+                  <td className="py-1 pr-2"><Input type="number" min="0" step="0.01" placeholder="none"
                     aria-label={`${preset.label} warn USD`} value={edit.warn}
                     onChange={(event) => setCeilings((current) => ({ ...current, [preset.value]: { ...edit, warn: event.target.value } }))} /></td>
-                  <td><Input type="number" min="0" step="0.01" placeholder="none"
+                  <td className="py-1"><Input type="number" min="0" step="0.01" placeholder="none"
                     aria-label={`${preset.label} escalate USD`} value={edit.ceiling}
                     onChange={(event) => setCeilings((current) => ({ ...current, [preset.value]: { ...edit, ceiling: event.target.value } }))} /></td>
                 </tr>

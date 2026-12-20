@@ -55,7 +55,7 @@ describe("RepoOverview", () => {
     expect(fetchRepoSummary).toHaveBeenNthCalledWith(1, "/repo/api");
     expect(fetchRepoSummary).toHaveBeenNthCalledWith(2, "/repo/web");
     expect(screen.queryByRole("link", { name: "Details →" })).not.toBeInTheDocument();
-    await waitFor(() => expect(screen.getAllByText("Select a repository above for details")).toHaveLength(1));
+    await waitFor(() => expect(screen.getAllByText("All repositories")).toHaveLength(1));
     expect(screen.queryByText("Structural Health")).not.toBeInTheDocument();
   });
   it("guides the user to Project settings when no repositories are available", async () => {

@@ -58,6 +58,7 @@ function CostChip({ job, onCostClick }: { job: JobSummary; onCostClick?: () => v
   }, [showTooltip, close]);
 
   const label = jobCostWithTokens(job);
+  const cost = jobCostLabel(job);
 
   return (
     <span
@@ -89,14 +90,10 @@ function CostChip({ job, onCostClick }: { job: JobSummary; onCostClick?: () => v
           onMouseLeave={() => setShowTooltip(false)}
         >
           <div className="space-y-1">
-            <div className="flex justify-between">
-              <span className="text-muted-foreground">Reported usage</span>
-              <span className="font-medium">{jobCostLabel(job)}</span>
-            </div>
-            {!!job.costUsage?.length && job.totalCostUsd != null && (
+            {cost && (
               <div className="flex justify-between gap-2">
-                <span className="text-muted-foreground">Legacy aggregate (unit unverified)</span>
-                <span>{job.totalCostUsd}</span>
+                <span className="text-muted-foreground">Cost</span>
+                <span className="font-medium">{cost}</span>
               </div>
             )}
             {job.inputTokens != null && job.inputTokens > 0 && (
@@ -124,10 +121,6 @@ function CostChip({ job, onCostClick }: { job: JobSummary; onCostClick?: () => v
               </div>
             )}
           </div>
-          <p className="mt-2 text-[10px] text-muted-foreground/70 leading-tight">
-            Native units are not dollars. USD is shown only with verified currency provenance.
-            Historical aggregates have unverified units and are not converted.
-          </p>
           {onCostClick && (
             <p className="mt-1 text-[10px] text-primary/70">Click for full breakdown →</p>
           )}
@@ -165,7 +158,7 @@ export function MetadataChipStrip({ job, hasMergeConflict, className, onCostClic
         </Tooltip>
       )}
       {/* Cost / token chip */}
-      {jobCostLabel(job) != null && (
+      {jobCostWithTokens(job) != null && (
         <CostChip job={job} onCostClick={onCostClick} />
       )}
       {/* Status chips */}
@@ -182,11 +175,6 @@ export function MetadataChipStrip({ job, hasMergeConflict, className, onCostClic
             <AlertTriangle size={10} /> Conflict
           </Chip>
         </Tooltip>
-      )}
-      {job.state === "failed" && (
-        <Chip className="bg-red-500/15 text-red-500">
-          Failed{job.failureReason ? `: ${job.failureReason.slice(0, 40)}` : ""}
-        </Chip>
       )}
       {(isPreparing || isActiveSetupStep(job.setupStep)) && (
         <Chip className="bg-violet-500/15 text-violet-400">

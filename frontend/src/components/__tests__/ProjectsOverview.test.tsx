@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, waitFor, fireEvent, within } from "@testing-library/react";
+import { act, render, screen, waitFor, fireEvent, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 
 vi.mock("../../api/client", () => ({
@@ -71,9 +71,11 @@ describe("ProjectsOverview", () => {
 
     await waitFor(() => expect(screen.getByText("Alpha")).toBeInTheDocument());
     expect(screen.getByText("Beta")).toBeInTheDocument();
-    expect(screen.getByText("2 active")).toBeInTheDocument();
-    expect(screen.getByText("1 awaiting")).toBeInTheDocument();
-    expect(screen.getByText("3 failed")).toBeInTheDocument();
+    const alphaCard = screen.getByRole("button", { name: "Open Alpha" }).closest("article");
+    expect(alphaCard).not.toBeNull();
+    expect(within(alphaCard!).getByText("2 active")).toBeInTheDocument();
+    expect(within(alphaCard!).getByText("1 awaiting review or input")).toBeInTheDocument();
+    expect(within(alphaCard!).getByText("3 failed")).toBeInTheDocument();
   });
 
   it("opens a Project card on its board", async () => {
@@ -106,6 +108,26 @@ describe("ProjectsOverview", () => {
     );
 
     await waitFor(() => expect(fetchProjectsSummary).toHaveBeenCalledTimes(1));
+  });
+
+  it("refreshes counts automatically and retains data if a later refresh fails", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.mocked(fetchProjectsSummary)
+        .mockResolvedValueOnce({ items: [makeSummary({ name: "Alpha", failedCount: 1 })] })
+        .mockResolvedValueOnce({ items: [makeSummary({ name: "Alpha", failedCount: 2 })] })
+        .mockRejectedValueOnce(new Error("offline"));
+      render(<MemoryRouter><ProjectsOverview /></MemoryRouter>);
+      await act(async () => {});
+      expect(screen.getByRole("button", { name: "1 failed" })).toBeInTheDocument();
+      await act(async () => { await vi.advanceTimersByTimeAsync(30000); });
+      expect(screen.getByRole("button", { name: "2 failed" })).toBeInTheDocument();
+      await act(async () => { await vi.advanceTimersByTimeAsync(30000); });
+      expect(screen.getByRole("button", { name: "2 failed" })).toBeInTheDocument();
+      expect(screen.getByRole("alert")).toHaveTextContent("Displayed counts may be out of date");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("shows an empty state when there are no projects", async () => {
@@ -245,11 +267,11 @@ describe("ProjectsOverview", () => {
     expect(screen.getByText('No Projects match "zzz"')).toBeInTheDocument();
   });
 
-  it("shows a combined attention count summed across all projects' awaiting+failed", async () => {
+  it("shows separate project attention totals and filters cards by status", async () => {
     vi.mocked(fetchProjectsSummary).mockResolvedValueOnce({
       items: [
         makeSummary({ id: "proj-1", name: "Alpha", awaitingInputCount: 2, failedCount: 1 }),
-        makeSummary({ id: "proj-2", name: "Beta", awaitingInputCount: 0, failedCount: 3 }),
+        makeSummary({ id: "proj-2", name: "Beta", activeJobCount: 3, awaitingInputCount: 0, failedCount: 3 }),
       ],
     } as any);
 
@@ -260,17 +282,20 @@ describe("ProjectsOverview", () => {
     );
 
     await waitFor(() => expect(screen.getByText("Alpha")).toBeInTheDocument());
-    // 2 + 1 + 0 + 3 = 6
-    const badge = await screen.findByTestId("attention-badge");
-    expect(badge).toHaveTextContent("6");
-    expect(badge.className).toMatch(/alarming/);
+    expect(screen.getByRole("button", { name: "2 awaiting review or input" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "4 failed" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "3 active" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "4 failed" }));
+    expect(screen.getByText("Alpha")).toBeInTheDocument();
+    expect(screen.getByText("Beta")).toBeInTheDocument();
   });
 
-  it("renders the attention badge non-alarmingly when no project needs attention", async () => {
+  it("filters the overview to projects that need a response", async () => {
     vi.mocked(fetchProjectsSummary).mockResolvedValueOnce({
       items: [
-        makeSummary({ id: "proj-1", name: "Alpha" }),
-        makeSummary({ id: "proj-2", name: "Beta" }),
+        makeSummary({ id: "proj-1", name: "Alpha", awaitingInputCount: 1 }),
+        makeSummary({ id: "proj-2", name: "Beta", awaitingInputCount: 0 }),
       ],
     } as any);
 
@@ -281,10 +306,9 @@ describe("ProjectsOverview", () => {
     );
 
     await waitFor(() => expect(screen.getByText("Alpha")).toBeInTheDocument());
-    const badge = await screen.findByTestId("attention-badge");
-    expect(badge).toHaveTextContent("0");
-    expect(badge.className).toMatch(/neutral/);
-    expect(badge.className).not.toMatch(/alarming/);
+    fireEvent.click(screen.getByRole("button", { name: "1 awaiting review or input" }));
+    expect(screen.getByText("Alpha")).toBeInTheDocument();
+    expect(screen.queryByText("Beta")).not.toBeInTheDocument();
   });
 });
 

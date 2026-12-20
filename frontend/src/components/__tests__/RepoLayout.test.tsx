@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { act, render, screen, waitFor, fireEvent } from "@testing-library/react";
+import { act, render, screen, waitFor, fireEvent, within } from "@testing-library/react";
 import {
   MemoryRouter,
   Routes,
@@ -115,6 +115,15 @@ function ProjectCreator() {
 }
 
 describe("RepoLayout project sidebar", () => {
+  it("opens project creation from the sidebar on the projects page", async () => {
+    vi.mocked(fetchProjects).mockResolvedValueOnce({ items: [] });
+    renderLayout();
+    await screen.findByText("No Projects");
+    fireEvent.click(within(screen.getByRole("complementary")).getByRole("button", { name: "New Project" }));
+    expect(await screen.findByRole("dialog", { name: "New Project" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Project name")).toBeInTheDocument();
+  });
+
   it("removes retired Health navigation while retaining real shell destinations", async () => {
     const repo = "C:\\repos\\api";
     vi.mocked(fetchProjects).mockResolvedValueOnce({
@@ -298,7 +307,7 @@ describe("RepoLayout project sidebar", () => {
     expect(screen.queryByRole("button", { name: "Agent Runs" })).not.toBeInTheDocument();
   });
 
-  it("labels the project-scoped settings action clearly", async () => {
+  it("reaches Project settings through the Settings tab", async () => {
     vi.mocked(fetchProjects).mockResolvedValueOnce({
       items: [{ id: "multi", name: "multi-project", repoPaths: ["/repos/api"] }],
     } as any);
@@ -314,8 +323,9 @@ describe("RepoLayout project sidebar", () => {
       </MemoryRouter>,
     );
 
-    fireEvent.click(await screen.findByRole("button", { name: "Project settings" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
     expect(await screen.findByText("Project settings page")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Project settings" })).not.toBeInTheDocument();
   });
 
   it("redirects a repository path that is not a member of the active Project", async () => {

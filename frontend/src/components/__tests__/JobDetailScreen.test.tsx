@@ -189,7 +189,7 @@ describe("JobDetailScreen", () => {
     expect(screen.queryByText("Couldn't load this job")).not.toBeInTheDocument();
   });
 
-  it("shows an unavailable-project breadcrumb for legacy jobs without projectId", async () => {
+  it("notes an unavailable project for legacy jobs without projectId", async () => {
     useStore.setState({ jobs: { "job-1": makeJob({ projectId: null }) } });
     vi.mocked(fetchJob).mockResolvedValueOnce(makeJob({ projectId: null }) as any);
 
@@ -202,10 +202,10 @@ describe("JobDetailScreen", () => {
     );
 
     expect(await screen.findByText("Original project is unavailable")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Projects" })).toHaveAttribute("href", "/projects");
+    expect(screen.queryByRole("navigation", { name: "Breadcrumb" })).not.toBeInTheDocument();
   });
 
-  it("renders Project, repository, Task, and Job breadcrumbs with deep links", async () => {
+  it("links the job's Project, repository and Task from the header card", async () => {
     useStore.setState({ jobs: { "job-1": makeJob() } });
     vi.mocked(fetchJob).mockResolvedValueOnce(makeJob() as any);
     vi.mocked(fetchProject).mockResolvedValueOnce({

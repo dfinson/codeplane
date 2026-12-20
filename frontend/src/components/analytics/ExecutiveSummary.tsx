@@ -20,7 +20,7 @@ export function ExecutiveSummary({ data }: Props) {
           <PieChart size={14} />
           Executive Summary
         </div>
-        <p className="text-muted-foreground text-sm mt-2">Unknown USD. Native units and estimates are not verified spend.</p>
+        <p className="text-muted-foreground text-sm mt-2">No verified spend in this period.</p>
       </div>
     );
   }

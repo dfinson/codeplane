@@ -347,7 +347,7 @@ export function JobCreationScreen() {
   const createRequirements = [
     !repo && "select a repository",
     !prompt.trim() && "enter a prompt",
-    !recipeSelection && "choose a recipe",
+    !recipeSelection && (showAdvanced ? "choose a recipe" : "choose a recipe in Advanced options"),
     voiceState === "recording" && "stop voice recording",
     voiceState === "transcribing" && "wait for voice transcription",
     !!effectiveCredentialId && accountModelsLoading && "wait for account models to load",
@@ -361,7 +361,6 @@ export function JobCreationScreen() {
 
       <div className="rounded-lg border border-border bg-card p-5">
         <fieldset disabled={submitting} className="flex min-w-0 flex-col gap-4">
-          <RecipeLaunchPicker planFirst={mode === "plan"} onChange={setRecipeSelection} />
           <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:gap-2">
             <Combobox
               label="Repository"
@@ -464,8 +463,8 @@ export function JobCreationScreen() {
               ))}
             </div>
             <p className="text-xs text-muted-foreground leading-snug">
-              {mode === "standard" && "The configured default recipe runs context and implementation steps. Custom published recipes retain their own graph."}
-              {mode === "plan" && "The configured default recipe requires an exact plan approval before implementation. Custom published recipes retain their own gates."}
+              {mode === "standard" && "The agent gathers context, then implements."}
+              {mode === "plan" && "You approve the exact plan before implementation starts."}
             </p>
           </div>
 
@@ -483,14 +482,14 @@ export function JobCreationScreen() {
               onChange={handleSdkChange}
             />
           )}
-          {activeSdk === "copilot" && (
+          {activeSdk === "copilot" && (copilotCredentials.length > 0 || copilotCredentialId) && (
             <div className="space-y-1.5">
               <Label htmlFor="copilot-inference-account">Copilot inference account</Label>
               <select
                 id="copilot-inference-account"
                 value={copilotCredentialId ?? ""}
                 onChange={(event) => setCopilotCredentialId(event.target.value || null)}
-                className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm"
+                className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
               >
                 <option value="">Ambient Copilot login (legacy behavior)</option>
                 {copilotCredentials.map((credential) => (
@@ -533,6 +532,10 @@ export function JobCreationScreen() {
             {showAdvanced ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
             Advanced options
           </button>
+
+          <div hidden={!showAdvanced}>
+            <RecipeLaunchPicker planFirst={mode === "plan"} onChange={setRecipeSelection} />
+          </div>
 
           {showAdvanced && (
             <div className="flex flex-col gap-3">

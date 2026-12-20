@@ -96,10 +96,9 @@ export function RecipeLaunchPicker({ planFirst, onChange }: {
     setRevisionPage({ after: 0 });
     setDefinitionId(id);
   }
-  return <section aria-label="Launch recipe" className="space-y-3 rounded-lg border border-primary/30 bg-primary/5 p-4">
-    <p className="text-xs font-medium text-primary">Recipe / pinned at launch</p>
+  return <section aria-label="Launch recipe" className="space-y-3 rounded-md border border-border p-3">
     <label className="block text-xs text-muted-foreground">Recipe
-      <select aria-label="Launch recipe definition" className="mt-1 w-full rounded-md border border-input bg-background p-2 text-sm text-foreground" value={definitionId} onChange={(event) => chooseDefinition(event.target.value)}>
+      <select aria-label="Launch recipe definition" className="mt-1 h-9 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring" value={definitionId} onChange={(event) => chooseDefinition(event.target.value)}>
         <option value="">Configured default</option>
         {definitionId && !drafts?.items.some((item) => item.id === definitionId) && <option value={definitionId}>{revision?.definition.name ?? "Selected recipe"}</option>}
         {drafts?.items.filter((item) => item.definition.kind !== "block").map((item) => <option key={item.id} value={item.id}>{item.definition.name}</option>)}
@@ -108,7 +107,7 @@ export function RecipeLaunchPicker({ planFirst, onChange }: {
     {drafts?.nextCursor != null && <Button variant="outline" size="sm" onClick={() => setDraftPage({ after: drafts.nextCursor!, highWater: drafts.highWater })}>More recipes</Button>}
     {draftPage.after > 0 && <Button variant="outline" size="sm" onClick={() => setDraftPage({ after: 0, highWater: draftPage.highWater })}>First recipes</Button>}
     {definitionId && <label className="block text-xs text-muted-foreground">Published revision
-      <select aria-label="Launch recipe revision" className="mt-1 w-full rounded-md border border-input bg-background p-2 text-sm text-foreground" value={revision?.id ?? ""} onChange={(event) => {
+      <select aria-label="Launch recipe revision" className="mt-1 h-9 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring" value={revision?.id ?? ""} onChange={(event) => {
         onChange(null);
         setValues({});
         setRevision(revisions?.items.find((item) => item.id === event.target.value) ?? null);
@@ -134,7 +133,7 @@ export function RecipeLaunchPicker({ planFirst, onChange }: {
           {parsed.errors[name] && <span className="block text-destructive">{parsed.errors[name]}</span>}
         </label>
       )}
-      <details className="rounded-md border border-primary/20 p-3">
+      <details className="rounded-md border border-border p-3">
         <summary className="cursor-pointer text-sm font-medium">Resolved steps, inputs and capabilities</summary>
         <div className="mt-3 space-y-3">
           {revision.definition.steps?.map((step) => <div key={step.id} className="space-y-1 rounded-md bg-card p-3">

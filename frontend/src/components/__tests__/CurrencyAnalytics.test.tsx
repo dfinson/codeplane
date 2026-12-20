@@ -31,7 +31,7 @@ describe("currency provenance analytics", () => {
   it("shows native units and estimates separately without inventing measured zero USD", () => {
     const data = { ...scorecard(null), estimatedCostUsd: 0.12 };
     const { container } = render(<BudgetCard scorecard={data} />);
-    expect(screen.getByText("Unknown USD")).toBeInTheDocument();
+    expect(screen.getAllByText("\u2014").length).toBeGreaterThan(0);
     expect(screen.getByText("copilot primary cost units: 2.31")).toBeInTheDocument();
     expect(screen.getByText(/Estimated API-equivalent cost: \$0.12/)).toBeInTheDocument();
     expect(container.textContent).not.toContain("$2.31");
@@ -42,7 +42,7 @@ describe("currency provenance analytics", () => {
     const { container } = render(<BudgetCard scorecard={scorecard(cost)} />);
     expect(screen.getAllByText(`$${cost.toFixed(2)}`).length).toBeGreaterThan(0);
     expect(container.textContent).not.toContain("$2.31");
-    expect(screen.queryByText("Unknown USD")).not.toBeInTheDocument();
+    expect(screen.queryByText("\u2014")).not.toBeInTheDocument();
   });
 
   it("retains producer roles rather than combining native usage into a dollar total", () => {
@@ -56,7 +56,7 @@ describe("currency provenance analytics", () => {
     const { container } = render(<SidecarSessionsSection sessions={[
       { sessionKind: "preflight", totalCostUsd: null, inputTokens: 10, outputTokens: 5, llmCallCount: 1, toolCallCount: 0 },
     ]} />);
-    expect(container.textContent).toContain("Unknown USD");
+    expect(container.textContent).toContain("\u2014");
     expect(container.textContent).not.toContain("$0");
   });
 
@@ -74,7 +74,7 @@ describe("currency provenance analytics", () => {
       totalTokens: 10, toolCalls: 1, avgDurationMs: 1, premiumRequests: 0,
     }]} />);
     if (cost == null) {
-      expect(screen.getAllByText("Unknown USD")).toHaveLength(2);
+      expect(screen.getAllByText("\u2014")).toHaveLength(2);
       expect(container.textContent).not.toContain("$0.00");
     } else {
       expect(screen.getAllByText("$0.00")).toHaveLength(2);

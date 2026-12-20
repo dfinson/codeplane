@@ -36,11 +36,12 @@ function CopyValue({ label, value }: { label: string; value: string | null | und
   );
 }
 
-export function SessionIdentityPanel({ job }: { job: JobSummary }) {
-  return <SessionIdentityDetails key={job.id} job={job} />;
+/** `inline` renders the toggle as a flex item of the caller's wrapping row; the opened panel takes a full row below it. */
+export function SessionIdentityPanel({ job, inline = false }: { job: JobSummary; inline?: boolean }) {
+  return <SessionIdentityDetails key={job.id} job={job} inline={inline} />;
 }
 
-function SessionIdentityDetails({ job }: { job: JobSummary }) {
+function SessionIdentityDetails({ job, inline }: { job: JobSummary; inline: boolean }) {
   const [open, setOpen] = useState(false);
   const [offset, setOffset] = useState(0);
   const [recipient, setRecipient] = useState("");
@@ -134,17 +135,17 @@ function SessionIdentityDetails({ job }: { job: JobSummary }) {
   };
 
   return (
-    <section className="mx-3 shrink-0 text-xs" aria-label="Session identity and communication">
+    <section className={inline ? "contents text-xs" : "shrink-0 text-xs"} aria-label="Session identity and communication">
       <button
         type="button"
-        className={`${actionClass} flex items-center gap-2`}
+        className={`${actionClass} flex items-center gap-1.5 ${inline ? "shrink-0 py-0.5" : "gap-2"}`}
         aria-expanded={open}
         onClick={() => setOpen((value) => !value)}
       >
-        <GitFork size={14} /> Session details and peers
+        <GitFork size={inline ? 12 : 14} /> Session details and peers
       </button>
       {open && (
-        <div className="max-h-[55vh] overflow-y-auto rounded border border-border bg-card p-3 space-y-3">
+        <div className={`max-h-[55vh] overflow-y-auto rounded border border-border bg-card p-3 space-y-3 text-xs ${inline ? "basis-full" : ""}`}>
           <div className="flex items-center justify-between gap-2">
             <h2 className="font-semibold">Session identity</h2>
             <button type="button" className={actionClass} disabled={loading} onClick={() => { setGraphRefresh((value) => value + 1); void load(job.id, offset); }} aria-label="Refresh session details">

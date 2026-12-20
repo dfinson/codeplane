@@ -101,9 +101,9 @@ export function HistoryScreen() {
 
   return (
     <div className="max-w-4xl mx-auto">
-      <Button variant="ghost" size="sm" onClick={() => navigate("/projects")} className="mb-4">
+      <Button variant="ghost" size="sm" onClick={() => navigate("/")} className="mb-4">
         <ArrowLeft size={14} />
-        Projects
+        Jobs
       </Button>
 
       <h3 className="text-lg font-semibold text-foreground mb-4">Job History</h3>

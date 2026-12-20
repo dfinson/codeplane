@@ -115,6 +115,36 @@ function sortByUpdatedDesc(jobs: JobSummary[]): JobSummary[] {
   );
 }
 
+// Dashboard columns show top-level managed jobs only: child step jobs are
+// represented by their parent, and observations have no managed execution.
+function isDashboardJob(j: JobSummary): boolean {
+  return !j.archivedAt && !j.parentJobId && j.state !== "observing";
+}
+
+export const selectActiveJobs = (state: AppState): JobSummary[] =>
+  sortByUpdatedDesc(
+    Object.values(state.jobs).filter(
+      (j) => isDashboardJob(j) && (j.state === "preparing" || j.state === "queued" || j.state === "running"),
+    ),
+  );
+
+/** Jobs waiting on the operator: approvals, review, and unresolved completions. */
+export const selectSignoffJobs = (state: AppState): JobSummary[] =>
+  sortByUpdatedDesc(
+    Object.values(state.jobs).filter(
+      (j) =>
+        isDashboardJob(j) &&
+        (j.state === "waiting_for_approval" ||
+          j.state === "review" ||
+          (j.state === "completed" && (!j.resolution || j.resolution === "unresolved"))),
+    ),
+  );
+
+export const selectAttentionJobs = (state: AppState): JobSummary[] =>
+  sortByUpdatedDesc(
+    Object.values(state.jobs).filter((j) => isDashboardJob(j) && j.state === "failed"),
+  );
+
 /** Archived jobs loaded into the store (for the history browser). */
 export const selectArchivedJobs = (state: AppState): JobSummary[] =>
   sortByUpdatedDesc(

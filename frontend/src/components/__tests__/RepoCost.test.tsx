@@ -43,8 +43,8 @@ describe("RepoCost currency evidence", () => {
   it.each([false, true])("keeps unknown rows without discarding a verified subtotal: %s", async (mixed) => {
     renderCost([model("unreported", null), ...(mixed ? [model("verified", 4)] : [])]);
     const row = await screen.findByRole("row", { name: /unreported/ });
-    expect(within(row).getAllByText("Unknown USD")).toHaveLength(2);
-    expect(screen.getAllByText("Unknown USD")).toHaveLength(mixed ? 2 : 4);
+    expect(within(row).getAllByText("\u2014")).toHaveLength(2);
+    expect(screen.getAllByText("\u2014")).toHaveLength(mixed ? 2 : 4);
     expect(screen.queryByText("$0")).not.toBeInTheDocument();
     if (mixed) {
       expect(within(screen.getByRole("row", { name: /^verified / })).getByText("$4.00")).toBeInTheDocument();
@@ -69,6 +69,6 @@ describe("RepoCost currency evidence", () => {
     const row = await screen.findByRole("row", { name: /^verified / });
     expect(within(row).getAllByText(cost === 0 ? "$0" : "$4.00")).toHaveLength(cost === 0 ? 2 : 1);
     expect(screen.getAllByText(cost === 0 ? "$0" : "$2.00")).toHaveLength(cost === 0 ? 4 : 2);
-    expect(screen.queryByText("Unknown USD")).not.toBeInTheDocument();
+    expect(screen.queryByText("\u2014")).not.toBeInTheDocument();
   });
 });

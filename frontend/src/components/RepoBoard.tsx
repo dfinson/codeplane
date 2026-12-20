@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { ArrowLeft, LayoutGrid, Plus } from "lucide-react";
+import { Plus } from "lucide-react";
 import { fetchProjectBoard, fetchProjectBoardApprovals, fetchProjectBoardDeliveries, fetchProjectBoardPage } from "../api/client";
 import type { ProjectBoard as Board, ProjectBoardColumn, ProjectBoardItem, ProjectBoardPage } from "../api/types";
 import { useStore } from "../store";
@@ -31,6 +31,10 @@ function ProjectBoard({ projectId, taskId }: { projectId: string; taskId?: strin
   const [refresh, setRefresh] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  useEffect(() => {
+    const timer = window.setInterval(() => setRefresh((value) => value + 1), 30000);
+    return () => window.clearInterval(timer);
+  }, []);
   const boardPages = useStore((state) => state.projectBoardPages);
   const boardJobs = useMemo(() => {
     const pages = [...Object.values(board?.columns ?? {})];
@@ -43,7 +47,7 @@ function ProjectBoard({ projectId, taskId }: { projectId: string; taskId?: strin
   }, [board, boardPages, projectId]);
   useEffect(() => {
     const controller = new AbortController();
-    setLoading(true);
+    if (!useStore.getState().projectBoards[projectId]) setLoading(true);
     setError(null);
     const timer = setTimeout(() => {
       fetchProjectBoard(projectId, controller.signal).then((value) => {
@@ -58,25 +62,25 @@ function ProjectBoard({ projectId, taskId }: { projectId: string; taskId?: strin
   const params = new URLSearchParams({ projectId });
   if (board?.project.repoPaths.length === 1) params.set("repo", board.project.repoPaths[0]!);
   if (!board && loading) return <KanbanSkeleton />;
-  return <div className="space-y-4">
-    <header className="flex flex-wrap items-center gap-3">
-      <Link to={`/projects/id/${encodeURIComponent(projectId)}`} aria-label="Back to overview" className="rounded-md p-1.5 text-muted-foreground hover:bg-accent"><ArrowLeft size={18} /></Link>
-      <div className="min-w-0 flex-1"><h1 className="flex items-center gap-2 text-lg font-semibold"><LayoutGrid size={16} />Board</h1><p className="text-sm text-muted-foreground">{board?.project.name}</p></div>
-      <Button size="sm" variant="outline" disabled={loading} onClick={() => setRefresh((value) => value + 1)}>Refresh Board</Button>
-      <Button asChild size="sm"><Link to={`/jobs/new?${params}`}><Plus size={14} />New Job</Link></Button>
-      <Button asChild size="sm" variant="outline"><Link to="/recipes">Recipes</Link></Button>
+  return <div className="mx-auto max-w-screen-2xl space-y-4">
+    <header className="flex flex-wrap items-center gap-2">
+      {board && <p className="min-w-0 flex-1 text-xs text-muted-foreground" aria-label="Persisted Project totals">
+        {plural(board.totals.taskCount, "task")} / {plural(board.totals.linkedJobCount, "linked job")} / {plural(board.totals.standaloneJobCount, "standalone job")} / {board.totals.reviewJobCount} in review
+      </p>}
+      <div className="ml-auto flex gap-2">
+        <Button asChild size="sm" variant="outline"><Link to="/recipes">Recipes</Link></Button>
+        <Button asChild size="sm"><Link to={`/jobs/new?${params}`}><Plus size={14} />New Job</Link></Button>
+      </div>
     </header>
-    {error && <p role="alert" className="rounded-lg border border-destructive/40 p-3 text-sm">Unable to refresh Project Board: {error}. Retained data may be stale.</p>}
+    {error && <div role="alert" className="rounded-lg border border-destructive/40 p-3 text-sm">Couldn't refresh the board: {error}. <Button size="sm" variant="outline" onClick={() => setRefresh((value) => value + 1)}>Retry</Button></div>}
     {board && <>
-      <div className="rounded-lg border border-border bg-card p-3 text-sm" aria-label="Persisted Project totals">
-        <p>{board.totals.taskCount} tasks / {board.totals.linkedJobCount} linked Jobs / {board.totals.standaloneJobCount} standalone Jobs / {board.totals.reviewJobCount} Jobs in review / {board.totals.pendingApprovalCount} pending approvals</p>
-        <p className="mt-1 text-xs text-muted-foreground">Totals cover the whole Project, including cards not loaded below. A Job linked to a task is counted on that task's card, not as a separate item.</p>
-      </div>
       {taskId && <div><TaskLinkInspector projectId={projectId} taskId={taskId} /><Button asChild size="sm" variant="ghost"><Link to={`/projects/id/${encodeURIComponent(projectId)}/board`}>Close task inspector</Link></Button></div>}
-      <div className="grid items-start gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        {columns.map((column) => <BoardColumn key={column.id} projectId={projectId} column={column} board={board} version={version} boardJobs={boardJobs} />)}
+      <div className="pb-2">
+        <div className="grid grid-cols-1 items-stretch gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        {columns.map((column) => <BoardColumn key={column.id} projectId={projectId} column={column} board={board} version={version + refresh} connection={connection} boardJobs={boardJobs} />)}
+        </div>
       </div>
-      <ProjectAttention projectId={projectId} board={board} version={version} />
+      <ProjectAttention projectId={projectId} board={board} version={version + refresh} connection={connection} />
     </>}
   </div>;
 }
@@ -98,9 +102,9 @@ function WorkCard({ item, projectId, boardJobs }: { item: ProjectBoardItem; proj
       <JobLineage jobId={job.id} parentJobId={job.parentJobId} related={boardJobs} interactive />
       {job.failureReason && <p className="text-xs text-destructive">{job.failureReason}</p>}
     </div>}
-    {item.hasFailure && <p className="text-xs text-destructive">Recorded failure: inspect the task and Job outcomes.</p>}
-    {item.pendingApprovalCount > 0 && <p className="text-xs">{item.pendingApprovalCount} pending approval{item.pendingApprovalCount === 1 ? "" : "s"}. Completion or archival does not resolve these decisions.</p>}
-    {item.deliveryAttentionCount > 0 && <p className="text-xs">{item.deliveryAttentionCount} tracker operation{item.deliveryAttentionCount === 1 ? "" : "s"} need attention. Approval is not confirmed delivery.</p>}
+    {item.hasFailure && !job?.failureReason && <p className="text-xs text-destructive">Failed</p>}
+    {item.pendingApprovalCount > 0 && <p className="text-xs text-amber-500">{plural(item.pendingApprovalCount, "approval")} waiting</p>}
+    {item.deliveryAttentionCount > 0 && <p className="text-xs text-amber-500">{plural(item.deliveryAttentionCount, "tracker update")} need attention</p>}
     {item.recipe && <div className="space-y-1 border-t border-border pt-2">
       <p className="text-xs font-medium">{item.recipe.name} / revision {item.recipe.revision} / {item.recipe.state}</p>
       {item.recipe.reason && <p className="text-xs text-muted-foreground">{item.recipe.reason}</p>}
@@ -108,12 +112,15 @@ function WorkCard({ item, projectId, boardJobs }: { item: ProjectBoardItem; proj
       {item.recipe.remainingStepCount > 0 && <p className="text-xs text-muted-foreground">{item.recipe.remainingStepCount} more step states in the run inspector.</p>}
     </div>}
     {jobUrl && <Button asChild size="sm" variant="outline"><Link to={jobUrl}>Open Job{item.recipe ? " and run" : ""}</Link></Button>}
-    {!job && <p className="text-xs text-muted-foreground">Inspect the complete prompt and current eligibility before Start.</p>}
   </article>;
 }
 
-function BoardColumn({ projectId, column, board, version, boardJobs }: {
-  projectId: string; column: { id: ProjectBoardColumn; title: string }; board: Board; version: number; boardJobs: LineageJob[];
+function plural(count: number, noun: string) {
+  return `${count} ${noun}${count === 1 ? "" : "s"}`;
+}
+
+function BoardColumn({ projectId, column, board, version, connection, boardJobs }: {
+  projectId: string; column: { id: ProjectBoardColumn; title: string }; board: Board; version: number; connection: string; boardJobs: LineageJob[];
 }) {
   const [after, setAfter] = useState("");
   const [refresh, setRefresh] = useState(0);
@@ -132,11 +139,11 @@ function BoardColumn({ projectId, column, board, version, boardJobs }: {
     }).catch((cause: unknown) => { if (!controller.signal.aborted) setError(String(cause)); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [projectId, column.id, after, key, version, refresh]);
-  return <section aria-label={column.title} className="space-y-3 rounded-lg border border-border bg-muted/20 p-3">
+  }, [projectId, column.id, after, key, version, refresh, connection]);
+  return <section aria-label={column.title} className="min-h-24 md:min-h-72 space-y-3 rounded-xl bg-muted/40 p-3">
     <h2 className="flex items-center justify-between gap-2 text-sm font-semibold">{column.title}<span className="rounded-full bg-muted px-2 py-0.5 text-xs">{board.totals.workCounts[column.id] ?? 0}</span></h2>
     {page?.items.map((item) => <WorkCard key={item.id} projectId={projectId} item={item} boardJobs={boardJobs} />)}
-    {page?.items.length === 0 && <p className="text-xs text-muted-foreground">No work on this page.</p>}
+    {page?.items.length === 0 && <p className="rounded-lg border border-dashed border-border px-3 py-5 text-center text-xs text-muted-foreground">No work here yet.</p>}
     {loading && <p role="status" className="text-xs text-muted-foreground">Reading this column...</p>}
     {error && <div role="alert"><p className="text-xs text-destructive">{error}</p><Button size="sm" variant="outline" onClick={() => setRefresh((value) => value + 1)}>Retry page</Button></div>}
     <div className="flex flex-wrap gap-2">
@@ -146,7 +153,7 @@ function BoardColumn({ projectId, column, board, version, boardJobs }: {
   </section>;
 }
 
-function ProjectAttention({ projectId, board, version }: { projectId: string; board: Board; version: number }) {
+function ProjectAttention({ projectId, board, version, connection }: { projectId: string; board: Board; version: number; connection: string }) {
   const [approvalAfter, setApprovalAfter] = useState("");
   const [deliveryAfter, setDeliveryAfter] = useState("");
   const [refresh, setRefresh] = useState(0);
@@ -163,7 +170,7 @@ function ProjectAttention({ projectId, board, version }: { projectId: string; bo
       if (!controller.signal.aborted) useStore.setState((state) => ({ projectApprovalPages: { ...state.projectApprovalPages, [approvalKey]: value } }));
     }).catch((cause: unknown) => { if (!controller.signal.aborted) setApprovalError(String(cause)); });
     return () => controller.abort();
-  }, [projectId, approvalAfter, approvalKey, version, refresh]);
+  }, [projectId, approvalAfter, approvalKey, version, refresh, connection]);
   useEffect(() => {
     const controller = new AbortController();
     setDeliveryError(null);
@@ -173,16 +180,23 @@ function ProjectAttention({ projectId, board, version }: { projectId: string; bo
       useStore.setState((state) => ({ projectDeliveryPages: { ...state.projectDeliveryPages, [deliveryKey]: value } }));
     }).catch((cause: unknown) => { if (!controller.signal.aborted) setDeliveryError(String(cause)); });
     return () => controller.abort();
-  }, [projectId, deliveryAfter, deliveryKey, version, refresh]);
-  return <section className="space-y-4 rounded-lg border border-border bg-card p-4" aria-label="Project attention queue">
-    <header className="flex flex-wrap items-center justify-between gap-2"><h2 className="font-semibold">Decisions and tracker delivery</h2><Button size="sm" variant="outline" onClick={() => setRefresh((value) => value + 1)}>Refresh attention queue</Button></header>
-    <p className="text-xs text-muted-foreground">{board.totals.pendingApprovalCount} pending approvals / {board.totals.deliveryAttentionCount} tracker operations needing attention. These are decision and delivery records, not additional task cards.</p>
+  }, [projectId, deliveryAfter, deliveryKey, version, refresh, connection]);
+  const hasContent = board.totals.pendingApprovalCount > 0 || board.totals.deliveryAttentionCount > 0
+    || !!approvals?.items.length || !!deliveries?.items.length || !!approvalError || !!deliveryError;
+  if (!hasContent) return null;
+  return <section className="space-y-3 rounded-lg border border-amber-500/30 bg-card p-4" aria-label="Project attention queue">
+    <header className="flex flex-wrap items-center justify-between gap-2">
+      <h2 className="text-sm font-semibold">Needs your attention</h2>
+      {(approvalError || deliveryError) && <Button size="sm" variant="outline" onClick={() => setRefresh((value) => value + 1)}>Retry</Button>}
+    </header>
+    <p className="text-xs text-muted-foreground">{plural(board.totals.pendingApprovalCount, "pending approval")} / {plural(board.totals.deliveryAttentionCount, "tracker update")} need attention</p>
     {approvalError && <p role="alert" className="text-sm text-destructive">Approval read failed: {approvalError}</p>}
-    {approvals?.items.map((approval) => <article key={approval.id} className="space-y-2 rounded-md border border-border p-3 text-sm">
-      <h3 className="font-medium">{approval.description}</h3>
-      <p className="break-all text-xs text-muted-foreground">Approval {approval.id} / Job {approval.jobId}</p>
-      <details><summary className="cursor-pointer text-xs">Exact proposal</summary><pre className="mt-2 whitespace-pre-wrap break-words text-xs">{approval.proposedAction ?? "No proposal retained"}</pre></details>
-      <Link className="text-primary underline" to={`/jobs/${encodeURIComponent(approval.jobId)}`}>Inspect decision in Job</Link>
+    {approvals?.items.map((approval) => <article key={approval.id} className="flex flex-wrap items-start justify-between gap-3 rounded-md border border-border p-3 text-sm">
+      <div className="min-w-0 flex-1 space-y-1">
+        <h3 className="font-medium">{approval.description}</h3>
+        {approval.proposedAction && <details><summary className="cursor-pointer text-xs text-muted-foreground">Show details</summary><pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded bg-muted/50 p-2 font-mono text-xs">{approval.proposedAction}</pre></details>}
+      </div>
+      <Button asChild size="sm"><Link to={`/jobs/${encodeURIComponent(approval.jobId)}`}>Review in job</Link></Button>
     </article>)}
     <div className="flex gap-2">
       {approvalAfter && <Button size="sm" variant="outline" onClick={() => setApprovalAfter("")}>First approvals</Button>}

@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, type ReactNode } from "react";
 import {
   ChevronDown,
   ChevronRight,
@@ -43,6 +43,8 @@ interface JobHeaderCardProps {
   onNavigateHome: () => void;
   onCostClick: () => void;
   actionProps: Omit<JobActionsProps, "layout">;
+  /** Where this job came from (project, repository, task, chat, parent job). */
+  contextLinks?: ReactNode;
 }
 
 export function JobHeaderCard({
@@ -52,6 +54,7 @@ export function JobHeaderCard({
   onNavigateHome,
   onCostClick,
   actionProps,
+  contextLinks,
 }: JobHeaderCardProps) {
   const shouldAutoExpand = EXPAND_STATES.has(job.state);
   const [expanded, setExpanded] = useState(shouldAutoExpand);
@@ -107,15 +110,16 @@ export function JobHeaderCard({
 
     if (job.state === "failed") {
       return (
-        <div className="rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2">
+        <div className="rounded-md border border-red-500/30 bg-red-500/10 px-3 py-1.5">
           <div className="flex items-start gap-2 text-red-500">
             <XCircle size={14} className="mt-0.5 shrink-0" />
-            <div>
-              <p className="text-sm font-medium">Job failed</p>
-              <p className="text-xs text-red-400 whitespace-pre-wrap break-words">
+            <p className="min-w-0 text-xs leading-5">
+              <span className="text-sm font-medium">Job failed</span>
+              <span className="text-red-400/60" aria-hidden="true"> · </span>
+              <span className="text-red-400 whitespace-pre-wrap break-words">
                 {job.failureReason ?? "No additional details available"}
-              </p>
-            </div>
+              </span>
+            </p>
           </div>
         </div>
       );
@@ -212,6 +216,10 @@ export function JobHeaderCard({
 
           <MetadataChipStrip job={job} hasMergeConflict={hasMergeConflict} onCostClick={() => { setSheetOpen(false); onCostClick(); }} />
 
+          {contextLinks}
+
+          <SessionIdentityPanel job={job} />
+
           <div className="pt-2 border-t border-border">
             <JobActions
               {...actionProps}
@@ -302,11 +310,19 @@ export function JobHeaderCard({
 
             {statusBanner}
 
-            <MetadataChipStrip job={job} hasMergeConflict={hasMergeConflict} onCostClick={onCostClick} />
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+              <MetadataChipStrip job={job} hasMergeConflict={hasMergeConflict} onCostClick={onCostClick} className="min-w-0" />
+              {contextLinks}
+              <SessionIdentityPanel job={job} inline />
+            </div>
+          </div>
+        )}
+        {!expanded && (
+          <div className="px-2 pb-1.5">
+            <SessionIdentityPanel job={job} />
           </div>
         )}
       </div>
-      <SessionIdentityPanel key={job.id} job={job} />
     </>
   );
 }

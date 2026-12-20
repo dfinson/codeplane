@@ -19,6 +19,7 @@ vi.mock("../../api/client", () => ({
   fetchRecipes: vi.fn(),
   fetchRecipeRevisions: vi.fn(),
   resolveDefaultRecipe: vi.fn(),
+  fetchSidecarTemplates: vi.fn().mockResolvedValue({ items: [] }),
 }));
 
 // Mock sonner toast
@@ -179,6 +180,12 @@ describe("JobCreationScreen", () => {
     expect(screen.getByText("New Job")).toBeInTheDocument();
   });
 
+  it("hides the inference account picker when no accounts are registered", async () => {
+    await renderScreen();
+    await selectRepository();
+    expect(screen.queryByLabelText("Copilot inference account")).not.toBeInTheDocument();
+  });
+
   it("uses the chosen account for catalog, naming, and creation", async () => {
     vi.mocked(fetchCredentials).mockResolvedValue({ credentials: [{
       id: "account-a", provider: "copilot", label: "Personal inference", baseUrl: "https://github.com",
@@ -330,6 +337,7 @@ describe("JobCreationScreen", () => {
     await renderScreen();
     await selectRepository();
     fireEvent.change(screen.getByTestId("prompt-input"), { target: { value: "Run typed work" } });
+    fireEvent.click(screen.getByRole("button", { name: /Advanced options/ }));
     fireEvent.change(screen.getByLabelText("Launch recipe definition"), { target: { value: "custom" } });
     await screen.findByRole("option", { name: /Revision 7/ });
     fireEvent.change(screen.getByLabelText("Launch recipe revision"), { target: { value: "custom-7" } });

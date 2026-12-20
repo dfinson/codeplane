@@ -48,7 +48,7 @@ export function BudgetCard({ scorecard }: { scorecard: ScorecardResponse }) {
       </div>
 
       <div className="text-2xl font-semibold text-foreground">
-        <Tooltip content={`Verified source USD across ${totalJobs} jobs. Native units, estimates and unverified historical values are excluded.`}>
+        <Tooltip content={`Verified spend across ${totalJobs} jobs`}>
           <span className="cursor-help">{formatUsd(totalCost)}</span>
         </Tooltip>
       </div>
@@ -67,7 +67,9 @@ export function BudgetCard({ scorecard }: { scorecard: ScorecardResponse }) {
                   <span className="cursor-help text-foreground">{formatUsd(b.totalCostUsd)}</span>
                 </Tooltip>
               ) : (
-                <span className="text-muted-foreground italic">No verified USD</span>
+                <Tooltip content="No verified USD for this SDK in this period">
+                  <span className="cursor-help text-muted-foreground">{formatUsd(null)}</span>
+                </Tooltip>
               )}
               {b.premiumRequests > 0 && (
                 <Tooltip content="Premium requests consumed from your Copilot entitlement this period">

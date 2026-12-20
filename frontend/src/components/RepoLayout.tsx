@@ -1,17 +1,17 @@
 import { useEffect, useState, useCallback } from "react";
 import { Link, Navigate, Outlet, useLocation, useNavigate, useParams } from "react-router-dom";
-import { FolderGit2, ChevronLeft, ChevronRight } from "lucide-react";
+import { FolderGit2, ChevronLeft, ChevronRight, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { fetchProjects } from "../api/client";
 import type { ProjectResponse } from "../api/types";
 import { cn } from "../lib/utils";
 import { Spinner } from "./ui/spinner";
-import { Button } from "./ui/button";
 import { matchesNameFilter } from "../lib/nameFilter";
 import { ProjectsOverview } from "./ProjectsOverview";
 import { ViewTabBar, type ViewTabBarItem } from "./ViewTabBar";
 import { pathBasename } from "../lib/paths";
 import { useIsMobile } from "../hooks/useIsMobile";
+import { CreateProjectDialog } from "./CreateProjectDialog";
 
 export interface RepoLayoutOutletContext {
   onProjectUpdated: (project: ProjectResponse) => void;
@@ -30,6 +30,7 @@ export function RepoLayout() {
   const [loadFailed, setLoadFailed] = useState(false);
   const [selectedRepoPath, setSelectedRepoPath] = useState<string | undefined>(undefined);
   const [expandedProjectRepoListId, setExpandedProjectRepoListId] = useState<string | null>(null);
+  const [createOpen, setCreateOpen] = useState(false);
 
   useEffect(() => {
     if (isNarrow) setCollapsed(true);
@@ -116,23 +117,29 @@ export function RepoLayout() {
       {/* Sidebar */}
       <aside
         className={cn(
-          "shrink-0 border-r border-border bg-card flex flex-col transition-all duration-200",
+          "hidden md:flex shrink-0 border-r border-border bg-card flex-col transition-all duration-200",
           collapsed ? "w-12" : "w-56",
         )}
       >
         <div className="flex items-center justify-between px-3 py-3 border-b border-border">
           {!collapsed && (
-            <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+            <Link to="/projects" className="text-sm font-semibold text-foreground hover:text-primary">
               Projects
-            </span>
+            </Link>
           )}
-          <button
-            onClick={() => setCollapsed(!collapsed)}
-            className="p-1 rounded hover:bg-accent text-muted-foreground hover:text-foreground transition-colors"
-            aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-          >
-            {collapsed ? <ChevronRight size={14} /> : <ChevronLeft size={14} />}
-          </button>
+          <div className={cn("flex items-center gap-1", collapsed && "flex-col")}>
+            <button type="button" onClick={() => setCreateOpen(true)} aria-label="New Project"
+              title="New Project" className="p-1 rounded hover:bg-accent text-muted-foreground hover:text-foreground">
+              <Plus size={16} />
+            </button>
+            <button
+              onClick={() => setCollapsed(!collapsed)}
+              className="p-1 rounded hover:bg-accent text-muted-foreground hover:text-foreground transition-colors"
+              aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+            >
+              {collapsed ? <ChevronRight size={14} /> : <ChevronLeft size={14} />}
+            </button>
+          </div>
         </div>
 
         <nav className="flex-1 overflow-y-auto py-1" aria-label="Project list">
@@ -170,6 +177,7 @@ export function RepoLayout() {
                     <Link
                       to={`/projects/id/${encodeURIComponent(project.id)}/board`}
                       title={project.repoPaths.join(", ")}
+                      aria-label={collapsed ? project.name : undefined}
                       className={cn(
                         "flex flex-1 items-center gap-2 rounded-md px-2 py-2 text-sm transition-colors",
                         project.id === projectId
@@ -218,19 +226,16 @@ export function RepoLayout() {
       </aside>
 
       {/* Main content area */}
-      <div className="flex-1 min-w-0 overflow-y-auto p-4 md:p-6">
+      <div className="flex-1 min-w-0 overflow-y-auto md:pl-6">
         {!projectId ? <ProjectsOverview /> : (
           <>
             {activeProject && (
-              <div className="max-w-4xl mx-auto mb-5">
-                <div className="flex items-baseline justify-between gap-3 mb-3">
-                  <div>
-                    <h1 className="text-xl font-semibold">{activeProject.name}</h1>
-                    <p className="text-xs text-muted-foreground">
-                      {activeProject.repoPaths.length} {activeProject.repoPaths.length === 1 ? "repository" : "repositories"} in this Project
-                    </p>
-                  </div>
-                  <Button variant="ghost" size="sm" onClick={() => navigate(`${projectUrl}/settings`)}>Project settings</Button>
+              <div className="max-w-screen-2xl mx-auto mb-5">
+                <div className="mb-3">
+                  <h1 className="text-xl font-semibold">{activeProject.name}</h1>
+                  <p className="text-xs text-muted-foreground">
+                    {activeProject.repoPaths.length} {activeProject.repoPaths.length === 1 ? "repository" : "repositories"}
+                  </p>
                 </div>
                 <ViewTabBar
                   activeTab={activeProjectTab}
@@ -243,7 +248,8 @@ export function RepoLayout() {
                   items={projectTabs}
                   variant="inline"
                   mobileBehavior="visible"
-                  className="gap-0"
+                  className="gap-1 rounded-lg border-0 bg-muted/50 p-1"
+                  itemClassName="rounded-md border-0 mb-0 px-3 py-2 aria-[current=page]:bg-background aria-[current=page]:shadow-sm"
                   ariaLabel="Project navigation"
                 />
                 <div className="mt-3 flex flex-wrap items-center gap-2">
@@ -262,7 +268,7 @@ export function RepoLayout() {
                       setSelectedRepoPath(selectedRepo);
                       navigate(`${projectUrl}/repos/${encodeURIComponent(selectedRepo)}/${repoView}`);
                     }}
-                    className="h-8 min-w-48 rounded-md border border-border bg-background px-2 text-xs"
+                    className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring sm:w-auto sm:min-w-48"
                   >
                     {activeProject.repoPaths.length > 1 && <option value="">Select a repository...</option>}
                     {activeProject.repoPaths.map((path) => (
@@ -278,7 +284,8 @@ export function RepoLayout() {
                       items={repoTabs}
                       variant="inline"
                       mobileBehavior="visible"
-                      className="gap-0"
+                      className="gap-1 border-0"
+                      itemClassName="rounded-md border-0 mb-0 aria-[current=page]:bg-accent"
                       ariaLabel="Repository navigation"
                     />
                     {!repoScopedUrl && (
@@ -302,6 +309,15 @@ export function RepoLayout() {
           </>
         )}
       </div>
+      <CreateProjectDialog
+        open={createOpen}
+        onClose={() => setCreateOpen(false)}
+        onCreated={(project) => {
+          onProjectCreated(project);
+          setCreateOpen(false);
+          navigate(`/projects/id/${encodeURIComponent(project.id)}/board`);
+        }}
+      />
     </div>
   );
 }
