@@ -1249,7 +1249,7 @@ export interface paths {
         put?: never;
         /**
          * Cleanup Worktrees
-         * @description Clean up completed job worktrees for all managed repositories.
+         * @description Clean up worktrees not owned by an active job for all managed repositories.
          */
         post: operations["cleanup_worktrees_api_settings_cleanup_worktrees_post"];
         delete?: never;
@@ -2085,33 +2085,33 @@ export interface paths {
          * Preview Proxy
          * @description Reverse-proxy a request to a local development server.
          */
-        get: operations["preview_proxy_api_preview__port___path__patch"];
+        get: operations["preview_proxy_api_preview__port___path__head"];
         /**
          * Preview Proxy
          * @description Reverse-proxy a request to a local development server.
          */
-        put: operations["preview_proxy_api_preview__port___path__patch"];
+        put: operations["preview_proxy_api_preview__port___path__head"];
         /**
          * Preview Proxy
          * @description Reverse-proxy a request to a local development server.
          */
-        post: operations["preview_proxy_api_preview__port___path__patch"];
+        post: operations["preview_proxy_api_preview__port___path__head"];
         /**
          * Preview Proxy
          * @description Reverse-proxy a request to a local development server.
          */
-        delete: operations["preview_proxy_api_preview__port___path__patch"];
+        delete: operations["preview_proxy_api_preview__port___path__head"];
         options?: never;
         /**
          * Preview Proxy
          * @description Reverse-proxy a request to a local development server.
          */
-        head: operations["preview_proxy_api_preview__port___path__patch"];
+        head: operations["preview_proxy_api_preview__port___path__head"];
         /**
          * Preview Proxy
          * @description Reverse-proxy a request to a local development server.
          */
-        patch: operations["preview_proxy_api_preview__port___path__patch"];
+        patch: operations["preview_proxy_api_preview__port___path__head"];
         trace?: never;
     };
     "/api/jobs/{job_id}/share": {
@@ -6381,6 +6381,11 @@ export interface components {
              * @default []
              */
             models: components["schemas"]["ModelComparisonRow"][];
+            /**
+             * Costusage
+             * @default []
+             */
+            costUsage: components["schemas"]["UsageAmount"][];
         };
         /** ModelComparisonRow */
         ModelComparisonRow: {
@@ -8473,6 +8478,11 @@ export interface components {
              * @default 0
              */
             totalTokens: number;
+            /**
+             * Costusage
+             * @default []
+             */
+            costUsage: components["schemas"]["UsageAmount"][];
         };
         /** RepoDetailResponse */
         RepoDetailResponse: {
@@ -8516,6 +8526,11 @@ export interface components {
             model?: string | null;
             /** Parentjobid */
             parentJobId?: string | null;
+            /**
+             * Costusage
+             * @default []
+             */
+            costUsage: components["schemas"]["UsageAmount"][];
         };
         /** RepoListResponse */
         RepoListResponse: {
@@ -8597,7 +8612,8 @@ export interface components {
             /**
              * @default {
              *       "totalJobs": 0,
-             *       "totalTokens": 0
+             *       "totalTokens": 0,
+             *       "costUsage": []
              *     }
              */
             cost: components["schemas"]["RepoCostSummary"];
@@ -14282,7 +14298,7 @@ export interface operations {
             };
         };
     };
-    preview_proxy_api_preview__port___path__patch: {
+    preview_proxy_api_preview__port___path__head: {
         parameters: {
             query?: never;
             header?: never;
@@ -14312,7 +14328,7 @@ export interface operations {
             };
         };
     };
-    preview_proxy_api_preview__port___path__patch: {
+    preview_proxy_api_preview__port___path__head: {
         parameters: {
             query?: never;
             header?: never;
@@ -14342,7 +14358,7 @@ export interface operations {
             };
         };
     };
-    preview_proxy_api_preview__port___path__patch: {
+    preview_proxy_api_preview__port___path__head: {
         parameters: {
             query?: never;
             header?: never;
@@ -14372,7 +14388,7 @@ export interface operations {
             };
         };
     };
-    preview_proxy_api_preview__port___path__patch: {
+    preview_proxy_api_preview__port___path__head: {
         parameters: {
             query?: never;
             header?: never;
@@ -14402,7 +14418,7 @@ export interface operations {
             };
         };
     };
-    preview_proxy_api_preview__port___path__patch: {
+    preview_proxy_api_preview__port___path__head: {
         parameters: {
             query?: never;
             header?: never;
@@ -14432,7 +14448,7 @@ export interface operations {
             };
         };
     };
-    preview_proxy_api_preview__port___path__patch: {
+    preview_proxy_api_preview__port___path__head: {
         parameters: {
             query?: never;
             header?: never;

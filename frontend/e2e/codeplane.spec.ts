@@ -10,12 +10,11 @@ import type { Job, ProjectResponse } from "../src/api/types";
 import { makeProjectBoard, setupProjectBoardMocks, sseStreamOnce } from "./helpers";
 
 test.describe("Health & Navigation", () => {
-  test("loads the projects overview", async ({ page }) => {
+  test("loads the jobs dashboard", async ({ page }) => {
     await page.goto("/");
     // Should see the CodePlane header
     await expect(page.getByText("CodePlane").first()).toBeVisible();
-    // Root is the project-first landing surface, not a flat job dashboard.
-    await expect(page.getByRole("heading", { name: "Projects" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Jobs" })).toBeVisible();
   });
 
   test("shows connection status", async ({ page }) => {
@@ -44,9 +43,10 @@ test.describe("Health & Navigation", () => {
 test.describe("Project board", () => {
   test("shows kanban columns on a project board", async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 });
-    await page.goto("/");
-    // Kanban board is now scoped under a project, not the flat root dashboard.
+    await page.goto("/projects");
     await page.locator('[aria-label="Project list"] a').first().click();
+    await page.waitForURL(/\/projects\/id\/[^/]+$/);
+    await page.getByRole("button", { name: "Board", exact: true }).click();
     await page.waitForURL(/\/projects\/id\/.+\/board/);
     await expect(page.getByRole("region", { name: "In Progress" })).toBeVisible();
     await expect(page.getByRole("region", { name: "Needs a decision" })).toBeVisible();
@@ -153,23 +153,27 @@ test.describe("React #185 – kanban renders job cards without infinite loop", (
 
     let board = makeProjectBoard(BOARD_PROJECT);
     await setupProjectBoardMocks(page, BOARD_PROJECT, () => board);
+    await page.clock.install();
     await page.goto(BOARD_PROJECT_URL);
-    await expect(page.getByLabel("Persisted Project totals")).toContainText("0 standalone Jobs");
-    await expect(page.getByText("No work on this page.")).toHaveCount(4);
+    await expect(page.getByLabel("Persisted Project totals")).toContainText("0 standalone jobs");
+    await expect(page.getByText("No work here yet.")).toHaveCount(4);
     await expect(page.getByText("Something went wrong")).not.toBeVisible();
 
+    // The 30 s background refresh fails: the alert appears and the last
+    // persisted board stays on screen.
     const boardUrl = "**/api/settings/projects/e2e-project-1/board";
     await page.route(boardUrl, async (route) => {
       await route.fulfill({ status: 503, json: { detail: "Fixture board temporarily unavailable" } });
     });
-    await page.getByRole("button", { name: "Refresh Board", exact: true }).click();
-    await expect(page.getByRole("alert")).toContainText("Unable to refresh Project Board", { timeout: 10_000 });
-    await expect(page.getByLabel("Persisted Project totals")).toContainText("0 standalone Jobs");
+    await page.clock.fastForward(30_000);
+    const boardAlert = page.getByRole("alert").filter({ hasText: "Couldn't refresh the board" });
+    await expect(boardAlert).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByLabel("Persisted Project totals")).toContainText("0 standalone jobs");
     await expect(page.getByText("Something went wrong")).not.toBeVisible();
     await page.unroute(boardUrl);
     board = makeProjectBoard(BOARD_PROJECT, { in_progress: [JOB_FIXTURE], failed: [COMPLETED_JOB_FIXTURE] });
     await page.route(boardUrl, async (route) => { await route.fulfill({ json: board }); });
-    await page.getByRole("button", { name: "Refresh Board", exact: true }).click();
+    await boardAlert.getByRole("button", { name: "Retry" }).click();
 
     // The running job appears in the kanban board card. Use .first() to guard
     // against Playwright's strict-mode violation if the id also appears elsewhere.
@@ -181,7 +185,7 @@ test.describe("React #185 – kanban renders job cards without infinite loop", (
     await expect(page.getByText(COMPLETED_JOB_FIXTURE.id).first()).toBeVisible({
       timeout: 5_000,
     });
-    await expect(page.getByLabel("Persisted Project totals")).toContainText("2 standalone Jobs");
+    await expect(page.getByLabel("Persisted Project totals")).toContainText("2 standalone jobs");
     await expect(page.getByRole("region", { name: "In Progress" }).getByRole("link", { name: "Open Job" }))
       .toHaveAttribute("href", `/jobs/${JOB_FIXTURE.id}`);
     await expect(page.getByRole("region", { name: "Failed" }).getByRole("link", { name: "Open Job" }))
@@ -235,8 +239,8 @@ test.describe("React #185 – kanban renders job cards without infinite loop", (
     });
 
     await page.goto(BOARD_PROJECT_URL);
-    await expect(page.getByLabel("Persisted Project totals")).toContainText("0 standalone Jobs");
-    await expect(page.getByText("No work on this page.")).toHaveCount(4);
+    await expect(page.getByLabel("Persisted Project totals")).toContainText("0 standalone jobs");
+    await expect(page.getByText("No work here yet.")).toHaveCount(4);
     const readsBeforeEvents = reads;
     board = makeProjectBoard(BOARD_PROJECT, { in_progress: [JOB_FIXTURE], failed: [COMPLETED_JOB_FIXTURE] });
     releaseEvents();
@@ -249,7 +253,7 @@ test.describe("React #185 – kanban renders job cards without infinite loop", (
       timeout: 8_000,
     });
     expect(reads).toBeGreaterThan(readsBeforeEvents);
-    await expect(page.getByLabel("Persisted Project totals")).toContainText("2 standalone Jobs");
+    await expect(page.getByLabel("Persisted Project totals")).toContainText("2 standalone jobs");
     await expect(page.getByRole("region", { name: "In Progress" })).toContainText("Job: running");
     await expect(page.getByRole("region", { name: "Failed" })).toContainText("Job: failed");
 

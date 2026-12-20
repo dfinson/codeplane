@@ -265,6 +265,28 @@ describe("JobDetailScreen", () => {
     );
   });
 
+  it("keeps the parent job link on the collapsed header of an active job", async () => {
+    useStore.setState({ jobs: { "job-1": makeJob({ state: "preparing", resolution: null, parentJobId: "parent-1" }) } });
+    vi.mocked(fetchJob).mockImplementation(async (id: string) =>
+      (id === "parent-1"
+        ? makeJob({ id: "parent-1", title: "Plan the migration" })
+        : makeJob({ state: "preparing", resolution: null, parentJobId: "parent-1" })) as any,
+    );
+
+    render(
+      <MemoryRouter initialEntries={["/jobs/job-1"]}>
+        <Routes>
+          <Route path="/jobs/:jobId" element={<JobDetailScreen />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByRole("link", { name: "Parent job: Plan the migration" })).toHaveAttribute(
+      "href",
+      "/jobs/parent-1",
+    );
+  });
+
   it("uses a parent title already in the store without fetching the parent", async () => {
     useStore.setState({
       jobs: {

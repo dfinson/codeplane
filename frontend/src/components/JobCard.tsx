@@ -2,12 +2,14 @@ import { memo } from "react";
 import { useNavigate } from "react-router-dom";
 import { GitBranch, AlertTriangle, XCircle, ArrowDownCircle, FolderGit2, CheckCircle2, Coins } from "lucide-react";
 import type { JobSummary } from "../store";
-import { StateBadge } from "./StateBadge";
+import { StateBadge, stateLabel } from "./StateBadge";
 import { SdkBadge } from "./SdkBadge";
 import { Tooltip } from "./ui/tooltip";
+import { jobCostWithTokens } from "../lib/jobCost";
 
 function elapsed(createdAt: string): string {
   const ms = Date.now() - new Date(createdAt).getTime();
+  if (Number.isNaN(ms)) return "";
   if (ms < 0) return "just now";
   const s = Math.floor(ms / 1000);
   if (s < 60) return `${s}s`;
@@ -57,11 +59,12 @@ export const JobCard = memo(function JobCard({ job }: { job: JobSummary }) {
   const previewSummary = job.progressSummary ?? "";
 
   const isFailed = job.state === "failed";
+  const costLabel = jobCostWithTokens(job);
   return (
     <button
       className="w-full shrink-0 text-left rounded-lg border border-border bg-background p-3 cursor-pointer transition-colors hover:border-primary/60 hover:bg-accent overflow-hidden"
       onClick={() => navigate(`/jobs/${job.id}`)}
-      aria-label={`Job: ${job.title || job.id} — ${job.state}`}
+      aria-label={`Job: ${job.title || job.id}, ${stateLabel(job.state)}`}
     >
       <div className="flex justify-between items-start gap-2 mb-1.5">
         {job.title ? (
@@ -142,10 +145,10 @@ export const JobCard = memo(function JobCard({ job }: { job: JobSummary }) {
 
       <div className="flex items-center justify-between text-xs text-muted-foreground">
         <span>{elapsed(job.createdAt)}</span>
-        {job.totalCostUsd != null && job.totalCostUsd > 0 && (
+        {costLabel && (
           <span className="inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 bg-emerald-500/15 text-emerald-400 font-medium">
             <Coins size={10} />
-            {formatCostCompact(job.totalCostUsd, job.totalTokens)}
+            {costLabel}
           </span>
         )}
       </div>
@@ -153,14 +156,3 @@ export const JobCard = memo(function JobCard({ job }: { job: JobSummary }) {
     </button>
   );
 });
-
-function formatCostCompact(costUsd: number, tokens?: number | null): string {
-  const cost = costUsd < 0.01 ? `$${costUsd.toFixed(4)}` : `$${costUsd.toFixed(2)}`;
-  if (tokens == null || tokens === 0) return cost;
-  const tok = tokens >= 1_000_000
-    ? `${(tokens / 1_000_000).toFixed(1)}M`
-    : tokens >= 1_000
-      ? `${(tokens / 1_000).toFixed(0)}k`
-      : `${tokens}`;
-  return `${cost} · ${tok} tok`;
-}

@@ -35,7 +35,7 @@ export function MobileJobList() {
   const [query, setQuery] = useState("");
   const jobs = useStore(selectJobs);
   const awaitingCount = useMemo(
-    () => Object.values(jobs).filter((j) => !j.archivedAt && !j.parentJobId && j.state === "waiting_for_approval").length,
+    () => filterForTab({ jobs } as AppState, KANBAN_COLUMNS.AWAITING_INPUT).length,
     [jobs],
   );
 

@@ -169,6 +169,7 @@ class ModelComparisonResponse(CamelModel):
     period: int
     repo: str | None = None
     models: list[ModelComparisonRow] = []
+    cost_usage: list[UsageAmount] = []
 
 
 # ---------------------------------------------------------------------------

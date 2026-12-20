@@ -61,27 +61,27 @@ test("Project Board links a child work item to its parent and counts the parent'
   await expect(page).toHaveURL(new RegExp(`/jobs/${parent.id}$`));
 });
 
-test("job detail breadcrumb shows the parent job and navigates to it", async ({ page }) => {
+test("job detail context line shows the parent job and navigates to it", async ({ page }) => {
   await page.goto(`/jobs/${encodeURIComponent(child.id)}`);
 
-  const breadcrumb = page.getByRole("navigation", { name: "Breadcrumb" });
+  const breadcrumb = page.getByLabel("Job context");
   const toParent = breadcrumb.getByRole("link", { name: /^Parent job:/ });
   await expect(toParent).toBeVisible({ timeout: 15_000 });
   await expect(toParent).toHaveAttribute("href", `/jobs/${encodeURIComponent(parent.id)}`);
 
   await toParent.click();
   await expect(page).toHaveURL(new RegExp(`/jobs/${parent.id}$`));
-  // The parent itself has no parent, so its breadcrumb ends at its own title.
+  // The parent itself has no parent, so its context line has no parent link.
   await expect(breadcrumb.getByRole("link", { name: /^Parent job:/ })).toHaveCount(0);
 });
 
-test("repository Jobs view shows the parent's child count, reached from the breadcrumb", async ({ page }) => {
+test("repository Jobs view shows the parent's child count, reached from the job context line", async ({ page }) => {
   // Start on the child, walk up to the parent, then to the repository: the
   // in-app navigation keeps the child loaded, which is what the count reports.
   // The fake-agent follow-up never records telemetry, so the analytics-backed
   // table lists only the parent row.
   await page.goto(`/jobs/${encodeURIComponent(child.id)}`);
-  const breadcrumb = page.getByRole("navigation", { name: "Breadcrumb" });
+  const breadcrumb = page.getByLabel("Job context");
   await breadcrumb.getByRole("link", { name: /^Parent job:/ }).click();
   await expect(page).toHaveURL(new RegExp(`/jobs/${parent.id}$`));
   await breadcrumb.getByRole("link", { name: /^cpl-e2e-lineage-/ }).click();

@@ -48,8 +48,9 @@
 
   *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
   html, body, #root { height: 100%; }
-  /* Scale the whole rem-based UI with the viewport: 16px on phones, about 17.5px at 1280px and 19px at 1920px and wider. */
-  html { font-size: clamp(16px, 0.25vw + 14.4px, 19px); }
+  /* Scale the whole rem-based UI with the viewport while honoring the browser's font-size setting: at the default
+     16px this is 16px on phones, about 17.5px at 1280px and 19px at 1920px and wider. */
+  html { font-size: clamp(100%, 90% + 0.25vw, 118.75%); }
   /* Lucide icons render fixed width/height attributes. Map them to rem so icons grow with the text; :where() keeps
      zero specificity so explicit width and height utilities still win. */
   :where(svg.lucide[width="9"]) { width: 0.5625rem; height: 0.5625rem; }

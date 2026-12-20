@@ -39,7 +39,7 @@ export function ModelCostCard({ scorecard }: { scorecard: ScorecardResponse }) {
             <span className="cursor-help">{formatUsd(avgCostPerMtok)}</span>
           </Tooltip>
         ) : (
-          <span className="text-muted-foreground">{formatUsd(null)}</span>
+          <span className="text-muted-foreground" title="No verified USD per token reported">{formatUsd(null)}</span>
         )}
       </div>
 

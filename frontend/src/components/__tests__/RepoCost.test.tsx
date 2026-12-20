@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import type { ModelComparisonRow } from "../../api/client-analytics";
+import type { UsageAmount } from "../../api/types";
 import { fetchModelComparison, fetchYield } from "../../api/client";
 import { RepoCost } from "../RepoCost";
 
@@ -21,8 +22,20 @@ function model(name: string, cost: number | null): ModelComparisonRow {
   };
 }
 
-function renderCost(models: ModelComparisonRow[]) {
-  vi.mocked(fetchModelComparison).mockResolvedValue({ period: 30, repo: "repo", models });
+function units(modelName: string, amount: string, role: UsageAmount["role"] = "primary"): UsageAmount {
+  return {
+    amount, unit: "copilot_cost_unit", producer: "copilot", model: modelName,
+    job_id: `job-${amount}`, execution_epoch: "epoch", role, source: "native",
+    verified: false, currency: null,
+  };
+}
+
+function card(label: string) {
+  return screen.getByText(label).closest(".rounded-lg") as HTMLElement;
+}
+
+function renderCost(models: ModelComparisonRow[], costUsage: UsageAmount[] = []) {
+  vi.mocked(fetchModelComparison).mockResolvedValue({ period: 30, repo: "repo", models, costUsage });
   render(
     <MemoryRouter initialEntries={["/projects/id/project-1/repos/repo/cost"]}>
       <Routes>
@@ -49,8 +62,8 @@ describe("RepoCost currency evidence", () => {
     expect(screen.queryByText("$0")).not.toBeInTheDocument();
     if (mixed) {
       expect(within(screen.getByRole("row", { name: /^verified / })).getByText("$4.00")).toBeInTheDocument();
-      expect(screen.getByText("Verified USD subtotal (30d)").parentElement).toHaveTextContent("$4.00");
-      expect(screen.getByText("Verified USD per job").parentElement).toHaveTextContent("$1.00");
+      expect(card("Cost (30d)")).toHaveTextContent("$4.00");
+      expect(card("Cost per job")).toHaveTextContent("$1.00");
     }
   });
 
@@ -60,8 +73,8 @@ describe("RepoCost currency evidence", () => {
       ? [known, { ...model("unknown", null), jobCount: 1 }]
       : [{ ...known, jobCount: 2 }]);
     await screen.findByRole("row", { name: /^known / });
-    expect(screen.getByText("Verified USD subtotal (30d)").parentElement).toHaveTextContent("$4.00");
-    expect(screen.getByText("Verified USD per job").parentElement).toHaveTextContent("$2.00");
+    expect(card("Cost (30d)")).toHaveTextContent("$4.00");
+    expect(card("Cost per job")).toHaveTextContent("$2.00");
     expect(within(screen.getByRole("row", { name: /^known / })).getAllByText("$4.00")).toHaveLength(2);
   });
 
@@ -71,6 +84,21 @@ describe("RepoCost currency evidence", () => {
     expect(within(row).getAllByText(cost === 0 ? "$0" : "$4.00")).toHaveLength(cost === 0 ? 2 : 1);
     expect(screen.getAllByText(cost === 0 ? "$0" : "$2.00")).toHaveLength(cost === 0 ? 4 : 2);
     expect(screen.queryByText("\u2014")).not.toBeInTheDocument();
+  });
+
+  it("shows native Copilot cost units instead of a placeholder when USD is not reported", async () => {
+    renderCost(
+      [model("native", null), { ...model("plain", null), jobCount: 2 }],
+      [units("native", "3"), units("native", "1", "scout")],
+    );
+    const row = await screen.findByRole("row", { name: /^native / });
+    expect(within(row).getByText("4.00 Copilot cost units")).toBeInTheDocument();
+    expect(within(row).getByText("2.00 Copilot cost units")).toBeInTheDocument();
+    expect(card("Cost (30d)")).toHaveTextContent("4.00 Copilot cost units");
+    expect(card("Cost per job")).toHaveTextContent("1.00 Copilot cost units");
+    expect(within(screen.getByRole("row", { name: /^plain / })).getAllByText("\u2014")).toHaveLength(2);
+    expect(screen.queryByText("Not reported")).not.toBeInTheDocument();
+    expect(document.body.textContent).not.toContain("$4");
   });
 
   it("labels empty summary cards in words instead of a bare dash", async () => {

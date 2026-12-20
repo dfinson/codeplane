@@ -197,6 +197,7 @@ export function ProjectsOverview() {
         <button
           type="button"
           onClick={() => setStatusFilter("respond")}
+          aria-pressed={statusFilter === "respond"}
           className={cn(
             "flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs transition-colors",
             statusFilter === "respond"
@@ -210,6 +211,7 @@ export function ProjectsOverview() {
         <button
           type="button"
           onClick={() => setStatusFilter("failed")}
+          aria-pressed={statusFilter === "failed"}
           className={cn(
             "flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs transition-colors",
             statusFilter === "failed"
@@ -223,6 +225,7 @@ export function ProjectsOverview() {
         <button
           type="button"
           onClick={() => setStatusFilter("active")}
+          aria-pressed={statusFilter === "active"}
           className={cn(
             "flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs transition-colors",
             statusFilter === "active"
@@ -253,7 +256,17 @@ export function ProjectsOverview() {
       />
       {filteredProjects.length === 0 ? (
         <div className="flex items-center justify-center h-32 text-muted-foreground">
-          <p className="text-sm">No Projects match &quot;{filterQuery.trim()}&quot;</p>
+          <p className="text-sm">
+            {filterQuery.trim()
+              ? <>No Projects match &quot;{filterQuery.trim()}&quot;</>
+              : statusFilter === "respond"
+                ? "No Projects are awaiting review or input"
+                : statusFilter === "failed"
+                  ? "No Projects have failed jobs"
+                  : statusFilter === "active"
+                    ? "No Projects have active jobs"
+                    : "No Projects to show"}
+          </p>
         </div>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">

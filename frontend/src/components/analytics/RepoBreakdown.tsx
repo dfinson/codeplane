@@ -47,7 +47,7 @@ export function RepoBreakdown({ repos }: { repos: AnalyticsRepos["repos"] }) {
                 <Tooltip content="Verified source USD; unknown is not zero"><span className="cursor-help border-b border-dotted border-muted-foreground/50">Cost</span></Tooltip>
               </th>
               <th className="text-right py-1.5 px-2 font-medium">
-                <Tooltip content="Verified USD per job; unavailable when currency is unknown"><span className="cursor-help border-b border-dotted border-muted-foreground/50">$/Job</span></Tooltip>
+                <Tooltip content="Verified USD per job, or premium requests per job when USD is not reported"><span className="cursor-help border-b border-dotted border-muted-foreground/50">Per job</span></Tooltip>
               </th>
               <th className="text-right py-1.5 px-2 font-medium">
                 <Tooltip content="Average wall-clock time per job"><span className="cursor-help border-b border-dotted border-muted-foreground/50">Avg Time</span></Tooltip>
@@ -66,8 +66,8 @@ export function RepoBreakdown({ repos }: { repos: AnalyticsRepos["repos"] }) {
                     {r.repo || <span className="text-muted-foreground italic">(none)</span>}
                   </td>
                   <td className="text-right py-1.5 px-2">{r.jobCount}</td>
-                  <td className="text-right py-1.5 px-2">{formatUsd(r.totalCostUsd)}</td>
-                  <td className="text-right py-1.5 px-2">{formatUsd(costPerJob)}</td>
+                  <td className="text-right py-1.5 px-2">{r.totalCostUsd == null && r.premiumRequests > 0 ? `${r.premiumRequests} premium requests` : formatUsd(r.totalCostUsd)}</td>
+                  <td className="text-right py-1.5 px-2">{costPerJob == null && r.premiumRequests > 0 && r.jobCount > 0 ? `${(r.premiumRequests / r.jobCount).toFixed(2)} premium requests` : formatUsd(costPerJob)}</td>
                   <td className="text-right py-1.5 px-2">{formatDuration(Number(r.avgDurationMs) || 0)}</td>
                   <td className="text-right py-1.5 px-2">{r.toolCalls}</td>
                 </tr>

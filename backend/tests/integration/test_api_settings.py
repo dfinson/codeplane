@@ -375,6 +375,74 @@ class TestGetRepoDetail:
         assert parents == {"job-parent": None, "job-child": "job-parent"}
 
     @pytest.mark.asyncio
+    async def test_summary_carries_native_cost_units_without_verified_usd(
+        self,
+        client: AsyncClient,
+        tmp_path: Path,
+        session_factory: async_sessionmaker[AsyncSession],
+    ) -> None:
+        from backend.models.events import new_event
+        from backend.models.session_event import EventMetadata
+        from backend.models.usage import UsageAmount
+        from backend.persistence.event_repo import EventRepository
+        from backend.persistence.telemetry_summary_repo import TelemetrySummaryRepository
+
+        created = await client.post(
+            "/api/settings/projects",
+            json={"name": "Native cost", "repoPaths": [str(tmp_path)]},
+        )
+        assert created.status_code == 201
+        repo_path = created.json()["repoPaths"][0]
+        async with session_factory() as session:
+            now = datetime.now(UTC)
+            session.add(
+                JobRow(
+                    id="job-native",
+                    repo=repo_path,
+                    project_id=created.json()["id"],
+                    prompt="Native cost",
+                    state="completed",
+                    base_ref="main",
+                    created_at=now,
+                    updated_at=now,
+                )
+            )
+            await session.flush()
+            summaries = TelemetrySummaryRepository(session)
+            await summaries.init_job("job-native", sdk="copilot", model="fixture", repo=repo_path)
+            for index, role in enumerate(("primary", "scout")):
+                usage = UsageAmount(
+                    amount="2.5",
+                    unit="copilot_cost_unit",
+                    verified=False,
+                    producer="copilot",
+                    model="fixture",
+                    job_id="job-native",
+                    execution_epoch="epoch",
+                    role=role,
+                    source="native",
+                )
+                await EventRepository(session).append(
+                    new_event(
+                        "job-native",
+                        "telemetry.usage",
+                        {"native_usage": [usage.model_dump(mode="json")]},
+                        event_id=f"native-{index}",
+                        metadata=EventMetadata(source_framework="copilot", execution_epoch="epoch"),
+                    )
+                )
+            await session.commit()
+
+        resp = await client.get(f"/api/settings/repos/{quote(repo_path, safe='')}/summary")
+
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["cost"]["totalCostUsd"] is None
+        assert sorted(u["role"] for u in data["cost"]["costUsage"]) == ["primary", "scout"]
+        (job,) = data["recentJobs"]
+        assert [(u["unit"], u["role"]) for u in job["costUsage"]] == [("copilot_cost_unit", "primary")]
+
+    @pytest.mark.asyncio
     async def test_detached_head_returns_head_string(
         self, client: AsyncClient, app: FastAPI, mock_git_service: AsyncMock, detail_repo_path: str
     ) -> None:

@@ -318,8 +318,9 @@ export function JobHeaderCard({
           </div>
         )}
         {!expanded && (
-          <div className="px-2 pb-1.5">
-            <SessionIdentityPanel job={job} />
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-4 pb-2">
+            {contextLinks}
+            <SessionIdentityPanel job={job} inline />
           </div>
         )}
       </div>

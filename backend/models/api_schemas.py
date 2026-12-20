@@ -647,6 +647,7 @@ class RepoJobSummary(CamelModel):
     total_cost_usd: float | None = None
     model: str | None = None
     parent_job_id: str | None = None
+    cost_usage: list[UsageAmount] = []
 
 
 class RepoCostSummary(CamelModel):
@@ -655,6 +656,7 @@ class RepoCostSummary(CamelModel):
     total_cost_usd: float | None = None
     total_jobs: int = 0
     total_tokens: int = 0
+    cost_usage: list[UsageAmount] = []
 
 
 class ProjectResponse(CamelModel):

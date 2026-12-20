@@ -32,6 +32,7 @@ import {
 import { LatencyBreakdown } from "./analytics/LatencyBreakdown";
 import { CostEvidence } from "./CostEvidence";
 import { sumKnown } from "../lib/currency";
+import { costLabel } from "../lib/jobCost";
 
 // ---------------------------------------------------------------------------
 // Section group — wraps children in a visually distinct card with a header
@@ -248,7 +249,7 @@ export function MetricsPanel({ jobId, isRunning = false }: { jobId: string; isRu
                 {(
                   <Tooltip content={sdkConf.costTooltip}>
                     <div>
-                      <StatCard icon={<Zap size={14} />} label="Verified USD" value={formatUsd(data.totalCost)} color="text-green-400" />
+                      <StatCard icon={<Zap size={14} />} label="Cost" value={costLabel(data.totalCost == null ? null : formatUsd(data.totalCost), data.costUsage, { allRoles: true }) ?? formatUsd(null)} color="text-green-400" />
                     </div>
                   </Tooltip>
                 )}

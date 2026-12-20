@@ -16,6 +16,7 @@ from backend.services.analytics.analytics_service import AnalyticsService
 def _mock_analytics_svc(**overrides: object) -> AnalyticsService:
     """Build a mock AnalyticsService with sensible defaults."""
     svc = AsyncMock(spec=AnalyticsService)
+    svc.cost_usage.return_value = []
     for name, value in overrides.items():
         getattr(svc, name).return_value = value
     return svc

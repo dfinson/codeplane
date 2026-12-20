@@ -11,6 +11,7 @@ import { Spinner } from "../ui/spinner";
 import { formatRelativeTime, formatUsd, formatDuration, downloadCsv, STATUS_COLORS } from "./helpers";
 import { CsvButton } from "./CsvButton";
 import { pathBasename } from "../../lib/paths";
+import { costLabel } from "../../lib/jobCost";
 
 // ---------------------------------------------------------------------------
 // Jobs table
@@ -131,7 +132,7 @@ export function JobsTable({ period }: { period: number }) {
                   </span>
                 </td>
                 <td className="text-right py-1.5 px-2">
-                  <Tooltip content="Verified source USD; unknown is not zero"><span className="cursor-help">{formatUsd(j.total_cost_usd)}</span></Tooltip>
+                  <Tooltip content="Verified USD plus native Copilot cost units and premium requests, never converted"><span className="cursor-help">{costLabel(j.total_cost_usd == null ? null : formatUsd(j.total_cost_usd), j.cost_usage) ?? formatUsd(null)}</span></Tooltip>
                 </td>
                 <td className="text-right py-1.5 px-2">{formatDuration(j.duration_ms || 0)}</td>
                 <td className="text-right py-1.5 px-2 text-muted-foreground" title={when || undefined}>{when ? formatRelativeTime(when) : "—"}</td>

@@ -139,6 +139,7 @@ async def test_new_usage_projects_currency_and_estimates_separately(session_fact
 async def test_mixed_currency_native_roles_and_unknown_attribution_reach_api(session_factory):
     from backend.api.analytics import (
         analytics_job_context,
+        analytics_model_comparison,
         analytics_models,
         analytics_overview,
         analytics_repos,
@@ -206,6 +207,18 @@ async def test_mixed_currency_native_roles_and_unknown_attribution_reach_api(ses
         assert (await analytics_job_context("job-1", svc)).job.cost == 0.5
         assert (await analytics_yield(svc, 7, None)).total_cost_usd == 0.5
         assert (await retry_cost_summary(svc, 7)).retry_cost_usd is None
+        scoped = await analytics_model_comparison(svc, 7, "/test")
+        assert {(u.unit, u.role) for u in scoped.cost_usage} == {
+            ("copilot_cost_unit", "primary"),
+            ("USD", "primary"),
+            ("copilot_cost_unit", "scout"),
+        }
+        assert (await analytics_model_comparison(svc, 7, "/elsewhere")).cost_usage == []
+        job_rows = await svc.query_jobs(period_days=7)
+        assert {(u["unit"], u["role"]) for u in job_rows[0]["cost_usage"]} == {
+            ("copilot_cost_unit", "primary"),
+            ("USD", "primary"),
+        }
         assert (await svc.sidecar_cost_breakdown(period_days=7))[0]["total_cost_usd"] is None
         assert (await svc.cost_drivers_for_job("job-1"))[0]["cost_usd"] is None
         assert (await svc.file_cost_for_job("job-1"))[0]["cost_usd"] is None

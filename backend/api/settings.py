@@ -179,10 +179,29 @@ async def get_repo_summary(
                 .first()
             )
             if cost_row:
+                from backend.persistence.telemetry_summary_repo import TelemetrySummaryRepository
+
+                usage_repo = TelemetrySummaryRepository(session)
+                period_ids = list(
+                    await session.scalars(
+                        currency_query(
+                            "SELECT DISTINCT job_id FROM job_telemetry_summary"
+                            " WHERE repo = :repo AND session_kind = 'job'"
+                            " AND created_at >= datetime('now', '-7 days')"
+                        ),
+                        {"repo": resolved},
+                    )
+                )
+                period_usage = await usage_repo.batch_cost_usage(period_ids, all_roles=True)
+                recent_usage = await usage_repo.batch_cost_usage([job.id for job in recent_jobs])
+                recent_jobs = [
+                    job.model_copy(update={"cost_usage": recent_usage.get(job.id, [])}) for job in recent_jobs
+                ]
                 cost_summary = RepoCostSummary(
                     total_cost_usd=optional_float(cost_row["total_cost_usd"]),
                     total_jobs=int(cost_row["total_jobs"]),
                     total_tokens=int(cost_row["total_tokens"]),
+                    cost_usage=[usage for values in period_usage.values() for usage in values],
                 )
     except Exception:
         log.warning("repo_summary.jobs_query_failed", repo=resolved, exc_info=True)

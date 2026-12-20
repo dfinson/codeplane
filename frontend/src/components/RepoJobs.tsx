@@ -6,6 +6,9 @@ import { JobLineage, type LineageJob } from "./JobLineage";
 import { Spinner } from "./ui/spinner";
 import { cn } from "../lib/utils";
 import { selectClassName } from "./ui/select";
+import { NO_USD_TITLE, UNKNOWN_USD } from "../lib/currency";
+import { costLabel } from "../lib/jobCost";
+import type { UsageAmount } from "../api/types";
 
 function stateColor(state: string): string {
   switch (state) {
@@ -24,8 +27,7 @@ function stateColor(state: string): string {
   }
 }
 
-function formatCost(usd: number | null | undefined): string {
-  if (usd == null) return "\u2014";
+function formatCost(usd: number): string {
   if (usd === 0) return "$0.00";
   if (usd < 0.01) return "<$0.01";
   return `$${usd.toFixed(2)}`;
@@ -45,7 +47,8 @@ interface JobRow {
   title?: string;
   status: string;
   model?: string;
-  total_cost_usd?: number;
+  total_cost_usd?: number | null;
+  cost_usage?: UsageAmount[];
   input_tokens?: number;
   output_tokens?: number;
   duration_ms?: number;
@@ -136,7 +139,8 @@ export function RepoJobs() {
                     {job.model || "—"}
                   </td>
                   <td className="px-4 py-2.5 text-xs text-right text-muted-foreground">
-                    {formatCost(job.total_cost_usd)}
+                    {costLabel(job.total_cost_usd == null ? null : formatCost(job.total_cost_usd), job.cost_usage)
+                      ?? <span title={NO_USD_TITLE}>{UNKNOWN_USD}</span>}
                   </td>
                   <td className="px-4 py-2.5 text-xs text-right text-muted-foreground">
                     {(job.input_tokens || 0) + (job.output_tokens || 0) > 0

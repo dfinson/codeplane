@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Plus, AlertTriangle } from "lucide-react";
-import { useStore, enrichJob } from "../store";
+import { useStore, beginJobRead } from "../store";
 import type { JobSummary } from "../store";
 import { fetchJobs, fetchScorecard } from "../api/client";
 import { KanbanBoard } from "./KanbanBoard";
@@ -42,38 +42,52 @@ function QuotaWarningBanner() {
   );
 }
 
+const PAGE_SIZE = 100;
+
 export function DashboardScreen() {
   const navigate = useNavigate();
   const hasJobs = useStore((state) => Object.keys(state.jobs).length > 0);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
-    fetchJobs({ limit: 100, archived: false })
-      .then((result) => {
+    setLoading(true);
+    setLoadError(null);
+    (async () => {
+      let cursor: string | null = null;
+      do {
+        const readSeq = beginJobRead();
+        const result = await fetchJobs({ limit: PAGE_SIZE, archived: false, cursor: cursor ?? undefined });
         if (cancelled) return;
-        useStore.setState((state) => {
-          const updated = { ...state.jobs };
-          for (const job of result.items) updated[job.id] = enrichJob(job as JobSummary);
-          return { jobs: updated };
-        });
-      })
+        useStore.getState().upsertJobs(result.items as JobSummary[], readSeq);
+        cursor = result.hasMore ? result.cursor : null;
+      } while (cursor);
+    })()
       .catch((err) => {
-        if (!cancelled) console.error("Failed to fetch jobs", err);
+        if (!cancelled) setLoadError(err instanceof Error ? err.message : String(err));
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
       });
     return () => { cancelled = true; };
-  }, []);
+  }, [attempt]);
 
   if (loading && !hasJobs) return <KanbanSkeleton />;
 
   return (
     <div>
       <QuotaWarningBanner />
+      {loadError && (
+        <div role="alert" className="rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-2.5 mb-4 flex items-center gap-3 text-sm">
+          <AlertTriangle size={16} className="text-destructive shrink-0" aria-hidden="true" />
+          <span className="flex-1 text-foreground">Couldn't load jobs: {loadError}</span>
+          <Button size="sm" variant="outline" onClick={() => setAttempt((n) => n + 1)}>Retry</Button>
+        </div>
+      )}
       <div className="flex items-center justify-between mb-4">
-        <h3 className="text-lg font-semibold text-foreground">Jobs</h3>
+        <h1 className="text-lg font-semibold text-foreground">Jobs</h1>
         <Button size="sm" className="hidden md:inline-flex" onClick={() => navigate("/jobs/new")}>
           <Plus size={16} />
           New Job

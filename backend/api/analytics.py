@@ -369,7 +369,12 @@ async def analytics_model_comparison(
 ) -> ModelComparisonResponse:
     """Per-model comparison with resolution data joined from jobs table."""
     rows = await svc.model_comparison(period_days=period, repo=repo)
-    return ModelComparisonResponse(period=period, repo=repo, models=rows)
+    return ModelComparisonResponse(
+        period=period,
+        repo=repo,
+        models=rows,
+        cost_usage=await svc.cost_usage(period_days=period, repo=repo),
+    )
 
 
 @router.get("/analytics/job-context/{job_id}", response_model=JobContextResponse)

@@ -1,4 +1,4 @@
-import { useState, useMemo, useRef } from "react";
+import { useState, useMemo, useRef, useEffect, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useHotkeys } from "react-hotkeys-hook";
 import { Search, ArrowDownUp } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
@@ -73,6 +73,55 @@ export function KanbanBoard() {
 
   const currentSortLabel = SORT_OPTIONS.find((o) => o.key === sort)!.label;
 
+  const sortRef = useRef<HTMLDivElement>(null);
+  const sortButtonRef = useRef<HTMLButtonElement>(null);
+  const optionRefs = useRef<(HTMLButtonElement | null)[]>([]);
+
+  const closeSort = (returnFocus: boolean) => {
+    setSortOpen(false);
+    if (returnFocus) sortButtonRef.current?.focus();
+  };
+
+  const chooseSort = (key: SortKey) => {
+    setSort(key);
+    closeSort(true);
+  };
+
+  useEffect(() => {
+    if (!sortOpen) return;
+    const selected = SORT_OPTIONS.findIndex((o) => o.key === sort);
+    optionRefs.current[Math.max(selected, 0)]?.focus();
+    const onPointerDown = (e: PointerEvent) => {
+      if (sortRef.current && !sortRef.current.contains(e.target as Node)) closeSort(false);
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => document.removeEventListener("pointerdown", onPointerDown);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sortOpen]);
+
+  const onSortListKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    const current = optionRefs.current.findIndex((el) => el === document.activeElement);
+    const last = SORT_OPTIONS.length - 1;
+    let next: number | null = null;
+    if (e.key === "ArrowDown") next = current >= last ? 0 : current + 1;
+    else if (e.key === "ArrowUp") next = current <= 0 ? last : current - 1;
+    else if (e.key === "Home") next = 0;
+    else if (e.key === "End") next = last;
+    else if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      closeSort(true);
+      return;
+    } else if (e.key === "Tab") {
+      closeSort(false);
+      return;
+    }
+    if (next != null) {
+      e.preventDefault();
+      optionRefs.current[next]?.focus();
+    }
+  };
+
   return (
     <div className="flex flex-col gap-3 h-[calc(100dvh-140px)] max-md:hidden">
       {/* Toolbar */}
@@ -98,12 +147,19 @@ export function KanbanBoard() {
             </kbd>
           )}
         </div>
-        <div className="relative">
+        <div className="relative" ref={sortRef}>
           <Button
+            ref={sortButtonRef}
             variant="outline"
             size="sm"
             className="h-8 gap-1.5 text-xs"
             onClick={() => setSortOpen((v) => !v)}
+            onKeyDown={(e) => {
+              if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                e.preventDefault();
+                setSortOpen(true);
+              }
+            }}
             aria-haspopup="listbox"
             aria-expanded={sortOpen}
             aria-label={`Sort by: ${currentSortLabel}`}
@@ -112,14 +168,21 @@ export function KanbanBoard() {
             {currentSortLabel}
           </Button>
           {sortOpen && (
-            <div role="listbox" aria-label="Sort options" className="absolute right-0 top-full mt-1 z-50 min-w-[160px] rounded-md border border-border bg-popover shadow-md py-1">
-              {SORT_OPTIONS.map((opt) => (
+            <div
+              role="listbox"
+              aria-label="Sort options"
+              onKeyDown={onSortListKeyDown}
+              className="absolute right-0 top-full mt-1 z-50 min-w-[160px] rounded-md border border-border bg-popover shadow-md py-1"
+            >
+              {SORT_OPTIONS.map((opt, i) => (
                 <button
                   key={opt.key}
+                  ref={(el) => { optionRefs.current[i] = el; }}
                   role="option"
                   aria-selected={sort === opt.key}
-                  className={`w-full text-left px-3 py-1.5 text-xs hover:bg-accent transition-colors ${sort === opt.key ? "text-primary font-medium" : "text-foreground"}`}
-                  onClick={() => { setSort(opt.key); setSortOpen(false); }}
+                  tabIndex={sort === opt.key ? 0 : -1}
+                  className={`w-full text-left px-3 py-1.5 text-xs hover:bg-accent focus:bg-accent focus:outline-none transition-colors ${sort === opt.key ? "text-primary font-medium" : "text-foreground"}`}
+                  onClick={() => chooseSort(opt.key)}
                 >
                   {opt.label}
                 </button>

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { AlertCircle, ArrowLeft, CheckCircle2, Link2, MessageSquare, Play, Send, Unlink } from "lucide-react";
 import { toast } from "sonner";
@@ -161,11 +161,6 @@ export function ProjectChats() {
         if (cancelled || listRequest.current !== request) return;
         setChats(chatResponse.items);
         setProjects(projectResponse.items);
-        if (chatId) {
-          const deepLinked = chatResponse.items.find((chat) => chat.id === chatId);
-          if (deepLinked) void selectChat(deepLinked);
-          else toast.error("Chat not found in this Project.");
-        }
       })
       .catch(() => {
         if (!cancelled && listRequest.current === request) {
@@ -184,7 +179,22 @@ export function ProjectChats() {
       cancelled = true;
       invalidateSelection();
     };
-  }, [chatId, invalidateSelection, projectId, selectChat, reload]);
+  }, [invalidateSelection, projectId, reload]);
+
+  // Selecting from the URL is separate from loading the list, so moving between
+  // chats does not refetch the list. A layout effect selects before paint, so a
+  // deep link never shows the list first.
+  const missingChatToast = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    if (loading || listError || !chatId || selected?.id === chatId) return;
+    const target = chats.find((chat) => chat.id === chatId);
+    if (target) {
+      void selectChat(target);
+    } else if (missingChatToast.current !== chatId) {
+      missingChatToast.current = chatId;
+      toast.error("Chat not found in this Project.");
+    }
+  }, [chatId, chats, listError, loading, selectChat, selected?.id]);
 
   useEffect(() => {
     const request = ++taskLinksRequest.current;
@@ -210,9 +220,19 @@ export function ProjectChats() {
   const actionRepos = projects.find((project) => project.id === actionProjectId)?.repoPaths ?? [];
   const effectiveLaunchRepo = launchRepo || (actionRepos.length === 1 ? actionRepos[0] ?? "" : "");
 
+  // Follow new messages only while the reader is already near the bottom, so
+  // reading history is not interrupted. Switching chats always starts at the end.
+  const pinnedToBottom = useRef(true);
+  const lastScrolledChat = useRef<string | null>(null);
   useEffect(() => {
     const pane = messagesScrollRef.current;
-    if (pane) pane.scrollTop = pane.scrollHeight;
+    if (!pane) return;
+    const chatChanged = lastScrolledChat.current !== (selected?.id ?? null);
+    lastScrolledChat.current = selected?.id ?? null;
+    if (chatChanged || pinnedToBottom.current) {
+      pane.scrollTop = pane.scrollHeight;
+      pinnedToBottom.current = true;
+    }
   }, [messages, selected?.id]);
 
   function chatUrl(chat: Chat): string {
@@ -406,7 +426,7 @@ export function ProjectChats() {
   const listUrl = projectId ? `/projects/id/${encodeURIComponent(projectId)}/chats` : "/chats";
   // On phones only one pane shows. A chat id that did not resolve falls back to
   // the list so the user is never left on an empty pane with no way back.
-  const showConversation = Boolean(chatId && selected);
+  const showConversation = Boolean(chatId && (selected?.id === chatId || chats.some((chat) => chat.id === chatId)));
 
   return (
     // The floor keeps the message area usable on short screens; the page
@@ -608,7 +628,15 @@ export function ProjectChats() {
                 </section>
               </header>
 
-              <div ref={messagesScrollRef} data-testid="chat-messages" className="min-h-0 flex-1 overflow-y-auto px-4" aria-live="polite">
+              <div
+                ref={messagesScrollRef}
+                data-testid="chat-messages"
+                className="min-h-0 flex-1 overflow-y-auto px-4"
+                onScroll={(event) => {
+                  const pane = event.currentTarget;
+                  pinnedToBottom.current = pane.scrollHeight - pane.scrollTop - pane.clientHeight < 80;
+                }}
+              >
                 {messagesLoading ? (
                   <p role="status" className="py-6 text-sm text-muted-foreground">Loading messages...</p>
                 ) : messagesError ? (

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { sumKnown } from "../lib/currency";
+import { costLabel } from "../lib/jobCost";
 import { useParams, Link, Navigate, useOutletContext } from "react-router-dom";
 import type { RepoLayoutOutletContext } from "./RepoLayout";
 import {
@@ -48,8 +49,7 @@ function stateColor(state: string): string {
   }
 }
 
-function formatCost(usd: number | null | undefined): string {
-  if (usd == null) return "\u2014";
+function formatCost(usd: number): string {
   if (usd === 0) return "$0.00";
   if (usd < 0.01) return "<$0.01";
   return `$${usd.toFixed(2)}`;
@@ -113,6 +113,7 @@ export function RepoOverview() {
                 totalCostUsd: sumKnown(summaries.map(item => item.cost.totalCostUsd)),
                 totalJobs: summaries.reduce((total, item) => total + item.cost.totalJobs, 0),
                 totalTokens: summaries.reduce((total, item) => total + item.cost.totalTokens, 0),
+                costUsage: summaries.flatMap((item) => item.cost.costUsage ?? []),
               },
             });
             if (failures > 0) toast.error(`${failures} repository summaries could not be loaded`);
@@ -159,6 +160,9 @@ export function RepoOverview() {
   const jobsUrl = linkRepo ? `${projectUrl}/repos/${encodeURIComponent(linkRepo)}/jobs` : `${projectUrl}/board`;
   const costUrl = linkRepo ? `${projectUrl}/repos/${encodeURIComponent(linkRepo)}/cost` : `${projectUrl}/settings`;
   const knownCost = summary?.cost.totalCostUsd;
+  const costText = summary
+    ? costLabel(knownCost == null ? null : formatCost(knownCost), summary.cost.costUsage, { allRoles: true })
+    : null;
 
   return (
     <div className="space-y-5">
@@ -241,11 +245,10 @@ export function RepoOverview() {
                   <span className={cn("text-xs", stateColor(job.state))}>
                     {job.state}
                   </span>
-                  {job.totalCostUsd != null && (job.totalCostUsd ?? -1) > 0 && (
-                    <span className="text-xs text-muted-foreground">
-                      {formatCost(job.totalCostUsd)}
-                    </span>
-                  )}
+                  {(() => {
+                    const label = costLabel(job.totalCostUsd != null && job.totalCostUsd > 0 ? formatCost(job.totalCostUsd) : null, job.costUsage);
+                    return label ? <span className="text-xs text-muted-foreground">{label}</span> : null;
+                  })()}
                   <time dateTime={job.createdAt} title={formatDateTime(job.createdAt)} className="text-xs text-muted-foreground">
                     {timeAgo(job.createdAt)}
                   </time>
@@ -265,19 +268,19 @@ export function RepoOverview() {
             <span className="text-xs text-muted-foreground">All repositories</span>
           </div>
           <div className="space-y-2">
-            {knownCost == null ? (
+            {costText == null ? (
               <p className="text-sm text-muted-foreground">
-                {summary.cost.totalJobs === 0 ? "No spend in the last 7 days" : "USD cost not reported for these jobs"}
+                {summary.cost.totalJobs === 0 ? "No spend in the last 7 days" : "No cost reported for these jobs"}
               </p>
             ) : (
-              <div className="text-2xl font-bold text-foreground">{formatCost(knownCost)}</div>
+              <div className="text-2xl font-bold text-foreground">{costText}</div>
             )}
             <div className="flex items-center gap-4">
               <StatBadge icon={Briefcase} label="Jobs" value={summary.cost.totalJobs} />
               <StatBadge icon={Activity} label="Tokens" value={summary.cost.totalTokens.toLocaleString()} />
             </div>
             <Link to={costUrl} className="inline-flex text-xs text-muted-foreground hover:text-foreground transition-colors">
-              View cost →
+              {linkRepo && project.repoPaths.length > 1 ? `View ${pathBasename(linkRepo)} cost →` : "View cost →"}
             </Link>
           </div>
         </div>

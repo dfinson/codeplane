@@ -12,7 +12,7 @@ import type { DiffFileModel } from "../api/types";
 import { useIsMobile } from "../hooks/useIsMobile";
 import { Spinner } from "./ui/spinner";
 import { cn } from "../lib/utils";
-import { scaledPx } from "../lib/fontScale";
+import { useScaledPx } from "../lib/fontScale";
 import { lazyRetry } from "../lib/lazyRetry";
 
 const MobileSyntaxView = lazyRetry(() => import("./MobileSyntaxView"));
@@ -234,6 +234,7 @@ export default function WorkspaceBrowser({ jobId }: Props) {
   const [fileContent, setFileContent] = useState<string | null>(null);
   const [fileLoading, setFileLoading] = useState(false);
   const isMobile = useIsMobile();
+  const editorFontSize = useScaledPx(13);
   const [mdMode, setMdMode] = useState<"preview" | "raw">("preview");
 
   // Monaco editor refs for diff decoration management
@@ -490,7 +491,7 @@ export default function WorkspaceBrowser({ jobId }: Props) {
                   domReadOnly: true,
                   minimap: { enabled: !isMobile },
                   scrollBeyondLastLine: false,
-                  fontSize: scaledPx(13),
+                  fontSize: editorFontSize,
                   lineNumbersMinChars: 3,
                   glyphMargin: false,
                   lineDecorationsWidth: 4,

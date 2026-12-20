@@ -70,7 +70,7 @@ describe("RepoOverview", () => {
       </MemoryRouter>,
     );
 
-    expect(await screen.findByRole("link", { name: "View cost →" })).toHaveAttribute(
+    expect(await screen.findByRole("link", { name: "View web cost →" })).toHaveAttribute(
       "href",
       `/projects/id/project-1/repos/${encodeURIComponent("/repo/web")}/cost`,
     );

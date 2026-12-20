@@ -55,15 +55,17 @@ class AnalyticsService:
 
         return await TelemetryAnalyticsRepository(self._session).aggregate(period_days=period_days)
 
-    async def cost_usage(self, *, period_days: int) -> list[UsageAmount]:
+    async def cost_usage(self, *, period_days: int, repo: str | None = None) -> list[UsageAmount]:
         from backend.persistence.currency_projection import currency_query
         from backend.persistence.telemetry_summary_repo import TelemetrySummaryRepository
 
+        repo_filter = " AND repo = :repo" if repo else ""
         ids = await self._session.scalars(
             currency_query(
-                "SELECT DISTINCT job_id FROM job_telemetry_summary WHERE created_at >= datetime('now', :offset)"
+                "SELECT DISTINCT job_id FROM job_telemetry_summary"
+                f" WHERE created_at >= datetime('now', :offset){repo_filter}"
             ),
-            {"offset": f"-{int(period_days)} days"},
+            {"offset": f"-{int(period_days)} days", "repo": repo},
         )
         by_job = await TelemetrySummaryRepository(self._session).batch_cost_usage(list(ids), all_roles=True)
         return [usage for values in by_job.values() for usage in values]
@@ -95,10 +97,12 @@ class AnalyticsService:
         desc: bool = True,
         limit: int = 50,
         offset: int = 0,
-    ) -> list[TelemetrySummaryRow]:
+    ) -> list[dict[str, Any]]:
+        """Return telemetry rows, each with its primary-role native ``cost_usage``."""
         from backend.persistence.telemetry_analytics_repo import TelemetryAnalyticsRepository
+        from backend.persistence.telemetry_summary_repo import TelemetrySummaryRepository
 
-        return await TelemetryAnalyticsRepository(self._session).query(
+        rows = await TelemetryAnalyticsRepository(self._session).query(
             period_days=period_days,
             sdk=sdk,
             model=model,
@@ -109,6 +113,15 @@ class AnalyticsService:
             limit=limit,
             offset=offset,
         )
+        job_ids = [str(row["job_id"]) for row in rows]
+        usage_by_job = await TelemetrySummaryRepository(self._session).batch_cost_usage(job_ids) if job_ids else {}
+        return [
+            {
+                **row,
+                "cost_usage": [u.model_dump(mode="json") for u in usage_by_job.get(str(row["job_id"]), [])],
+            }
+            for row in rows
+        ]
 
     async def scorecard(self, *, period_days: int) -> dict[str, Any]:
         from backend.persistence.telemetry_analytics_repo import TelemetryAnalyticsRepository

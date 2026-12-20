@@ -10,13 +10,23 @@ import { Spinner } from "./ui/spinner";
 import { Tooltip } from "./ui/tooltip";
 import { CostEvidence } from "./CostEvidence";
 import { selectClassName } from "./ui/select";
-import { sumKnown } from "../lib/currency";
+import { NO_USD_TITLE, UNKNOWN_USD, sumKnown } from "../lib/currency";
+import { costLabel } from "../lib/jobCost";
+import type { UsageAmount } from "../api/types";
 
-function formatCost(usd: number | null | undefined): string {
-  if (usd == null) return "\u2014";
+function formatCost(usd: number): string {
   if (usd === 0) return "$0";
   if (usd < 0.01) return "<$0.01";
   return `$${usd.toFixed(2)}`;
+}
+
+function modelUsage(usage: UsageAmount[], model: string): UsageAmount[] {
+  return usage.filter((item) => item.model === model);
+}
+
+function CostCell({ usd, usage, perCount }: { usd: number | null | undefined; usage?: UsageAmount[]; perCount?: number }) {
+  const label = costLabel(usd == null ? null : formatCost(usd), usage, { allRoles: true, perCount });
+  return label ?? <span title={NO_USD_TITLE}>{UNKNOWN_USD}</span>;
 }
 
 export function RepoCost() {
@@ -29,6 +39,7 @@ export function RepoCost() {
   const [yieldData, setYieldData] = useState<YieldCategoryRow[]>([]);
   const [totalCost, setTotalCost] = useState<number | null>(null);
   const [totalJobs, setTotalJobs] = useState(0);
+  const [costUsage, setCostUsage] = useState<UsageAmount[]>([]);
 
   useEffect(() => {
     if (!decoded) return;
@@ -44,6 +55,7 @@ export function RepoCost() {
         setYieldData(yieldRes.categories);
         setTotalCost(sumKnown(modelRes.models.map(m => m.totalCostUsd)));
         setTotalJobs(modelRes.models.reduce((s, m) => s + (m.jobCount || 0), 0));
+        setCostUsage(modelRes.costUsage ?? []);
       })
       .catch(() => { if (!ignore) toast.error("Failed to load cost data"); })
       .finally(() => { if (!ignore) setLoading(false); });
@@ -76,8 +88,10 @@ export function RepoCost() {
           {/* Summary cards */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div className="rounded-lg border border-border bg-card p-4 text-center">
-              <p className="text-2xl font-bold text-foreground">{totalCost == null ? "Not reported" : formatCost(totalCost)}</p>
-              <p className="text-xs text-muted-foreground">Verified USD subtotal ({period}d)</p>
+              <p className="text-2xl font-bold text-foreground">{costLabel(totalCost == null ? null : formatCost(totalCost), costUsage, { allRoles: true }) ?? "Not reported"}</p>
+              <Tooltip content="Verified USD plus native Copilot cost units and premium requests, kept separate and never converted.">
+                <p className="text-xs text-muted-foreground cursor-help">Cost ({period}d)</p>
+              </Tooltip>
             </div>
             <div className="rounded-lg border border-border bg-card p-4 text-center">
               <p className="text-2xl font-bold text-foreground">{totalJobs}</p>
@@ -85,14 +99,16 @@ export function RepoCost() {
             </div>
             <div className="rounded-lg border border-border bg-card p-4 text-center">
               <p className="text-2xl font-bold text-foreground">
-                {totalJobs === 0 ? "No jobs" : totalCost == null ? "Not reported" : formatCost(totalCost / totalJobs)}
+                {totalJobs === 0
+                  ? "No jobs"
+                  : costLabel(totalCost == null ? null : formatCost(totalCost / totalJobs), costUsage, { allRoles: true, perCount: totalJobs }) ?? "Not reported"}
               </p>
-              <Tooltip content="Verified USD subtotal divided by all jobs, including jobs without USD evidence.">
-                <p className="text-xs text-muted-foreground cursor-help">Verified USD per job</p>
+              <Tooltip content="Cost divided by all jobs in the period, including jobs without cost evidence.">
+                <p className="text-xs text-muted-foreground cursor-help">Cost per job</p>
               </Tooltip>
             </div>
           </div>
-          <CostEvidence />
+          <CostEvidence usage={costUsage} />
 
           {/* Model comparison */}
           {models.length > 0 && (
@@ -108,10 +124,10 @@ export function RepoCost() {
                   <tr className="border-b border-border text-xs text-muted-foreground">
                     <th className="text-left px-4 py-2 font-medium">Model</th>
                     <th className="text-right px-4 py-2 font-medium">Jobs</th>
-                    <th className="text-right px-4 py-2 font-medium">Verified USD subtotal</th>
+                    <th className="text-right px-4 py-2 font-medium">Cost</th>
                     <th className="text-right px-4 py-2 font-medium">
-                      <Tooltip content="Average over jobs with verified USD evidence; jobs with unknown USD are excluded.">
-                        <span className="cursor-help">Average verified USD</span>
+                      <Tooltip content="Verified USD averages only jobs with USD evidence. Native units average over all jobs of the model.">
+                        <span className="cursor-help">Average per job</span>
                       </Tooltip>
                     </th>
                     <th className="text-right px-4 py-2 font-medium">Requests</th>
@@ -122,8 +138,8 @@ export function RepoCost() {
                     <tr key={m.model} className="border-b border-border/50">
                       <td className="px-4 py-2 text-foreground font-medium truncate max-w-[12rem]">{m.model}</td>
                       <td className="px-4 py-2 text-right text-muted-foreground">{m.jobCount}</td>
-                      <td className="px-4 py-2 text-right text-muted-foreground">{formatCost(m.totalCostUsd)}</td>
-                      <td className="px-4 py-2 text-right text-muted-foreground">{formatCost(m.avgCost)}</td>
+                      <td className="px-4 py-2 text-right text-muted-foreground"><CostCell usd={m.totalCostUsd} usage={modelUsage(costUsage, m.model)} /></td>
+                      <td className="px-4 py-2 text-right text-muted-foreground"><CostCell usd={m.avgCost} usage={modelUsage(costUsage, m.model)} perCount={m.jobCount} /></td>
                       <td className="px-4 py-2 text-right text-muted-foreground">{m.premiumRequests.toLocaleString()}</td>
                     </tr>
                   ))}
@@ -150,7 +166,7 @@ export function RepoCost() {
                       />
                     </div>
                     <span className="text-xs text-muted-foreground w-16 text-right">
-                      {formatCost(cat.totalCostUsd)}
+                      <CostCell usd={cat.totalCostUsd} />
                     </span>
                     <span className="text-xs text-muted-foreground w-10 text-right">
                       {cat.jobCount}

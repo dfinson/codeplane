@@ -11,7 +11,7 @@ import { Spinner } from "./ui/spinner";
 import { Tooltip } from "./ui/tooltip";
 import { Button } from "./ui/button";
 import { cn } from "../lib/utils";
-import { scaledPx } from "../lib/fontScale";
+import { useScaledPx } from "../lib/fontScale";
 import { diffPathsMatch, findDiffPath } from "../lib/paths";
 import { editorHunkRanges, resolveAnchorReveal } from "../lib/diffEditorLines";
 import { MicButton } from "./VoiceButton";
@@ -83,6 +83,7 @@ export default function DiffViewer({ jobId, jobState, onAskSent, stepFilter, onC
   const recipeRun = useStore((state) => state.recipeCurrentRuns[jobId]);
   const allDiffs = useStore(selectJobDiffs(jobId));
   const isMobile = useIsMobile();
+  const editorFontSize = useScaledPx(isMobile ? 12 : 13);
   const [selectedIdx, setSelectedIdx] = useState(0);
   const [showAllChanges, setShowAllChanges] = useState(false);
   const [mobileFilePickerOpen, setMobileFilePickerOpen] = useState(false);
@@ -838,7 +839,7 @@ export default function DiffViewer({ jobId, jobState, onAskSent, stepFilter, onC
                 minimap: { enabled: !isMobile },
                 renderSideBySide: splitView && !isMobile,
                 scrollBeyondLastLine: false,
-                fontSize: scaledPx(isMobile ? 12 : 13),
+                fontSize: editorFontSize,
                 lineNumbersMinChars: 3,
                 glyphMargin: true,
                 lineDecorationsWidth: 4,

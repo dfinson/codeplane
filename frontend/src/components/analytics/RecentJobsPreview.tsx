@@ -6,6 +6,7 @@ import { Spinner } from "../ui/spinner";
 import { Badge } from "../ui/badge";
 import { formatRelativeTime, formatUsd, STATUS_COLORS } from "./helpers";
 import { pathBasename } from "../../lib/paths";
+import { costLabel } from "../../lib/jobCost";
 
 const PREVIEW_COUNT = 5;
 
@@ -56,7 +57,7 @@ export function RecentJobsPreview({ period }: { period: number }) {
                   <span className="text-muted-foreground w-16 shrink-0 truncate">{j.status}</span>
                   <span className="truncate flex-1 font-medium">{repoName}</span>
                   <Badge variant="outline" className="text-[0.6875rem] shrink-0">{j.model || j.sdk}</Badge>
-                  <span className="text-muted-foreground w-14 text-right shrink-0">{formatUsd(j.total_cost_usd)}</span>
+                  <span className="text-muted-foreground text-right shrink-0 whitespace-nowrap">{costLabel(j.total_cost_usd == null ? null : formatUsd(j.total_cost_usd), j.cost_usage) ?? formatUsd(null)}</span>
                   <span className="text-muted-foreground w-16 text-right shrink-0">{when ? formatRelativeTime(when) : "—"}</span>
                 </button>
               </li>

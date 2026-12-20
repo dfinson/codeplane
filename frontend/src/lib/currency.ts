@@ -1,5 +1,11 @@
-/** Placeholder for missing currency evidence. Missing is never shown as measured zero. */
+/**
+ * Placeholder for missing USD evidence. Missing is never shown as measured zero, and
+ * native units (Copilot cost units, premium requests) are shown by callers instead.
+ */
 export const UNKNOWN_USD = "\u2014";
+
+/** Tooltip for the missing-USD placeholder. */
+export const NO_USD_TITLE = "No verified USD reported";
 
 /** Null is missing currency evidence, never measured zero. */
 export function formatUsd(value: number | null | undefined): string {
