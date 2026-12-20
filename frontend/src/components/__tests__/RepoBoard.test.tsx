@@ -113,6 +113,7 @@ it("shows all board columns even when following an old attention link", async ()
   expect(screen.getByRole("region", { name: "In Progress" })).toBeInTheDocument();
   expect(screen.getByRole("region", { name: "Failed" })).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Refresh attention queue" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("heading", { level: 1 })).not.toBeInTheDocument();
 });
 
 it("refreshes attention on reconnect and automatically retries failed reads", async () => {

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams, Link, useOutletContext } from "react-router-dom";
-import { ArrowLeft, Settings, GitBranch, Globe, Plus, Trash2 } from "lucide-react";
+import { GitBranch, Globe, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import {
   fetchProject,
@@ -182,32 +182,15 @@ export function RepoSettings() {
 
   if (loadError) {
     return (
-      <div role="alert" className="max-w-4xl mx-auto rounded-lg border border-red-500/40 bg-card p-8 text-center">
-        <h1 className="text-lg font-semibold">Unable to load Project settings</h1>
+      <div role="alert" className="max-w-4xl rounded-lg border border-red-500/40 bg-card p-8 text-center">
+        <h2 className="text-lg font-semibold">Unable to load Project settings</h2>
         <p className="mt-2 text-sm text-muted-foreground">{loadError}</p>
       </div>
     );
   }
 
   return (
-    <div className="max-w-4xl mx-auto space-y-5">
-      <div className="flex items-center gap-3">
-        <Link
-          to={`/projects/id/${encodeURIComponent(projectId ?? "")}`}
-          className="p-1.5 rounded-md hover:bg-accent text-muted-foreground hover:text-foreground transition-colors"
-          aria-label="Back to overview"
-        >
-          <ArrowLeft size={18} />
-        </Link>
-        <div className="flex-1 min-w-0">
-          <h1 className="text-lg font-semibold flex items-center gap-2">
-            <Settings size={16} className="text-muted-foreground" />
-            Project Settings
-          </h1>
-          <p className="text-sm text-muted-foreground truncate">{project?.name ?? ""}</p>
-        </div>
-      </div>
-
+    <div className="max-w-4xl space-y-5">
       {!project ? (
         <div className="rounded-lg border border-border bg-card p-8 text-center text-muted-foreground">
           Project details unavailable

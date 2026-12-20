@@ -22,6 +22,7 @@ vi.mock("sonner", () => ({
 
 import {
   attachChatToChain,
+  createChat,
   detachChatFromChain,
   fetchChatJobs,
   fetchChatMessages,
@@ -280,7 +281,66 @@ describe("ProjectChats", () => {
     expect(await screen.findAllByText("Architecture")).toHaveLength(2);
     expect(fetchChats).toHaveBeenCalledWith("project-1");
     expect(fetchChatMessages).toHaveBeenCalledWith("chat-1");
-    expect(screen.getAllByText("Payments")).toHaveLength(2);
+    // The Project shell already names and scopes the Project, so the page repeats neither.
+    expect(screen.queryByLabelText("Chat Project")).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { level: 1 })).not.toBeInTheDocument();
+  });
+
+  it("keeps the send status live region mounted while idle", async () => {
+    renderChats();
+
+    await screen.findByLabelText("Message");
+    const status = screen.getByTestId("send-status");
+    expect(status).toHaveAttribute("aria-live", "polite");
+    expect(status).toBeEmptyDOMElement();
+  });
+
+  it("starts a Chat in the current Project without asking for one", async () => {
+    vi.mocked(createChat).mockResolvedValue({ ...chat, id: "chat-new", title: "Plan" } as any);
+    renderChats();
+
+    fireEvent.change(await screen.findByPlaceholderText("New chat title"), { target: { value: "Plan" } });
+    fireEvent.click(screen.getByRole("button", { name: "Start" }));
+
+    await waitFor(() => expect(createChat).toHaveBeenCalledWith({ title: "Plan", projectId: "project-1" }));
+  });
+
+  it("offers the Project picker and a single page heading on the global Chats page", async () => {
+    renderChatsAt("/chats/chat-1");
+
+    expect(await screen.findByLabelText("Chat Project")).toBeInTheDocument();
+    expect(screen.getAllByRole("heading", { level: 1 }).map((heading) => heading.textContent)).toEqual(["Chats"]);
+  });
+
+  it("renders assistant markdown and relative message times", async () => {
+    vi.mocked(fetchChatMessages).mockResolvedValue([
+      { id: "m-1", chatId: "chat-1", role: "assistant", content: "Use **the queue**.", createdAt: "2026-08-17T10:01:00Z" },
+    ] as any);
+    renderChats();
+
+    const strong = await screen.findByText("the queue");
+    expect(strong.tagName).toBe("STRONG");
+    expect(screen.queryByText(/\*\*/)).not.toBeInTheDocument();
+    const time = document.querySelector('time[datetime="2026-08-17T10:01:00Z"]');
+    expect(time).toHaveAttribute("title");
+    expect(time?.textContent).toMatch(/ago|just now/);
+  });
+
+  it("sends on Enter and keeps Shift+Enter for a newline", async () => {
+    vi.mocked(sendChatTurn).mockResolvedValue({
+      userMessage: { id: "message-1", chatId: "chat-1", role: "user", content: "Hi", createdAt: "2026-08-17T10:01:00Z" },
+      assistantMessage: null,
+      state: "assistant",
+      error: null,
+    } as any);
+    renderChats();
+
+    const input = await screen.findByPlaceholderText("Write a message…");
+    fireEvent.change(input, { target: { value: "Hi" } });
+    fireEvent.keyDown(input, { key: "Enter", shiftKey: true });
+    expect(sendChatTurn).not.toHaveBeenCalled();
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(sendChatTurn).toHaveBeenCalledWith("chat-1", "Hi"));
   });
 
   it("renders the persisted assistant response after sending", async () => {
@@ -335,15 +395,13 @@ describe("ProjectChats", () => {
     await waitFor(() => expect(input).toHaveValue("Try this"));
   });
 
-  it("requires an explicit repository and launches a Job from the Chat", async () => {
+  it("preselects a single-repository Project and launches a Job from the Chat", async () => {
     vi.mocked(launchJobFromChat).mockResolvedValue({ id: "job-1" } as any);
     renderChats();
 
     const launch = await screen.findByRole("button", { name: /Launch Job/i });
-    expect(launch).toBeDisabled();
-    fireEvent.change(screen.getByLabelText("Repository for launched Job"), {
-      target: { value: "/repo/payments" },
-    });
+    expect(screen.getByLabelText("Repository for launched Job")).toHaveValue("/repo/payments");
+    expect(launch).toBeEnabled();
     fireEvent.click(launch);
 
     await waitFor(() => {

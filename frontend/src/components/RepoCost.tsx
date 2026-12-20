@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { useParams, Link } from "react-router-dom";
-import { ArrowLeft, DollarSign, BarChart3 } from "lucide-react";
+import { useParams } from "react-router-dom";
+import { DollarSign, BarChart3 } from "lucide-react";
 import { toast } from "sonner";
 import {
   fetchModelComparison, fetchYield,
@@ -9,7 +9,7 @@ import type { ModelComparisonRow, YieldCategoryRow } from "../api/client-analyti
 import { Spinner } from "./ui/spinner";
 import { Tooltip } from "./ui/tooltip";
 import { CostEvidence } from "./CostEvidence";
-import { pathBasename } from "../lib/paths";
+import { selectClassName } from "./ui/select";
 import { sumKnown } from "../lib/currency";
 
 function formatCost(usd: number | null | undefined): string {
@@ -20,9 +20,8 @@ function formatCost(usd: number | null | undefined): string {
 }
 
 export function RepoCost() {
-  const { projectId, repoPath } = useParams<{ projectId: string; repoPath: string }>();
+  const { repoPath } = useParams<{ repoPath: string }>();
   const decoded = repoPath ?? "";
-  const repoName = pathBasename(decoded) || decoded;
 
   const [loading, setLoading] = useState(true);
   const [period, setPeriod] = useState(30);
@@ -52,26 +51,13 @@ export function RepoCost() {
   }, [decoded, period]);
 
   return (
-    <div className="max-w-4xl mx-auto space-y-5">
-      <div className="flex items-center gap-3">
-        <Link
-          to={`/projects/id/${encodeURIComponent(projectId ?? "")}`}
-          className="p-1.5 rounded-md hover:bg-accent text-muted-foreground hover:text-foreground transition-colors"
-          aria-label="Back to overview"
-        >
-          <ArrowLeft size={18} />
-        </Link>
-        <div className="flex-1 min-w-0">
-          <h1 className="text-lg font-semibold flex items-center gap-2">
-            <DollarSign size={16} className="text-muted-foreground" />
-            Cost Analytics
-          </h1>
-          <p className="text-sm text-muted-foreground truncate">{repoName}</p>
-        </div>
+    <div className="max-w-4xl space-y-5">
+      <div className="flex items-center justify-between gap-3">
+        <h2 className="text-sm font-semibold text-muted-foreground">Cost analytics</h2>
         <select
           value={period}
           onChange={(e) => setPeriod(Number(e.target.value))}
-          className="text-xs bg-muted border border-border rounded-md px-2 py-1 text-foreground"
+          className={selectClassName}
           aria-label="Time period"
         >
           <option value={7}>7 days</option>
@@ -90,7 +76,7 @@ export function RepoCost() {
           {/* Summary cards */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div className="rounded-lg border border-border bg-card p-4 text-center">
-              <p className="text-2xl font-bold text-foreground">{formatCost(totalCost)}</p>
+              <p className="text-2xl font-bold text-foreground">{totalCost == null ? "Not reported" : formatCost(totalCost)}</p>
               <p className="text-xs text-muted-foreground">Verified USD subtotal ({period}d)</p>
             </div>
             <div className="rounded-lg border border-border bg-card p-4 text-center">
@@ -99,7 +85,7 @@ export function RepoCost() {
             </div>
             <div className="rounded-lg border border-border bg-card p-4 text-center">
               <p className="text-2xl font-bold text-foreground">
-                {totalJobs > 0 ? formatCost(totalCost == null ? null : totalCost / totalJobs) : "—"}
+                {totalJobs === 0 ? "No jobs" : totalCost == null ? "Not reported" : formatCost(totalCost / totalJobs)}
               </p>
               <Tooltip content="Verified USD subtotal divided by all jobs, including jobs without USD evidence.">
                 <p className="text-xs text-muted-foreground cursor-help">Verified USD per job</p>

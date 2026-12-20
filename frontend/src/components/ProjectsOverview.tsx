@@ -11,17 +11,8 @@ import { matchesNameFilter } from "../lib/nameFilter";
 import { cn } from "../lib/utils";
 import { CreateProjectDialog } from "./CreateProjectDialog";
 import type { RepoLayoutOutletContext } from "./RepoLayout";
-
-function timeAgo(dateStr: string): string {
-  const diff = Date.now() - new Date(dateStr).getTime();
-  const mins = Math.floor(diff / 60000);
-  if (mins < 1) return "just now";
-  if (mins < 60) return `${mins}m ago`;
-  const hours = Math.floor(mins / 60);
-  if (hours < 24) return `${hours}h ago`;
-  const days = Math.floor(hours / 24);
-  return `${days}d ago`;
-}
+import { Input } from "./ui/input";
+import { formatDateTime, timeAgo } from "../lib/time";
 
 function projectDisplayName(project: ProjectSummaryResponse): string {
   return project.name || pathBasename(project.repoPaths[0] ?? "") || project.id;
@@ -60,9 +51,14 @@ function ProjectCard({ project, onOpen }: { project: ProjectSummaryResponse; onO
       </div>
 
       {!hasJobs && !project.lastActivityAt ? (
-        <p className="text-xs text-muted-foreground/60">No jobs yet</p>
+        <p className="text-xs text-muted-foreground">No jobs yet</p>
       ) : project.lastActivityAt ? (
-        <p className="text-[0.6875rem] text-muted-foreground/60">Last activity {timeAgo(project.lastActivityAt)}</p>
+        <p className="text-xs text-muted-foreground">
+          Last activity{" "}
+          <time dateTime={project.lastActivityAt} title={formatDateTime(project.lastActivityAt)}>
+            {timeAgo(project.lastActivityAt)}
+          </time>
+        </p>
       ) : null}
     </article>
   );
@@ -115,7 +111,7 @@ export function ProjectsOverview() {
   }, [load]);
 
   function openProject(project: ProjectSummaryResponse) {
-    navigate(`/projects/id/${encodeURIComponent(project.id)}/board`);
+    navigate(`/projects/id/${encodeURIComponent(project.id)}`);
   }
 
   if (loading) {
@@ -247,20 +243,20 @@ export function ProjectsOverview() {
           </button>
         )}
       </div>
-      <input
+      <Input
         type="text"
         value={filterQuery}
         onChange={(e) => setFilterQuery(e.target.value)}
         placeholder="Filter projects"
         aria-label="Filter projects"
-        className="w-full max-w-sm rounded-md border border-border bg-background px-3 py-1.5 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring"
+        className="max-w-sm"
       />
       {filteredProjects.length === 0 ? (
         <div className="flex items-center justify-center h-32 text-muted-foreground">
           <p className="text-sm">No Projects match &quot;{filterQuery.trim()}&quot;</p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
           {filteredProjects.map((project) => (
             <ProjectCard key={project.id} project={project} onOpen={() => openProject(project)} />
           ))}

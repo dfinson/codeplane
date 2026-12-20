@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { MemoryRouter, Outlet, Route, Routes } from "react-router-dom";
 
 vi.mock("../../api/client", () => ({
   fetchProject: vi.fn(),
@@ -57,6 +57,27 @@ describe("RepoOverview", () => {
     expect(screen.queryByRole("link", { name: "Details →" })).not.toBeInTheDocument();
     await waitFor(() => expect(screen.getAllByText("All repositories")).toHaveLength(1));
     expect(screen.queryByText("Structural Health")).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { level: 1 })).not.toBeInTheDocument();
+  });
+  it("links View all and View cost to the repository the layout tabs open", async () => {
+    render(
+      <MemoryRouter initialEntries={["/projects/id/project-1"]}>
+        <Routes>
+          <Route path="/projects/id/:projectId" element={<Outlet context={{ tabRepoPath: "/repo/web" }} />}>
+            <Route index element={<RepoOverview />} />
+          </Route>
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByRole("link", { name: "View cost →" })).toHaveAttribute(
+      "href",
+      `/projects/id/project-1/repos/${encodeURIComponent("/repo/web")}/cost`,
+    );
+    expect(screen.getByRole("link", { name: "View all →" })).toHaveAttribute(
+      "href",
+      `/projects/id/project-1/repos/${encodeURIComponent("/repo/web")}/jobs`,
+    );
   });
   it("guides the user to Project settings when no repositories are available", async () => {
     vi.mocked(fetchProject).mockResolvedValueOnce({

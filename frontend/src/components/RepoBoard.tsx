@@ -62,7 +62,7 @@ function ProjectBoard({ projectId, taskId }: { projectId: string; taskId?: strin
   const params = new URLSearchParams({ projectId });
   if (board?.project.repoPaths.length === 1) params.set("repo", board.project.repoPaths[0]!);
   if (!board && loading) return <KanbanSkeleton />;
-  return <div className="mx-auto max-w-screen-2xl space-y-4">
+  return <div className="space-y-4">
     <header className="flex flex-wrap items-center gap-2">
       {board && <p className="min-w-0 flex-1 text-xs text-muted-foreground" aria-label="Persisted Project totals">
         {plural(board.totals.taskCount, "task")} / {plural(board.totals.linkedJobCount, "linked job")} / {plural(board.totals.standaloneJobCount, "standalone job")} / {board.totals.reviewJobCount} in review

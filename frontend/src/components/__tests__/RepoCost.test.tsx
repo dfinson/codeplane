@@ -44,7 +44,8 @@ describe("RepoCost currency evidence", () => {
     renderCost([model("unreported", null), ...(mixed ? [model("verified", 4)] : [])]);
     const row = await screen.findByRole("row", { name: /unreported/ });
     expect(within(row).getAllByText("\u2014")).toHaveLength(2);
-    expect(screen.getAllByText("\u2014")).toHaveLength(mixed ? 2 : 4);
+    expect(screen.getAllByText("\u2014")).toHaveLength(2);
+    expect(screen.queryAllByText("Not reported")).toHaveLength(mixed ? 0 : 2);
     expect(screen.queryByText("$0")).not.toBeInTheDocument();
     if (mixed) {
       expect(within(screen.getByRole("row", { name: /^verified / })).getByText("$4.00")).toBeInTheDocument();
@@ -70,5 +71,14 @@ describe("RepoCost currency evidence", () => {
     expect(within(row).getAllByText(cost === 0 ? "$0" : "$4.00")).toHaveLength(cost === 0 ? 2 : 1);
     expect(screen.getAllByText(cost === 0 ? "$0" : "$2.00")).toHaveLength(cost === 0 ? 4 : 2);
     expect(screen.queryByText("\u2014")).not.toBeInTheDocument();
+  });
+
+  it("labels empty summary cards in words instead of a bare dash", async () => {
+    renderCost([]);
+    expect(await screen.findByText("No jobs")).toBeInTheDocument();
+    expect(screen.getByText("Not reported")).toBeInTheDocument();
+    expect(screen.queryByText("\u2014")).not.toBeInTheDocument();
+    expect(screen.queryByText("-")).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { level: 1 })).not.toBeInTheDocument();
   });
 });

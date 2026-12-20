@@ -1,12 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
 import { useParams, Link } from "react-router-dom";
-import { ArrowLeft, Briefcase } from "lucide-react";
 import { toast } from "sonner";
 import { fetchAnalyticsJobs } from "../api/client";
 import { JobLineage, type LineageJob } from "./JobLineage";
 import { Spinner } from "./ui/spinner";
 import { cn } from "../lib/utils";
-import { pathBasename } from "../lib/paths";
+import { selectClassName } from "./ui/select";
 
 function stateColor(state: string): string {
   switch (state) {
@@ -56,9 +55,8 @@ interface JobRow {
 }
 
 export function RepoJobs() {
-  const { projectId, repoPath } = useParams<{ projectId: string; repoPath: string }>();
+  const { repoPath } = useParams<{ repoPath: string }>();
   const decoded = repoPath ?? "";
-  const repoName = pathBasename(decoded) || decoded;
 
   const [loading, setLoading] = useState(true);
   const [jobs, setJobs] = useState<JobRow[]>([]);
@@ -80,26 +78,13 @@ export function RepoJobs() {
   }, [decoded, period]);
 
   return (
-    <div className="max-w-4xl mx-auto space-y-5">
-      <div className="flex items-center gap-3">
-        <Link
-          to={`/projects/id/${encodeURIComponent(projectId ?? "")}`}
-          className="p-1.5 rounded-md hover:bg-accent text-muted-foreground hover:text-foreground transition-colors"
-          aria-label="Back to overview"
-        >
-          <ArrowLeft size={18} />
-        </Link>
-        <div className="flex-1 min-w-0">
-          <h1 className="text-lg font-semibold flex items-center gap-2">
-            <Briefcase size={16} className="text-muted-foreground" />
-            Jobs
-          </h1>
-          <p className="text-sm text-muted-foreground truncate">{repoName}</p>
-        </div>
+    <div className="max-w-4xl space-y-5">
+      <div className="flex items-center justify-between gap-3">
+        <h2 className="text-sm font-semibold text-muted-foreground">Jobs in this repository</h2>
         <select
           value={period}
           onChange={(e) => setPeriod(Number(e.target.value))}
-          className="text-xs bg-muted border border-border rounded-md px-2 py-1 text-foreground"
+          className={selectClassName}
           aria-label="Time period"
         >
           <option value={7}>7 days</option>

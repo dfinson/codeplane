@@ -78,7 +78,7 @@ describe("ProjectsOverview", () => {
     expect(within(alphaCard!).getByText("3 failed")).toBeInTheDocument();
   });
 
-  it("opens a Project card on its board", async () => {
+  it("opens a Project card on its Overview", async () => {
     vi.mocked(fetchProjectsSummary).mockResolvedValueOnce({
       items: [makeSummary()],
     } as any);
@@ -87,13 +87,13 @@ describe("ProjectsOverview", () => {
       <MemoryRouter initialEntries={["/projects"]}>
         <Routes>
           <Route path="/projects" element={<ProjectsOverview />} />
-          <Route path="/projects/id/:projectId/board" element={<div>Project board</div>} />
+          <Route path="/projects/id/:projectId" element={<div>Project overview</div>} />
         </Routes>
       </MemoryRouter>,
     );
 
     fireEvent.click(await screen.findByRole("button", { name: /My Project/i }));
-    expect(await screen.findByText("Project board")).toBeInTheDocument();
+    expect(await screen.findByText("Project overview")).toBeInTheDocument();
   });
 
   it("fetches the summary exactly once on mount, not per project (batch call)", async () => {
