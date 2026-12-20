@@ -62,7 +62,7 @@ function ProjectCard({ project, onOpen }: { project: ProjectSummaryResponse; onO
       {!hasJobs && !project.lastActivityAt ? (
         <p className="text-xs text-muted-foreground/60">No jobs yet</p>
       ) : project.lastActivityAt ? (
-        <p className="text-[10px] text-muted-foreground/60">Last activity {timeAgo(project.lastActivityAt)}</p>
+        <p className="text-[0.6875rem] text-muted-foreground/60">Last activity {timeAgo(project.lastActivityAt)}</p>
       ) : null}
     </article>
   );

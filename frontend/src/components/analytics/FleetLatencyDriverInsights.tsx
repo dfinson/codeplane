@@ -142,7 +142,7 @@ export function FleetLatencyDriverInsights({
                     {formatActivityBucket(row.bucket)}
                   </div>
                 </Tooltip>
-                <div className="text-[10px] text-muted-foreground">
+                <div className="text-[0.6875rem] text-muted-foreground">
                   {row.totalSpanCount.toLocaleString()} calls · {pct}% of time · {row.jobCount} job
                   {row.jobCount !== 1 ? "s" : ""}  
                 </div>
@@ -151,7 +151,7 @@ export function FleetLatencyDriverInsights({
                 <div className="text-xs">
                   {formatDurationCompact(row.avgWallClockMs)}
                 </div>
-                <div className="text-[10px] text-muted-foreground">
+                <div className="text-[0.6875rem] text-muted-foreground">
                   avg/job
                 </div>
               </div>
@@ -169,11 +169,11 @@ export function FleetLatencyDriverInsights({
             {isExpanded && (
               <div className="ml-7 space-y-2 pb-1 border-l border-border/50 pl-3">
                 {ACTIVITY_DESCRIPTIONS[row.bucket] && (
-                  <div className="text-[10px] text-muted-foreground/80 italic">
+                  <div className="text-[0.6875rem] text-muted-foreground/80 italic">
                     {ACTIVITY_DESCRIPTIONS[row.bucket]}
                   </div>
                 )}
-                <div className="grid grid-cols-2 gap-2 text-[10px] text-muted-foreground">
+                <div className="grid grid-cols-2 gap-2 text-[0.6875rem] text-muted-foreground">
                   <div>
                     Wall clock:{" "}
                     <span className="text-foreground">
@@ -206,7 +206,7 @@ export function FleetLatencyDriverInsights({
       {/* LLM vs Tool time split */}
       {categoryRows.length > 0 && (
         <div className="pt-3 mt-2 border-t border-border/50">
-          <div className="text-[10px] font-medium text-muted-foreground mb-1.5">Time by type</div>
+          <div className="text-[0.6875rem] font-medium text-muted-foreground mb-1.5">Time by type</div>
           <div className="flex h-2 w-full overflow-hidden rounded-full bg-muted/40 mb-1.5">
             {categoryRows.map((c) => {
               const catTotal = categoryRows.reduce((s, r) => s + r.avgWallClockMs, 0);
@@ -221,7 +221,7 @@ export function FleetLatencyDriverInsights({
               );
             })}
           </div>
-          <div className="flex gap-3 text-[10px] text-muted-foreground">
+          <div className="flex gap-3 text-[0.6875rem] text-muted-foreground">
             {categoryRows.map((c) => (
               <span key={c.bucket} className="flex items-center gap-1">
                 <span className={`inline-block h-2 w-2 rounded-sm ${CATEGORY_COLORS[c.bucket] ?? "bg-gray-400"}`} />

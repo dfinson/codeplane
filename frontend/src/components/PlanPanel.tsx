@@ -55,7 +55,7 @@ function StepList({ steps, onHover }: { steps: PlanStep[]; onHover: (id: string 
               {step.label}
             </span>
             {step.status === "done" && step.filesWritten && step.filesWritten.length > 0 && (
-              <span className="text-[10px] text-muted-foreground/50 ml-1.5 tabular-nums">
+              <span className="text-[0.6875rem] text-muted-foreground/50 ml-1.5 tabular-nums">
                 {step.filesWritten.length} file{step.filesWritten.length !== 1 ? "s" : ""}
               </span>
             )}
@@ -109,11 +109,11 @@ export function PlanPanel({ jobId, jobState }: { jobId: string; jobState?: strin
         <ListChecks size={12} className={cn("shrink-0", isComplete ? "text-emerald-400" : "text-muted-foreground")} />
         <span className="text-xs font-semibold text-muted-foreground">Plan</span>
         {!expanded && activeStep && (
-          <span className="text-[11px] text-muted-foreground/70 truncate ml-0.5 flex-1 min-w-0">
+          <span className="text-[0.75rem] text-muted-foreground/70 truncate ml-0.5 flex-1 min-w-0">
             — {activeStep.label}
           </span>
         )}
-        <span className="ml-auto text-[11px] text-muted-foreground/50 tabular-nums shrink-0">
+        <span className="ml-auto text-[0.75rem] text-muted-foreground/50 tabular-nums shrink-0">
           {doneCount}/{visible.length}
         </span>
       </button>
@@ -172,7 +172,7 @@ export function MobilePlanDrawer({ jobId, jobState }: { jobId: string; jobState?
             {isComplete ? "Plan complete" : "Plan"}
           </span>
         )}
-        <span className="text-[11px] text-muted-foreground/50 tabular-nums shrink-0">
+        <span className="text-[0.75rem] text-muted-foreground/50 tabular-nums shrink-0">
           {doneCount}/{visible.length}
         </span>
         <div className="w-16 shrink-0">

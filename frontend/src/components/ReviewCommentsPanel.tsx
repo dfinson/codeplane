@@ -134,15 +134,15 @@ export function ReviewCommentsPanel({ file, api }: ReviewCommentsPanelProps) {
 
   return (
     <div ref={scrollRef} className="h-full overflow-y-auto bg-[#1e1e1e] font-mono text-xs" data-testid="review-comments-panel">
-      {api.loading && <p className="px-3 py-2 font-sans text-[11px] text-muted-foreground">Loading comments…</p>}
+      {api.loading && <p className="px-3 py-2 font-sans text-[0.75rem] text-muted-foreground">Loading comments…</p>}
       {api.error && (
-        <p role="alert" className="px-3 py-2 font-sans text-[11px] text-red-400">
+        <p role="alert" className="px-3 py-2 font-sans text-[0.75rem] text-red-400">
           Could not load review comments: {api.error}
         </p>
       )}
       {outdated.length > 0 && (
         <section aria-label="Outdated comments" className="border-b border-border px-3 py-2 font-sans">
-          <h3 className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+          <h3 className="mb-1 text-[0.75rem] font-semibold uppercase tracking-wide text-muted-foreground">
             Outdated comments ({outdated.length})
           </h3>
           {outdated.map((root) => renderThread(root, true))}

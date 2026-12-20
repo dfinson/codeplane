@@ -28,7 +28,7 @@ export function ModelCostCard({ scorecard }: { scorecard: ScorecardResponse }) {
           <Cpu size={14} />
           Cost / MTok
         </div>
-        <span className="text-muted-foreground text-[11px]">
+        <span className="text-muted-foreground text-[0.75rem]">
           {scorecard.period === 1 ? "today" : `last ${scorecard.period} days`}
         </span>
       </div>

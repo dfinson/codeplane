@@ -157,7 +157,7 @@ export function JobDetailSidebar({
               >
                 <TerminalSquare size={18} />
                 {jobTerminalCount > 0 && (
-                  <span className="absolute top-1 right-1 text-[9px] font-bold text-primary">{jobTerminalCount}</span>
+                  <span className="absolute top-1 right-1 text-[0.625rem] font-bold text-primary">{jobTerminalCount}</span>
                 )}
               </button>
             </Tooltip>
@@ -200,7 +200,7 @@ export function JobDetailSidebar({
                 className="flex items-center gap-2 px-3 py-1.5 w-full text-left hover:bg-accent/50 transition-colors shrink-0 border-b border-border"
               >
                 <PanelLeftClose size={13} className="text-muted-foreground shrink-0" />
-                <span className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wide">Sidebar</span>
+                <span className="text-[0.75rem] font-semibold text-muted-foreground uppercase tracking-wide">Sidebar</span>
               </button>
             </Tooltip>
 
@@ -211,12 +211,12 @@ export function JobDetailSidebar({
                 className="flex items-center gap-1.5 px-3 py-1.5 w-full text-left hover:bg-accent/50 transition-colors"
               >
                 {metadataExpanded ? <ChevronDown size={12} className="text-muted-foreground shrink-0" /> : <ChevronRight size={12} className="text-muted-foreground shrink-0" />}
-                <span className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wide">Details</span>
+                <span className="text-[0.75rem] font-semibold text-muted-foreground uppercase tracking-wide">Details</span>
               </button>
               {metadataExpanded && (
                 <div className="px-3 pb-2 space-y-1.5 text-xs">
                   {(job.description || job.prompt) && (
-                    <p className="text-muted-foreground line-clamp-3 text-[12px]">{job.description ?? job.prompt}</p>
+                    <p className="text-muted-foreground line-clamp-3 text-[0.75rem]">{job.description ?? job.prompt}</p>
                   )}
                   <div className="grid grid-cols-2 gap-x-3 gap-y-1">
                     {[
@@ -227,13 +227,13 @@ export function JobDetailSidebar({
                       ...(job.completedAt ? [["Done", new Date(job.completedAt).toLocaleString()]] : []),
                     ].map(([label, value]) => (
                       <div key={label} className="min-w-0">
-                        <p className="text-[10px] text-muted-foreground/70 uppercase font-semibold tracking-wide">{label}</p>
-                        <p className="text-[12px] text-foreground/80 truncate" title={String(value)}>{value}</p>
+                        <p className="text-[0.6875rem] text-muted-foreground/70 uppercase font-semibold tracking-wide">{label}</p>
+                        <p className="text-[0.75rem] text-foreground/80 truncate" title={String(value)}>{value}</p>
                       </div>
                     ))}
                   </div>
                   {job.prUrl && (
-                    <a href={job.prUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-[12px] text-primary hover:underline">
+                    <a href={job.prUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-[0.75rem] text-primary hover:underline">
                       <ExternalLink size={11} /> Pull Request
                     </a>
                   )}
@@ -242,8 +242,8 @@ export function JobDetailSidebar({
                     <div className="flex items-start gap-1.5 rounded border border-amber-500/30 bg-amber-500/10 p-1.5">
                       <ArrowDownCircle size={13} className="text-amber-500 shrink-0 mt-0.5" />
                       <div>
-                        <p className="text-[11px] font-medium text-amber-500">Model downgraded</p>
-                        <p className="text-[11px] text-amber-400">{job.requestedModel} → {job.actualModel}</p>
+                        <p className="text-[0.75rem] font-medium text-amber-500">Model downgraded</p>
+                        <p className="text-[0.75rem] text-amber-400">{job.requestedModel} → {job.actualModel}</p>
                       </div>
                     </div>
                   )}
@@ -251,8 +251,8 @@ export function JobDetailSidebar({
                     <div className="flex items-start gap-1.5 rounded border border-red-500/30 bg-red-500/10 p-1.5">
                       <XCircle size={13} className="text-red-500 shrink-0 mt-0.5" />
                       <div>
-                        <p className="text-[11px] font-medium text-red-500">Failed</p>
-                        <p className="text-[11px] text-red-400 line-clamp-2">{job.failureReason ?? "No details"}</p>
+                        <p className="text-[0.75rem] font-medium text-red-500">Failed</p>
+                        <p className="text-[0.75rem] text-red-400 line-clamp-2">{job.failureReason ?? "No details"}</p>
                       </div>
                     </div>
                   )}
@@ -268,11 +268,11 @@ export function JobDetailSidebar({
                         ) : (
                           <CheckCircle2 size={13} className="text-green-500 shrink-0 mt-0.5" />
                         )}
-                        <p className={`text-[11px] font-medium ${isConflict ? "text-amber-500" : isSignOff ? "text-blue-500" : "text-green-500"}`}>
+                        <p className={`text-[0.75rem] font-medium ${isConflict ? "text-amber-500" : isSignOff ? "text-blue-500" : "text-green-500"}`}>
                           {isConflict ? "Merge conflict" : isSignOff ? "Review required" : "Ready"}
                         </p>
                         {unresolvedResolutionError && (
-                          <p className="text-[11px] text-blue-300/90">Merge failed: {unresolvedResolutionError}</p>
+                          <p className="text-[0.75rem] text-blue-300/90">Merge failed: {unresolvedResolutionError}</p>
                         )}
                       </div>
                     );
@@ -280,7 +280,7 @@ export function JobDetailSidebar({
                   {job.state === "completed" && (
                     <div className="flex items-start gap-1.5 rounded border border-green-500/30 bg-green-500/10 p-1.5">
                       <CheckCircle2 size={13} className="text-green-500 shrink-0 mt-0.5" />
-                      <p className="text-[11px] font-medium text-green-500">
+                      <p className="text-[0.75rem] font-medium text-green-500">
                         {job.resolution === "merged" ? "Merged"
                           : job.resolution === "pr_created" ? "PR created"
                           : job.resolution === "discarded" ? "Discarded"
@@ -291,13 +291,13 @@ export function JobDetailSidebar({
                   {job.state === "canceled" && (
                     <div className="flex items-start gap-1.5 rounded border border-amber-500/30 bg-amber-500/10 p-1.5">
                       <AlertTriangle size={13} className="text-amber-500 shrink-0 mt-0.5" />
-                      <p className="text-[11px] font-medium text-amber-500">Canceled</p>
+                      <p className="text-[0.75rem] font-medium text-amber-500">Canceled</p>
                     </div>
                   )}
                   {(isPreparing || isActiveSetupStep(job.setupStep)) && (
                     <div className="flex items-start gap-1.5 rounded border border-violet-500/30 bg-violet-500/10 p-1.5">
                       <Loader2 size={13} className="text-violet-400 shrink-0 mt-0.5 animate-spin" />
-                      <p className="text-[11px] font-medium text-violet-400">
+                      <p className="text-[0.75rem] font-medium text-violet-400">
                         {setupStepLabel(job.setupStep)}
                       </p>
                     </div>
@@ -336,7 +336,7 @@ export function JobDetailSidebar({
                 className="flex items-center gap-1.5 px-3 py-1.5 w-full text-left hover:bg-accent/50 transition-colors"
               >
                 {navExpanded ? <ChevronDown size={12} className="text-muted-foreground shrink-0" /> : <ChevronRight size={12} className="text-muted-foreground shrink-0" />}
-                <span className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wide">Views</span>
+                <span className="text-[0.75rem] font-semibold text-muted-foreground uppercase tracking-wide">Views</span>
               </button>
               {navExpanded && (
                 <nav className="flex flex-col gap-0.5 px-2 pb-1">
@@ -354,7 +354,7 @@ export function JobDetailSidebar({
                       <Icon size={15} className="shrink-0" />
                       <span className="truncate">{label}</span>
                       {id === "artifacts" && artifactCount > 0 && (
-                        <span className="ml-auto text-[10px] leading-none bg-muted text-muted-foreground rounded-full px-1.5 py-0.5 font-normal">
+                        <span className="ml-auto text-[0.6875rem] leading-none bg-muted text-muted-foreground rounded-full px-1.5 py-0.5 font-normal">
                           {artifactCount}
                         </span>
                       )}
@@ -368,7 +368,7 @@ export function JobDetailSidebar({
                       <TerminalSquare size={15} className="shrink-0" />
                       <span>Terminal</span>
                       {jobTerminalCount > 0 && (
-                        <span className="ml-auto text-[10px] font-semibold text-primary">×{jobTerminalCount}</span>
+                        <span className="ml-auto text-[0.6875rem] font-semibold text-primary">×{jobTerminalCount}</span>
                       )}
                     </button>
                   )}
@@ -384,7 +384,7 @@ export function JobDetailSidebar({
               className="flex items-center gap-1.5 px-3 py-1.5 w-full text-left hover:bg-accent/50 transition-colors shrink-0"
             >
               {activityExpanded ? <ChevronDown size={12} className="text-muted-foreground shrink-0" /> : <ChevronRight size={12} className="text-muted-foreground shrink-0" />}
-              <span className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wide">Activity</span>
+              <span className="text-[0.75rem] font-semibold text-muted-foreground uppercase tracking-wide">Activity</span>
             </button>
             {activityExpanded && (
               <div className="flex-1 overflow-hidden">

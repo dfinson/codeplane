@@ -44,7 +44,7 @@ export function ObservationsPanel({ observations, onDismiss }: { observations: O
                   return <Icon size={13} className={severityText[obs.severity] || "text-muted-foreground"} />;
                 })()}
                 <span className="text-sm font-medium text-foreground">{obs.title}</span>
-                <Badge variant="outline" className="text-[10px]">{obs.category}</Badge>
+                <Badge variant="outline" className="text-[0.6875rem]">{obs.category}</Badge>
               </div>
               <p className="text-xs text-muted-foreground">{obs.detail}</p>
               {(obs.totalWasteUsd ?? -1) > 0 && (

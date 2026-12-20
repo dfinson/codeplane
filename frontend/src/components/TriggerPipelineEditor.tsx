@@ -311,7 +311,7 @@ function TriggerCard({
         {/* ── Condition ── */}
         <div className="flex flex-col gap-1.5">
           <Tooltip content="When this trigger fires">
-            <Label className="text-[11px] uppercase tracking-wide text-muted-foreground cursor-help w-fit">
+            <Label className="text-[0.75rem] uppercase tracking-wide text-muted-foreground cursor-help w-fit">
               Condition
             </Label>
           </Tooltip>
@@ -333,7 +333,7 @@ function TriggerCard({
         {/* ── Context sources ── */}
         <div className="flex flex-col gap-1.5">
           <Tooltip content="Data available to the prompt template as {variable} placeholders">
-            <Label className="text-[11px] uppercase tracking-wide text-muted-foreground cursor-help w-fit">
+            <Label className="text-[0.75rem] uppercase tracking-wide text-muted-foreground cursor-help w-fit">
               Context
             </Label>
           </Tooltip>
@@ -363,7 +363,7 @@ function TriggerCard({
         {/* ── Prompt template ── */}
         <div className="flex flex-col gap-1.5">
           <Tooltip content="Template sent to the sidecar LLM. Use {variable} for context values: {diff}, {task}, {messages}, {payload}, etc.">
-            <Label className="text-[11px] uppercase tracking-wide text-muted-foreground cursor-help w-fit">
+            <Label className="text-[0.75rem] uppercase tracking-wide text-muted-foreground cursor-help w-fit">
               Prompt Template
             </Label>
           </Tooltip>
@@ -380,7 +380,7 @@ function TriggerCard({
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div className="flex flex-col gap-1.5">
             <Tooltip content="How to interpret the sidecar's LLM response">
-              <Label className="text-[11px] uppercase tracking-wide text-muted-foreground cursor-help w-fit">
+              <Label className="text-[0.75rem] uppercase tracking-wide text-muted-foreground cursor-help w-fit">
                 Output Parser
               </Label>
             </Tooltip>
@@ -395,7 +395,7 @@ function TriggerCard({
         {/* ── Output routes ── */}
         <div className="flex flex-col gap-1.5">
           <Tooltip content="Where to send the parsed sidecar response">
-            <Label className="text-[11px] uppercase tracking-wide text-muted-foreground cursor-help w-fit">
+            <Label className="text-[0.75rem] uppercase tracking-wide text-muted-foreground cursor-help w-fit">
               Output Routes
             </Label>
           </Tooltip>
@@ -681,7 +681,7 @@ function RouteFields({
             className="w-24 h-8 text-xs"
           />
           <div className="flex items-center gap-1">
-            <span className="text-[11px] text-muted-foreground">timeout</span>
+            <span className="text-[0.75rem] text-muted-foreground">timeout</span>
             <Input
               type="number"
               min={1}
@@ -689,7 +689,7 @@ function RouteFields({
               onChange={(e) => onChange({ ...route, timeoutS: parseInt(e.currentTarget.value) || 30 })}
               className="w-16 h-8 text-xs"
             />
-            <span className="text-[11px] text-muted-foreground">s</span>
+            <span className="text-[0.75rem] text-muted-foreground">s</span>
           </div>
         </div>
       );

@@ -9,7 +9,7 @@ import { RecipeAttemptMessage } from "./RecipeAttemptMessage";
 import { RecipeGateDecision } from "./RecipeGateDecision";
 
 function Fact({ label, children }: { label: string; children: ReactNode }) {
-  return <div className="grid min-w-0 gap-2 py-[11px] sm:grid-cols-[155px_minmax(0,1fr)] sm:gap-[18px]"><dt className="text-[13px] leading-relaxed text-muted-foreground">{label}</dt><dd className="min-w-0 break-words text-[13px] leading-relaxed">{children}</dd></div>;
+  return <div className="grid min-w-0 gap-2 py-[11px] sm:grid-cols-[155px_minmax(0,1fr)] sm:gap-[18px]"><dt className="text-[0.8125rem] leading-relaxed text-muted-foreground">{label}</dt><dd className="min-w-0 break-words text-[0.8125rem] leading-relaxed">{children}</dd></div>;
 }
 
 function Value({ value }: { value: unknown }) {

@@ -12,6 +12,7 @@ import type { DiffFileModel } from "../api/types";
 import { useIsMobile } from "../hooks/useIsMobile";
 import { Spinner } from "./ui/spinner";
 import { cn } from "../lib/utils";
+import { scaledPx } from "../lib/fontScale";
 import { lazyRetry } from "../lib/lazyRetry";
 
 const MobileSyntaxView = lazyRetry(() => import("./MobileSyntaxView"));
@@ -385,7 +386,7 @@ export default function WorkspaceBrowser({ jobId }: Props) {
           <p className="text-xs text-muted-foreground text-center py-6 px-3">No files available</p>
         )}
         {fetchFailed && effectiveEntries.length > 0 && (
-          <p className="text-[10px] text-muted-foreground/70 text-center py-1">Showing changed files only</p>
+          <p className="text-[0.6875rem] text-muted-foreground/70 text-center py-1">Showing changed files only</p>
         )}
         {effectiveEntries.map((e) => (
           <TreeNode key={e.path} entry={e} depth={0} selected={selected} onSelect={handleSelect} jobId={jobId} isMobile={isMobile} diffMap={diffMap} changedDirs={changedDirs} diffFallback={fetchFailed} allDiffs={diffs} />
@@ -489,7 +490,7 @@ export default function WorkspaceBrowser({ jobId }: Props) {
                   domReadOnly: true,
                   minimap: { enabled: !isMobile },
                   scrollBeyondLastLine: false,
-                  fontSize: 13,
+                  fontSize: scaledPx(13),
                   lineNumbersMinChars: 3,
                   glyphMargin: false,
                   lineDecorationsWidth: 4,

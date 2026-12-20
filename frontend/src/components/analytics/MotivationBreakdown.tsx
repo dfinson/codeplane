@@ -116,7 +116,7 @@ export function MotivationBreakdown({ data }: Props) {
                   <span className={`w-2 h-2 rounded ${meta.bg}`} />
                   <span className={meta.color}>{meta.label}</span>
                   {meta.description && (
-                    <span className="text-muted-foreground text-[10px] hidden sm:inline">
+                    <span className="text-muted-foreground text-[0.6875rem] hidden sm:inline">
                       — {meta.description}
                     </span>
                   )}

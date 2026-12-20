@@ -114,7 +114,7 @@ export function ModelComparison({
                 <td className="py-1.5 px-2">
                   <div className="flex items-center gap-1.5">
                     <span className="font-mono">{m.model || "—"}</span>
-                    <Badge variant="outline" className="text-[10px]">{m.sdk}</Badge>
+                    <Badge variant="outline" className="text-[0.6875rem]">{m.sdk}</Badge>
                   </div>
                 </td>
                 <td className="text-right py-1.5 px-2">{m.jobCount}</td>

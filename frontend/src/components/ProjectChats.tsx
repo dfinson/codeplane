@@ -564,7 +564,7 @@ export function ProjectChats() {
                   <p className="text-sm text-muted-foreground">No messages yet.</p>
                 ) : messages.map((item) => (
                   <div key={item.id} className={`rounded-md px-3 py-2 text-sm ${item.role === "user" ? "bg-primary/10 ml-6" : "bg-muted mr-6"}`}>
-                    <p className="text-[10px] uppercase tracking-wide text-muted-foreground">{item.role}</p>
+                    <p className="text-[0.6875rem] uppercase tracking-wide text-muted-foreground">{item.role}</p>
                     <p className="whitespace-pre-wrap">{item.content}</p>
                   </div>
                 ))}

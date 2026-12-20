@@ -76,7 +76,7 @@ export function RunningToolIndicator({
 
   return (
     <div className={cn(
-      "flex items-center gap-2 px-3 py-1.5 text-[11px]",
+      "flex items-center gap-2 px-3 py-1.5 text-[0.75rem]",
       styles.bar,
       styles.border && `border-t ${styles.border}`,
     )}>
@@ -107,7 +107,7 @@ export function RunningToolIndicator({
           onClick={handleInterrupt}
           disabled={interrupting}
           className={cn(
-            "inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium",
+            "inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[0.6875rem] font-medium",
             "border transition-colors disabled:opacity-50",
             styles.button,
           )}

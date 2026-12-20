@@ -48,7 +48,7 @@ function linkifyFilePaths(text: string): ReactNode {
     parts.push(
       <span
         key={match.index}
-        className="inline-flex items-center gap-0.5 px-1 py-0 rounded bg-muted/40 border border-border/30 text-[12px] font-mono text-primary/80 hover:text-primary hover:bg-primary/10 transition-colors cursor-default"
+        className="inline-flex items-center gap-0.5 px-1 py-0 rounded bg-muted/40 border border-border/30 text-[0.75rem] font-mono text-primary/80 hover:text-primary hover:bg-primary/10 transition-colors cursor-default"
         title={filePath}
       >
         {filePath}
@@ -92,9 +92,9 @@ export const AgentMarkdown = memo(function AgentMarkdown({ content, highlight }:
         ul: ({ children }) => <ul className="mb-2 pl-4 list-disc space-y-0.5">{children}</ul>,
         ol: ({ children }) => <ol className="mb-2 pl-4 list-decimal space-y-0.5">{children}</ol>,
         li: ({ children }) => <li className="leading-relaxed">{processText(children)}</li>,
-        h1: ({ children }) => <h1 className="text-[17px] sm:text-base font-semibold mb-1 mt-2 first:mt-0">{processText(children)}</h1>,
-        h2: ({ children }) => <h2 className="text-[15px] sm:text-sm font-semibold mb-1 mt-2 first:mt-0">{processText(children)}</h2>,
-        h3: ({ children }) => <h3 className="text-[15px] sm:text-sm font-medium mb-1 mt-1 first:mt-0">{processText(children)}</h3>,
+        h1: ({ children }) => <h1 className="text-[1.0625rem] sm:text-base font-semibold mb-1 mt-2 first:mt-0">{processText(children)}</h1>,
+        h2: ({ children }) => <h2 className="text-[0.9375rem] sm:text-sm font-semibold mb-1 mt-2 first:mt-0">{processText(children)}</h2>,
+        h3: ({ children }) => <h3 className="text-[0.9375rem] sm:text-sm font-medium mb-1 mt-1 first:mt-0">{processText(children)}</h3>,
         blockquote: ({ children }) => (
           <blockquote className="border-l-2 border-muted-foreground/40 pl-3 text-muted-foreground italic my-2">
             {children}
@@ -113,7 +113,7 @@ export const AgentMarkdown = memo(function AgentMarkdown({ content, highlight }:
                   margin: 0,
                   padding: "0.5rem 0.75rem",
                   background: "var(--background)",
-                  fontSize: "12px",
+                  fontSize: "0.75rem",
                   lineHeight: "1.55",
                 }}
                 wrapLongLines={false}
@@ -122,11 +122,11 @@ export const AgentMarkdown = memo(function AgentMarkdown({ content, highlight }:
               </SyntaxHighlighter>
             </div>
           ) : className?.startsWith("language-") ? (
-            <pre className="bg-background border border-border rounded-md p-2 sm:p-3 my-2 overflow-x-auto max-w-full text-[13px] sm:text-xs font-mono">
+            <pre className="bg-background border border-border rounded-md p-2 sm:p-3 my-2 overflow-x-auto max-w-full text-[0.8125rem] sm:text-xs font-mono">
               <code>{children}</code>
             </pre>
           ) : (
-            <code className="bg-background border border-border rounded px-1 py-0.5 text-[13px] sm:text-xs font-mono">
+            <code className="bg-background border border-border rounded px-1 py-0.5 text-[0.8125rem] sm:text-xs font-mono">
               {children}
             </code>
           );

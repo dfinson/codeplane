@@ -190,7 +190,7 @@ export function RepoLayout() {
                         <>
                           <span className="flex-1 truncate">{project.name}</span>
                           {project.repoPaths.length > 1 && (
-                            <span className="text-[10px] text-muted-foreground shrink-0">
+                            <span className="text-[0.6875rem] text-muted-foreground shrink-0">
                               {project.repoPaths.length} repos
                             </span>
                           )}
@@ -211,7 +211,7 @@ export function RepoLayout() {
                     )}
                   </div>
                   {!collapsed && repoListExpanded && project.repoPaths.length > 0 && (
-                    <ul id={repoDisclosureId} className="mt-1 ml-6 space-y-1 text-[11px] text-muted-foreground">
+                    <ul id={repoDisclosureId} className="mt-1 ml-6 space-y-1 text-[0.75rem] text-muted-foreground">
                       {project.repoPaths.map((path) => (
                         <li key={path}>{pathBasename(path) || path}</li>
                       ))}

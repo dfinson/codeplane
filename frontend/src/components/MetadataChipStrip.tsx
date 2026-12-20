@@ -85,7 +85,7 @@ function CostChip({ job, onCostClick }: { job: JobSummary; onCostClick?: () => v
           ref={tooltipRef}
           role="tooltip"
           style={{ position: "fixed", top: pos.top, left: pos.left }}
-          className="z-50 w-52 rounded-lg border border-border bg-popover p-2.5 shadow-lg text-[11px] text-popover-foreground"
+          className="z-50 w-52 rounded-lg border border-border bg-popover p-2.5 shadow-lg text-[0.75rem] text-popover-foreground"
           onMouseEnter={() => setShowTooltip(true)}
           onMouseLeave={() => setShowTooltip(false)}
         >
@@ -122,7 +122,7 @@ function CostChip({ job, onCostClick }: { job: JobSummary; onCostClick?: () => v
             )}
           </div>
           {onCostClick && (
-            <p className="mt-1 text-[10px] text-primary/70">Click for full breakdown →</p>
+            <p className="mt-1 text-[0.6875rem] text-primary/70">Click for full breakdown →</p>
           )}
         </div>,
         document.body,
@@ -152,7 +152,7 @@ export function MetadataChipStrip({ job, hasMergeConflict, className, onCostClic
       <Chip>{timeAgo(job.createdAt)}</Chip>
       {job.prUrl && (
         <Tooltip content="Open the pull request on GitHub">
-          <a href={job.prUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium bg-muted text-primary hover:underline whitespace-nowrap">
+          <a href={job.prUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[0.75rem] font-medium bg-muted text-primary hover:underline whitespace-nowrap">
             <ExternalLink size={10} /> PR
           </a>
         </Tooltip>

@@ -127,7 +127,7 @@ export function ViewTabBar({
             {Icon && <Icon size={variant === "card" ? 14 : 13} className="shrink-0" />}
             <span>{label}</span>
             {badgeCount && badgeCount > 0 && (
-              <span className="text-[9px] leading-none bg-muted text-muted-foreground rounded-full px-1 py-0.5 font-normal">
+              <span className="text-[0.625rem] leading-none bg-muted text-muted-foreground rounded-full px-1 py-0.5 font-normal">
                 {badgeCount}
               </span>
             )}
@@ -149,7 +149,7 @@ export function ViewTabBar({
               <TerminalSquare size={14} className="shrink-0" />
               <span>Terminal</span>
               {jobTerminalCount > 0 && (
-                <span className="text-[9px] font-bold text-primary">{jobTerminalCount}</span>
+                <span className="text-[0.625rem] font-bold text-primary">{jobTerminalCount}</span>
               )}
             </button>
           </Tooltip>

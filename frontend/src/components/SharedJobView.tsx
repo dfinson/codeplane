@@ -190,7 +190,7 @@ export function SharedJobView() {
             ...(job.completedAt ? [["Completed", new Date(job.completedAt).toLocaleString()]] : []),
           ].map(([label, value]) => (
             <div key={label}>
-              <p className="text-[11px] sm:text-xs text-muted-foreground uppercase font-semibold tracking-wide">{label}</p>
+              <p className="text-[0.75rem] sm:text-xs text-muted-foreground uppercase font-semibold tracking-wide">{label}</p>
               <p className="text-sm break-all">{value}</p>
             </div>
           ))}

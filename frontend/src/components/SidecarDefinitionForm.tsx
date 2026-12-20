@@ -238,7 +238,7 @@ export function SidecarDefinitionForm({
           </div>
           <div ref={waveformRef} />
           <div className="flex items-center justify-between">
-            <p className="text-[11px] text-muted-foreground">
+            <p className="text-[0.75rem] text-muted-foreground">
               {voiceState === "transcribing"
                 ? "Transcribing…"
                 : generating
@@ -362,7 +362,7 @@ export function SidecarDefinitionForm({
           {lifetime === "windowed" && (
             <div className="rounded-md border border-border/60 bg-muted/20 p-3">
               <div className="flex items-center gap-1.5 mb-2">
-                <Label className="text-[11px] uppercase tracking-wide text-muted-foreground">
+                <Label className="text-[0.75rem] uppercase tracking-wide text-muted-foreground">
                   Window Bounds
                 </Label>
                 <FieldTip text="The session resets when either limit is reached. Leave blank for no limit on that dimension." />
@@ -406,14 +406,14 @@ export function SidecarDefinitionForm({
 
           {/* Ephemeral context hint */}
           {lifetime === "ephemeral" && (
-            <p className="text-[11px] text-muted-foreground -mt-2">
+            <p className="text-[0.75rem] text-muted-foreground -mt-2">
               Each trigger fire creates a fresh LLM session with no conversation history. Context is provided solely via the trigger's context sources.
             </p>
           )}
 
           {/* Persistent hint */}
           {lifetime === "persistent" && (
-            <p className="text-[11px] text-muted-foreground -mt-2">
+            <p className="text-[0.75rem] text-muted-foreground -mt-2">
               The session persists for the entire phase. All trigger outputs accumulate as conversation history, giving the sidecar full context of its previous decisions.
             </p>
           )}

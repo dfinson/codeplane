@@ -100,7 +100,7 @@ export const SyntaxBlock = memo(function SyntaxBlock({
             margin: 0,
             padding: showLineNumbers ? 0 : "0.375rem 0.75rem",
             background: "transparent",
-            fontSize: "12px",
+            fontSize: "0.75rem",
             lineHeight: "1.55",
           }}
           codeTagProps={{

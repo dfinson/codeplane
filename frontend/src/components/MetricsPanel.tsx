@@ -41,7 +41,7 @@ function SectionGroup({ title, children }: { title: string; children: React.Reac
   return (
     <div className="mt-6 first:mt-0">
       <div className="flex items-center gap-2 mb-3">
-        <h3 className="text-[11px] font-bold text-muted-foreground uppercase tracking-widest">
+        <h3 className="text-[0.75rem] font-bold text-muted-foreground uppercase tracking-widest">
           {title}
         </h3>
         <div className="h-px flex-1 bg-border" />
@@ -299,14 +299,14 @@ export function MetricsPanel({ jobId, isRunning = false }: { jobId: string; isRu
                       <p className="text-sm font-bold tabular-nums">{formatUsd(jobContext.job.cost)}</p>
                       <p className="text-muted-foreground">This Job</p>
                       {jobContext.repoAvg && (
-                        <p className="text-[10px] text-muted-foreground/70">avg {formatUsd(jobContext.repoAvg.avgCost)}</p>
+                        <p className="text-[0.6875rem] text-muted-foreground/70">avg {formatUsd(jobContext.repoAvg.avgCost)}</p>
                       )}
                     </div>
                     <div>
                       <p className="text-sm font-bold tabular-nums">{jobContext.job.durationMs ? formatDuration(jobContext.job.durationMs) : "—"}</p>
                       <p className="text-muted-foreground">Duration</p>
                       {jobContext.repoAvg && jobContext.repoAvg.avgDurationMs > 0 && (
-                        <p className="text-[10px] text-muted-foreground/70">avg {formatDuration(jobContext.repoAvg.avgDurationMs)}</p>
+                        <p className="text-[0.6875rem] text-muted-foreground/70">avg {formatDuration(jobContext.repoAvg.avgDurationMs)}</p>
                       )}
                     </div>
                     {(jobContext.job.diffLinesAdded + jobContext.job.diffLinesRemoved > 0 || (jobContext.repoAvg && jobContext.repoAvg.avgDiffLines > 0)) && (
@@ -314,7 +314,7 @@ export function MetricsPanel({ jobId, isRunning = false }: { jobId: string; isRu
                       <p className="text-sm font-bold tabular-nums">{jobContext.job.diffLinesAdded + jobContext.job.diffLinesRemoved}</p>
                       <p className="text-muted-foreground">Diff Lines</p>
                       {jobContext.repoAvg && (
-                        <p className="text-[10px] text-muted-foreground/70">avg {Math.round(jobContext.repoAvg.avgDiffLines)}</p>
+                        <p className="text-[0.6875rem] text-muted-foreground/70">avg {Math.round(jobContext.repoAvg.avgDiffLines)}</p>
                       )}
                     </div>
                     )}
@@ -336,7 +336,7 @@ export function MetricsPanel({ jobId, isRunning = false }: { jobId: string; isRu
                         <span>
                           <Badge
                             variant="outline"
-                            className={`text-[10px] cursor-help ${
+                            className={`text-[0.6875rem] cursor-help ${
                               isWarning ? "border-yellow-500/40 text-yellow-400" :
                               "border-blue-500/40 text-blue-400"
                             }`}
@@ -491,12 +491,12 @@ export function MetricsPanel({ jobId, isRunning = false }: { jobId: string; isRu
                                 <div className="ml-4 space-y-2 pb-1 border-l border-border/50 pl-3">
                                   {/* Description */}
                                   {ACTIVITY_DESCRIPTIONS[bucket.bucket] && (
-                                    <div className="text-[10px] text-muted-foreground/80 italic">
+                                    <div className="text-[0.6875rem] text-muted-foreground/80 italic">
                                       {ACTIVITY_DESCRIPTIONS[bucket.bucket]}
                                     </div>
                                   )}
                                   {/* Per-activity token & cost summary */}
-                                  <div className="grid grid-cols-3 gap-1 text-[10px] text-muted-foreground">
+                                  <div className="grid grid-cols-3 gap-1 text-[0.6875rem] text-muted-foreground">
                                     <div>
                                       <div className="text-muted-foreground/60">Input</div>
                                       <div className="tabular-nums">{formatTokens(bucket.inputTokens)}</div>
@@ -516,10 +516,10 @@ export function MetricsPanel({ jobId, isRunning = false }: { jobId: string; isRu
                                     if (tools && tools.length > 0) {
                                       return (
                                         <div className="space-y-1">
-                                          <div className="text-[10px] text-muted-foreground/60 font-medium uppercase tracking-wider">Tools</div>
+                                          <div className="text-[0.6875rem] text-muted-foreground/60 font-medium uppercase tracking-wider">Tools</div>
                                           <div className="flex flex-wrap gap-x-3 gap-y-0.5">
                                             {tools.map((t) => (
-                                              <span key={t.name} className="text-[10px] text-muted-foreground">
+                                              <span key={t.name} className="text-[0.6875rem] text-muted-foreground">
                                                 {t.name} <span className="text-muted-foreground/50">×{t.count}</span>
                                               </span>
                                             ))}
@@ -573,11 +573,11 @@ export function MetricsPanel({ jobId, isRunning = false }: { jobId: string; isRu
                                   <div className="h-full rounded-full bg-blue-500" style={{ width: `${Math.max(widthPct, 3)}%` }} />
                                 </div>
                                 {(bucket.intent || actions.length > 0) && (
-                                  <div className="ml-7 text-[11px] text-muted-foreground/80 space-y-0.5">
+                                  <div className="ml-7 text-[0.75rem] text-muted-foreground/80 space-y-0.5">
                                     {bucket.intent && <div className="italic">{bucket.intent}</div>}
                                     {actions.map((a, i) => (
                                       <div key={i} className="flex items-center gap-1.5 text-muted-foreground/60">
-                                        <span className="text-[9px] px-1 py-px rounded bg-muted text-muted-foreground/50 shrink-0">{formatActivityBucket(a.activity)}</span>
+                                        <span className="text-[0.625rem] px-1 py-px rounded bg-muted text-muted-foreground/50 shrink-0">{formatActivityBucket(a.activity)}</span>
                                         <span>• {a.text}</span>
                                       </div>
                                     ))}

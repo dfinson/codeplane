@@ -228,13 +228,13 @@ export function RepoSettings() {
             <div className="space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <label className="text-xs text-muted-foreground">Member repositories</label>
-                <span className="text-[10px] text-muted-foreground">{repoPaths.length} total</span>
+                <span className="text-[0.6875rem] text-muted-foreground">{repoPaths.length} total</span>
               </div>
               <div className="flex flex-wrap gap-1.5">
                 {repoPaths.length === 0 ? (
                   <p className="text-xs text-muted-foreground">No member repositories yet.</p>
                 ) : repoPaths.map((path) => (
-                  <div key={path} className="flex items-center gap-1 rounded-full bg-muted px-2 py-1 text-[10px] font-mono">
+                  <div key={path} className="flex items-center gap-1 rounded-full bg-muted px-2 py-1 text-[0.6875rem] font-mono">
                     <Link
                       to={`/projects/id/${encodeURIComponent(project.id)}/repos/${encodeURIComponent(path)}/settings`}
                       className="truncate max-w-[16rem] hover:underline"
@@ -317,7 +317,7 @@ export function RepoSettings() {
                     Attach
                   </Button>
                 </div>
-                <div className="text-[11px] text-muted-foreground">
+                <div className="text-[0.75rem] text-muted-foreground">
                   Example: <span className="font-mono">acme/project-board</span> or <span className="font-mono">PROJ-42</span>
                 </div>
               </div>
@@ -332,7 +332,7 @@ export function RepoSettings() {
                     <div className="flex items-center justify-between gap-3">
                       <p className="text-xs font-medium">{link.externalRef}</p>
                       <div className="flex items-center gap-2">
-                        <span className="text-[10px] text-muted-foreground">
+                        <span className="text-[0.6875rem] text-muted-foreground">
                           {credentialMap[link.credentialId]?.label ?? link.credentialId}
                         </span>
                         <button
@@ -345,7 +345,7 @@ export function RepoSettings() {
                         </button>
                       </div>
                     </div>
-                    <p className="text-[11px] text-muted-foreground">
+                    <p className="text-[0.75rem] text-muted-foreground">
                       {link.summary?.lastSyncedAt ? `Last synced ${new Date(link.summary.lastSyncedAt).toLocaleString()}` : "Awaiting sync"}
                     </p>
                   </div>

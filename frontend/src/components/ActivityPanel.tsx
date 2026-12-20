@@ -79,7 +79,7 @@ export function ActivityPanel({
                 className="flex items-center gap-2 px-3 py-1.5 w-full text-left hover:bg-accent/50 transition-colors shrink-0 border-b border-border"
               >
                 <PanelLeftClose size={13} className="text-muted-foreground shrink-0" />
-                <span className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wide">Activity</span>
+                <span className="text-[0.75rem] font-semibold text-muted-foreground uppercase tracking-wide">Activity</span>
               </button>
             </Tooltip>
             <div className="flex-1 overflow-hidden">

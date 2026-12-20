@@ -147,7 +147,7 @@ export function FileAccessSection({ fileAccess }: { fileAccess: FileAccessData }
         {expanded ? <ChevronDown size={12} className="text-muted-foreground shrink-0" /> : <ChevronRight size={12} className="text-muted-foreground shrink-0" />}
         <BookOpen size={12} className="text-muted-foreground shrink-0" />
         <span className="text-xs font-medium text-foreground flex-1 text-left">File Access</span>
-        <span className="text-[10px] text-muted-foreground tabular-nums">
+        <span className="text-[0.6875rem] text-muted-foreground tabular-nums">
           {stats.uniqueFiles} files · {stats.totalReads}R / {stats.totalWrites}W
           {stats.rereadCount > 0 && <span className="text-yellow-400 ml-1">({stats.rereadCount} re-reads)</span>}
         </span>
@@ -342,7 +342,7 @@ export function StatCard({ icon, label, value, color }: { icon: React.ReactNode;
 export function CompactStat({ label, value, warn = false }: { label: string; value: string; warn?: boolean }) {
   return (
     <div className={cn("rounded-md border border-border bg-card px-3 py-2", warn && "border-yellow-500/50")}>
-      <div className="text-[11px] text-muted-foreground">{label}</div>
+      <div className="text-[0.75rem] text-muted-foreground">{label}</div>
       <div className={cn("text-sm font-medium font-mono", warn && "text-yellow-500")}>{value}</div>
     </div>
   );

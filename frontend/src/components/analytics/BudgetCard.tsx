@@ -44,7 +44,7 @@ export function BudgetCard({ scorecard }: { scorecard: ScorecardResponse }) {
           <DollarSign size={14} />
           {hasBudgetConfig ? "Spend & Budget" : "Spend"}
         </div>
-        <span className="text-muted-foreground text-[11px]">{periodLabel}</span>
+        <span className="text-muted-foreground text-[0.75rem]">{periodLabel}</span>
       </div>
 
       <div className="text-2xl font-semibold text-foreground">
@@ -58,7 +58,7 @@ export function BudgetCard({ scorecard }: { scorecard: ScorecardResponse }) {
         {budget.map((b) => (
           <div key={b.sdk} className="flex items-center justify-between text-xs">
             <div className="flex items-center gap-1.5">
-              <Badge variant="outline" className="text-[10px]">{b.sdk}</Badge>
+              <Badge variant="outline" className="text-[0.6875rem]">{b.sdk}</Badge>
               <span className="text-muted-foreground">{b.jobCount} jobs</span>
             </div>
             <div className="flex items-center gap-3">
@@ -99,7 +99,7 @@ export function BudgetCard({ scorecard }: { scorecard: ScorecardResponse }) {
           </div>
           {dailyPct > 80 && (
             <Tooltip content="Agent spend today is close to your configured daily cap. New jobs may be throttled once the limit is reached.">
-            <div className="flex items-center gap-1 mt-1 text-[11px] text-red-400 cursor-help">
+            <div className="flex items-center gap-1 mt-1 text-[0.75rem] text-red-400 cursor-help">
               <AlertTriangle size={11} />
               Approaching daily limit
             </div>
@@ -126,7 +126,7 @@ export function BudgetCard({ scorecard }: { scorecard: ScorecardResponse }) {
           </div>
           {quotaInfo.pct > 80 && (
             <Tooltip content="Your Copilot API quota is nearly exhausted for this billing period. Jobs may be denied once 100% is reached.">
-            <div className="flex items-center gap-1 mt-1 text-[11px] text-red-400 cursor-help">
+            <div className="flex items-center gap-1 mt-1 text-[0.75rem] text-red-400 cursor-help">
               <AlertTriangle size={11} />
               Approaching quota limit
             </div>
@@ -155,7 +155,7 @@ export function BudgetCard({ scorecard }: { scorecard: ScorecardResponse }) {
               style={{ width: `${Math.min(monthlyPct * 100, 100)}%` }}
             />
           </div>
-          <div className="flex items-center justify-between text-[11px] text-muted-foreground mt-1">
+          <div className="flex items-center justify-between text-[0.75rem] text-muted-foreground mt-1">
             <span>Day {scorecard.daysElapsed} of {scorecard.daysInMonth}</span>
             <Tooltip content={`At ${formatUsd(scorecard.dailyAvgUsd)}/day average, projected month-end total`}>
               <span className="cursor-help">Proj: {formatUsd(scorecard.projectedMonthEndUsd)}</span>
@@ -163,7 +163,7 @@ export function BudgetCard({ scorecard }: { scorecard: ScorecardResponse }) {
           </div>
           {monthlyPct > 0.8 && (
             <Tooltip content="Monthly agent spend is approaching your configured budget. Consider reducing job concurrency or pausing lower-priority work.">
-            <div className="flex items-center gap-1 mt-1 text-[11px] text-red-400 cursor-help">
+            <div className="flex items-center gap-1 mt-1 text-[0.75rem] text-red-400 cursor-help">
               <AlertTriangle size={11} />
               Approaching monthly budget
             </div>
@@ -171,7 +171,7 @@ export function BudgetCard({ scorecard }: { scorecard: ScorecardResponse }) {
           )}
           {scorecard.projectedMonthEndUsd != null && scorecard.projectedMonthEndUsd > scorecard.monthlyBudgetUsd && (
             <Tooltip content="Based on your average daily spend so far, you're on track to exceed your monthly budget. Projection = daily average × days in month.">
-            <div className="flex items-center gap-1 mt-1 text-[11px] text-red-400 cursor-help">
+            <div className="flex items-center gap-1 mt-1 text-[0.75rem] text-red-400 cursor-help">
               <AlertTriangle size={11} />
               Projected month-end: {formatUsd(scorecard.projectedMonthEndUsd)} (exceeds {formatUsd(scorecard.monthlyBudgetUsd)} budget by {Math.round(((scorecard.projectedMonthEndUsd - scorecard.monthlyBudgetUsd) / scorecard.monthlyBudgetUsd) * 100)}%)
             </div>

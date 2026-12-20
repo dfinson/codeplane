@@ -166,7 +166,7 @@ function MiniFeedItem({ item }: { item: FeedItem }) {
               </div>
             )}
             {hasMessage && (
-              <div className="text-[14px] text-foreground leading-relaxed">
+              <div className="text-[0.875rem] text-foreground leading-relaxed">
                 <AgentMarkdown content={messageContent} />
               </div>
             )}
@@ -245,33 +245,33 @@ export const SecondarySessionCard = memo(function SecondarySessionCard({
 
         {/* Status badge */}
         {isRunning && (
-          <span className="flex items-center gap-1 text-[11px] text-blue-400">
+          <span className="flex items-center gap-1 text-[0.75rem] text-blue-400">
             <Loader2 size={11} className="animate-spin" />
             running
           </span>
         )}
         {isCompleted && (
-          <span className="flex items-center gap-1 text-[11px] text-emerald-400/80">
+          <span className="flex items-center gap-1 text-[0.75rem] text-emerald-400/80">
             <CheckCircle2 size={11} />
             done
           </span>
         )}
         {isFailed && (
-          <span className="flex items-center gap-1 text-[11px] text-red-400/80">
+          <span className="flex items-center gap-1 text-[0.75rem] text-red-400/80">
             <XCircle size={11} />
             {session.status}
           </span>
         )}
 
         {/* Elapsed time */}
-        <span className="text-[11px] text-muted-foreground/50 tabular-nums shrink-0">
+        <span className="text-[0.75rem] text-muted-foreground/50 tabular-nums shrink-0">
           {elapsedSince(session.startedAt, session.completedAt)}
         </span>
       </div>
 
       {/* Latest reasoning preview (when collapsed & not duplicating the output) */}
       {!expanded && latestReasoning && !outputDuplicatesReasoning && (
-        <p className="text-[12px] text-muted-foreground/60 mt-1.5 line-clamp-1 leading-relaxed pl-[22px]">
+        <p className="text-[0.75rem] text-muted-foreground/60 mt-1.5 line-clamp-1 leading-relaxed pl-[22px]">
           {latestReasoning.content}
         </p>
       )}
@@ -280,7 +280,7 @@ export const SecondarySessionCard = memo(function SecondarySessionCard({
       {session.entries.length > 0 && (
         <button
           onClick={() => setExpanded((e) => !e)}
-          className="flex items-center gap-1 mt-1.5 text-[11px] text-primary/60 hover:text-primary transition-colors pl-[22px]"
+          className="flex items-center gap-1 mt-1.5 text-[0.75rem] text-primary/60 hover:text-primary transition-colors pl-[22px]"
         >
           {expanded ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
           {expanded ? "Collapse" : `Details${toolCalls > 0 ? ` (${toolCalls} ${toolCalls === 1 ? "call" : "calls"})` : ""}`}
@@ -297,7 +297,7 @@ export const SecondarySessionCard = memo(function SecondarySessionCard({
       {/* Output — always visible when completed (skip if expanded and duplicates reasoning) */}
       {isCompleted && session.output && !(expanded && outputDuplicatesReasoning) && (
         <div className="mt-2 pt-2 border-t border-border/50 pl-[22px]">
-          <div className="text-[13px] text-foreground/80 leading-relaxed max-h-48 overflow-y-auto">
+          <div className="text-[0.8125rem] text-foreground/80 leading-relaxed max-h-48 overflow-y-auto">
             <AgentMarkdown content={session.output} />
           </div>
         </div>

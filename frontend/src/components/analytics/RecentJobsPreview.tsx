@@ -55,7 +55,7 @@ export function RecentJobsPreview({ period }: { period: number }) {
                   <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ background: statusColor }} />
                   <span className="text-muted-foreground w-16 shrink-0 truncate">{j.status}</span>
                   <span className="truncate flex-1 font-medium">{repoName}</span>
-                  <Badge variant="outline" className="text-[10px] shrink-0">{j.model || j.sdk}</Badge>
+                  <Badge variant="outline" className="text-[0.6875rem] shrink-0">{j.model || j.sdk}</Badge>
                   <span className="text-muted-foreground w-14 text-right shrink-0">{formatUsd(j.total_cost_usd)}</span>
                   <span className="text-muted-foreground w-16 text-right shrink-0">{when ? formatRelativeTime(when) : "—"}</span>
                 </button>

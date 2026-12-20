@@ -61,7 +61,7 @@ const OperatorMessage = memo(function OperatorMessage({ entry }: { entry: Transc
   return (
     <div className="flex gap-2 sm:gap-3 py-3 justify-end">
       <div className="min-w-0 max-w-[85%] rounded-lg bg-primary/[0.18] border border-primary/25 px-3 py-2">
-        <div className="text-[15px] sm:text-sm text-foreground leading-relaxed">
+        <div className="text-[0.9375rem] sm:text-sm text-foreground leading-relaxed">
           <HighlightedMarkdown content={entry.content ?? ""} />
         </div>
       </div>
@@ -131,7 +131,7 @@ const AgentTurnBlock = memo(function AgentTurnBlock({
               <ReasoningHint content={turn.reasoning?.content ?? ""} streamingText={streamingReasoningText} />
             )}
             {displayMessage && (
-              <div className="text-[15px] sm:text-[14px] text-foreground leading-relaxed">
+              <div className="text-[0.9375rem] sm:text-[0.875rem] text-foreground leading-relaxed">
                 <HighlightedMarkdown content={displayMessage} />
                 {isStreaming && (
                   <span className="inline-block w-1.5 h-4 bg-primary/60 animate-pulse ml-0.5 align-text-bottom" />
@@ -151,7 +151,7 @@ const AgentTurnBlock = memo(function AgentTurnBlock({
       {!displayMessage && isStreaming && streamingText && !hasReasoning && (
         <div>
           <div className="min-w-0 rounded-lg bg-card/90 border border-primary/20 animate-activity-shimmer px-3 py-2">
-            <div className="text-[15px] sm:text-[14px] text-foreground leading-relaxed">
+            <div className="text-[0.9375rem] sm:text-[0.875rem] text-foreground leading-relaxed">
               <HighlightedMarkdown content={streamingText} />
               <span className="inline-block w-1.5 h-4 bg-primary/60 animate-pulse ml-0.5 align-text-bottom" />
             </div>
@@ -223,7 +223,7 @@ function ReasoningHint({ content, streamingText }: { content: string; streamingT
             )}
           </div>
         ) : (
-          <span className="text-[11px] text-primary/50 italic">Thinking…</span>
+          <span className="text-[0.75rem] text-primary/50 italic">Thinking…</span>
         )}
       </button>
     </div>
@@ -271,7 +271,7 @@ export function InlineApprovalCard({ approval }: { approval: ApprovalRequest }) 
         <div className="flex-1 min-w-0 space-y-2">
           <p className="text-sm text-foreground/80">{approval.description}</p>
           {isPlanApproval && planSteps.length > 0 ? (
-            <ol className="text-[12px] text-muted-foreground/80 bg-black/20 rounded px-3 py-2 space-y-1 list-decimal list-inside max-h-48 overflow-auto">
+            <ol className="text-[0.75rem] text-muted-foreground/80 bg-black/20 rounded px-3 py-2 space-y-1 list-decimal list-inside max-h-48 overflow-auto">
               {planSteps.map((step: PlanStep, i: number) => (
                 <li key={step.planStepId ?? i} className="leading-relaxed">
                   {step.label}
@@ -279,7 +279,7 @@ export function InlineApprovalCard({ approval }: { approval: ApprovalRequest }) 
               ))}
             </ol>
           ) : approval.proposedAction && !isPlanApproval ? (
-            <pre className="text-[11px] text-muted-foreground/60 bg-black/20 rounded px-2 py-1 whitespace-pre-wrap max-h-24 overflow-auto">
+            <pre className="text-[0.75rem] text-muted-foreground/60 bg-black/20 rounded px-2 py-1 whitespace-pre-wrap max-h-24 overflow-auto">
               {approval.proposedAction}
             </pre>
           ) : null}
@@ -473,7 +473,7 @@ function DividerLine({ entry }: { entry: TranscriptEntry }) {
           <Milestone size={12} className="text-muted-foreground/40" />
         )}
         <span className={cn(
-          "text-[11px] font-medium tracking-wide",
+          "text-[0.75rem] font-medium tracking-wide",
           isStep ? "text-foreground/60" : "text-muted-foreground/40 uppercase",
         )}>
           {text}
@@ -937,7 +937,7 @@ export function CuratedFeed({
                   autoFocus
                 />
                 {matchCount !== null && (
-                  <span className="text-[11px] tabular-nums text-muted-foreground/60 shrink-0">
+                  <span className="text-[0.75rem] tabular-nums text-muted-foreground/60 shrink-0">
                     {matchCount > 0 ? `${currentMatchPos + 1}/${matchCount}` : "0 results"}
                   </span>
                 )}
@@ -964,7 +964,7 @@ export function CuratedFeed({
             ) : (
               <>
                 <span className="flex-1 text-base sm:text-sm">Search…</span>
-                <kbd className="hidden sm:inline text-[10px] text-muted-foreground/30 font-mono shrink-0">{navigator.platform.includes("Mac") ? "⌘" : "Ctrl"}+F</kbd>
+                <kbd className="hidden sm:inline text-[0.6875rem] text-muted-foreground/30 font-mono shrink-0">{navigator.platform.includes("Mac") ? "⌘" : "Ctrl"}+F</kbd>
               </>
             )}
           </div>

@@ -177,7 +177,7 @@ export function RepoOverview() {
         )}
         <div className="flex flex-wrap gap-1.5">
           {project.repoPaths.map((path) => (
-            <span key={path} className="rounded-full bg-muted px-2 py-0.5 text-[10px] font-mono">{pathBasename(path) || path}</span>
+            <span key={path} className="rounded-full bg-muted px-2 py-0.5 text-[0.6875rem] font-mono">{pathBasename(path) || path}</span>
           ))}
         </div>
       </div>
@@ -230,15 +230,15 @@ export function RepoOverview() {
                     <span className="block truncate">{job.title || job.id.slice(0, 8)}</span>
                     <JobLineage jobId={job.id} parentJobId={job.parentJobId} related={lineageJobs} />
                   </span>
-                  <span className={cn("text-[10px]", stateColor(job.state))}>
+                  <span className={cn("text-[0.6875rem]", stateColor(job.state))}>
                     {job.state}
                   </span>
                   {job.totalCostUsd != null && (job.totalCostUsd ?? -1) > 0 && (
-                    <span className="text-[10px] text-muted-foreground">
+                    <span className="text-[0.6875rem] text-muted-foreground">
                       {formatCost(job.totalCostUsd)}
                     </span>
                   )}
-                  <span className="text-[10px] text-muted-foreground/60">
+                  <span className="text-[0.6875rem] text-muted-foreground/60">
                     {timeAgo(job.createdAt)}
                   </span>
                 </Link>

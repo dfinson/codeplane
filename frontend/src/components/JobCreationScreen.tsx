@@ -518,7 +518,7 @@ export function JobCreationScreen() {
             onChange={setModel}
           />
           {modelHint && (
-            <p className="text-[11px] text-muted-foreground -mt-1">{modelHint}</p>
+            <p className="text-[0.75rem] text-muted-foreground -mt-1">{modelHint}</p>
           )}
 
           <hr className="border-border" />

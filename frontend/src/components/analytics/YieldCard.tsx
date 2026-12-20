@@ -81,7 +81,7 @@ export function YieldCard({ data }: { data: YieldResponse }) {
       </div>
 
       {/* Legend */}
-      <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px]">
+      <div className="flex flex-wrap gap-x-4 gap-y-1 text-[0.75rem]">
         {categories.map((c) => (
           <div key={c.category} className="flex items-center gap-1">
             <div className={`w-2 h-2 rounded-full ${CATEGORY_COLORS[c.category] ?? "bg-gray-400"}`} />

@@ -174,7 +174,7 @@ export function TrackerSyncPanel() {
                           {" · "}
                           <span>{link.externalRef}</span>
                         </p>
-                        <p className="text-[11px] text-muted-foreground">
+                        <p className="text-[0.75rem] text-muted-foreground">
                           {summary?.lastSyncedAt
                             ? `Last synced ${new Date(summary.lastSyncedAt).toLocaleString()}`
                             : "Never synced"}
@@ -241,7 +241,7 @@ export function TrackerSyncPanel() {
                               {assignment?.trackerLinkId === link.id && assignment.ticketRef === ticket.id && (
                                 <div className="mt-2 space-y-2 rounded border border-border bg-background p-2">
                                   <label className="block">
-                                    <span className="text-[11px] text-muted-foreground">Repository</span>
+                                    <span className="text-[0.75rem] text-muted-foreground">Repository</span>
                                     <select
                                       aria-label="Task repository"
                                       className="mt-1 w-full rounded border border-border bg-background px-2 py-1"
@@ -252,7 +252,7 @@ export function TrackerSyncPanel() {
                                       {project.repoPaths.map((repoPath) => <option key={repoPath} value={repoPath}>{repoPath}</option>)}
                                     </select>
                                   </label>
-                                  <label className="flex items-center gap-2 text-[11px] text-muted-foreground">
+                                  <label className="flex items-center gap-2 text-[0.75rem] text-muted-foreground">
                                     <input
                                       type="checkbox"
                                       checked={writeCompletionToTracker}
@@ -261,7 +261,7 @@ export function TrackerSyncPanel() {
                                     Request an approved tracker comment when this task completes
                                   </label>
                                   <label className="block">
-                                    <span className="text-[11px] text-muted-foreground">Task prompt</span>
+                                    <span className="text-[0.75rem] text-muted-foreground">Task prompt</span>
                                     <textarea
                                       aria-label="Task prompt"
                                       className="mt-1 min-h-16 w-full rounded border border-border bg-background px-2 py-1"

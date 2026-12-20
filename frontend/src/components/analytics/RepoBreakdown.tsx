@@ -26,10 +26,10 @@ export function RepoBreakdown({ repos }: { repos: AnalyticsRepos["repos"] }) {
       <ResponsiveContainer width="100%" height={180}>
         <BarChart data={chartData} margin={{ top: 5, right: 10, left: 0, bottom: 0 }}>
           <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.06)" />
-          <XAxis dataKey="name" tick={{ fontSize: 10, fill: "#888" }} interval={0} angle={-20} textAnchor="end" height={50} />
-          <YAxis tick={{ fontSize: 11, fill: "#888" }} tickFormatter={(v: number) => `$${v.toFixed(2)}`} />
+          <XAxis dataKey="name" tick={{ fontSize: "0.6875rem", fill: "#888" }} interval={0} angle={-20} textAnchor="end" height={50} />
+          <YAxis tick={{ fontSize: "0.75rem", fill: "#888" }} tickFormatter={(v: number) => `$${v.toFixed(2)}`} />
           <RTooltip
-            contentStyle={{ background: "#1a1a2e", border: "1px solid #333", borderRadius: 8, fontSize: 12 }}
+            contentStyle={{ background: "#1a1a2e", border: "1px solid #333", borderRadius: 8, fontSize: "0.75rem" }}
             formatter={(v: TooltipValueType | undefined) => [formatUsd(v == null ? null : Number(v)), "Verified USD"]}
           />
           <Bar dataKey="cost" fill="#10b981" radius={[4, 4, 0, 0]} />
