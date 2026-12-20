@@ -69,15 +69,21 @@ class TelemetrySummaryRepository(BaseRepository):
                 JobTelemetrySummaryRow.premium_requests,
             ).where(JobTelemetrySummaryRow.job_id.in_(job_ids), JobTelemetrySummaryRow.premium_requests > 0)
         )
+        event_premium_roles = {
+            (job_id, usage.role)
+            for job_id, entries in totals.items()
+            for usage in entries.values()
+            if usage.unit == "premium_requests"
+        }
         for premium in premium_rows.mappings():
             role = _SESSION_KIND_ROLES.get(premium["session_kind"], premium["session_kind"])
             if role not in _USAGE_ROLES:
                 role = "utility"
             if not all_roles and role != "primary":
                 continue
-            by_source = totals.setdefault(premium["job_id"], {})
-            if any(u.unit == "premium_requests" and u.role == role for u in by_source.values()):
+            if (premium["job_id"], role) in event_premium_roles:
                 continue
+            by_source = totals.setdefault(premium["job_id"], {})
             by_source[f"premium:{premium['session_kind']}"] = UsageAmount(
                 amount=Decimal(str(premium["premium_requests"])),
                 unit="premium_requests",

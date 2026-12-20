@@ -256,6 +256,10 @@ async def test_premium_requests_reach_native_usage_by_role_and_model_scope(sessi
         await summaries.increment("job-1", premium_requests=3)
         await summaries.init_job("job-1", sdk="copilot", session_kind="preflight")
         await summaries.increment("job-1", session_kind="preflight", premium_requests=1)
+        await summaries.init_job("job-1", sdk="copilot", session_kind="narrator")
+        await summaries.increment("job-1", session_kind="narrator", premium_requests=1)
+        await summaries.init_job("job-1", sdk="copilot", session_kind="sidecar")
+        await summaries.increment("job-1", session_kind="sidecar", premium_requests=2)
         await summaries.init_job("job-2", sdk="copilot", repo="/test")
         await summaries.increment("job-2", premium_requests=5)
         await session.commit()
@@ -265,16 +269,23 @@ async def test_premium_requests_reach_native_usage_by_role_and_model_scope(sessi
             ("premium_requests", "primary", Decimal(3), "fixture")
         ]
         every_role = await summaries.batch_cost_usage(["job-1"], all_roles=True)
-        assert {(u.role, u.amount) for u in every_role["job-1"]} == {("primary", Decimal(3)), ("scout", Decimal(1))}
+        assert sorted((u.role, u.amount) for u in every_role["job-1"]) == [
+            ("primary", Decimal(3)),
+            ("scout", Decimal(1)),
+            ("utility", Decimal(1)),
+            ("utility", Decimal(2)),
+        ]
 
         svc = AnalyticsService(session)
-        assert sum(u.amount for u in await svc.cost_usage(period_days=7)) == Decimal(9)
+        assert sum(u.amount for u in await svc.cost_usage(period_days=7)) == Decimal(12)
         named = await svc.cost_usage(period_days=7, named_models_only=True)
-        assert {(u.job_id, u.role, u.amount) for u in named} == {
+        assert sorted((u.job_id, u.role, u.amount) for u in named) == [
             ("job-1", "primary", Decimal(3)),
             ("job-1", "scout", Decimal(1)),
-        }
-        assert sum(u.amount for u in (await svc.repo_cost_usage(period_days=7))["/test"]) == Decimal(9)
+            ("job-1", "utility", Decimal(1)),
+            ("job-1", "utility", Decimal(2)),
+        ]
+        assert sum(u.amount for u in (await svc.repo_cost_usage(period_days=7))["/test"]) == Decimal(12)
 
         await EventRepository(session).append(
             new_event(
