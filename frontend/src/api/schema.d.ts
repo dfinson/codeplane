@@ -8581,6 +8581,11 @@ export interface components {
              * @default 0
              */
             premiumRequests: number;
+            /**
+             * Costusage
+             * @default []
+             */
+            costUsage: components["schemas"]["UsageAmount"][];
         } & {
             [key: string]: unknown;
         };
@@ -11090,6 +11095,11 @@ export interface components {
             avgCostUsd?: number | null;
             /** Pctoftotal */
             pctOfTotal?: number | null;
+            /**
+             * Costusage
+             * @default []
+             */
+            costUsage: components["schemas"]["UsageAmount"][];
         };
         /** YieldResponse */
         YieldResponse: {

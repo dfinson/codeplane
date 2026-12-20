@@ -84,12 +84,22 @@ describe("currency provenance analytics", () => {
   });
 
   it("shows premium requests instead of a dash when a repository has no verified USD", () => {
+    const premium = (amount: string, role: "primary" | "scout"): UsageAmount => ({
+      amount, unit: "premium_requests", producer: "copilot", model: "m", job_id: `j-${role}`,
+      execution_epoch: "e", role, source: "summary", verified: false, currency: null,
+    });
     const { container } = render(<RepoBreakdown repos={[{
       repo: "/fixture", jobCount: 4, succeeded: 4, failed: 0, totalCostUsd: null,
       totalTokens: 10, toolCalls: 1, avgDurationMs: 1, premiumRequests: 6,
+      costUsage: [premium("5", "primary"), premium("1", "scout")],
+    }, {
+      repo: "/single", jobCount: 1, succeeded: 1, failed: 0, totalCostUsd: null,
+      totalTokens: 10, toolCalls: 1, avgDurationMs: 1, premiumRequests: 1,
+      costUsage: [premium("1", "primary")],
     }]} />);
     expect(screen.getByText("6 premium requests")).toBeInTheDocument();
     expect(screen.getByText("1.50 premium requests")).toBeInTheDocument();
+    expect(screen.getAllByText("1 premium request")).toHaveLength(2);
     expect(container.textContent).not.toContain("Unknown USD");
   });
 

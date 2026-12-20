@@ -79,6 +79,7 @@ export interface AnalyticsRepos {
     toolCalls: number;
     avgDurationMs: number;
     premiumRequests: number;
+    costUsage?: UsageAmount[];
   }[];
 }
 
@@ -493,6 +494,7 @@ export interface YieldCategoryRow {
   totalCostUsd: CurrencyValue;
   avgCostUsd: CurrencyValue;
   pctOfTotal: CurrencyValue;
+  costUsage?: UsageAmount[];
 }
 
 export interface YieldResponse {

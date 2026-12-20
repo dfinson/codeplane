@@ -22,6 +22,13 @@ from backend.models.domain import (
 from backend.persistence.currency_projection import currency_query
 from backend.persistence.repository import BaseRepository
 
+_YIELD_CATEGORY = """CASE
+    WHEN j.resolution IN ('merged', 'pr_created') THEN 'productive'
+    WHEN j.resolution = 'discarded' THEN 'abandoned'
+    WHEN j.state = 'failed' THEN 'failed'
+    ELSE 'cancelled'
+END"""
+
 
 class TelemetryAnalyticsRepository(BaseRepository):
     """Read-only analytics queries on job_telemetry_summary.
@@ -174,6 +181,21 @@ class TelemetryAnalyticsRepository(BaseRepository):
             """),
         )
         return cast("list[CostByRepoRow]", [dict(r) for r in result.mappings().all()])
+
+    async def repo_job_ids(self, *, period_days: int = 7) -> dict[str, list[str]]:
+        """Return the job ids behind each ``cost_by_repo`` row."""
+        result = await self._session.execute(
+            currency_query(f"""
+                SELECT repo, job_id
+                FROM job_telemetry_summary
+                WHERE created_at >= datetime('now', '-{int(period_days)} days')
+                    AND session_kind = 'job'
+            """),
+        )
+        grouped: dict[str, list[str]] = {}
+        for row in result.mappings():
+            grouped.setdefault(row["repo"], []).append(row["job_id"])
+        return grouped
 
     async def cost_by_model(self, *, period_days: int = 7) -> list[CostByModelRow]:
         """Return per-model cost / job count / token breakdown with normalized metrics."""
@@ -513,12 +535,7 @@ class TelemetryAnalyticsRepository(BaseRepository):
         result = await self._session.execute(
             currency_query(f"""
                 SELECT
-                    CASE
-                        WHEN j.resolution IN ('merged', 'pr_created') THEN 'productive'
-                        WHEN j.resolution = 'discarded' THEN 'abandoned'
-                        WHEN j.state = 'failed' THEN 'failed'
-                        ELSE 'cancelled'
-                    END AS category,
+                    {_YIELD_CATEGORY} AS category,
                     COUNT(*) AS job_count,
                     SUM(t.total_cost_usd) AS total_cost_usd,
                     AVG(t.total_cost_usd) AS avg_cost_usd
@@ -556,6 +573,26 @@ class TelemetryAnalyticsRepository(BaseRepository):
             "total_cost_usd": total_cost,
             "total_jobs": total_jobs,
         }
+
+    async def yield_job_ids(self, *, period_days: int, repo: str | None = None) -> dict[str, list[str]]:
+        """Return the job ids behind each ``yield_summary`` category."""
+        repo_filter = "AND j.repo = :repo" if repo else ""
+        result = await self._session.execute(
+            currency_query(f"""
+                SELECT {_YIELD_CATEGORY} AS category, j.id AS job_id
+                FROM jobs j
+                JOIN job_telemetry_summary t ON t.job_id = j.id
+                WHERE t.created_at >= datetime('now', :offset)
+                    AND j.state IN ('completed', 'failed', 'canceled')
+                    AND t.session_kind = 'job'
+                    {repo_filter}
+            """),
+            {"offset": f"-{int(period_days)} days", "repo": repo},
+        )
+        grouped: dict[str, list[str]] = {}
+        for row in result.mappings():
+            grouped.setdefault(row["category"], []).append(row["job_id"])
+        return grouped
 
     async def monthly_burn(self) -> dict[str, Any]:
         """Current month spend, daily average, and projected month-end total."""

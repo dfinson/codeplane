@@ -36,9 +36,14 @@ export function usageCostLabel(
   }
   if (!amounts.size) return null;
   const divisor = perCount && perCount > 0 ? perCount : 1;
-  return [...amounts].map(([unit, amount]) =>
-    unit === "USD" ? `$${formatAmount(amount / divisor)}` : `${formatAmount(amount / divisor)} ${unit}`,
-  ).join(" + ");
+  return [...amounts].map(([unit, total]) => {
+    const amount = total / divisor;
+    if (unit === "USD") return `$${formatAmount(amount)}`;
+    if (unit === "premium requests") {
+      return `${formatCount(amount)} ${amount === 1 ? "premium request" : unit}`;
+    }
+    return `${formatAmount(amount)} ${unit}`;
+  }).join(" + ");
 }
 
 /** A verified USD figure (already formatted) followed by any native non-USD units. */
@@ -64,6 +69,12 @@ export function jobCostWithTokens(job: CostJob): string | null {
   return cost ? `${cost} · ${tokens} tok` : `${tokens} tok`;
 }
 
+/** Premium requests are counted, so whole totals read as "6", averages as "1.50". */
+function formatCount(amount: number): string {
+  return Number.isInteger(amount) ? amount.toLocaleString() : formatAmount(amount);
+}
+
 function formatAmount(amount: number): string {
-  return amount > 0 && amount < 0.01 ? amount.toFixed(4) : amount.toFixed(2);
+  const digits = amount > 0 && amount < 0.01 ? 4 : 2;
+  return amount.toLocaleString(undefined, { minimumFractionDigits: digits, maximumFractionDigits: digits });
 }

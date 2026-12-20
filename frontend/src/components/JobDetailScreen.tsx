@@ -665,15 +665,16 @@ export function JobDetailScreen() {
       </Link>,
     );
   }
+  const contextItemsWithSeparators = contextItems.map((item, index) => (
+    <Fragment key={index}>
+      {index > 0 && <span aria-hidden="true">·</span>}
+      {item}
+    </Fragment>
+  ));
   const contextLinks = (
-    <p className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-muted-foreground" aria-label="Job context">
-      {contextItems.map((item, index) => (
-        <Fragment key={index}>
-          {index > 0 && <span aria-hidden="true">·</span>}
-          {item}
-        </Fragment>
-      ))}
-    </p>
+    <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-muted-foreground">
+      {contextItemsWithSeparators}
+    </nav>
   );
 
   return (

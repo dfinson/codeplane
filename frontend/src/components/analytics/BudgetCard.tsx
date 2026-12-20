@@ -20,6 +20,9 @@ export function BudgetCard({ scorecard }: { scorecard: ScorecardResponse }) {
     b.sdk,
     usageCostLabel(scorecard.costUsage?.filter(u => u.producer === b.sdk), { allRoles: true, excludeUsd: true }),
   ]));
+  const sdkHasPremiumUsage = new Set(
+    (scorecard.costUsage ?? []).filter(u => u.unit === "premium_requests").map(u => u.producer),
+  );
   const hasBudgetConfig = ((scorecard.monthlyBudgetUsd ?? -1) > 0) || (dailySpendLimitUsd ?? -1) > 0 || !!quotaJson;
   const periodLabel = scorecard.period === 1 ? "today" : `last ${scorecard.period} days`;
 
@@ -81,7 +84,7 @@ export function BudgetCard({ scorecard }: { scorecard: ScorecardResponse }) {
               ) : b.premiumRequests > 0 ? null : (
                 <span className="text-muted-foreground" title={NO_USD_TITLE}>{UNKNOWN_USD}</span>
               )}
-              {b.premiumRequests > 0 && !sdkNative.get(b.sdk)?.includes("premium requests") && (
+              {b.premiumRequests > 0 && !sdkHasPremiumUsage.has(b.sdk) && (
                 <Tooltip content="Premium requests consumed from your Copilot entitlement this period">
                   <span className="cursor-help text-muted-foreground">{b.premiumRequests} reqs</span>
                 </Tooltip>

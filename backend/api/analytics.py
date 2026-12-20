@@ -48,6 +48,7 @@ from backend.models.api_schemas import (
     OutcomeMatrixResponse,
     RepoCostBreakdown,
     RepoCostDriversResponse,
+    RepoStatsEntry,
     RetryCostResponse,
     ScorecardResponse,
     ShellCommandsResponse,
@@ -146,7 +147,9 @@ async def analytics_repos(
 ) -> AnalyticsReposResponse:
     """Per-repo cost and usage breakdown."""
     rows = await svc.cost_by_repo(period_days=period)
-    return AnalyticsReposResponse(period=period, repos=rows)
+    usage = await svc.repo_cost_usage(period_days=period)
+    repos = [RepoStatsEntry(**row, cost_usage=usage.get(row["repo"], [])) for row in rows]
+    return AnalyticsReposResponse(period=period, repos=repos)
 
 
 @router.get("/analytics/jobs", response_model=AnalyticsJobsResponse)
@@ -373,7 +376,7 @@ async def analytics_model_comparison(
         period=period,
         repo=repo,
         models=rows,
-        cost_usage=await svc.cost_usage(period_days=period, repo=repo),
+        cost_usage=await svc.cost_usage(period_days=period, repo=repo, named_models_only=True),
     )
 
 
@@ -515,7 +518,8 @@ async def analytics_yield(
 ) -> YieldResponse:
     """Cost yield breakdown by outcome category."""
     data = await svc.yield_summary(period_days=period, repo=repo)
-    categories = [YieldCategoryRow(**c) for c in data["categories"]]
+    usage = await svc.yield_cost_usage(period_days=period, repo=repo)
+    categories = [YieldCategoryRow(**c, cost_usage=usage.get(c["category"], [])) for c in data["categories"]]
     return YieldResponse(
         period=data["period"],
         categories=categories,

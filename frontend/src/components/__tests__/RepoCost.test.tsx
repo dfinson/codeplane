@@ -57,8 +57,10 @@ describe("RepoCost currency evidence", () => {
     renderCost([model("unreported", null), ...(mixed ? [model("verified", 4)] : [])]);
     const row = await screen.findByRole("row", { name: /unreported/ });
     expect(within(row).getAllByText("\u2014")).toHaveLength(2);
-    expect(screen.getAllByText("\u2014")).toHaveLength(2);
-    expect(screen.queryAllByText("Not reported")).toHaveLength(mixed ? 0 : 2);
+    const dashes = screen.getAllByText("\u2014");
+    expect(dashes).toHaveLength(mixed ? 2 : 4);
+    for (const dash of dashes) expect(dash).toHaveAttribute("title", "No verified USD reported");
+    expect(screen.queryByText("Not reported")).not.toBeInTheDocument();
     expect(screen.queryByText("$0")).not.toBeInTheDocument();
     if (mixed) {
       expect(within(screen.getByRole("row", { name: /^verified / })).getByText("$4.00")).toBeInTheDocument();
@@ -101,10 +103,23 @@ describe("RepoCost currency evidence", () => {
     expect(document.body.textContent).not.toContain("$4");
   });
 
+  it("shows native units on yield rows that have no verified USD", async () => {
+    vi.mocked(fetchYield).mockResolvedValue({
+      period: 30, costPerMergeUsd: null, totalCostUsd: null, totalJobs: 1,
+      categories: [{
+        category: "merged", jobCount: 1, totalCostUsd: null, avgCostUsd: null, pctOfTotal: null,
+        costUsage: [units("native", "2.5")],
+      }],
+    });
+    renderCost([model("native", null)]);
+    const label = await screen.findByText("merged");
+    expect(label.parentElement).toHaveTextContent("2.50 Copilot cost units");
+  });
+
   it("labels empty summary cards in words instead of a bare dash", async () => {
     renderCost([]);
-    expect(await screen.findByText("No jobs")).toBeInTheDocument();
-    expect(screen.getByText("Not reported")).toBeInTheDocument();
+    expect(await screen.findAllByText("No jobs")).toHaveLength(2);
+    expect(screen.queryByText("Not reported")).not.toBeInTheDocument();
     expect(screen.queryByText("\u2014")).not.toBeInTheDocument();
     expect(screen.queryByText("-")).not.toBeInTheDocument();
     expect(screen.queryByRole("heading", { level: 1 })).not.toBeInTheDocument();

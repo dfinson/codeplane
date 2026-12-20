@@ -7,6 +7,8 @@ import {
 import { type AnalyticsRepos } from "../../api/client";
 import { formatUsd, formatDuration } from "./helpers";
 import { pathBasename } from "../../lib/paths";
+import { NO_USD_TITLE, UNKNOWN_USD } from "../../lib/currency";
+import { costLabel } from "../../lib/jobCost";
 
 // ---------------------------------------------------------------------------
 // Repo breakdown
@@ -44,10 +46,10 @@ export function RepoBreakdown({ repos }: { repos: AnalyticsRepos["repos"] }) {
                 <Tooltip content="Number of jobs run against this repository"><span className="cursor-help border-b border-dotted border-muted-foreground/50">Jobs</span></Tooltip>
               </th>
               <th className="text-right py-1.5 px-2 font-medium">
-                <Tooltip content="Verified source USD; unknown is not zero"><span className="cursor-help border-b border-dotted border-muted-foreground/50">Cost</span></Tooltip>
+                <Tooltip content="Verified USD plus native Copilot cost units and premium requests, kept separate and never converted"><span className="cursor-help border-b border-dotted border-muted-foreground/50">Cost</span></Tooltip>
               </th>
               <th className="text-right py-1.5 px-2 font-medium">
-                <Tooltip content="Verified USD per job, or premium requests per job when USD is not reported"><span className="cursor-help border-b border-dotted border-muted-foreground/50">Per job</span></Tooltip>
+                <Tooltip content="Cost divided by the repository's job count, per unit"><span className="cursor-help border-b border-dotted border-muted-foreground/50">Per job</span></Tooltip>
               </th>
               <th className="text-right py-1.5 px-2 font-medium">
                 <Tooltip content="Average wall-clock time per job"><span className="cursor-help border-b border-dotted border-muted-foreground/50">Avg Time</span></Tooltip>
@@ -66,8 +68,8 @@ export function RepoBreakdown({ repos }: { repos: AnalyticsRepos["repos"] }) {
                     {r.repo || <span className="text-muted-foreground italic">(none)</span>}
                   </td>
                   <td className="text-right py-1.5 px-2">{r.jobCount}</td>
-                  <td className="text-right py-1.5 px-2">{r.totalCostUsd == null && r.premiumRequests > 0 ? `${r.premiumRequests} premium requests` : formatUsd(r.totalCostUsd)}</td>
-                  <td className="text-right py-1.5 px-2">{costPerJob == null && r.premiumRequests > 0 && r.jobCount > 0 ? `${(r.premiumRequests / r.jobCount).toFixed(2)} premium requests` : formatUsd(costPerJob)}</td>
+                  <td className="text-right py-1.5 px-2">{costLabel(r.totalCostUsd == null ? null : formatUsd(r.totalCostUsd), r.costUsage, { allRoles: true }) ?? <span title={NO_USD_TITLE}>{UNKNOWN_USD}</span>}</td>
+                  <td className="text-right py-1.5 px-2">{costLabel(costPerJob == null ? null : formatUsd(costPerJob), r.costUsage, { allRoles: true, perCount: r.jobCount }) ?? <span title={NO_USD_TITLE}>{UNKNOWN_USD}</span>}</td>
                   <td className="text-right py-1.5 px-2">{formatDuration(Number(r.avgDurationMs) || 0)}</td>
                   <td className="text-right py-1.5 px-2">{r.toolCalls}</td>
                 </tr>

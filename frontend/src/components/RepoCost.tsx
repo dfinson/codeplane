@@ -88,7 +88,7 @@ export function RepoCost() {
           {/* Summary cards */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div className="rounded-lg border border-border bg-card p-4 text-center">
-              <p className="text-2xl font-bold text-foreground">{costLabel(totalCost == null ? null : formatCost(totalCost), costUsage, { allRoles: true }) ?? "Not reported"}</p>
+              <p className="text-2xl font-bold text-foreground">{totalJobs === 0 ? "No jobs" : <CostCell usd={totalCost} usage={costUsage} />}</p>
               <Tooltip content="Verified USD plus native Copilot cost units and premium requests, kept separate and never converted.">
                 <p className="text-xs text-muted-foreground cursor-help">Cost ({period}d)</p>
               </Tooltip>
@@ -101,7 +101,7 @@ export function RepoCost() {
               <p className="text-2xl font-bold text-foreground">
                 {totalJobs === 0
                   ? "No jobs"
-                  : costLabel(totalCost == null ? null : formatCost(totalCost / totalJobs), costUsage, { allRoles: true, perCount: totalJobs }) ?? "Not reported"}
+                  : <CostCell usd={totalCost == null ? null : totalCost / totalJobs} usage={costUsage} perCount={totalJobs} />}
               </p>
               <Tooltip content="Cost divided by all jobs in the period, including jobs without cost evidence.">
                 <p className="text-xs text-muted-foreground cursor-help">Cost per job</p>
@@ -166,7 +166,7 @@ export function RepoCost() {
                       />
                     </div>
                     <span className="text-xs text-muted-foreground w-16 text-right">
-                      <CostCell usd={cat.totalCostUsd} />
+                      <CostCell usd={cat.totalCostUsd} usage={cat.costUsage} />
                     </span>
                     <span className="text-xs text-muted-foreground w-10 text-right">
                       {cat.jobCount}

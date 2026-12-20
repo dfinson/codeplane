@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import type { ChildProcess } from "node:child_process";
 import { spawn, spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -293,7 +293,8 @@ test.beforeAll(async () => {
     }
     await assertPortAvailable(backendPort);
     const jiraBaseUrl = await startFakeJira();
-    codeplaneHome = await mkdtemp(resolve(tmpdir(), "codeplane-tracker-e2e-"));
+    // The backend stores canonical paths. On Windows tmpdir() can be an 8.3 short path.
+    codeplaneHome = await realpath(await mkdtemp(resolve(tmpdir(), "codeplane-tracker-e2e-")));
     memberRepoPath = resolve(codeplaneHome, "member-repo");
     addedRepoPath = resolve(codeplaneHome, "added-repo");
     await Promise.all([
@@ -390,22 +391,30 @@ test("navigates project-first scope and manages membership and tracker attachmen
 
   await expect(page.getByRole("heading", { name: "Projects" })).toBeVisible();
   await page.getByRole("button", { name: /Tracker E2E Project/ }).click();
+  await expect(page).toHaveURL(`${backendBaseUrl}/projects/id/${projectId}`);
+  const projectNav = page.getByRole("navigation", { name: "Project navigation" });
+
+  await projectNav.getByRole("button", { name: "Board", exact: true }).click();
   await expect(page).toHaveURL(
     `${backendBaseUrl}/projects/id/${projectId}/board`,
   );
   await expect(page.getByRole("region", { name: "In Progress" })).toBeVisible();
 
+  await projectNav.getByRole("button", { name: "Jobs", exact: true }).click();
+  await expect(page).toHaveURL(
+    `${backendBaseUrl}/projects/id/${projectId}/repos/${encodeURIComponent(repoRoot)}/jobs`,
+  );
   await page.getByLabel("Repository", { exact: true }).selectOption(memberRepoPath);
   await expect(page).toHaveURL(
     `${backendBaseUrl}/projects/id/${projectId}/repos/${encodeURIComponent(memberRepoPath)}/jobs`,
   );
-  await expect(
-    page.getByRole("navigation", { name: "Repository navigation" }),
-  ).toBeVisible();
 
-  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await projectNav.getByRole("button", { name: "Settings", exact: true }).click();
+  await expect(page).toHaveURL(
+    `${backendBaseUrl}/projects/id/${projectId}/settings`,
+  );
   await expect(
-    page.getByRole("heading", { name: "Project Settings" }),
+    page.getByRole("heading", { name: "Project configuration" }),
   ).toBeVisible();
 
   await page.getByPlaceholder("/absolute/path/to/repo").fill(addedRepoPath);
@@ -563,7 +572,8 @@ test("starts the assigned TaskLink, preserves context, and returns through its c
   await page.getByRole("button", { name: "Chats", exact: true }).click();
 
   await page.getByPlaceholder("New chat title").fill("Supervise TEST-1");
-  await expect(page.getByLabel("Chat Project")).toHaveValue(projectId);
+  // Inside a Project the chat is scoped to it, so no Project picker is shown.
+  await expect(page.getByLabel("Chat Project")).toHaveCount(0);
   await page.getByRole("button", { name: "Start" }).click();
   await expect(page).toHaveURL(
     new RegExp(`/projects/id/${projectId}/chats/[^/]+$`),
@@ -585,7 +595,7 @@ test("starts the assigned TaskLink, preserves context, and returns through its c
   await expect(page).toHaveURL(
     `${backendBaseUrl}/projects/id/${projectId}/board/task/${taskLinkId}`,
   );
-  await page.getByLabel("Back to overview").click();
+  await page.getByRole("button", { name: "Overview", exact: true }).click();
   await expect(page).toHaveURL(
     `${backendBaseUrl}/projects/id/${projectId}`,
   );
