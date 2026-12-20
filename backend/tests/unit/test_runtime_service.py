@@ -40,6 +40,7 @@ from backend.models.domain import (
     StateConflictError,
 )
 from backend.models.events import TRANSCRIPT_KINDS, EventKind, SessionEvent, new_event
+from backend.persistence import database
 from backend.persistence.database import create_engine
 from backend.services.adapters.adapter_registry import AdapterRegistry
 from backend.services.adapters.agent_adapter import AgentAdapterInterface, CompletionResult
@@ -189,10 +190,13 @@ class FakeAdapterRegistry(AdapterRegistry):
 
 
 @pytest.fixture
-async def engine(tmp_path: Path) -> AsyncGenerator[AsyncEngine, None]:
+async def engine(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AsyncGenerator[AsyncEngine, None]:
     # A file database gives each session its own connection, as in production.
     # In-memory aiosqlite shares one connection, so a concurrent session's
     # rollback can discard another session's uncommitted state transition.
+    # The process-wide write lock is reset so a lock bound to an earlier test's
+    # event loop cannot leak into this one.
+    monkeypatch.setattr(database, "_write_lock", None)
     eng = create_engine(tmp_path / "runtime.db")
     async with eng.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
