@@ -3,21 +3,28 @@
 from __future__ import annotations
 
 import json
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
+import structlog
 from sqlalchemy import and_, or_, select
 
 from backend.models.db import DecisionRow, JobRow, ProjectRow, TrackerOperationRow
-from backend.models.domain import PullRequestChecks, PullRequestReview, PullRequestState
+from backend.models.domain import (
+    RESTART_INTERRUPTION_REASONS,
+    PullRequestChecks,
+    PullRequestReview,
+    PullRequestState,
+)
 from backend.models.schemas.inbox import InboxItem
 from backend.persistence.repository import BaseRepository
 
 if TYPE_CHECKING:
     from sqlalchemy.sql import Select
 
-_INTERRUPT_MARKERS = ("restart", "interrupt")
 _DELIVERY_HUMAN_STATES = ("uncertain", "failed", "not_applied")
 _LIMIT = 500
+
+log = structlog.get_logger()
 
 
 def _scoped(query: Select, project_id: str | None) -> Select:
@@ -33,6 +40,12 @@ def _alternatives(raw: str | None) -> list[str]:
 
 
 class InboxRepository(BaseRepository):
+    async def _rows(self, query: Select, source: str) -> list[Any]:
+        rows = list((await self._session.execute(query.limit(_LIMIT))).all())
+        if len(rows) >= _LIMIT:
+            log.warning("inbox_source_truncated", source=source, limit=_LIMIT)
+        return rows
+
     async def items(self, project_id: str | None) -> list[InboxItem]:
         return [
             *await self._decisions(project_id),
@@ -57,7 +70,6 @@ class InboxRepository(BaseRepository):
                 )
             )
             .order_by(TrackerOperationRow.updated_at)
-            .limit(_LIMIT)
         )
         if project_id:
             query = query.where(TrackerOperationRow.project_ref == project_id)
@@ -73,7 +85,7 @@ class InboxRepository(BaseRepository):
                 detail=op.error_detail or op.error_code,
                 created_at=op.updated_at,
             )
-            for op, job_title, project_name in (await self._session.execute(query)).all()
+            for op, job_title, project_name in await self._rows(query, "tracker_delivery")
         ]
 
     async def _decisions(self, project_id: str | None) -> list[InboxItem]:
@@ -83,9 +95,8 @@ class InboxRepository(BaseRepository):
             .outerjoin(ProjectRow, ProjectRow.id == JobRow.project_id)
             .where(DecisionRow.resolution.is_(None))
             .order_by(DecisionRow.requested_at)
-            .limit(_LIMIT)
         )
-        rows = (await self._session.execute(_scoped(query, project_id))).all()
+        rows = await self._rows(_scoped(query, project_id), "decision")
         return [
             InboxItem(
                 id=f"decision:{decision.id}",
@@ -113,12 +124,11 @@ class InboxRepository(BaseRepository):
             .outerjoin(ProjectRow, ProjectRow.id == JobRow.project_id)
             .where(JobRow.state == "failed", JobRow.archived_at.is_(None))
             .order_by(JobRow.updated_at)
-            .limit(_LIMIT)
         )
         items: list[InboxItem] = []
-        for job, project_name in (await self._session.execute(_scoped(query, project_id))).all():
+        for job, project_name in await self._rows(_scoped(query, project_id), "failed"):
             reason = job.failure_reason or ""
-            interrupted = any(marker in reason.lower() for marker in _INTERRUPT_MARKERS)
+            interrupted = reason in RESTART_INTERRUPTION_REASONS
             items.append(
                 InboxItem(
                     id=f"job:{job.id}",
@@ -152,10 +162,9 @@ class InboxRepository(BaseRepository):
                 ),
             )
             .order_by(JobRow.pr_checked_at)
-            .limit(_LIMIT)
         )
         items: list[InboxItem] = []
-        for job, project_name in (await self._session.execute(_scoped(query, project_id))).all():
+        for job, project_name in await self._rows(_scoped(query, project_id), "pull_request"):
             if job.pr_checks == PullRequestChecks.failure:
                 kind, title = "checks_failed", "Checks failing"
             elif job.pr_review_decision == PullRequestReview.CHANGES_REQUESTED:

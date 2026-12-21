@@ -35,6 +35,15 @@ TERMINAL_STATES: frozenset[JobState] = frozenset(
     }
 )
 
+# Failure reasons recorded when a server restart, not the work itself, ended a job.
+RESTART_MANUAL_RECOVERY_REASON = (
+    "Interrupted by a server restart. This job's execution profile recovers manually: resume it when ready."
+)
+RESTART_PLAN_APPROVAL_LOST_REASON = "Server restarted while plan was awaiting approval. Please re-run the job."
+RESTART_INTERRUPTION_REASONS: frozenset[str] = frozenset(
+    {RESTART_MANUAL_RECOVERY_REASON, RESTART_PLAN_APPROVAL_LOST_REASON}
+)
+
 # Active states (job is occupying a worktree)
 ACTIVE_STATES: frozenset[JobState] = frozenset(
     {

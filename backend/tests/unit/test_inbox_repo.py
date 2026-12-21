@@ -8,8 +8,11 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from sqlalchemy import event as sa_event
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from structlog.testing import capture_logs
 
 from backend.models.db import Base, DecisionRow, JobRow, ProjectRow, TrackerOperationRow
+from backend.models.domain import RESTART_MANUAL_RECOVERY_REASON
+from backend.persistence import inbox_repo
 from backend.persistence.database import _set_sqlite_pragmas
 from backend.persistence.inbox_repo import InboxRepository
 
@@ -110,14 +113,19 @@ async def test_failed_vs_interrupted_and_archived_excluded(session: AsyncSession
     session.add_all(
         [
             _job("j-fail", state="failed", failure_reason="tests broke"),
-            _job("j-int", state="failed", failure_reason="Server restart interrupted the session"),
+            _job("j-word", state="failed", failure_reason="Agent could not interrupt the dev server restart loop"),
+            _job("j-int", state="failed", failure_reason=RESTART_MANUAL_RECOVERY_REASON),
             _job("j-arch", state="failed", archived_at=NOW),
             _job("j-ok", state="completed"),
         ]
     )
     await session.flush()
 
-    assert await _kinds(session) == {"job:j-fail": "failed", "job:j-int": "interrupted"}
+    assert await _kinds(session) == {
+        "job:j-fail": "failed",
+        "job:j-word": "failed",
+        "job:j-int": "interrupted",
+    }
 
 
 @pytest.mark.asyncio
@@ -176,3 +184,16 @@ async def test_project_scope(session: AsyncSession) -> None:
 
     assert set(await _kinds(session, "p2")) == {"job:b", "delivery:op2"}
     assert len(await _kinds(session)) == 4
+
+
+@pytest.mark.asyncio
+async def test_truncated_source_is_logged(session: AsyncSession, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(inbox_repo, "_LIMIT", 2)
+    session.add_all([_job(f"j{i}", state="failed", failure_reason="x") for i in range(3)])
+    await session.flush()
+
+    with capture_logs() as logs:
+        kinds = await _kinds(session)
+
+    assert len(kinds) == 2
+    assert [entry["source"] for entry in logs if entry["event"] == "inbox_source_truncated"] == ["failed"]

@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING
 import structlog
 
 from backend.models.domain import (
+    RESTART_PLAN_APPROVAL_LOST_REASON,
     TERMINAL_STATES,
     GitMergeOutcome,
     Job,
@@ -188,7 +189,7 @@ async def recover_active_job(
                 new_state=JobState.failed,
                 updated_at=now,
                 completed_at=now,
-                failure_reason="Server restarted while plan was awaiting approval. Please re-run the job.",
+                failure_reason=RESTART_PLAN_APPROVAL_LOST_REASON,
             )
             await session.commit()
             reloaded = await job_repo.get(job_id)

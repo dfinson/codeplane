@@ -29,6 +29,7 @@ from sqlalchemy.exc import DBAPIError, OperationalError
 
 from backend.config import build_session_config
 from backend.models.domain import (
+    RESTART_MANUAL_RECOVERY_REASON,
     TERMINAL_STATES,
     CurrentExecutionContext,
     CurrentExecutionDispatchResult,
@@ -238,9 +239,6 @@ _SERVER_RESTART_RECOVERY_INSTRUCTION = (
     "The CodePlane server restarted while this job was in progress. "
     "Resume this existing job in place from the current worktree and prior context. "
     "Do not start over or create a duplicate job."
-)
-_MANUAL_RECOVERY_REASON = (
-    "Interrupted by a server restart. This job's execution profile recovers manually: resume it when ready."
 )
 
 # Heartbeat configuration
@@ -3918,7 +3916,7 @@ class RuntimeService:
                     continue
                 if job.id in manual_recovery:
                     log.info("orphaned_job_left_for_manual_resume", job_id=job.id)
-                    await self._fail_job(job.id, _MANUAL_RECOVERY_REASON)
+                    await self._fail_job(job.id, RESTART_MANUAL_RECOVERY_REASON)
                     continue
                 try:
                     from backend.services.runtime.verify import recover_interrupted_verification
