@@ -20,6 +20,7 @@ from sqlalchemy import (
     event,
     text,
 )
+from sqlalchemy.engine import Connection  # noqa: TC002 - event listener signature
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 # All DateTime columns use timezone=True so timestamps are stored
@@ -586,7 +587,7 @@ class DecisionRow(Base):
 
 
 @event.listens_for(DecisionRow, "before_insert")
-def _derive_decision_owner(mapper, connection, target: DecisionRow) -> None:  # noqa: ANN001
+def _derive_decision_owner(mapper: object, connection: Connection, target: DecisionRow) -> None:
     """A decision always belongs to its job's project; derive it when the caller omits it."""
     if target.project_id is None:
         target.project_id = connection.execute(

@@ -16,7 +16,7 @@ from backend.services.profiles.profile_service import ExecutionProfileService, P
 
 router = APIRouter(prefix="/execution-profiles", tags=["execution-profiles"], route_class=DishkaRoute)
 
-_SPEC_FIELDS = frozenset(ExecutionProfileSpec.model_fields)
+_SPEC_FIELDS = set(ExecutionProfileSpec.model_fields)
 
 
 def _spec(body: ExecutionProfileSpec) -> ExecutionProfileSpec:

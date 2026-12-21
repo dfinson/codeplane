@@ -27,7 +27,7 @@ _LIMIT = 500
 log = structlog.get_logger()
 
 
-def _scoped(query: Select, project_id: str | None) -> Select:
+def _scoped(query: Select[Any], project_id: str | None) -> Select[Any]:
     return query.where(JobRow.project_id == project_id) if project_id else query
 
 
@@ -40,7 +40,7 @@ def _alternatives(raw: str | None) -> list[str]:
 
 
 class InboxRepository(BaseRepository):
-    async def _rows(self, query: Select, source: str) -> list[Any]:
+    async def _rows(self, query: Select[Any], source: str) -> list[Any]:
         rows = list((await self._session.execute(query.limit(_LIMIT))).all())
         if len(rows) >= _LIMIT:
             log.warning("inbox_source_truncated", source=source, limit=_LIMIT)

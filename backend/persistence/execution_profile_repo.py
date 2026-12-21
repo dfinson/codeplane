@@ -13,6 +13,7 @@ from backend.models.domain import StateConflictError
 from backend.persistence.repository import BaseRepository
 
 if TYPE_CHECKING:
+    from collections.abc import Collection
     from datetime import datetime
 
 
@@ -46,7 +47,7 @@ class ExecutionProfileRepository(BaseRepository):
     async def get(self, profile_id: str) -> StoredProfile | None:
         return next((p for p in await self.list() if p.id == profile_id), None)
 
-    async def names(self, profile_ids: list[str]) -> dict[str, str]:
+    async def names(self, profile_ids: Collection[str]) -> dict[str, str]:
         if not profile_ids:
             return {}
         rows = await self._session.execute(

@@ -6,7 +6,7 @@ import hashlib
 import json
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, TypedDict
 from uuid import uuid4
 
 from backend.models.domain import Job, JobMode, JobSpec, Preset, StateConflictError
@@ -107,7 +107,7 @@ class ResolvedProfile:
 def apply_profile(job: JobSpec, pin: ResolvedProfile, explicit: Collection[str]) -> JobSpec:
     """Pin a profile on a launch. Fields the caller set explicitly win over the profile."""
     p = pin.spec
-    defaults: dict[str, object] = {
+    defaults: dict[str, Any] = {
         "preset": Preset(p.preset) if p.preset else None,
         "model": p.model,
         "sdk": p.sdk,
@@ -127,18 +127,24 @@ def apply_profile(job: JobSpec, pin: ResolvedProfile, explicit: Collection[str])
     )
 
 
-def inherited_profile(original: Job) -> dict[str, str | None]:
+class InheritedProfile(TypedDict):
+    agent: str | None
+    profile_id: str | None
+    profile_revision_id: str | None
+
+
+def inherited_profile(original: Job) -> InheritedProfile:
     """The profile pin a rerun or follow-up keeps from its original job.
 
     The same revision is kept so the new job runs under the policy the original ran under.
     """
     if original.role == "coordinator":
         raise CoordinatorProfileError("A coordinator restarts from its project, not as a rerun or follow-up")
-    return {
-        "agent": original.agent,
-        "profile_id": original.profile_id,
-        "profile_revision_id": original.profile_revision_id,
-    }
+    return InheritedProfile(
+        agent=original.agent,
+        profile_id=original.profile_id,
+        profile_revision_id=original.profile_revision_id,
+    )
 
 
 class ExecutionProfileService:

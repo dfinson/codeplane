@@ -31,7 +31,6 @@ from backend.config import (
 from backend.models.api_schemas import (
     ArtifactResponse,
     CreateJobResponse,
-    DecisionResolution,
     DecisionResponse,
     HealthResponse,
     JobListResponse,
@@ -43,6 +42,7 @@ from backend.models.api_schemas import (
 )
 from backend.models.domain import (
     DecisionCategory,
+    DecisionResolution,
     JobNotFoundError,
     JobState,
     RepoNotAllowedError,
@@ -563,7 +563,7 @@ def _register_tracker_tool(mcp: FastMCP, mcp_state: MCPState) -> None:
 # ---------------------------------------------------------------------------
 
 
-def _http_request(ctx: Context | None) -> Request | None:
+def _http_request(ctx: Context[Any, Any, Any] | None) -> Request | None:
     """Return the HTTP request behind an MCP tool call, if any (None for in-process calls)."""
     if ctx is None:
         return None
@@ -588,7 +588,7 @@ def _register_approval_tool(mcp: FastMCP, mcp_state: MCPState) -> None:
     )
     async def codeplane_approval(
         action: Literal["list", "resolve"],
-        ctx: Context,
+        ctx: Context[Any, Any, Any],
         job_id: str | None = None,
         decision_id: str | None = None,
         resolution: str | None = None,
