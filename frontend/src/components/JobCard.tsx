@@ -1,6 +1,7 @@
 import { memo } from "react";
 import { GitBranch, AlertTriangle, XCircle, ArrowDownCircle, FolderGit2, CheckCircle2, Coins, ShieldQuestion, GitPullRequest, Layers } from "lucide-react";
 import { useStore, type JobSummary } from "../store";
+import { selectPendingDecision } from "../store/selectors";
 import { StateBadge, stateLabel } from "./StateBadge";
 import { SdkBadge } from "./SdkBadge";
 import { Tooltip } from "./ui/tooltip";
@@ -84,13 +85,7 @@ export interface JobCardProps {
 }
 
 export const JobCard = memo(function JobCard({ job, onOpen, projectName }: JobCardProps) {
-  const pendingDecision = useStore((state) => {
-    if (!job.openDecisionCount) return undefined;
-    for (const approval of Object.values(state.approvals)) {
-      if (approval.jobId === job.id && !approval.resolvedAt) return approval.description;
-    }
-    return undefined;
-  });
+  const pendingDecision = useStore(selectPendingDecision(job.id));
   const repoPath = job.repo ?? "";
   const repoName = repoPath.split("/").pop() || repoPath;
   const previewHeadline = job.progressHeadline ?? null;

@@ -70,6 +70,21 @@ export const selectReconnectAttempt = (state: AppState) =>
 export const selectApprovals = (state: AppState) => state.approvals;
 export const selectBatchApprovals = (state: AppState) => state.batchApprovals;
 
+const pendingDecisionIndex = new WeakMap<AppState["approvals"], Map<string, string>>();
+
+/** Description of a job's first unresolved decision, indexed once per approvals snapshot. */
+export const selectPendingDecision = (jobId: string) => (state: AppState) => {
+  let index = pendingDecisionIndex.get(state.approvals);
+  if (!index) {
+    index = new Map();
+    for (const approval of Object.values(state.approvals)) {
+      if (!approval.resolvedAt && !index.has(approval.jobId)) index.set(approval.jobId, approval.description);
+    }
+    pendingDecisionIndex.set(state.approvals, index);
+  }
+  return index.get(jobId);
+};
+
 export const selectJobLogs = (jobId: string) => (state: AppState) =>
   state.logs[jobId] ?? EMPTY_LOGS;
 export const selectJobTranscript = (jobId: string) => (state: AppState) =>
