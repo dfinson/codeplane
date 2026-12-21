@@ -40,12 +40,21 @@ export function HistoryScreen() {
   const [cursor, setCursor] = useState<string | null>(null);
   const [hasMore, setHasMore] = useState(false);
 
-  // Load archived jobs on mount
+  // The server narrows pages to the scope so a busy fleet cannot crowd a project
+  // out of the first page; the client filter above stays as the source of truth.
+  const scopeQuery = useMemo(
+    () => ({ projectId: scope.projectId ?? undefined, repo: repo ?? undefined }),
+    [scope.projectId, repo],
+  );
+
+  // Load archived jobs for the scope
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
+    setCursor(null);
+    setHasMore(false);
     const readSeq = beginJobRead();
-    fetchJobs({ state: HISTORY_STATES, limit: 100, archived: true })
+    fetchJobs({ state: HISTORY_STATES, limit: 100, archived: true, ...scopeQuery })
       .then((result) => {
         if (cancelled) return;
         useStore.getState().upsertJobs(result.items as JobSummary[], readSeq);
@@ -59,7 +68,7 @@ export function HistoryScreen() {
         if (!cancelled) setLoading(false);
       });
     return () => { cancelled = true; };
-  }, []);
+  }, [scopeQuery]);
 
   // The ref guards clicks that land before React re-renders the disabled button.
   const loadingMoreRef = useRef(false);
@@ -70,7 +79,7 @@ export function HistoryScreen() {
     setLoadingMore(true);
     try {
       const readSeq = beginJobRead();
-      const result = await fetchJobs({ state: HISTORY_STATES, limit: 50, cursor, archived: true });
+      const result = await fetchJobs({ state: HISTORY_STATES, limit: 50, cursor, archived: true, ...scopeQuery });
       useStore.getState().upsertJobs(result.items as JobSummary[], readSeq);
       setCursor(result.cursor);
       setHasMore(result.hasMore);
@@ -80,7 +89,7 @@ export function HistoryScreen() {
       loadingMoreRef.current = false;
       setLoadingMore(false);
     }
-  }, [cursor]);
+  }, [cursor, scopeQuery]);
 
   const filtered = useMemo(() => {
     let jobs = archivedJobs;

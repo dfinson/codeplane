@@ -46,7 +46,7 @@ async def test_policy_precedes_all_sidecar_and_scout_startup(runtime, session_fa
     await runtime.start_or_enqueue(job)
     await asyncio.wait_for(runtime._tasks[job.id], timeout=5)
     assert phases == ["policy", "builtin", "builtin", "builtin", "preflight", "scout"]
-    assert not runtime._legacy_runner_slots
+    assert not runtime._runner_slots
     assert not runtime._starting_tasks
 
 
@@ -142,7 +142,7 @@ async def test_declared_pin_is_persisted_before_policy_and_preflight(runtime, se
     job = _make_job(repo=config.repos[0])
     await _create_db_job(session_factory, job)
     async with session_factory() as session:
-        admission = await JobRepository(session).declare_initial_legacy_admission(job.id)
+        admission = await JobRepository(session).declare_initial_admission(job.id)
         await session.commit()
 
     async def policy(*args, **kwargs):
@@ -165,7 +165,7 @@ async def test_recovery_cannot_mint_missing_pin_before_preflight(runtime, sessio
     job.sdk_session_id = "retained-native-session"
     await _create_db_job(session_factory, job)
     async with session_factory() as session:
-        admission = await JobRepository(session).declare_initial_legacy_admission(job.id)
+        admission = await JobRepository(session).declare_initial_admission(job.id)
         await session.commit()
     with pytest.raises(StateConflictError, match="missing historical"):
         await runtime._recover_active_job(job.id)
@@ -183,7 +183,7 @@ async def test_recovery_uses_retained_pin_not_new_admission_selection(runtime, s
     job.sdk_session_id = "retained-native-session"
     await _create_db_job(session_factory, job)
     async with session_factory() as session:
-        admission = await JobRepository(session).declare_initial_legacy_admission(job.id)
+        admission = await JobRepository(session).declare_initial_admission(job.id)
         await session.commit()
     retained = await runtime.prepare_execution_contract(job.id, admission.id, recovery=False)
     runtime.configure_execution_contracts(available={old.id: old, new.id: new}, selected_for_new=new.id)
@@ -207,7 +207,7 @@ async def test_continuation_handoff_utility_runs_after_new_pin_and_policy(runtim
     job.session_count = 4
     await _create_db_job(session_factory, job)
     async with session_factory() as session:
-        initial = await JobRepository(session).declare_initial_legacy_admission(job.id)
+        initial = await JobRepository(session).declare_initial_admission(job.id)
         await session.commit()
     seen = []
 
@@ -234,7 +234,7 @@ async def test_continuation_handoff_utility_runs_after_new_pin_and_policy(runtim
     assert phases == ["policy", "handoff", "builtin", "builtin", "builtin", "preflight"]
 
 
-async def test_legacy_resume_cannot_declare_a_new_admission_before_previous_task_releases(
+async def test_resume_cannot_declare_a_new_admission_before_previous_task_releases(
     runtime,
     session_factory,
     config,
@@ -262,7 +262,7 @@ async def test_legacy_resume_cannot_declare_a_new_admission_before_previous_task
         await asyncio.gather(task, return_exceptions=True)
 
 
-async def test_legacy_resume_waits_for_a_previous_task_that_is_finishing(runtime, session_factory, config):
+async def test_resume_waits_for_a_previous_task_that_is_finishing(runtime, session_factory, config):
     job = _make_job(repo=config.repos[0], state=JobState.review)
     job.sdk_session_id = "previous-native-session"
     await _create_db_job(session_factory, job)

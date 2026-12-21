@@ -107,14 +107,13 @@ class FrameworkMapping(_MappingModel):
 
 
 def resolve_mapping_path(
-    name: str, extra_dirs: list[Path] | None = None, *, migrated_user_dir: Path | None = None
+    name: str, extra_dirs: list[Path] | None = None, *, user_dir: Path | None = None
 ) -> Path | None:
     if not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", name):
         raise ValueError("Invalid trace mapping identifier")
     directories = [
         *(extra_dirs or ()),
-        migrated_user_dir or Path.home() / ".codeplane" / "mappings",
-        Path.home() / ".traceforge" / "mappings",
+        user_dir or Path.home() / ".codeplane" / "mappings",
         _BUNDLED,
     ]
     return next(
@@ -174,7 +173,6 @@ class NativeMappingDecoder:
         anchor: datetime,
         framework_id: str | None = None,
         binding_id: str | None = None,
-        legacy_identity: bool = False,
         source_key: str | None = None,
     ) -> None:
         if not job_id.strip() or not external_session_id.strip():
@@ -187,9 +185,6 @@ class NativeMappingDecoder:
         self.job_id = job_id
         self.external_id = external_session_id
         self.binding_id = binding_id
-        if legacy_identity and binding_id is not None:
-            raise ValueError("Legacy identity is only valid for explicitly unbound historical sources")
-        self.legacy_identity = legacy_identity
         self._scope = {"job_id": job_id, "binding_id": binding_id, "scope": "binding" if binding_id else "job"}
         if source_key is not None:
             self._scope["source_key"] = source_key
@@ -208,7 +203,6 @@ class NativeMappingDecoder:
             canonical_record(
                 {
                     "revision": PARSER_REVISION,
-                    "legacy_identity": legacy_identity,
                     "mapping_sha256": hashlib.sha256(source).hexdigest(),
                     "preprocessor_sha256": hashlib.sha256(Path(preprocessor_file).read_bytes()).hexdigest()
                     if preprocessor_file
@@ -232,26 +226,21 @@ class NativeMappingDecoder:
 
     def _event_id(self, record_index: int, output_index: int, digest: str) -> str:
         values: list[object] = [
-            "codeplane-native-v1" if self.legacy_identity else "codeplane-native-v2",
+            "codeplane-native-v2",
+            self._scope,
             self.framework,
             self.external_id,
             record_index,
             output_index,
             digest,
         ]
-        if not self.legacy_identity:
-            values.insert(1, self._scope)
         return str(uuid.uuid5(uuid.NAMESPACE_URL, json.dumps(values, sort_keys=True, separators=(",", ":"))))
 
     def _turn_id(self) -> str:
-        material = (
-            f"{self.job_id}:native-turn:{self._turn}"
-            if self.legacy_identity
-            else json.dumps(
-                ["codeplane-turns-v2", self._session_scope(), self.framework, self.external_id, self._turn],
-                sort_keys=True,
-                separators=(",", ":"),
-            )
+        material = json.dumps(
+            ["codeplane-turns-v2", self._session_scope(), self.framework, self.external_id, self._turn],
+            sort_keys=True,
+            separators=(",", ":"),
         )
         return str(uuid.uuid5(uuid.NAMESPACE_URL, material))
 
@@ -259,12 +248,6 @@ class NativeMappingDecoder:
         return {key: value for key, value in self._scope.items() if key != "source_key"}
 
     def _group_payload(self, payload: dict[str, Any], kind: str, raw: dict[str, Any]) -> None:
-        if self.legacy_identity:
-            if not payload.get("turn_id"):
-                payload["turn_id"] = self._turn_id()
-            if kind == "message.assistant":
-                self._turn += 1
-            return
         real_operator = kind == "message.user" and not (
             payload.get("admission_status") or payload.get("execution_status") == "unconfirmed"
         )
@@ -331,17 +314,16 @@ class NativeMappingDecoder:
         timestamp_fallback: bool = False,
     ) -> dict[str, Any]:
         source = {
-            "contract": "codeplane-native-v1" if self.legacy_identity else "codeplane-native-v2",
+            "contract": "codeplane-native-v2",
             "framework": self.framework,
             "session_id": self.external_id,
             "record_index": record_index,
             "output_index": output_index,
             "record_sha256": digest,
             "vendor_event_id": raw.get("id"),
+            **self._scope,
+            "timestamp_fallback": timestamp_fallback,
         }
-        if not self.legacy_identity:
-            source.update(self._scope)
-            source["timestamp_fallback"] = timestamp_fallback
         return source
 
     def decode(self, raw: dict[str, Any], record_index: int) -> tuple[SessionEvent, ...]:
@@ -422,12 +404,7 @@ class NativeMappingDecoder:
                     )
                 ),
             )
-            if self.legacy_identity:
-                payload.setdefault("turn_id", self._turn_id())
-                if event.kind == "message.assistant":
-                    self._turn += 1
-            else:
-                self._group_payload(payload, event.kind, raw)
+            self._group_payload(payload, event.kind, raw)
             return (
                 event.model_copy(
                     update={

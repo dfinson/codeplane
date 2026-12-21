@@ -86,7 +86,7 @@ async def list_repos(
     config: FromDishka[CPLConfig],
     project_repo: FromDishka[ProjectRepository],
 ) -> RepoListResponse:
-    """List every Project-owned or legacy-registered repository path."""
+    """List every Project-owned or config-registered repository path."""
     return RepoListResponse(items=await list_managed_repo_paths(config, project_repo))
 
 

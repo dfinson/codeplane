@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { useStore } from "../../store";
 import type { JobSummary } from "../../store";
 
@@ -237,7 +237,7 @@ describe("JobDetailScreen", () => {
     );
     expect(screen.getByRole("link", { name: "test" })).toHaveAttribute(
       "href",
-      "/projects/id/project-1/repos/%2Frepos%2Ftest/jobs",
+      "/projects/id/project-1/history?repo=%2Frepos%2Ftest",
     );
     expect(await screen.findByRole("link", { name: "5-1-chat" })).toHaveAttribute(
       "href",
@@ -678,5 +678,34 @@ describe("JobDetailScreen", () => {
       expect(rerunJob).not.toHaveBeenCalled();
       expect(useStore.getState().jobs["job-1"]?.state).toBe("running");
     });
+  });
+
+  it.each([
+    { embedded: true, start: "/projects/id/p/board", expected: "/projects/id/p/board" },
+    { embedded: false, start: "/projects/id/p/jobs/job-1", expected: "/jobs/job-1" },
+  ])("resume navigation when embedded=$embedded", async ({ start, expected }) => {
+    const failed = makeJob({ state: "failed", resolution: null, mergeStatus: "not_merged" });
+    useStore.setState({ jobs: { "job-1": failed } });
+    vi.mocked(fetchJob).mockResolvedValueOnce(failed as any);
+    vi.mocked(resumeJob).mockResolvedValueOnce({ ...failed, state: "running" } as any);
+    function Location() {
+      return <output data-testid="location">{useLocation().pathname}</output>;
+    }
+
+    render(
+      <MemoryRouter initialEntries={[start]}>
+        <Location />
+        <Routes>
+          <Route path="/projects/id/p/board" element={<JobDetailScreen embeddedJobId="job-1" />} />
+          <Route path="/projects/id/p/jobs/:jobId" element={<JobDetailScreen />} />
+          <Route path="/jobs/:jobId" element={null} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: "Resume" }));
+
+    await waitFor(() => expect(resumeJob).toHaveBeenCalledWith("job-1"));
+    await waitFor(() => expect(screen.getByTestId("location")).toHaveTextContent(expected));
   });
 });

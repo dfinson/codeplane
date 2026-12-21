@@ -120,13 +120,13 @@ it("does not reinterpret recipe message rejection as Resume or a new Job", async
   expect(navigate).not.toHaveBeenCalled();
 });
 
-it("preserves successful legacy review messaging without a second operation", async () => {
+it("preserves successful review-state messaging without a second operation", async () => {
   const send = vi.spyOn(api, "sendOperatorMessage").mockResolvedValue({ seq: 0, timestamp: "2026-01-01T00:00:00Z" });
   const resume = vi.spyOn(api, "resumeJob");
-  render(feed("legacy-job", "review"));
-  fireEvent.change(screen.getByRole("textbox"), { target: { value: "Continue the legacy conversation" } });
+  render(feed("review-job", "review"));
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: "Continue the review conversation" } });
   fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
   await waitFor(() => expect(screen.getByRole("textbox")).not.toBeDisabled());
-  expect(send).toHaveBeenCalledWith("legacy-job", "Continue the legacy conversation");
+  expect(send).toHaveBeenCalledWith("review-job", "Continue the review conversation");
   expect(resume).not.toHaveBeenCalled();
 });

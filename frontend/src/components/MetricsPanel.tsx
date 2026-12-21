@@ -24,7 +24,6 @@ import {
   SortHeader,
   FileAccessSection,
   SidecarSessionsSection,
-  SidecarSessionJobMetrics,
   StatCard,
   CompactStat,
   SubAgentGroup,
@@ -845,10 +844,8 @@ export function MetricsPanel({ jobId, isRunning = false }: { jobId: string; isRu
               )}
 
               {/* Sidecar session cost breakdown (preflight, memory, etc.) */}
-              {data.sidecarSessions && data.sidecarSessions.length > 0 ? (
+              {data.sidecarSessions && data.sidecarSessions.length > 0 && (
                 <SidecarSessionsSection sessions={data.sidecarSessions} />
-              ) : (
-                <SidecarSessionJobMetrics jobId={jobId} />
               )}
               </SectionGroup>
             </>

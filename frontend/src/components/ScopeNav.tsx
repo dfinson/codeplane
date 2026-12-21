@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import {
   BarChart3, BookOpen, Bot, Columns3, FolderGit2, Globe, History, Inbox as InboxIcon, Layers, Plus,
   Settings, TerminalSquare, Workflow,
@@ -21,7 +21,7 @@ const VIEWS: { key: ScopedView; label: string; icon: typeof Columns3; hotkey?: s
 
 export interface ScopeNavProps {
   collapsed?: boolean;
-  /** Called after any navigation, so the phone drawer can close. */
+  /** Called after a link is followed, a project is created or the terminal is toggled, so the phone drawer can close. */
   onNavigate?: () => void;
   /** Open decision count per scope: key "" is all projects. */
   inboxCounts?: Record<string, number>;
@@ -42,7 +42,7 @@ export function ScopeNav({ collapsed, onNavigate, inboxCounts, coordinatorProjec
   const sessionCount = useStore((s) => Object.keys(s.terminalSessions).length);
   // Switching scope keeps the current view. Non-scoped pages land on the board.
   const view = scope.view ?? "board";
-  const go = (path: string) => { navigate(path); onNavigate?.(); };
+  const followed = () => onNavigate?.();
   const isActive = (path: string) => pathname === path || pathname.startsWith(`${path}/`);
   const rowClass = (active: boolean) => cn(
     "w-full flex items-center gap-2 rounded-md px-2 py-2 text-sm transition-colors text-left",
@@ -54,12 +54,12 @@ export function ScopeNav({ collapsed, onNavigate, inboxCounts, coordinatorProjec
     <div className="flex flex-col gap-4">
       <nav aria-label="Views" className="flex flex-col gap-0.5">
         {VIEWS.map(({ key, label, icon: Icon, hotkey }) => (
-          <button
+          <Link
             key={key}
-            type="button"
+            to={scopedPath(scope.projectId, key)}
             className={rowClass(scope.view === key)}
             aria-current={scope.view === key ? "page" : undefined}
-            onClick={() => go(scopedPath(scope.projectId, key))}
+            onClick={followed}
             title={collapsed ? label : hotkey}
           >
             <Icon size={15} className="shrink-0" />
@@ -67,7 +67,7 @@ export function ScopeNav({ collapsed, onNavigate, inboxCounts, coordinatorProjec
             {!collapsed && key === "inbox" && inboxCount > 0 && (
               <span className="rounded-full bg-amber-500/20 px-1.5 text-[0.6875rem] font-semibold text-amber-400">{inboxCount}</span>
             )}
-          </button>
+          </Link>
         ))}
       </nav>
 
@@ -81,10 +81,11 @@ export function ScopeNav({ collapsed, onNavigate, inboxCounts, coordinatorProjec
             </button>
           </div>
         )}
-        <button
-          type="button"
+        <Link
+          to={scopedPath(null, view)}
           className={rowClass(!scope.projectId && scope.view !== null)}
-          onClick={() => go(scopedPath(null, view))}
+          aria-current={!scope.projectId && scope.view !== null ? "page" : undefined}
+          onClick={followed}
           title={collapsed ? "All projects" : undefined}
         >
           <Globe size={14} className="shrink-0" />
@@ -92,7 +93,7 @@ export function ScopeNav({ collapsed, onNavigate, inboxCounts, coordinatorProjec
           {!collapsed && (inboxCounts?.[""] ?? 0) > 0 && scope.projectId && (
             <span className="text-[0.6875rem] text-amber-400/80">{inboxCounts?.[""]}</span>
           )}
-        </button>
+        </Link>
         {isLoading ? (
           <div className="flex justify-center py-3"><Spinner className="h-4 w-4" /></div>
         ) : isError ? (
@@ -102,10 +103,11 @@ export function ScopeNav({ collapsed, onNavigate, inboxCounts, coordinatorProjec
           const count = inboxCounts?.[p.id] ?? 0;
           return (
             <div key={p.id} className={cn(rowClass(active), "group pr-1")}>
-              <button
-                type="button"
+              <Link
+                to={scopedPath(p.id, view)}
                 className="flex flex-1 items-center gap-2 min-w-0 text-left"
-                onClick={() => go(scopedPath(p.id, view))}
+                aria-current={active ? "page" : undefined}
+                onClick={followed}
                 title={collapsed ? p.name : p.repoPaths.join(", ")}
                 aria-label={collapsed ? p.name : undefined}
               >
@@ -123,19 +125,19 @@ export function ScopeNav({ collapsed, onNavigate, inboxCounts, coordinatorProjec
                     </span>
                   </span>
                 )}
-              </button>
+              </Link>
               {!collapsed && count > 0 && (
                 <span className="text-[0.6875rem] text-amber-400/80">{count}</span>
               )}
               {!collapsed && (
-                <button
-                  type="button"
+                <Link
+                  to={`/projects/id/${encodeURIComponent(p.id)}/settings`}
                   aria-label={`${p.name} settings`}
                   className="rounded p-1 text-muted-foreground/60 hover:text-foreground md:opacity-0 md:group-hover:opacity-100 focus-visible:opacity-100"
-                  onClick={() => go(`/projects/id/${encodeURIComponent(p.id)}/settings`)}
+                  onClick={followed}
                 >
                   <Settings size={13} />
-                </button>
+                </Link>
               )}
             </div>
           );
@@ -144,22 +146,22 @@ export function ScopeNav({ collapsed, onNavigate, inboxCounts, coordinatorProjec
 
       {!collapsed && (
         <div className="flex flex-col gap-0.5 border-t border-border pt-3">
-          <button type="button" className={rowClass(terminalDrawerOpen)} onClick={() => { toggleTerminalDrawer(); onNavigate?.(); }} title={`${modKey}+\``}>
+          <button type="button" className={rowClass(terminalDrawerOpen)} onClick={() => { toggleTerminalDrawer(); followed(); }} title={`${modKey}+\``}>
             <TerminalSquare size={14} className="shrink-0" />
             <span className="flex-1">Terminal</span>
             {sessionCount > 0 && <span className="rounded bg-muted px-1.5 text-xs text-muted-foreground">{sessionCount}</span>}
           </button>
-          <button type="button" className={rowClass(isActive("/settings/profiles"))} onClick={() => go("/settings/profiles")}>
+          <Link to="/settings/profiles" className={rowClass(isActive("/settings/profiles"))} onClick={followed}>
             <Layers size={14} className="shrink-0" />Profiles
-          </button>
-          <button type="button" className={rowClass(isActive("/workflows"))} onClick={() => go("/workflows")}>
+          </Link>
+          <Link to="/workflows" className={rowClass(isActive("/workflows"))} onClick={followed}>
             <Workflow size={14} className="shrink-0" />Workflows
-          </button>
-          <button type="button" className={rowClass(pathname === "/settings")} onClick={() => go("/settings")} title={`${modKey}+,`}>
+          </Link>
+          <Link to="/settings" className={rowClass(pathname === "/settings")} onClick={followed} title={`${modKey}+,`}>
             <Settings size={14} className="shrink-0" />Settings
-          </button>
+          </Link>
           <a href="https://dfinson.github.io/codeplane" target="_blank" rel="noreferrer" className={rowClass(false)}
-            aria-label="Documentation (opens in new tab)" onClick={() => onNavigate?.()}>
+            aria-label="Documentation (opens in new tab)" onClick={followed}>
             <BookOpen size={14} className="shrink-0" />Documentation
           </a>
         </div>
@@ -171,7 +173,8 @@ export function ScopeNav({ collapsed, onNavigate, inboxCounts, coordinatorProjec
         onCreated={(project) => {
           upsertProject(project);
           setCreateOpen(false);
-          go(scopedPath(project.id, "board"));
+          navigate(scopedPath(project.id, "board"));
+          followed();
         }}
       />
     </div>

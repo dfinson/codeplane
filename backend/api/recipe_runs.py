@@ -3,8 +3,8 @@
 from dishka.integrations.fastapi import DishkaRoute, FromDishka
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 
-from backend.models.api_schemas import (
-    JobPendingDecisionPage,
+from backend.models.api_schemas import JobPendingDecisionPage
+from backend.models.schemas.recipes import (
     RecipeAttemptControl,
     RecipeAttemptInspection,
     RecipeAttemptResumeRequest,

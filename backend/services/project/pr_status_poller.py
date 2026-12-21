@@ -22,9 +22,18 @@ if TYPE_CHECKING:
 log = structlog.get_logger()
 
 POLL_SECONDS = 120.0
+MAX_CONCURRENT_READS = 4
+MAX_BACKOFF_CYCLES = 32
 
 
 class PRStatusPoller:
+    """Refresh open PR state each cycle, with bounded concurrency and per-job backoff.
+
+    Jobs whose platform cannot report PR status are skipped for the life of the
+    process. Jobs whose status read fails are retried after 1, 2, 4 ... cycles,
+    capped at ``MAX_BACKOFF_CYCLES``.
+    """
+
     def __init__(
         self,
         *,
@@ -38,6 +47,10 @@ class PRStatusPoller:
         self._event_bus = event_bus
         self._interval = interval
         self._task: asyncio.Task[None] | None = None
+        self._cycle = 0
+        self._unsupported: set[str] = set()
+        self._failures: dict[str, int] = {}
+        self._next_cycle: dict[str, int] = {}
 
     def start(self) -> None:
         if self._task is None or self._task.done():
@@ -59,24 +72,58 @@ class PRStatusPoller:
             await asyncio.sleep(self._interval)
 
     async def poll_once(self) -> int:
-        """Refresh every open PR once; returns how many changed."""
+        """Refresh every due open PR once; returns how many changed."""
         async with self._session_factory() as session:
             targets = await PRStatusRepository(session).targets()
-        changed = 0
-        for target in targets:
-            try:
-                changed += await self._refresh(target)
-            except Exception:
-                log.warning("pr_status_refresh_failed", job_id=target.job_id, exc_info=True)
+        self._forget_finished({t.job_id for t in targets})
+        due = [t for t in targets if self._is_due(t.job_id)]
+        gate = asyncio.Semaphore(MAX_CONCURRENT_READS)
+
+        async def guarded(target: PRTarget) -> int:
+            async with gate:
+                try:
+                    return await self._refresh(target)
+                except Exception:
+                    log.warning("pr_status_refresh_failed", job_id=target.job_id, exc_info=True)
+                    self._back_off(target.job_id)
+                    return 0
+
+        changed = sum(await asyncio.gather(*(guarded(t) for t in due)))
+        self._cycle += 1
         return changed
+
+    def _is_due(self, job_id: str) -> bool:
+        return job_id not in self._unsupported and self._next_cycle.get(job_id, 0) <= self._cycle
+
+    def _back_off(self, job_id: str) -> None:
+        failures = self._failures.get(job_id, 0) + 1
+        self._failures[job_id] = failures
+        self._next_cycle[job_id] = self._cycle + min(2 ** (failures - 1), MAX_BACKOFF_CYCLES)
+
+    def _forget_finished(self, open_ids: set[str]) -> None:
+        for tracked in (self._failures, self._next_cycle):
+            for job_id in tracked.keys() - open_ids:
+                del tracked[job_id]
+        self._unsupported &= open_ids
 
     async def _refresh(self, target: PRTarget) -> int:
         adapter = await self._platforms.get_adapter(target.repo)
         read = getattr(adapter, "pr_status", None)
         if read is None:
+            self._unsupported.add(target.job_id)
             return 0
         status = await read(target.pr_url)
         if status is None:
+            self._back_off(target.job_id)
+            return 0
+        self._failures.pop(target.job_id, None)
+        self._next_cycle.pop(target.job_id, None)
+        unchanged = (status.state, status.checks, status.review_decision) == (
+            target.pr_state,
+            target.pr_checks,
+            target.pr_review_decision,
+        )
+        if unchanged:
             return 0
         async with serialized_write(self._session_factory) as session:
             await PRStatusRepository(session).record(
@@ -86,12 +133,6 @@ class PRStatusPoller:
                 review_decision=status.review_decision,
                 checked_at=datetime.now(UTC),
             )
-        if (status.state, status.checks, status.review_decision) == (
-            target.pr_state,
-            target.pr_checks,
-            target.pr_review_decision,
-        ):
-            return 0
         await self._event_bus.publish(
             new_event(
                 session_id=target.job_id,

@@ -1,6 +1,6 @@
 import { useMemo, useRef, type ReactNode } from "react";
 import { useHotkeys } from "react-hotkeys-hook";
-import { Search, ArrowDownUp, FolderGit2 } from "lucide-react";
+import { Search, ArrowDownUp, FolderGit2, X } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
 import { useStore, selectSignoffJobs, selectActiveJobs, selectAttentionJobs } from "../store";
 import { KanbanColumn } from "./KanbanColumn";
@@ -12,18 +12,31 @@ import {
 } from "./ui/dropdown-menu";
 import { SORT_OPTIONS, useBoardFilters, type SortKey } from "../hooks/useBoardFilters";
 import { pathBasename } from "../lib/paths";
+import { useJobCardProps } from "../hooks/useJobCardProps";
 
 const ALL_REPOS = "__all__";
 
-/** Repo filter, shown only when the scope spans more than one repository. */
+/**
+ * Repo filter. The picker appears only when the scope spans more than one
+ * repository; an active filter is always shown so it can be cleared.
+ */
 export function RepoFilter({ repoPaths, repo, onChange, className }: {
   repoPaths: string[];
   repo: string | null;
   onChange: (repo: string | null) => void;
   className?: string;
 }) {
-  if (repoPaths.length < 2) return null;
   const label = repo ? pathBasename(repo) || repo : "All repos";
+  if (repoPaths.length < 2) {
+    if (!repo) return null;
+    return (
+      <Button variant="outline" size="sm" className={className ?? "h-8 gap-1.5 text-xs"} onClick={() => onChange(null)} aria-label={`Clear repository filter ${label}`} title={repo}>
+        <FolderGit2 size={12} />
+        <span className="max-w-[10rem] truncate">{label}</span>
+        <X size={12} />
+      </Button>
+    );
+  }
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -57,6 +70,7 @@ export function KanbanBoard({ inProgressPrepend, inProgressPrependCount = 0 }: K
   const attentionJobs = useStore(useShallow(selectAttentionJobs));
   const filters = useBoardFilters();
   const { query, sort, repo, process, inScopeOnly, scope } = filters;
+  const { onOpen, projectNameOf } = useJobCardProps(scope.projectId);
   const filterInputRef = useRef<HTMLInputElement>(null);
 
   // "/" focuses the filter input (skip when already inside an input/textarea)
@@ -125,12 +139,14 @@ export function KanbanBoard({ inProgressPrepend, inProgressPrependCount = 0 }: K
         <KanbanColumn
           title={KANBAN_COLUMNS.IN_PROGRESS}
           jobs={filteredActive}
+          onOpen={onOpen}
+          projectNameOf={projectNameOf}
           filtered={hasQuery && scopedActive > 0}
           prepend={inProgressPrepend}
           prependCount={inProgressPrependCount}
         />
-        <KanbanColumn title={KANBAN_COLUMNS.AWAITING_INPUT} jobs={filteredSignoff} filtered={hasQuery && scopedSignoff > 0} />
-        <KanbanColumn title={KANBAN_COLUMNS.FAILED} jobs={filteredAttention} filtered={hasQuery && scopedAttention > 0} />
+        <KanbanColumn title={KANBAN_COLUMNS.AWAITING_INPUT} jobs={filteredSignoff} onOpen={onOpen} projectNameOf={projectNameOf} filtered={hasQuery && scopedSignoff > 0} />
+        <KanbanColumn title={KANBAN_COLUMNS.FAILED} jobs={filteredAttention} onOpen={onOpen} projectNameOf={projectNameOf} filtered={hasQuery && scopedAttention > 0} />
       </div>
     </div>
   );

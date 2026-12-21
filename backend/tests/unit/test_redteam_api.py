@@ -203,8 +203,9 @@ class TestStubRoutes:
     @pytest.mark.asyncio
     async def test_post_jobs_returns_error_without_db(self, client: AsyncClient) -> None:
         resp = await client.post("/api/jobs", json={"repo": "x", "prompt": "y"})
-        # Routes are wired but the test lacks a real DB session
-        assert resp.status_code in (400, 500)
+        # Routes are wired but the test lacks a real DB session. Without lifespan the
+        # built-in profiles are not seeded, so the default profile lookup returns 422.
+        assert resp.status_code in (400, 422, 500)
 
     @pytest.mark.asyncio
     async def test_get_jobs_returns_error_without_db(self, client: AsyncClient) -> None:

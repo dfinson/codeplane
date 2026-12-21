@@ -1,6 +1,6 @@
 import { Suspense, useMemo, useState } from "react";
-import { Link, Route, Routes, useNavigate, useParams } from "react-router-dom";
-import { ArrowLeft, Bot, Crown, Maximize2, Plus } from "lucide-react";
+import { Link, useNavigate, useParams } from "react-router-dom";
+import { AlertTriangle, ArrowLeft, Bot, Crown, Maximize2, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { useShallow } from "zustand/react/shallow";
 import { useStore } from "../store";
@@ -16,12 +16,11 @@ import { cn } from "../lib/utils";
 import { timeAgo, formatDateTime } from "../lib/time";
 import { pathBasename } from "../lib/paths";
 import { lazyRetry } from "../lib/lazyRetry";
+import { LIVE_STATES } from "../lib/jobStates";
 
 const JobDetailScreen = lazyRetry(() =>
   import("./JobDetailScreen").then((module) => ({ default: module.JobDetailScreen })),
 );
-
-const LIVE_STATES = new Set(["preparing", "queued", "running", "waiting_for_approval", "review"]);
 
 function isCoordinator(job: JobSummary): boolean {
   return job.role === "coordinator";
@@ -42,7 +41,7 @@ export function AgentsScreen() {
   const scope = useScope();
   const { jobId } = useParams<{ jobId?: string }>();
   const navigate = useNavigate();
-  const { loading } = useBoardJobs();
+  const { loading, error, retry } = useBoardJobs();
   const { data: projects } = useProjects();
   const [starting, setStarting] = useState(false);
 
@@ -102,10 +101,18 @@ export function AgentsScreen() {
           aria-label="Agent sessions"
           className={cn("min-h-0 flex-col gap-2 rounded-lg border border-border bg-card p-2", jobId ? "hidden md:flex" : "flex")}
         >
+          {error && (
+            <div role="alert" className="flex items-center gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs">
+              <AlertTriangle size={14} className="shrink-0 text-destructive" aria-hidden="true" />
+              <span className="min-w-0 flex-1 text-foreground">Couldn't load sessions: {error}</span>
+              <Button size="sm" variant="outline" onClick={retry}>Retry</Button>
+            </div>
+          )}
           <div className="min-h-0 flex-1 space-y-0.5 overflow-y-auto">
             {loading && sessions.length === 0 ? (
               <div className="flex justify-center py-10"><Spinner /></div>
             ) : sessions.length === 0 ? (
+              !error &&
               <p className="px-3 py-4 text-sm text-muted-foreground">No agent sessions yet. Start one with New session.</p>
             ) : sessions.map((job) => (
               <Link
@@ -159,10 +166,7 @@ export function AgentsScreen() {
               </header>
               <div className="min-h-0 flex-1 overflow-y-auto md:flex md:flex-col md:overflow-hidden">
                 <Suspense fallback={<div className="flex justify-center py-20"><Spinner size="lg" /></div>}>
-                  {/* The job view is unchanged; a virtual location resolves its route params. */}
-                  <Routes location={`/jobs/${encodeURIComponent(jobId)}`}>
-                    <Route path="/jobs/:jobId" element={<JobDetailScreen key={jobId} />} />
-                  </Routes>
+                  <JobDetailScreen key={jobId} embeddedJobId={jobId} />
                 </Suspense>
               </div>
             </>

@@ -103,47 +103,6 @@ async def test_list_queries_are_bounded_and_responses_keep_frozen_highwater(clie
     assert (await client.get("/api/workflows", params={"limit": 101})).status_code == 422
 
 
-async def test_default_recipe_resolution_is_published_idempotent_and_never_launches(
-    client, session_factory, mock_runtime_service
-):
-    first = await client.post("/api/workflows/resolve-default", json={"planFirst": False})
-    again = await client.post("/api/workflows/resolve-default", json={"planFirst": False})
-    planned = await client.post("/api/workflows/resolve-default", json={"planFirst": True})
-    assert first.status_code == again.status_code == planned.status_code == 200
-    assert again.json() == first.json()
-    assert planned.json()["id"] != first.json()["id"]
-    assert any(step["runner"]["kind"] == "human" for step in planned.json()["definition"]["steps"])
-    revision = first.json()
-    assert (await client.get(f"/api/workflows/revisions/{revision['id']}")).json() == revision
-    context = revision["definition"]["steps"][0]
-    assert context["capabilities"] == ["read"]
-    assert context["instructions"] == (
-        "Read the relevant code and instructions. Return a concise, source-backed brief. "
-        "Do not edit files or run commands."
-    )
-    mock_runtime_service.start_or_enqueue.assert_not_awaited()
-    async with session_factory() as session:
-        assert await session.scalar(select(func.count()).select_from(JobRow)) == 0
-
-
-async def test_changed_default_configuration_creates_a_new_pin_without_rewriting_old_revision(session_factory):
-    from backend.persistence.recipe_repo import RecipeRepository
-    from backend.services.recipe.definition_service import RecipeDefinitionService
-
-    config = CPLConfig()
-    async with session_factory() as session:
-        service = RecipeDefinitionService(RecipeRepository(session))
-        old = await service.resolve_default(config, plan_first=False)
-        await session.commit()
-        config.verification.verify = True
-        config.verification.verify_prompt = "Run the exact configured verifier."
-        new = await service.resolve_default(config, plan_first=False)
-        await session.commit()
-        assert old.id != new.id
-        assert (await service.get_revision(old.id)).model_dump() == old.model_dump()
-        assert new.definition.steps[-1].instructions == "Run the exact configured verifier."
-
-
 async def test_inspection_reads_exact_historical_attempt_without_dispatch(
     client, session_factory, mock_runtime_service
 ):

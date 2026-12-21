@@ -85,8 +85,6 @@ const STORE_EVENT_TYPES = [
   "permission.resolved",
   "permission.batch.requested",
   "permission.batch.resolved",
-  "approval_requested",
-  "approval_resolved",
   // Session
   "session.heartbeat",
   "session.resumed",
@@ -101,7 +99,6 @@ const STORE_EVENT_TYPES = [
   "step.entries_reassigned",
   // Action policy governance classification
   "action.classified",
-  "job_failed",
   // Policy settings changed (triggers settings panel refresh)
   "policy.settings_changed",
   // Unified secondary session events
@@ -120,11 +117,6 @@ const STORE_EVENT_TYPES = [
   // Bespoke camelCase snapshot frame (not a SessionEvent)
   "snapshot",
 ];
-const LEGACY_EVENT_ALIASES: Record<string, string> = {
-  approval_requested: "permission.requested",
-  approval_resolved: "permission.resolved",
-  job_failed: "job.failed",
-};
 
 export interface StoreEventListenerOptions {
   /** Called with each numeric event id, for Last-Event-ID resume. */
@@ -149,17 +141,11 @@ export function attachStoreEventListeners(es: EventSource, options: StoreEventLi
         // See the onopen comment in useSSE for the full explanation of #185.
         setTimeout(async () => {
           const { dispatchSSEEvent } = useStore.getState();
-          const mappedEventType = LEGACY_EVENT_ALIASES[eventType] ?? eventType;
 
           // `snapshot` is a bespoke camelCase frame, not a SessionEvent
           // event — dispatch it through untouched.
           if (eventType === "snapshot") {
             dispatchSSEEvent(eventType, data as Record<string, unknown>);
-            return;
-          }
-
-          if (LEGACY_EVENT_ALIASES[eventType]) {
-            dispatchSSEEvent(mappedEventType, data as Record<string, unknown>);
             return;
           }
 
@@ -188,7 +174,7 @@ export function attachStoreEventListeners(es: EventSource, options: StoreEventLi
             }
           }
 
-          dispatchSSEEvent(mappedEventType, normalizeTFEvent(tfEvent));
+          dispatchSSEEvent(eventType, normalizeTFEvent(tfEvent));
         }, 0);
       } catch {
         // Ignore unparseable events

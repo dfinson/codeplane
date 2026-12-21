@@ -160,7 +160,6 @@ class PolicyAuthority:
         is_current: Callable[[], Awaitable[bool]],
     ) -> str | None:
         self._contracts.require_available(pin)
-        await self._ledger.require_policy_scope(pin.job_id, pin.contract.policy.id)
         return await self._ledger.grant_reasons(
             pin.job_id,
             self.policy_scope(pin, settings),
@@ -249,7 +248,6 @@ class PolicyAuthority:
         selected_policy = POLICY_VERSION
         if pin.contract.policy.id != selected_policy:
             raise StateConflictError("The pinned policy cannot be enforced by this authority")
-        await self._ledger.require_policy_scope(execution.job_id, pin.contract.policy.id)
         settings = settings or RepoPolicy(preset=local.preset)
         policy_scope = self.policy_scope(pin, settings)
         grants: frozenset[str] = frozenset()
@@ -600,10 +598,6 @@ class PolicyAuthority:
                         "unaccounted": totals.unaccounted,
                         "verified_usd": str(totals.verified_usd) if totals.verified_usd_present else None,
                         "usd_guard_status": "verified_only" if totals.verified_usd_present else "abstained_unavailable",
-                        "legacy_estimated_usd": str(totals.legacy_estimated_usd)
-                        if totals.legacy_estimated_usd is not None
-                        else None,
-                        "legacy_currency_unverified": totals.legacy_currency_unverified,
                     },
                 },
             )

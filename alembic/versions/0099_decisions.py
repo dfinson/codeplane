@@ -23,15 +23,22 @@ _CATEGORY_CHECK = "category IN ('authorization', 'judgment', 'outside')"
 
 
 def upgrade() -> None:
+    # project_id comes from the owning Job and becomes NOT NULL, so approvals
+    # whose Job is gone are deleted. Migrations run with foreign_keys=OFF, so
+    # their dependents are handled by hand first: a gate binding exists only
+    # for its approval (deleted), a tracker operation keeps its history (SET NULL).
+    orphans = "SELECT id FROM approvals WHERE job_id NOT IN (SELECT id FROM jobs)"
+    op.execute(f"DELETE FROM recipe_gate_bindings WHERE approval_id IN ({orphans})")
+    op.execute(f"UPDATE tracker_operations SET approval_id = NULL WHERE approval_id IN ({orphans})")
+    op.execute(f"DELETE FROM approvals WHERE id IN ({orphans})")
+
     op.drop_index("idx_approvals_job_resolved", table_name="approvals")
     op.drop_index("ix_approvals_job_id", table_name="approvals")
     op.rename_table("approvals", "decisions")
 
     op.add_column("decisions", sa.Column("kind", sa.String(), nullable=False, server_default="tool_approval"))
     op.add_column("decisions", sa.Column("project_id", sa.String(), nullable=True))
-    op.add_column(
-        "decisions", sa.Column("category", sa.String(), nullable=False, server_default="authorization")
-    )
+    op.add_column("decisions", sa.Column("category", sa.String(), nullable=False, server_default="authorization"))
     op.add_column("decisions", sa.Column("question", sa.Text(), nullable=True))
     op.add_column("decisions", sa.Column("why", sa.Text(), nullable=True))
     op.add_column("decisions", sa.Column("recommendation", sa.Text(), nullable=True))
@@ -42,14 +49,10 @@ def upgrade() -> None:
     op.add_column("decisions", sa.Column("resolution_channel", sa.String(), nullable=True))
     op.add_column("decisions", sa.Column("applied_at", sa.DateTime(timezone=True), nullable=True))
 
-    op.execute(
-        "UPDATE decisions SET project_id = (SELECT jobs.project_id FROM jobs WHERE jobs.id = decisions.job_id)"
-    )
+    op.execute("UPDATE decisions SET project_id = (SELECT jobs.project_id FROM jobs WHERE jobs.id = decisions.job_id)")
     op.execute("UPDATE decisions SET requested_by = 'legacy:unknown'")
     op.execute("UPDATE decisions SET resolved_by = 'legacy:unknown' WHERE resolution IS NOT NULL")
-    op.execute(
-        "UPDATE decisions SET kind = 'workflow_gate' WHERE id IN (SELECT approval_id FROM recipe_gate_bindings)"
-    )
+    op.execute("UPDATE decisions SET kind = 'workflow_gate' WHERE id IN (SELECT approval_id FROM recipe_gate_bindings)")
     op.execute(
         "UPDATE decisions SET kind = 'plan_review', category = 'judgment' WHERE proposed_action = 'execute_plan'"
     )

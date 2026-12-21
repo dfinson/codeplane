@@ -184,7 +184,7 @@ class TestSessionState:
         adapter._cleanup_session_state("nonexistent")  # should not raise
 
     def test_set_execution_phase(self) -> None:
-        from backend.models.api_schemas import ExecutionPhase
+        from backend.models.schemas.base import ExecutionPhase
 
         adapter = _make_adapter()
         adapter.set_execution_phase("j1", ExecutionPhase.agent_reasoning)

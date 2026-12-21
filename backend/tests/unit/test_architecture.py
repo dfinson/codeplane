@@ -20,14 +20,11 @@ ALLOWED_EVENT_REPO_CONSUMERS = {
     "backend/services/trail/node_builder.py",  # rehydration on session_resumed
     "backend/services/runtime/service.py",  # hot-path event translation
     "backend/services/ingest/_base.py",  # native replay and checkpoint recovery
-    # Exact migration/equivalence owner: validates retained history before explicit checkpoint conversion.
-    "backend/services/ingest/checkpoint_conversion.py",
     "backend/services/ingest/record_service.py",  # observation ingestion/projection DTO
     # --- Durable control receipts and their recovery owners ---
     "backend/persistence/execution_admission_repo.py",
     "backend/persistence/execution_contract_repo.py",
     "backend/persistence/external_gate_repo.py",  # durable external gate control receipts and recovery
-    "backend/persistence/governance_provider_repo.py",  # validates retained accounting source receipts
     "backend/persistence/integration_repo.py",
     "backend/persistence/native_execution_repo.py",  # durable native receipts and recovery
     "backend/persistence/recipe_run_repo.py",

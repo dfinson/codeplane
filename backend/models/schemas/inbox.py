@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime  # noqa: TC003 - Pydantic resolves field types at runtime
 from typing import Literal
 
-from backend.models.api_schemas import CamelModel
+from backend.models.schemas.base import CamelModel
 
 InboxKind = Literal[
     "decision", "failed", "interrupted", "pr_attention", "checks_failed", "review_finding", "tracker_delivery"

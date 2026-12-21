@@ -36,8 +36,8 @@ router = APIRouter(tags=["decisions"], route_class=DishkaRoute)
 log = structlog.get_logger()
 
 
-def _to_response(approval: Decision) -> DecisionResponse:
-    return DecisionResponse.from_domain(approval)
+def _to_response(decision: Decision) -> DecisionResponse:
+    return DecisionResponse.from_domain(decision)
 
 
 @router.get("/jobs/{job_id}/decisions", response_model=DecisionListResponse)
@@ -62,10 +62,10 @@ async def resolve_decision(
     session: FromDishka[AsyncSession],
     tracker_write_service: FromDishka[TrackerWriteService],
 ) -> DecisionResponse:
-    """Approve or reject a pending approval request.
+    """Approve or reject a pending decision.
 
     Story 5.4 (AC #1): when an approval created for a gated chain's dependent
-    spawn (``proposed_action`` of the form ``"spawn_task:{task_link_id}"``) is
+    spawn (a version 1 ``spawn_task`` JSON ``proposed_action``) is
     approved, the deferred spawn is performed here and the new job is started.
     Rejection (AC #3) needs no extra handling — the TaskLink simply keeps
     ``job_id = None``, and a later dependency-satisfying event creates a fresh,
@@ -74,7 +74,7 @@ async def resolve_decision(
     existing = await decision_service.get(decision_id)
     if existing is not None and existing.category == DecisionCategory.authorization and not has_human_session(request):
         raise HTTPException(status_code=403, detail="Authorization decisions require a human UI session")
-    approval = await decision_service.resolve(
+    decision = await decision_service.resolve(
         decision_id,
         body.resolution,
         notes=body.notes,
@@ -82,18 +82,18 @@ async def resolve_decision(
         channel="web",
     )
 
-    tracker_write_service.notify_approval_resolved(approval)
-    response = _to_response(approval)
+    tracker_write_service.notify_approval_resolved(decision)
+    response = _to_response(decision)
     # The decision is already persisted; spawn failures must not mask it.
-    spawn_action = parse_spawn_action(approval.proposed_action)
-    if approval.resolution == "approved" and spawn_action is not None:
+    spawn_action = parse_spawn_action(decision.proposed_action)
+    if decision.resolution == "approved" and spawn_action is not None:
         task_link_id = spawn_action["taskLinkId"]
         try:
-            job = await recipe_service.spawn_approved_task_link(task_link_id, parent_job_id=approval.job_id)
+            job = await recipe_service.spawn_approved_task_link(task_link_id, parent_job_id=decision.job_id)
             if job is not None:
                 await session.commit()
         except Exception as exc:
-            log.exception("approval_task_spawn_failed", decision_id=approval.id)
+            log.exception("approval_task_spawn_failed", decision_id=decision.id)
             await session.rollback()
             response.spawn_error = f"Approval recorded but task spawn failed: {exc}"
             return response

@@ -305,6 +305,8 @@ async def _create_db_job(
             max_turns=job.max_turns,
             verify_prompt=job.verify_prompt,
             self_review_prompt=job.self_review_prompt,
+            profile_id=job.profile_id,
+            profile_revision_id=job.profile_revision_id,
             created_at=job.created_at,
             updated_at=job.updated_at,
             completed_at=job.completed_at,
@@ -867,6 +869,9 @@ async def test_create_followup_job_uses_parent_handoff_context(runtime: RuntimeS
     parent.max_turns = 4
     parent.verify_prompt = "Verify this carefully"
     parent.self_review_prompt = "Review your work"
+    parent.agent = "factory"
+    parent.profile_id = "factory"
+    parent.profile_revision_id = "factory-r2"
 
     child = _make_job(job_id="child", state=JobState.queued)
     child.prompt = "Add regression coverage"
@@ -898,6 +903,9 @@ async def test_create_followup_job_uses_parent_handoff_context(runtime: RuntimeS
             self_review_prompt="Review your work",
             parent_job_id="parent",
             parent_job_context="This is a follow-up task continuing work from 'parent' (parent job: parent).",
+            agent="factory",
+            profile_id="factory",
+            profile_revision_id="factory-r2",
         )
     )
     runtime.start_or_enqueue.assert_awaited_once_with(child, override_prompt="FOLLOWUP HANDOFF")
@@ -1404,7 +1412,7 @@ class TestResumeFallback:
         job.resolution = Resolution.unresolved
         await _create_db_job(session_factory, job)
         async with session_factory() as session:
-            initial = await JobRepository(session).declare_initial_legacy_admission(job.id)
+            initial = await JobRepository(session).declare_initial_admission(job.id)
             await session.commit()
 
         async def _boom(*args: object, **kwargs: object) -> None:
@@ -1692,7 +1700,7 @@ class TestRecovery:
         job = _make_job(repo=config.repos[0], state=JobState.running)
         await _create_db_job(session_factory, job)
         async with session_factory() as session:
-            initial = await JobRepository(session).declare_initial_legacy_admission(job.id)
+            initial = await JobRepository(session).declare_initial_admission(job.id)
             await session.commit()
 
         await runtime.recover_on_startup()
@@ -1714,6 +1722,47 @@ class TestRecovery:
         resumed_events = [e for e in published if e.kind == EventKind.session_resumed]
         assert len(resumed_events) == 1
         assert resumed_events[0].payload["reason"] == "server_restart"
+
+    async def test_recover_leaves_manual_recovery_profile_jobs_for_the_user(
+        self,
+        runtime: RuntimeService,
+        event_bus: EventBus,
+        session_factory: async_sessionmaker[AsyncSession],
+        config: CPLConfig,
+    ) -> None:
+        from dataclasses import replace
+
+        from backend.models.schemas.profiles import ExecutionProfileSpec
+        from backend.persistence.execution_profile_repo import ExecutionProfileRepository
+        from backend.persistence.job_repo import JobRepository
+        from backend.services.profiles.profile_service import ExecutionProfileService
+
+        published: list[SessionEvent] = []
+
+        async def _collect(e: SessionEvent) -> None:
+            published.append(e)
+
+        event_bus.subscribe(_collect)
+        async with session_factory() as session:
+            profile = await ExecutionProfileService(ExecutionProfileRepository(session), config).create(
+                "Hands-on", ExecutionProfileSpec(recovery="manual")
+            )
+            await session.commit()
+        job = replace(
+            _make_job(repo=config.repos[0], state=JobState.running),
+            profile_id=profile.id,
+            profile_revision_id=profile.latest_revision_id,
+        )
+        await _create_db_job(session_factory, job)
+
+        await runtime.recover_on_startup()
+
+        async with session_factory() as session:
+            row = await JobRepository(session).get(job.id)
+        assert row is not None
+        assert row.state == JobState.failed
+        assert "recovers manually" in (row.failure_reason or "")
+        assert not [e for e in published if e.kind == EventKind.session_resumed]
 
     async def test_recover_commits_running_state_before_publishing_resume_event(
         self,
@@ -1761,6 +1810,41 @@ class TestRecovery:
             row = await repo.get(job.id)
             assert row is not None
             assert row.state == JobState.review
+
+    async def test_recover_fails_only_the_queued_job_that_cannot_start(
+        self,
+        runtime: RuntimeService,
+        session_factory: async_sessionmaker[AsyncSession],
+        config: CPLConfig,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        from backend.models.domain import StateConflictError
+        from backend.persistence.job_repo import JobRepository
+        from backend.services.runtime import service as runtime_module
+
+        broken = _make_job(job_id="broken", repo=config.repos[0], state=JobState.queued)
+        healthy = _make_job(job_id="healthy", repo=config.repos[0], state=JobState.queued)
+        await _create_db_job(session_factory, broken)
+        await _create_db_job(session_factory, healthy)
+        original = runtime_module.build_session_config
+
+        def build_session_config(job: Job, *args: object, **kwargs: object) -> object:
+            if job.id == "broken":
+                raise StateConflictError("Recipe execution requires the Job's existing prepared worktree.")
+            return original(job, *args, **kwargs)
+
+        monkeypatch.setattr(runtime_module, "build_session_config", build_session_config)
+
+        await runtime.recover_on_startup()
+        await _wait_until(lambda: runtime.running_count == 0, msg="healthy job did not finish")
+
+        async with session_factory() as session:
+            repo = JobRepository(session)
+            broken_row = await repo.get("broken")
+            healthy_row = await repo.get("healthy")
+        assert broken_row is not None and broken_row.state == JobState.failed
+        assert "prepared worktree" in (broken_row.failure_reason or "")
+        assert healthy_row is not None and healthy_row.state == JobState.review
 
 
 # ---------------------------------------------------------------------------

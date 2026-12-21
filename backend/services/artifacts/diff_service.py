@@ -12,16 +12,10 @@ from typing import TYPE_CHECKING
 
 import structlog
 
-from backend.models.api_schemas import (
-    DiffFileModel,
-    DiffFileStatus,
-    DiffHunkModel,
-    DiffLineModel,
-    DiffLineType,
-    DiffUpdatePayload,
-)
+from backend.models.api_schemas import DiffFileModel, DiffHunkModel, DiffLineModel, DiffUpdatePayload
 from backend.models.domain import JobState
 from backend.models.events import EventKind, new_event
+from backend.models.schemas.base import DiffFileStatus, DiffLineType
 from backend.persistence.database import serialized_write
 from backend.persistence.diff_snapshot_repo import DiffSnapshotRepository
 from backend.services.git.git_service import GitError

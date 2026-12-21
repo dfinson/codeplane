@@ -238,7 +238,7 @@ export function CreateProjectDialog({ open, onClose, onCreated }: CreateProjectD
       const cleanupFailures = await compensateRegistrations(stagedRepoPaths);
       if (cleanupFailures.length > 0) {
         toast.error(
-          `Project saved, but legacy registration remains for: ${cleanupFailures.join(", ")}`,
+          `Project saved, but standalone repository registration remains for: ${cleanupFailures.join(", ")}`,
         );
       }
       if (formGeneration.current !== generation) {
@@ -291,7 +291,7 @@ export function CreateProjectDialog({ open, onClose, onCreated }: CreateProjectD
             New Project
           </DialogTitle>
           <DialogDescription>
-            Group one or more repositories under a single Project so their board, chats, and
+            Group one or more repositories under a single Project so their board, agents, and
             settings can be managed together.
           </DialogDescription>
         </DialogHeader>

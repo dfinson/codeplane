@@ -3,7 +3,7 @@
 from dishka.integrations.fastapi import DishkaRoute, FromDishka
 from fastapi import APIRouter, Query
 
-from backend.models.api_schemas import (
+from backend.models.schemas.reviews import (
     PrepareReviewRequest,
     RecordReviewRequest,
     ReviewHistoryPage,

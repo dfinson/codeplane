@@ -142,7 +142,7 @@ async def test_real_native_worker_outlives_cancellation_until_actual_stop(mode, 
         assert not finished.is_set()
         assert not task.done(), "Owning task ended while its real tool thread was still running"
         assert host._native_executions.for_job(job.id), "Live binding was released before the worker"
-        assert job.id in host._legacy_runner_slots
+        assert job.id in host._runner_slots
         assert not any(event.kind == "execution.native.released" for event in await events_for(host, job.id))
     finally:
         continue_retiring.set()

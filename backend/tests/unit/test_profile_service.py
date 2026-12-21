@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 import pytest
@@ -41,12 +42,14 @@ async def session() -> AsyncGenerator[AsyncSession, None]:
 
 
 @pytest.fixture
-def service(session: AsyncSession, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> ExecutionProfileService:
+async def service(session: AsyncSession, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> ExecutionProfileService:
     installed = {"factory", "foreman"}
     monkeypatch.setattr(
         svc_module, "agent_file", lambda _sdk, name: tmp_path / f"{name}.md" if name in installed else None
     )
-    return ExecutionProfileService(ExecutionProfileRepository(session), CPLConfig())
+    service = ExecutionProfileService(ExecutionProfileRepository(session), CPLConfig())
+    await service.ensure_builtins()
+    return service
 
 
 @pytest.mark.asyncio
@@ -77,6 +80,12 @@ async def test_resolve_defaults_to_direct_and_rejects_unknown(service: Execution
 
     with pytest.raises(ProfileNotFoundError):
         await service.resolve("nope")
+
+
+@pytest.mark.asyncio
+async def test_resolve_without_seeded_default_raises_not_found(session: AsyncSession) -> None:
+    with pytest.raises(ProfileNotFoundError):
+        await ExecutionProfileService(ExecutionProfileRepository(session), CPLConfig()).resolve(None)
 
 
 @pytest.mark.asyncio
@@ -132,3 +141,25 @@ def test_apply_profile_without_preset_keeps_the_configured_policy() -> None:
     job = JobSpec(repo="r", prompt="p", preset=Preset.autonomous)
     out = apply_profile(job, _pin(agent="factory"), explicit=set())
     assert out.preset == Preset.autonomous
+
+
+@pytest.mark.asyncio
+async def test_concurrent_duplicate_name_is_a_conflict_and_keeps_the_session_usable(
+    service: ExecutionProfileService, session: AsyncSession
+) -> None:
+    await service.create("Shared", ExecutionProfileSpec())
+    repo = ExecutionProfileRepository(session)
+    # The loser of a check-then-insert race reaches the insert with the name already taken.
+    with pytest.raises(StateConflictError, match="already exists"):
+        await repo.create(
+            profile_id="profile-race",
+            name="Shared",
+            builtin=False,
+            is_default=False,
+            revision_id="profile-race-r1",
+            spec_json="{}",
+            checksum="x",
+            now=datetime.now(UTC),
+        )
+
+    assert [p.name for p in await service.list() if not p.builtin] == ["Shared"]

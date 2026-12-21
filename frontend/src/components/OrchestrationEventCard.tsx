@@ -1,6 +1,6 @@
 /**
  * OrchestrationEventCard: one line in the job feed for a child job, sub-agent,
- * peer note or chat launch, so the timeline shows how this job relates to others.
+ * or peer note, so the timeline shows how this job relates to others.
  */
 
 import { memo, type ReactNode } from "react";

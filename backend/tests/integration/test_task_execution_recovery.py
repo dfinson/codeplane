@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import importlib
-import importlib.util
 import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
@@ -26,11 +24,10 @@ from backend.services.adapters.adapter_registry import AdapterRegistry
 from backend.services.events.event_bus import EventBus
 from backend.services.git.git_service import GitService
 from backend.services.job.decision_service import DecisionService
-from backend.services.job.job_service import JobService
-from backend.services.project.project_service import ProjectService
-from backend.services.recipe.recipe_service import RecipeService
 from backend.services.runtime import RuntimeService
+from backend.services.task_execution_service import TaskExecutionService
 from backend.tests.schema import create_schema
+from backend.tests.task_links import seed_task_job
 
 
 @pytest.fixture
@@ -57,22 +54,7 @@ def _git():
 
 
 def _coordinator(factory, config, git, approvals):
-    """Adapt only the approved composition change, never production behavior."""
-    module_name = "backend.services.task_execution_service"
-    if importlib.util.find_spec(module_name) is None:
-        return None
-    module = importlib.import_module(module_name)
-    return module.TaskExecutionService(factory, config, git_service=git, decision_service=approvals)
-
-
-def _recipe(session, config, git, approvals):
-    return RecipeService(
-        TaskLinkRepository(session),
-        ProjectService(ProjectRepository(session), config),
-        job_service=JobService.from_session(session, config, git_service=git),
-        job_repo=JobRepository(session),
-        decision_service=approvals,
-    )
+    return TaskExecutionService(factory, config, git_service=git, decision_service=approvals)
 
 
 async def _seed(task_db, *, chain=False):
@@ -108,8 +90,7 @@ async def _seed(task_db, *, chain=False):
                 )
             )
             await session.flush()
-            await repo.set_job_id(links[0].id, "predecessor")
-            await repo.set_state(links[0].id, TaskLinkState.completed)
+            await seed_task_job(session, links[0].id, "predecessor", state=TaskLinkState.completed)
         await session.commit()
         return links
 
@@ -123,8 +104,7 @@ async def _cancel(task):
 
 async def _startup(task_db, execution, approvals):
     factory, config, _, _ = task_db
-    if execution is not None:
-        await execution.recover_on_startup()
+    await execution.recover_on_startup()
     runtime = RuntimeService(
         factory,
         EventBus(),
@@ -134,21 +114,6 @@ async def _startup(task_db, execution, approvals):
         git_service=_git(),
     )
     await runtime.recover_on_startup()
-
-
-async def _completion(task_db, execution, git, approvals, *, outer_lock=True):
-    if execution is not None:
-        return await execution.handle_job_completed("predecessor", resolution="merged")
-    factory, config, _, _ = task_db
-    context = database.serialized_write(factory) if outer_lock else factory()
-    async with context as session:
-        result = await _recipe(session, config, git, approvals).handle_job_completed(
-            "predecessor",
-            resolution="merged",
-        )
-        if not outer_lock:
-            await session.commit()
-        return result
 
 
 async def test_cancelled_root_claim_is_retryable(task_db):
@@ -165,57 +130,16 @@ async def test_cancelled_root_claim_is_retryable(task_db):
 
     git.get_default_branch.side_effect = pause
 
-    async def start():
-        if execution is not None:
-            return await execution.start_task_link("project", root.id)
-        async with factory() as session:
-            result = await _recipe(session, config, git, approvals).start_task_link("project", root.id)
-            await session.commit()
-            return result
-
-    task = asyncio.create_task(start())
+    task = asyncio.create_task(execution.start_task_link("project", root.id))
     await asyncio.wait_for(entered.wait(), 3)
     await _cancel(task)
     recovered = _coordinator(factory, config, _git(), approvals)
     await _startup(task_db, recovered, approvals)
+    links = await recovered.list_task_links("project")
     async with factory() as session:
-        links = await _recipe(session, config, _git(), approvals).list_task_links("project")
         jobs = (await session.execute(select(JobRow.id))).scalars().all()
     assert jobs == []
     assert links[0].state == TaskLinkState.ready, f"Canceled root remains {links[0].state}"
-
-
-async def test_process_loss_claim_is_recovered(task_db):
-    factory, config, engine, path = task_db
-    root = (await _seed(task_db))[0]
-    code = """
-import asyncio, os, sys
-from pathlib import Path
-from backend.persistence.database import create_engine, create_session_factory
-from backend.persistence.task_link_repo import TaskLinkRepository
-async def crash():
-    engine = create_engine(Path(sys.argv[1]))
-    async with create_session_factory(engine)() as session:
-        claim = await TaskLinkRepository(session).claim_ready_and_commit(sys.argv[2])
-        assert claim is not None
-        os._exit(23)
-asyncio.run(crash())
-"""
-    result = await asyncio.to_thread(
-        subprocess.run,
-        ["uv", "run", "--no-sync", "python", "-c", code, str(path / "tasks.db"), root.id],
-        capture_output=True,
-        text=True,
-        timeout=20,
-    )
-    assert result.returncode == 23, result.stderr
-    await engine.dispose()
-    approvals = DecisionService(factory)
-    execution = _coordinator(factory, config, _git(), approvals)
-    await _startup(task_db, execution, approvals)
-    async with factory() as session:
-        links = await _recipe(session, config, _git(), approvals).list_task_links("project")
-    assert links[0].state == TaskLinkState.ready, f"Process loss left {links[0].state}, job={links[0].job_id}"
 
 
 async def test_completion_cannot_overwrite_a_live_start_claim(task_db):
@@ -233,26 +157,15 @@ async def test_completion_cannot_overwrite_a_live_start_claim(task_db):
 
     git.get_default_branch.side_effect = pause
 
-    async def start():
-        if execution is not None:
-            return await execution.start_task_link("project", links[1].id)
-        async with factory() as session:
-            result = await _recipe(session, config, git, approvals).start_task_link("project", links[1].id)
-            await session.commit()
-            return result
-
-    starter = asyncio.create_task(start())
+    starter = asyncio.create_task(execution.start_task_link("project", links[1].id))
     await asyncio.wait_for(entered.wait(), 3)
-    other_git = git if execution is not None else _git()
-    completion = asyncio.create_task(_completion(task_db, execution, other_git, approvals))
+    completion = asyncio.create_task(execution.handle_job_completed("predecessor", resolution="merged"))
     # Give the competing completion time to reach the exclusion/claim boundary.
     await asyncio.sleep(0.1)
     release.set()
     results = await asyncio.wait_for(asyncio.gather(starter, completion, return_exceptions=True), 5)
     assert not isinstance(results[0], BaseException), f"Live start lost ownership: {results[0]!r}"
     preparations = git.get_default_branch.await_count
-    if other_git is not git:
-        preparations += other_git.get_default_branch.await_count
     assert preparations == 1, f"Completion caused {preparations} preparations"
     async with factory() as session:
         linked = await TaskLinkRepository(session).get(links[1].id)
@@ -327,7 +240,7 @@ async def _behavior_job(
         )
         await session.flush()
         if task_id is not None:
-            assert await TaskLinkRepository(session).set_job_id(task_id, job_id) is not None
+            await seed_task_job(session, task_id, job_id)
         await session.commit()
 
 
@@ -696,31 +609,6 @@ async def test_cancel_cascade_reaches_descendants_beyond_the_preview_cap(task_db
     assert len([job_id for job_id in jobs if job_id in child_ids]) == 501
 
 
-async def test_pending_legacy_root_gate_blocks_direct_start(task_db):
-    from backend.models.domain import StateConflictError
-
-    factory, _, engine, _ = task_db
-    root = (await _seed(task_db))[0]
-    await _behavior_job(task_db, "legacy-owner")
-    approvals = DecisionService(factory)
-    await approvals.create_request(
-        "legacy-owner",
-        "Legacy root gate",
-        f"spawn_task:{root.id}",
-        requires_explicit_approval=True,
-    )
-    execution = _execution_for_behavior(task_db, approvals=approvals)
-
-    with pytest.raises(StateConflictError):
-        await execution.start_task_link("project", root.id)
-
-    await engine.dispose()
-    tasks, jobs = await _behavior_evidence(task_db)
-    assert tasks[root.id].job_id is None
-    assert set(jobs) == {"legacy-owner"}
-    assert len(await approvals.list_pending()) == 1
-
-
 async def test_preflight_has_no_durable_claim_and_competing_direct_start_is_excluded(task_db):
     from backend.models.domain import StateConflictError
 
@@ -812,8 +700,7 @@ async def test_failed_attachment_rolls_back_both_job_and_claim(task_db, monkeypa
 
 
 @pytest.mark.parametrize("decision", ["ungated", "approved", "pending", "rejected"])
-@pytest.mark.parametrize("legacy", [False, True])
-async def test_startup_recovers_only_eligible_authorized_successors_without_starting_agents(task_db, decision, legacy):
+async def test_startup_recovers_only_eligible_authorized_successors_without_starting_agents(task_db, decision):
     import json
 
     from backend.models.domain import DecisionResolution, JobState
@@ -822,18 +709,14 @@ async def test_startup_recovers_only_eligible_authorized_successors_without_star
     links = await _seed(task_db, chain=True)
     approvals = DecisionService(factory)
     if decision != "ungated":
-        action = (
-            f"spawn_task:{links[1].id}"
-            if legacy
-            else json.dumps(
-                {
-                    "schemaVersion": 1,
-                    "kind": "spawn_task",
-                    "taskLinkId": links[1].id,
-                    "predecessorJobId": "predecessor",
-                    "sessionCount": 1,
-                }
-            )
+        action = json.dumps(
+            {
+                "schemaVersion": 1,
+                "kind": "spawn_task",
+                "taskLinkId": links[1].id,
+                "predecessorJobId": "predecessor",
+                "sessionCount": 1,
+            }
         )
         approval = await approvals.create_request(
             "predecessor",
@@ -1065,128 +948,6 @@ async def test_startup_does_not_backfill_tracker_intent_for_old_completion(task_
         wake.assert_not_called()
     finally:
         await tracker.close()
-
-
-@pytest.mark.parametrize("continuation", ["approved-call", "startup"])
-async def test_approved_legacy_root_without_linked_parent_recovers_exact_association_once(task_db, continuation):
-    from backend.models.domain import DecisionResolution, JobState
-
-    factory, _, engine, _ = task_db
-    root = (await _seed(task_db))[0]
-    await _behavior_job(task_db, "legacy-root-owner")
-    approvals = DecisionService(factory)
-    action = f"spawn_task:{root.id}"
-    approval = await approvals.create_request("legacy-root-owner", "Retained legacy root start", action)
-    await approvals.resolve(approval.id, DecisionResolution.approved)
-    await engine.dispose()
-    git = _git()
-    execution = _execution_for_behavior(task_db, git=git, approvals=DecisionService(factory))
-
-    if continuation == "approved-call":
-        results = await asyncio.gather(
-            execution.spawn_approved_task_link(root.id, parent_job_id="legacy-root-owner"),
-            execution.spawn_approved_task_link(root.id, parent_job_id="legacy-root-owner"),
-        )
-        assert sum(job is not None for job in results) == 1
-    else:
-        await execution.recover_on_startup()
-        await execution.recover_on_startup()
-
-    await engine.dispose()
-    tasks, jobs = await _behavior_evidence(task_db)
-    assert len(jobs) == 2
-    assert tasks[root.id].depends_on == []
-    assert tasks[root.id].chain_root_id == root.chain_root_id
-    created = jobs[tasks[root.id].job_id]
-    assert created.state == JobState.preparing
-    assert created.parent_job_id == "legacy-root-owner"
-    async with factory() as session:
-        assert await TaskLinkRepository(session).get_by_job_id("legacy-root-owner") is None
-    retained = await approvals.get(approval.id)
-    assert retained.proposed_action == action
-    assert retained.resolution == DecisionResolution.approved
-    assert len(await approvals.list_for_job("legacy-root-owner")) == 1
-    git.get_default_branch.assert_awaited_once()
-    git.create_worktree.assert_not_awaited()
-
-
-@pytest.mark.parametrize("continuation", ["approved-call", "startup"])
-@pytest.mark.parametrize("case", ["pending", "rejected", "foreign-project", "wrong-task", "versioned-root"])
-async def test_legacy_root_requires_matching_scoped_persisted_approval(task_db, continuation, case):
-    import json
-
-    from backend.models.domain import DecisionResolution
-
-    factory, _, engine, _ = task_db
-    root = (await _seed(task_db))[0]
-    await _behavior_job(task_db, "legacy-root-owner")
-    if case == "foreign-project":
-        async with factory() as session:
-            await ProjectRepository(session).create("foreign-project", "Not the task's owner", [])
-            owner = await session.get(JobRow, "legacy-root-owner")
-            owner.project_id = "foreign-project"
-            await session.commit()
-    action = f"spawn_task:{'not-this-task' if case == 'wrong-task' else root.id}"
-    if case == "versioned-root":
-        action = json.dumps(
-            {
-                "schemaVersion": 1,
-                "kind": "spawn_task",
-                "taskLinkId": root.id,
-                "predecessorJobId": "legacy-root-owner",
-                "sessionCount": 1,
-            }
-        )
-    approvals = DecisionService(factory)
-    approval = await approvals.create_request("legacy-root-owner", "Legacy boundary check", action)
-    if case != "pending":
-        await approvals.resolve(
-            approval.id,
-            DecisionResolution.rejected if case == "rejected" else DecisionResolution.approved,
-        )
-    await engine.dispose()
-    git = _git()
-    execution = _execution_for_behavior(task_db, git=git, approvals=DecisionService(factory))
-
-    if continuation == "approved-call":
-        assert await execution.spawn_approved_task_link(root.id, parent_job_id="legacy-root-owner") is None
-    else:
-        await execution.recover_on_startup()
-
-    await engine.dispose()
-    tasks, jobs = await _behavior_evidence(task_db)
-    assert tasks[root.id].job_id is None
-    assert tasks[root.id].depends_on == []
-    assert set(jobs) == {"legacy-root-owner"}
-    assert (await approvals.get(approval.id)).proposed_action == action
-    assert len(await approvals.list_for_job("legacy-root-owner")) == 1
-    git.get_default_branch.assert_not_awaited()
-    git.create_worktree.assert_not_awaited()
-
-
-async def test_legacy_root_cannot_borrow_approval_from_another_same_project_job(task_db):
-    from backend.models.domain import DecisionResolution
-
-    factory, _, engine, _ = task_db
-    root = (await _seed(task_db))[0]
-    await _behavior_job(task_db, "actual-owner")
-    await _behavior_job(task_db, "other-owner")
-    approvals = DecisionService(factory)
-    approval = await approvals.create_request("actual-owner", "Exact owner association", f"spawn_task:{root.id}")
-    await approvals.resolve(approval.id, DecisionResolution.approved)
-    execution = _execution_for_behavior(task_db, approvals=approvals)
-
-    assert await execution.spawn_approved_task_link(root.id, parent_job_id="other-owner") is None
-    tasks, jobs = await _behavior_evidence(task_db)
-    assert tasks[root.id].job_id is None
-    assert set(jobs) == {"actual-owner", "other-owner"}
-    await execution.recover_on_startup()
-
-    await engine.dispose()
-    tasks, jobs = await _behavior_evidence(task_db)
-    assert len(jobs) == 3
-    assert jobs[tasks[root.id].job_id].parent_job_id == "actual-owner"
-    assert tasks[root.id].depends_on == []
 
 
 async def _crash_new_atomic_start(task_db, task_id, phase):

@@ -62,7 +62,13 @@ export function handleSnapshot(_state: AppState, payload: Record<string, unknown
   const jobs = (payload.jobs as JobSummary[]) ?? [];
   const rawApprovals =
     (payload.pendingApprovals as ApprovalRequest[]) ?? [];
-  const jobMap = Object.fromEntries(jobs.map((j) => [j.id, enrichJob(j)]));
+  // Snapshot jobs carry no decision counts; derive them from the pending rows,
+  // matching the REST list, so the board banner survives a reconnect.
+  const openDecisions = new Map<string, number>();
+  for (const a of rawApprovals) openDecisions.set(a.jobId, (openDecisions.get(a.jobId) ?? 0) + 1);
+  const jobMap = Object.fromEntries(
+    jobs.map((j) => [j.id, { ...enrichJob(j), openDecisionCount: openDecisions.get(j.id) ?? 0 }]),
+  );
   // Drop approvals whose job is no longer in waiting_for_approval.
   // This covers the server-restart recovery path where the backend resets
   // the job to running without resolving its pending approval in the DB,
@@ -163,7 +169,7 @@ export function handleTelemetryUpdated(state: AppState, payload: Record<string, 
       ...state.jobs,
       [jobId]: {
         ...existingJob,
-        // A legacy aggregate update cannot re-certify the previously loaded typed totals.
+        // A bare totalCostUsd update carries no currency contract, so it cannot re-certify the previously loaded typed totals.
         ...(payload.totalCostUsd !== undefined ? {
           totalCostUsd: payload.totalCostUsd as number,
           ...(payload.totalCostUsd !== existingJob.totalCostUsd ? { costUsage: null } : {}),

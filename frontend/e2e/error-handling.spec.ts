@@ -118,8 +118,8 @@ async function setupJobDetailMocks(
   await page.route(`**/api/jobs/${jobId}/diff*`, async (route) => {
     await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ items: [] }) });
   });
-  await page.route(`**/api/jobs/${jobId}/approvals*`, async (route) => {
-    await route.fulfill({ status: 200, contentType: "application/json", body: "[]" });
+  await page.route(`**/api/jobs/${jobId}/decisions*`, async (route) => {
+    await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ items: [] }) });
   });
 }
 
@@ -215,8 +215,8 @@ test.describe("Job Failure Display", () => {
     await page.route("**/api/jobs/job-1/diff*", async (route) => {
       await route.fulfill({ status: 200, contentType: "application/json", body: "[]" });
     });
-    await page.route("**/api/jobs/job-1/approvals*", async (route) => {
-      await route.fulfill({ status: 200, contentType: "application/json", body: "[]" });
+    await page.route("**/api/jobs/job-1/decisions*", async (route) => {
+      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ items: [] }) });
     });
     await page.goto("/jobs/job-1");
 
@@ -262,8 +262,8 @@ test.describe("Nonexistent Job", () => {
     await page.route("**/api/jobs/nonexistent-job/diff*", async (route) => {
       await route.fulfill({ status: 404, contentType: "application/json", body: "[]" });
     });
-    await page.route("**/api/jobs/nonexistent-job/approvals*", async (route) => {
-      await route.fulfill({ status: 404, contentType: "application/json", body: "[]" });
+    await page.route("**/api/jobs/nonexistent-job/decisions*", async (route) => {
+      await route.fulfill({ status: 404, contentType: "application/json", body: JSON.stringify({ items: [] }) });
     });
 
     await page.goto("/jobs/nonexistent-job");

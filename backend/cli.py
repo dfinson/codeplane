@@ -783,48 +783,6 @@ def version() -> None:
     click.echo(f"cpl {__version__}")
 
 
-@cli.command("convert-native-checkpoint")
-@click.option("--job-id", required=True, help="Existing native CLI Job to convert.")
-@click.option("--source", "source_path", required=True, type=click.Path(exists=True, dir_okay=False, path_type=Path))
-@click.option("--rollback", is_flag=True, help="Restore the original reader only if no progress/history changed.")
-def convert_native_checkpoint_command(job_id: str, source_path: Path, rollback: bool) -> None:
-    """Explicit native v1/v2 transition. Stop observation first; never rewinds new outcomes.
-
-    Requires the retained legacy parser. Does not convert at startup or perform
-    whole-provider rollback.
-
-    Any event-history change, including diagnostics or title events, blocks
-    rollback. Final history/source checks hold the database writer transaction;
-    use quiescent maintenance periods for large conversions.
-    """
-    import asyncio
-    import json
-
-    from backend import config as backend_config
-    from backend.models.domain import CodePlaneError
-    from backend.persistence.database import create_engine, create_session_factory
-    from backend.services.ingest.checkpoint_conversion import convert_native_checkpoint
-
-    database = backend_config.get_codeplane_dir() / "data.db"
-    if not database.is_file():
-        raise click.ClickException("No existing CodePlane database exists under the active home")
-
-    async def execute() -> dict[str, Any]:
-        engine = create_engine(database)
-        try:
-            return await convert_native_checkpoint(
-                create_session_factory(engine), job_id=job_id, source_path=source_path, rollback=rollback
-            )
-        finally:
-            await engine.dispose()
-
-    try:
-        result = asyncio.run(execute())
-    except (CodePlaneError, OSError, ValueError) as exc:
-        raise click.ClickException(str(exc)) from exc
-    click.echo(json.dumps(result, sort_keys=True))
-
-
 @cli.command()
 @click.option("--host", default="127.0.0.1", help="Server host")
 @click.option("--port", "-p", default=8080, type=int, help="Server port")
@@ -838,7 +796,7 @@ def info(host: str, port: int, tunnel_url: str | None, password: str | None) -> 
 @cli.command()
 def setup() -> None:
     """Interactive setup wizard — check dependencies, configure data directory, authenticate."""
-    from backend.services.setup.service import execute_setup_wizard
+    from backend.services.setup.wizard import execute_setup_wizard
 
     execute_setup_wizard()
 
@@ -875,33 +833,6 @@ def _require_governance_stopped(directory: Path) -> None:
             raise click.ClickException("Stop the recorded runtime before governance maintenance")
 
 
-@governance_transition_commands.command("import-legacy")
-def import_legacy_governance_command() -> None:
-    """Back up and compare retained counters, processed keys and policy-scoped grants.
-
-    Does not select a provider, restore an older application database or complete
-    provider rollback. Stop the runtime before this maintenance operation.
-    """
-    import json
-    import sqlite3
-
-    from backend import config as backend_config
-    from backend.models.domain import CodePlaneError
-    from backend.persistence.governance_ownership import GovernanceRuntimeLease
-    from backend.persistence.legacy_governance_repo import LegacyGovernanceRepository
-
-    directory = backend_config.get_codeplane_dir()
-    try:
-        _require_governance_stopped(directory)
-        with GovernanceRuntimeLease(directory, exclusive=True) as ownership:
-            result = LegacyGovernanceRepository(directory / "governance.db", directory / "data.db").import_original(
-                ownership
-            )
-    except (CodePlaneError, OSError, ValueError, sqlite3.DatabaseError) as exc:
-        raise click.ClickException(str(exc)) from exc
-    click.echo(json.dumps(result, sort_keys=True))
-
-
 @governance_transition_commands.command("quiesce")
 def quiesce_governance_command() -> None:
     """Block new admissions while preserving existing outcome and audit writes."""
@@ -918,7 +849,7 @@ def quiesce_governance_command() -> None:
     directory = backend_config.get_codeplane_dir()
 
     async def quiesce() -> dict[str, object]:
-        ledger = GovernanceLedger(directory / "data.db", legacy_source=directory / "governance.db")
+        ledger = GovernanceLedger(directory / "data.db")
         try:
             state = await ledger.admission_state()
             return asdict(
@@ -941,10 +872,7 @@ def quiesce_governance_command() -> None:
 @click.argument("provider", type=click.Choice(["standalone"]))
 @click.option("--generation", type=click.IntRange(min=0), required=True, help="Generation returned by quiesce.")
 def select_governance_provider_command(provider: str, generation: int) -> None:
-    """Activate the final standalone implementation without repinning existing Jobs.
-
-    Legacy execution/recovery remains in preserved transition release 287483a7.
-    """
+    """Activate the standalone implementation for new Jobs without repinning existing Jobs."""
     import json
     import sqlite3
 
@@ -960,7 +888,7 @@ def select_governance_provider_command(provider: str, generation: int) -> None:
         with GovernanceRuntimeLease(directory, exclusive=True) as ownership:
             standalone = standalone_contract()
             available = {standalone.id: standalone}
-            repository = GovernanceProviderRepository(directory / "governance.db", directory / "data.db")
+            repository = GovernanceProviderRepository(directory / "data.db")
             repository.initialize()
             result = repository.select_new_jobs(
                 ownership,
@@ -972,16 +900,6 @@ def select_governance_provider_command(provider: str, generation: int) -> None:
     except (CodePlaneError, OSError, ValueError, sqlite3.DatabaseError) as exc:
         raise click.ClickException(str(exc)) from exc
     click.echo(json.dumps(result, sort_keys=True))
-
-
-@governance_transition_commands.command("reconcile-retained")
-def reconcile_retained_governance_command() -> None:
-    """Explain where explicit legacy recovery remains available."""
-    raise click.ClickException(
-        "Retained outcome recovery requires preserved transition release 287483a7. "
-        "Stop the final runtime and reconcile each old Job using its original pin; "
-        "do not restore an older application database or install TF into this final package."
-    )
 
 
 # ---------------------------------------------------------------------------

@@ -72,11 +72,11 @@ async function setupApprovalMocks(
   await page.route("**/api/jobs/job-1/diff*", async (route) => {
     await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ items: [] }) });
   });
-  await page.route("**/api/jobs/job-1/approvals*", async (route) => {
+  await page.route("**/api/jobs/job-1/decisions*", async (route) => {
     await route.fulfill({
       status: 200,
       contentType: "application/json",
-      body: JSON.stringify(approvals),
+      body: JSON.stringify({ items: approvals }),
     });
   });
 }
@@ -124,7 +124,7 @@ test.describe("Approve Action", () => {
     await setupApprovalMocks(page);
 
     let resolveApiCalled = false;
-    await page.route("**/api/approvals/approval-1/resolve", async (route) => {
+    await page.route("**/api/decisions/approval-1/resolve", async (route) => {
       resolveApiCalled = true;
       const body = route.request().postDataJSON();
       expect(body.resolution).toBe("approved");
@@ -149,7 +149,7 @@ test.describe("Reject Action", () => {
     await setupApprovalMocks(page);
 
     let resolveApiCalled = false;
-    await page.route("**/api/approvals/approval-1/resolve", async (route) => {
+    await page.route("**/api/decisions/approval-1/resolve", async (route) => {
       resolveApiCalled = true;
       const body = route.request().postDataJSON();
       expect(body.resolution).toBe("rejected");
@@ -236,8 +236,8 @@ test.describe("SSE-Driven Approval Events", () => {
     await page.route("**/api/jobs/job-1/diff*", async (route) => {
       await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ items: [] }) });
     });
-    await page.route("**/api/jobs/job-1/approvals*", async (route) => {
-      await route.fulfill({ status: 200, contentType: "application/json", body: "[]" });
+    await page.route("**/api/jobs/job-1/decisions*", async (route) => {
+      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ items: [] }) });
     });
 
     await page.goto("/jobs/job-1");

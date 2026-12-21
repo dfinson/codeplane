@@ -15,11 +15,6 @@ describe("quotaUsedPercent", () => {
     expect(quotaUsedPercent(JSON.stringify({ chat: { is_unlimited: true, remaining_percentage: 100 } }))).toBeNull();
   });
 
-  it("keeps legacy snapshot shapes", () => {
-    expect(quotaUsedPercent(JSON.stringify({ snapshots: [{ percentage_used: 10 }, { percentage_used: 85 }] }))).toBe(85);
-    expect(quotaUsedPercent(JSON.stringify([{ used: 45, total: 50 }]))).toBe(90);
-  });
-
   it("returns null for malformed input", () => {
     expect(quotaUsedPercent("not json")).toBeNull();
     expect(quotaUsedPercent(null)).toBeNull();

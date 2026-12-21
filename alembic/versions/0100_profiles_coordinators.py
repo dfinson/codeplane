@@ -61,6 +61,10 @@ def upgrade() -> None:
         batch.add_column(sa.Column("agent", sa.String(), nullable=True))
         batch.add_column(sa.Column("profile_id", sa.String(), nullable=True))
         batch.add_column(sa.Column("profile_revision_id", sa.String(), nullable=True))
+        batch.create_foreign_key("fk_jobs_profile_id", "execution_profiles", ["profile_id"], ["id"])
+        batch.create_foreign_key(
+            "fk_jobs_profile_revision_id", "execution_profile_revisions", ["profile_revision_id"], ["id"]
+        )
         batch.add_column(sa.Column("pr_state", sa.String(), nullable=True))
         batch.add_column(sa.Column("pr_checks", sa.String(), nullable=True))
         batch.add_column(sa.Column("pr_review_decision", sa.String(), nullable=True))
@@ -118,6 +122,8 @@ def downgrade() -> None:
     op.drop_index("ux_jobs_active_coordinator", table_name="jobs")
     with op.batch_alter_table("jobs", recreate="always") as batch:
         batch.drop_constraint("ck_jobs_role", type_="check")
+        batch.drop_constraint("fk_jobs_profile_revision_id", type_="foreignkey")
+        batch.drop_constraint("fk_jobs_profile_id", type_="foreignkey")
         for column in (
             "pr_checked_at",
             "pr_review_decision",

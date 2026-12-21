@@ -303,8 +303,6 @@ class DecisionService:
     @staticmethod
     def _is_orchestration_request(approval: Decision) -> bool:
         action = approval.proposed_action or ""
-        if action.startswith("spawn_task:"):
-            return True
         try:
             data = json.loads(action)
         except (ValueError, TypeError):

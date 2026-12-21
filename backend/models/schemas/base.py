@@ -47,7 +47,6 @@ class ResolutionAction(StrEnum):
 class ArtifactType(StrEnum):
     diff_snapshot = "diff_snapshot"
     agent_summary = "agent_summary"
-    session_snapshot = "session_snapshot"
     session_log = "session_log"
     agent_plan = "agent_plan"
     telemetry_report = "telemetry_report"

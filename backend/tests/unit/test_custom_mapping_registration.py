@@ -11,12 +11,12 @@ from dishka.integrations.fastapi import setup_dishka
 from fastapi import FastAPI
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from backend import config as backend_config
 from backend.api.integrations import router
 from backend.app_factory import _register_domain_exception_handlers
 from backend.config import CPLConfig, NativeMappingsConfig
 from backend.di import AppProvider, RequestProvider
 from backend.models.db import IntegrationBindingRow
+from backend.models.domain import StateConflictError
 from backend.models.schemas.integrations import ObservationRecordBatch
 from backend.persistence.event_repo import EventRepository
 from backend.persistence.integration_repo import IntegrationRepository
@@ -138,73 +138,6 @@ async def test_changed_definition_is_rejected_even_before_first_append(session_f
         assert (await client.get("/api/integrations/binding/events")).json()["events"] == []
 
 
-async def test_fresh_legacy_definition_migrates_and_ingests_from_configured_destination(session_factory, mapping_home):
-    legacy = _write(mapping_home / ".traceforge" / "mappings")
-    destination = mapping_home / "configured-migration"
-    config = CPLConfig(native_mappings=NativeMappingsConfig(migrated_user_dir=str(destination)))
-    async with _api(session_factory, config) as client:
-        registered = await client.post("/api/integrations/observations", json=_registration())
-        assert registered.status_code == 201, registered.text
-        migrated = destination / "local.yaml"
-        assert migrated.read_bytes() == legacy.read_bytes()
-        legacy.unlink()
-        first = await client.post("/api/integrations/binding/records", json=_batch())
-        assert first.status_code == 200 and first.json()["acceptedRecords"] == 1
-        replay = await client.post("/api/integrations/binding/records", json=_batch())
-        assert replay.status_code == 200 and replay.json()["replay"]
-        history = (await client.get("/api/integrations/binding/events")).json()["events"]
-        assert [event["payload"]["content"] for event in history if event["kind"] == "message.assistant"] == [
-            "Independent expected answer"
-        ]
-    async with session_factory() as session:
-        binding = await IntegrationRepository(session).get("binding")
-        assert binding.config["mapping_pin"]["source_path"] == str(migrated.resolve())
-
-
-@pytest.mark.parametrize("explicit_destination", [False, True], ids=["active-home", "explicit-override"])
-async def test_legacy_registration_migration_never_writes_to_inactive_user_home(
-    session_factory, tmp_path, monkeypatch, explicit_destination
-):
-    user_home = tmp_path / "user-home"
-    active_home = tmp_path / "active-home"
-    monkeypatch.setenv("HOME", str(user_home))
-    monkeypatch.setenv("USERPROFILE", str(user_home))
-    monkeypatch.setenv("CODEPLANE_HOME", str(active_home))
-    monkeypatch.setattr(backend_config, "_codeplane_dir", None)
-    legacy = _write(user_home / ".traceforge" / "mappings")
-    _write(user_home / ".codeplane" / "mappings", "untouched")
-    original = {path.relative_to(user_home): path.read_bytes() for path in user_home.rglob("*") if path.is_file()}
-    destination = tmp_path / "override" if explicit_destination else active_home / "mappings"
-    config = CPLConfig(
-        native_mappings=NativeMappingsConfig(migrated_user_dir=str(destination) if explicit_destination else None)
-    )
-    async with _api(session_factory, config) as client:
-        registered = await client.post("/api/integrations/observations", json=_registration())
-        assert registered.status_code == 201, registered.text
-        assert {
-            path.relative_to(user_home): path.read_bytes() for path in user_home.rglob("*") if path.is_file()
-        } == original
-        migrated = destination / "local.yaml"
-        assert migrated.read_bytes() == legacy.read_bytes()
-        first = await client.post("/api/integrations/binding/records", json=_batch())
-        assert first.status_code == 200 and first.json()["acceptedRecords"] == 1
-        replay = await client.post("/api/integrations/binding/records", json=_batch())
-        assert replay.status_code == 200 and replay.json()["replay"]
-        history = (await client.get("/api/integrations/binding/events")).json()["events"]
-        assert [event["payload"]["content"] for event in history if event["kind"] == "message.assistant"] == [
-            "Independent expected answer"
-        ]
-    async with session_factory() as session:
-        binding = await IntegrationRepository(session).get("binding")
-        assert binding.config["mapping_pin"]["source_path"] == str(migrated.resolve())
-    assert {
-        path.relative_to(user_home): path.read_bytes() for path in user_home.rglob("*") if path.is_file()
-    } == original
-    active_files = {path.relative_to(active_home) for path in active_home.rglob("*") if path.is_file()}
-    assert active_files == (set() if explicit_destination else {migrated.relative_to(active_home)})
-    assert list(destination.iterdir()) == [migrated]
-
-
 @pytest.mark.parametrize(
     "definition",
     ["events: [", "x" * (1024 * 1024 + 1), _DEFINITION + "preprocessor: missing\n"],
@@ -219,27 +152,20 @@ async def test_invalid_fresh_mapping_does_not_create_binding_or_fall_back(sessio
         assert await IntegrationRepository(session).get("binding") is None
 
 
-async def test_unpinned_history_keeps_legacy_resolution_without_implicit_migration(session_factory, mapping_home):
+async def test_unpinned_history_is_rejected(session_factory, mapping_home):
     async with session_factory() as session:
         bindings, jobs = IntegrationRepository(session), JobRepository(session)
-        registration = HistoryRegistration(bindings, jobs, ProjectRepository(session))
-        job = await registration.register(
+        _write(mapping_home / ".codeplane" / "mappings", "copilot")
+        await HistoryRegistration(bindings, jobs, ProjectRepository(session)).register(
             binding_id="binding", project_id="proj-1", format_id="copilot", external_session_id="producer"
         )
         row = await session.get(IntegrationBindingRow, "binding")
         row.config_json = json.dumps({"format": "copilot", "external_session_id": "producer"})
         await session.commit()
-        legacy = _write(mapping_home / ".traceforge" / "mappings", "copilot")
         service = ObservationRecords(bindings, jobs, EventBus())
         batch = ObservationRecordBatch(source_key="events", start_index=0, records=_batch()["records"])
-        await service.append("binding", batch)
-        legacy.unlink()
-        repeated = await registration.register(
-            binding_id="binding", project_id="proj-1", format_id="copilot", external_session_id="producer"
-        )
-        assert repeated.id == job.id and "mapping_pin" not in (await bindings.get("binding")).config
-        assert (await service.append("binding", batch)).replay
-        assert not (mapping_home / ".codeplane" / "mappings").exists()
+        with pytest.raises(StateConflictError):
+            await service.append("binding", batch)
 
 
 async def test_configured_custom_file_acquisition_uses_the_registered_mapping(session_factory, mapping_home):

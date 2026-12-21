@@ -104,7 +104,7 @@ async def test_abandoned_continuation_restores_selection_without_erasing_admissi
     )
     async with session_factory() as session:
         admissions = ExecutionAdmissionRepository(session)
-        await admissions.declare_legacy(initial, expected_current=None)
+        await admissions.declare(initial, expected_current=None)
         await session.commit()
     contracts = ExecutionContracts(
         ExecutionContractRepository(session_factory),
@@ -113,7 +113,7 @@ async def test_abandoned_continuation_restores_selection_without_erasing_admissi
     )
     first_pin = await contracts.fresh("job-1", initial.id)
     async with session_factory() as session:
-        await ExecutionAdmissionRepository(session).declare_legacy(continuation, expected_current=initial.id)
+        await ExecutionAdmissionRepository(session).declare(continuation, expected_current=initial.id)
         await session.commit()
     second_pin = await contracts.fresh("job-1", continuation.id)
     async with session_factory() as session:
@@ -134,14 +134,14 @@ async def test_rolled_back_admission_transaction_does_not_change_current_selecti
     initial = ExecutionAdmission(id="initial", job_id="job-1", origin="creation")
     async with session_factory() as session:
         assert await ExecutionAdmissionRepository(session).current("job-1") is None
-        await ExecutionAdmissionRepository(session).declare_legacy(initial, expected_current=None)
+        await ExecutionAdmissionRepository(session).declare(initial, expected_current=None)
         await session.rollback()
     async with session_factory() as session:
         assert await ExecutionAdmissionRepository(session).current("job-1") is None
         assert await EventRepository(session).list_after(0, job_id="job-1") == []
 
 
-async def test_source_observation_cannot_select_a_legacy_admission(session_factory):
+async def test_source_observation_cannot_select_a_non_recipe_admission(session_factory):
     from backend.persistence.execution_admission_repo import _DECLARED
     from backend.persistence.execution_admission_repo import _identity as admission_identity
 
@@ -155,7 +155,7 @@ async def test_source_observation_cannot_select_a_legacy_admission(session_facto
                 event_id=admission_identity("job-1", admission.id, _DECLARED),
                 metadata=EventMetadata(
                     source_framework="codeplane",
-                    namespace=("control", "legacy-admission"),
+                    namespace=("control", "admission"),
                     integration_binding_id="observed",
                 ),
             )

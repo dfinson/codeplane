@@ -233,7 +233,7 @@ async def test_autogen_actual_runtime_policy_history_usage_and_drain(outcome, co
             await asyncio.wait({task}, timeout=0.1)
             assert not task.done()
             assert host._native_executions.for_job(job.id)
-            assert job.id in host._legacy_runner_slots
+            assert job.id in host._runner_slots
             finish.set()
             with pytest.raises(asyncio.CancelledError):
                 await task

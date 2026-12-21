@@ -33,8 +33,6 @@ const ACTIVITY_COLORS: Record<string, string> = {
   reasoning: "bg-indigo-400",
   communication: "bg-violet-500",
   idle: "bg-slate-600",
-  // Legacy
-  delegation: "bg-blue-500",
 };
 
 export function LatencyBreakdown({

@@ -35,8 +35,8 @@ if TYPE_CHECKING:
 
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-    from backend.models.api_schemas import ExecutionPhase
     from backend.models.domain import SessionConfig
+    from backend.models.schemas.base import ExecutionPhase
     from backend.models.session_event import ToolMotivation
     from backend.services.action_policy.classifier import RepoPolicy
     from backend.services.action_policy.session_policy import SessionPolicy
@@ -436,7 +436,7 @@ class BaseAgentAdapter(AgentAdapterInterface):
         actual_model: str,
         requested_model: str,
     ) -> None:
-        """Verify reported identity per attempt, retaining legacy primary Job behavior."""
+        """Verify reported identity per attempt, or once per Job for sessions without an attempt."""
         if not actual_model:
             return
         metadata = self._session_metadata.get(session_id)
@@ -513,7 +513,7 @@ class BaseAgentAdapter(AgentAdapterInterface):
 
         When set, ``_evaluate_permission`` applies the SPEC §18.2 hard-gate
         pre-check and then routes the request through this classifier/router for
-        the bound standalone decision. There is no legacy fallback path.
+        the bound standalone decision.
         """
         self._policy_router[job_id] = router
         self._repo_policies[job_id] = policy

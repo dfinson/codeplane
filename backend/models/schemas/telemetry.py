@@ -436,7 +436,6 @@ class SidecarSessionSummary(CamelModel):
 class JobTelemetryResponse(CamelModel):
     cost_usage: list[UsageAmount] = []
     estimated_cost_usd: float | None = None
-    legacy_cost_unverified: float | None = None
     available: bool = False
     job_id: str = ""
     sdk: str = ""
@@ -806,28 +805,6 @@ class JobTelemetryReport(CamelModel):
     subagent_cost_usd: float | None = None
     created_at: datetime
     completed_at: datetime | None = None
-
-
-class SidecarSessionGlobalMetrics(CamelModel):
-    total_calls: int
-    avg_latency_ms: float
-    active_jobs: int
-    pool_size: int
-    warm_tokens: int
-
-
-class SidecarSessionJobMetrics(CamelModel):
-    call_count: int
-    avg_latency_ms: float
-    total_latency_ms: float
-    input_tokens: int
-    output_tokens: int
-    cost_usd: float | None
-
-
-class SidecarSessionMetricsResponse(CamelModel):
-    global_metrics: SidecarSessionGlobalMetrics = Field(alias="global")
-    jobs: dict[str, SidecarSessionJobMetrics]
 
 
 # ---------------------------------------------------------------------------

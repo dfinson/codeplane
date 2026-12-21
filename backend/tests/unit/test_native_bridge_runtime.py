@@ -225,7 +225,7 @@ async def test_bridge_cancel_retains_actual_transport_until_response(composed_ru
         await asyncio.wait({task}, timeout=0.1)
         assert not task.done()
         assert host._native_executions.for_job(job.id)
-        assert job.id in host._legacy_runner_slots
+        assert job.id in host._runner_slots
     finally:
         release.set()
         await asyncio.gather(task, return_exceptions=True)

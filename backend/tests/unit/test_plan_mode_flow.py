@@ -454,29 +454,24 @@ async def test_plan_mode_max_rejections_fails_job(
 
     await runtime.start_or_enqueue(job)
 
-    # Reject 6 times (limit is 5)
+    # Each rejection triggers a replan that raises a fresh decision; the sixth
+    # rejection exceeds the limit of five replans. Wait on events and states
+    # instead of fixed sleeps so the test holds under parallel load.
+    loop = asyncio.get_running_loop()
     for i in range(6):
-        await _wait_for_state(session_factory, job.id, JobState.waiting_for_approval, timeout=10.0)
+        deadline = loop.time() + 10.0
+        while len([e for e in events if e.kind == EventKind.approval_requested]) < i + 1:
+            assert loop.time() < deadline, f"decision {i + 1} was not requested"
+            await asyncio.sleep(0.05)
         approval_events = [e for e in events if e.kind == EventKind.approval_requested]
-        latest_approval_id = approval_events[-1].payload["approval_id"]
-        await runtime._decision_service.resolve(latest_approval_id, DecisionResolution.rejected)
+        await runtime._decision_service.resolve(approval_events[i].payload["approval_id"], DecisionResolution.rejected)
 
-        # Check if job failed (should happen after 5th rejection)
-        await asyncio.sleep(0.2)
-        async with session_factory() as session:
-            repo = JobRepository(session)
-            current = await repo.get(job.id)
-        if current is not None and current.state == JobState.failed:
-            assert i >= 5, f"Job failed too early after {i + 1} rejections"
-            assert "rejected 5 times" in (current.failure_reason or "")
-            return
-
-    # If we get here, the job should have failed
+    await _wait_for_state(session_factory, job.id, JobState.failed, timeout=10.0)
     async with session_factory() as session:
-        repo = JobRepository(session)
-        final = await repo.get(job.id)
+        final = await JobRepository(session).get(job.id)
     assert final is not None
-    assert final.state == JobState.failed
+    assert "rejected 5 times" in (final.failure_reason or "")
+    assert len([e for e in events if e.kind == EventKind.approval_requested]) == 6
 
 
 @pytest.mark.asyncio

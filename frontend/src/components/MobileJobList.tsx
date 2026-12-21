@@ -11,6 +11,8 @@ import { Input } from "./ui/input";
 import { Button } from "./ui/button";
 import { useBoardFilters } from "../hooks/useBoardFilters";
 import { RepoFilter } from "./KanbanBoard";
+import { useJobCardProps } from "../hooks/useJobCardProps";
+import { newJobPath } from "../hooks/useScope";
 
 const TABS = [
   KANBAN_COLUMNS.IN_PROGRESS,
@@ -35,7 +37,8 @@ export function MobileJobList({ inProgressPrepend, inProgressPrependCount = 0 }:
   const navigate = useNavigate();
   const [tab, setTab] = useState<KanbanColumn>(KANBAN_COLUMNS.IN_PROGRESS);
   const filters = useBoardFilters();
-  const { query, process, inScopeOnly } = filters;
+  const { query, process, inScopeOnly, scope, repo } = filters;
+  const { onOpen, projectNameOf } = useJobCardProps(scope.projectId);
   const jobs = useStore(selectJobs);
   const awaitingCount = useMemo(
     () => inScopeOnly(filterForTab({ jobs } as AppState, KANBAN_COLUMNS.AWAITING_INPUT)).length,
@@ -61,7 +64,7 @@ export function MobileJobList({ inProgressPrepend, inProgressPrependCount = 0 }:
           className="pl-8 h-8 text-sm"
         />
       </div>
-      <RepoFilter repoPaths={filters.scope.repoPaths} repo={filters.repo} onChange={filters.setRepo} className="h-8 gap-1.5 text-xs shrink-0" />
+      <RepoFilter repoPaths={scope.repoPaths} repo={repo} onChange={filters.setRepo} className="h-8 gap-1.5 text-xs shrink-0" />
       </div>
       <div className="flex rounded-lg bg-muted p-1 mb-4 gap-0.5" role="group" aria-label="Job status">
         {TABS.map((t) => {
@@ -104,7 +107,7 @@ export function MobileJobList({ inProgressPrepend, inProgressPrependCount = 0 }:
                     <p className="text-sm font-medium text-muted-foreground">No jobs running</p>
                     <p className="text-xs text-muted-foreground/70 mt-1">Create a new job to get started</p>
                   </div>
-                  <Button size="sm" onClick={() => navigate("/jobs/new")}>
+                  <Button size="sm" onClick={() => navigate(newJobPath(scope, repo))}>
                     <Plus size={14} />
                     New Job
                   </Button>
@@ -140,7 +143,7 @@ export function MobileJobList({ inProgressPrepend, inProgressPrependCount = 0 }:
             return null;
           })()
         ) : (
-          filtered.map((job) => <JobCard key={job.id} job={job} />)
+          filtered.map((job) => <JobCard key={job.id} job={job} onOpen={onOpen} projectName={projectNameOf(job)} />)
         )}
       </div>
     </div>

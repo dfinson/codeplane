@@ -113,7 +113,7 @@ def event_usage_json(kind: str, job_id: str | None, payload_json: str, metadata_
 
 
 def span_usd(job_id: str, session_kind: str, attrs_json: str) -> float | None:
-    """Revalidate retained span evidence; a legacy provenance label alone is insufficient."""
+    """Revalidate retained span evidence; a provenance label alone is insufficient."""
     try:
         attrs = json.loads(attrs_json)
         if not isinstance(attrs, dict):

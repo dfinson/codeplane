@@ -1,7 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { fetchExecutionProfiles } from "../api/client";
-
-export const PROFILES_QUERY_KEY = ["execution-profiles"] as const;
+import { PROFILES_QUERY_KEY } from "../lib/queryKeys";
 
 export function useExecutionProfiles() {
   return useQuery({

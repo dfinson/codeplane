@@ -360,8 +360,14 @@ class JobRow(Base):
     role: Mapped[str] = mapped_column(String, nullable=False, default="worker", server_default="worker")
     # Provider agent the session runs as (for example a CohortEX agent name).
     agent: Mapped[str | None] = mapped_column(String, nullable=True)
-    profile_id: Mapped[str | None] = mapped_column(String, nullable=True)
-    profile_revision_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    profile_id: Mapped[str | None] = mapped_column(
+        String, ForeignKey("execution_profiles.id", name="fk_jobs_profile_id"), nullable=True
+    )
+    profile_revision_id: Mapped[str | None] = mapped_column(
+        String,
+        ForeignKey("execution_profile_revisions.id", name="fk_jobs_profile_revision_id"),
+        nullable=True,
+    )
     # Read back from the hosting platform by the PR status poller.
     pr_state: Mapped[str | None] = mapped_column(String, nullable=True)
     pr_checks: Mapped[str | None] = mapped_column(String, nullable=True)
@@ -418,7 +424,6 @@ class IntegrationSourceCheckpointRow(Base):
     canonical_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
     parser_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
     buffer_json: Mapped[str] = mapped_column(Text, nullable=False)
-    legacy_checkpoint_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     state: Mapped[str] = mapped_column(String, nullable=False)
     error_code: Mapped[str | None] = mapped_column(String, nullable=True)
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
@@ -1378,12 +1383,10 @@ class PushSubscriptionRow(Base):
 
 
 # ---------------------------------------------------------------------------
-# Governance ledger (migration 0096). The ledger, provider and legacy
-# repositories write these through raw sqlite3 so they keep their
-# BEGIN IMMEDIATE fencing; the models pin the schema to Alembic. Column order
-# matters: the repositories insert positionally. Rows scoped to a Job carry a
-# real foreign key; legacy and retained evidence is keyed by the imported
-# TraceForge session identity and intentionally has none.
+# Governance ledger (migration 0096). The ledger and provider repositories
+# write these through raw sqlite3 so they keep their BEGIN IMMEDIATE fencing;
+# the models pin the schema to Alembic. Column order matters: the repositories
+# insert positionally. Rows scoped to a Job carry a real foreign key.
 # ---------------------------------------------------------------------------
 
 
@@ -1457,18 +1460,6 @@ class GovernanceDecisionOutboxRow(Base):
     __table_args__ = (Index("cp_decision_job", "job_id"),)
 
 
-class GovernanceReasonGrantRow(Base):
-    __tablename__ = "cp_reason_grants"
-
-    job_id: Mapped[str] = mapped_column(String, _job_fk("cp_reason_grants"), primary_key=True)
-    policy_scope: Mapped[str] = mapped_column(String, primary_key=True)
-    reason_code: Mapped[str] = mapped_column(String, primary_key=True)
-    created_at: Mapped[str] = mapped_column(String, nullable=False)
-    expires_at: Mapped[str] = mapped_column(String, nullable=False)
-    execution_epoch: Mapped[str] = mapped_column(String, nullable=False)
-    source_id: Mapped[str] = mapped_column(String, nullable=False)
-
-
 class GovernanceReasonGrantIssuanceRow(Base):
     __tablename__ = "cp_reason_grant_issuances"
 
@@ -1534,101 +1525,3 @@ class GovernanceProviderJobRow(Base):
     job_id: Mapped[str] = mapped_column(String, _job_fk("cp_provider_jobs"), primary_key=True)
     contract_json: Mapped[str] = mapped_column(Text, nullable=False)
     registered_at: Mapped[str] = mapped_column(String, nullable=False)
-
-
-class GovernanceRetainedForwardRow(Base):
-    __tablename__ = "cp_retained_forward"
-
-    receipt_id: Mapped[str] = mapped_column(String, primary_key=True)
-    job_id: Mapped[str] = mapped_column(String, nullable=False)
-    source_sha256: Mapped[str] = mapped_column(String, nullable=False)
-    source_key: Mapped[str] = mapped_column(String, nullable=False, unique=True)
-    input_json: Mapped[str] = mapped_column(Text, nullable=False)
-    before_json: Mapped[str] = mapped_column(Text, nullable=False)
-    receipt_sha256: Mapped[str] = mapped_column(String, nullable=False)
-    after_json: Mapped[str | None] = mapped_column(Text, nullable=True)
-    status: Mapped[str] = mapped_column(String, nullable=False)
-
-    __table_args__ = (CheckConstraint("status IN ('prepared', 'committed')", name="ck_cp_retained_forward_status"),)
-
-
-class GovernanceRetainedHeadRow(Base):
-    __tablename__ = "cp_retained_head"
-
-    singleton: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
-    rows_sha256: Mapped[str] = mapped_column(String, nullable=False)
-
-    __table_args__ = (CheckConstraint("singleton = 1", name="ck_cp_retained_head_singleton"),)
-
-
-class GovernanceLegacyImportRow(Base):
-    __tablename__ = "cp_legacy_import"
-
-    singleton: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
-    source_digest: Mapped[str] = mapped_column(String, nullable=False)
-    backup_path: Mapped[str] = mapped_column(String, nullable=False)
-    backup_sha256: Mapped[str] = mapped_column(String, nullable=False)
-    imported_at: Mapped[str] = mapped_column(String, nullable=False)
-    producer: Mapped[str] = mapped_column(String, nullable=False)
-    comparison_json: Mapped[str] = mapped_column(Text, nullable=False)
-
-    __table_args__ = (CheckConstraint("singleton = 1", name="ck_cp_legacy_import_singleton"),)
-
-
-class GovernanceLegacyRowRow(Base):
-    __tablename__ = "cp_legacy_rows"
-
-    table_name: Mapped[str] = mapped_column(String, primary_key=True)
-    source_key: Mapped[str] = mapped_column(String, primary_key=True)
-    source_digest: Mapped[str] = mapped_column(String, nullable=False)
-    row_sha256: Mapped[str] = mapped_column(String, nullable=False)
-    row_json: Mapped[str] = mapped_column(Text, nullable=False)
-
-
-class GovernanceLegacyBudgetRow(Base):
-    __tablename__ = "cp_legacy_budget"
-
-    job_id: Mapped[str] = mapped_column(String, primary_key=True)
-    source_digest: Mapped[str] = mapped_column(String, nullable=False)
-    executed_calls: Mapped[int] = mapped_column(Integer, nullable=False)
-    destructive_calls: Mapped[int] = mapped_column(Integer, nullable=False)
-    estimated_usd: Mapped[str | None] = mapped_column(String, nullable=True)
-    spend_provenance: Mapped[str] = mapped_column(String, nullable=False)
-
-
-class GovernanceLegacyGrantRow(Base):
-    __tablename__ = "cp_legacy_grants"
-
-    job_id: Mapped[str] = mapped_column(String, primary_key=True)
-    ordinal: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
-    policy_id: Mapped[str] = mapped_column(String, nullable=False)
-    reason_key: Mapped[str] = mapped_column(String, nullable=False)
-    granted_at: Mapped[str] = mapped_column(String, nullable=False)
-    expires_at: Mapped[str] = mapped_column(String, nullable=False)
-    source_digest: Mapped[str] = mapped_column(String, nullable=False)
-
-
-class GovernanceMergeRow(Base):
-    """Receipt of the one-time copy of a pre-0096 ``governance.db`` ledger."""
-
-    __tablename__ = "cp_governance_merge"
-
-    singleton: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
-    source_path: Mapped[str] = mapped_column(String, nullable=False)
-    source_digest: Mapped[str] = mapped_column(String, nullable=False)
-    merged_rows: Mapped[int] = mapped_column(Integer, nullable=False)
-    orphaned_rows: Mapped[int] = mapped_column(Integer, nullable=False)
-    merged_at: Mapped[str] = mapped_column(String, nullable=False)
-
-    __table_args__ = (CheckConstraint("singleton = 1", name="ck_cp_governance_merge_singleton"),)
-
-
-class GovernanceOrphanRow(Base):
-    """A merged ledger row whose Job no longer exists, kept verbatim instead of dropped."""
-
-    __tablename__ = "cp_governance_orphans"
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    table_name: Mapped[str] = mapped_column(String, nullable=False)
-    job_id: Mapped[str] = mapped_column(String, nullable=False)
-    row_json: Mapped[str] = mapped_column(Text, nullable=False)

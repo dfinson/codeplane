@@ -252,9 +252,13 @@ function readCsrfCookie(): string | null {
   return match ? decodeURIComponent(match.slice(CSRF_COOKIE.length + 1)) : null;
 }
 
-/** The UI session's CSRF value; issues the session once when the cookie is absent. */
-async function csrfToken(): Promise<string | null> {
-  const existing = readCsrfCookie();
+/**
+ * The UI session's CSRF value; issues the session once when the cookie is
+ * absent. `refresh` ignores the cookie so an expired or rotated session is
+ * reissued.
+ */
+async function csrfToken(refresh = false): Promise<string | null> {
+  const existing = refresh ? null : readCsrfCookie();
   if (existing) return existing;
   csrfPromise ??= fetch(`${BASE}/auth/csrf`, { credentials: "same-origin" })
     .then(async (res) => (res.ok ? ((await res.json()) as { csrfToken?: string }).csrfToken ?? readCsrfCookie() : null))
@@ -265,16 +269,30 @@ async function csrfToken(): Promise<string | null> {
   return csrfPromise;
 }
 
+/** The server's refusal when the UI session cookie or its CSRF header is stale. */
+function isStaleUiSession(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 403 && /human UI session/i.test(error.detail);
+}
+
 export async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const isIdempotent = !init?.method || init.method === "GET" || init.method === "HEAD";
+  try {
+    return await send<T>(path, init, isIdempotent, false);
+  } catch (e) {
+    if (isIdempotent || !isStaleUiSession(e)) throw e;
+    return send<T>(path, init, isIdempotent, true);
+  }
+}
+
+async function send<T>(path: string, init: RequestInit | undefined, isIdempotent: boolean, refreshCsrf: boolean): Promise<T> {
   const headers: Record<string, string> = {};
   if (init?.body) {
     headers["Content-Type"] = "application/json";
   }
 
   let lastError: unknown;
-  const isIdempotent = !init?.method || init.method === "GET" || init.method === "HEAD";
   if (!isIdempotent) {
-    const csrf = await csrfToken();
+    const csrf = await csrfToken(refreshCsrf);
     if (csrf) headers["X-CSRF-Token"] = csrf;
   }
 
@@ -348,28 +366,6 @@ export function fetchHealth(): Promise<HealthResponse> {
   return request("/health");
 }
 
-export interface SidecarSessionMetrics {
-  global: {
-    totalCalls: number;
-    avgLatencyMs: number;
-    activeJobs: number;
-    poolSize: number;
-    warmTokens: number;
-  };
-  jobs: Record<string, {
-    callCount: number;
-    avgLatencyMs: number;
-    totalLatencyMs: number;
-    inputTokens: number;
-    outputTokens: number;
-    costUsd: CurrencyValue;
-  }>;
-}
-
-export function fetchSidecarSessionMetrics(): Promise<SidecarSessionMetrics> {
-  return request("/sidecar-sessions/metrics");
-}
-
 // --- Jobs ---
 
 export function fetchJobs(params?: {
@@ -377,12 +373,16 @@ export function fetchJobs(params?: {
   limit?: number;
   cursor?: string;
   archived?: boolean;
+  projectId?: string;
+  repo?: string;
 }): Promise<JobListResponse> {
   const qs = new URLSearchParams();
   if (params?.state) qs.set("state", params.state);
   if (params?.limit) qs.set("limit", String(params.limit));
   if (params?.cursor) qs.set("cursor", params.cursor);
   if (params?.archived !== undefined) qs.set("archived", String(params.archived));
+  if (params?.projectId) qs.set("projectId", params.projectId);
+  if (params?.repo) qs.set("repo", params.repo);
   const query = qs.toString();
   return request(`/jobs${query ? `?${query}` : ""}`);
 }
@@ -479,10 +479,6 @@ export function fetchRecipeRevisions(id: string, after = 0, highWater?: number):
 
 export function fetchRecipeRevision(id: string): Promise<RecipeRevision> {
   return request(`/workflows/revisions/${encodeURIComponent(id)}`);
-}
-
-export function resolveDefaultRecipe(planFirst: boolean): Promise<RecipeRevision> {
-  return request("/workflows/resolve-default", { method: "POST", body: JSON.stringify({ planFirst }) });
 }
 
 export function createRecipeDraft(definition: RecipeDefinition): Promise<RecipeDraft> {

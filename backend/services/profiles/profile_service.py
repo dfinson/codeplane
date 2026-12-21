@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
-from backend.models.domain import JobMode, JobSpec, Preset, StateConflictError
+from backend.models.domain import Job, JobMode, JobSpec, Preset, StateConflictError
 from backend.models.schemas.profiles import ExecutionProfileResponse, ExecutionProfileSpec
 from backend.services.profiles.agents import agent_file
 
@@ -127,12 +127,27 @@ def apply_profile(job: JobSpec, pin: ResolvedProfile, explicit: Collection[str])
     )
 
 
+def inherited_profile(original: Job) -> dict[str, str | None]:
+    """The profile pin a rerun or follow-up keeps from its original job.
+
+    The same revision is kept so the new job runs under the policy the original ran under.
+    """
+    if original.role == "coordinator":
+        raise CoordinatorProfileError("A coordinator restarts from its project, not as a rerun or follow-up")
+    return {
+        "agent": original.agent,
+        "profile_id": original.profile_id,
+        "profile_revision_id": original.profile_revision_id,
+    }
+
+
 class ExecutionProfileService:
     def __init__(self, repo: ExecutionProfileRepository, config: CPLConfig) -> None:
         self._repo = repo
         self._config = config
 
     async def ensure_builtins(self) -> None:
+        """Seed or revise shipped profiles. Runs once at startup, never on request paths."""
         existing = {p.id: p for p in await self._repo.list()}
         now = datetime.now(UTC)
         for pid, name, spec in BUILTIN_PROFILES:
@@ -161,18 +176,15 @@ class ExecutionProfileService:
                 )
 
     async def list(self) -> list[ExecutionProfileResponse]:
-        await self.ensure_builtins()
         return [self._response(p) for p in await self._repo.list()]
 
     async def get(self, profile_id: str) -> ExecutionProfileResponse:
-        await self.ensure_builtins()
         stored = await self._repo.get(profile_id)
         if stored is None:
             raise ProfileNotFoundError(profile_id)
         return self._response(stored)
 
     async def create(self, name: str, spec: ExecutionProfileSpec) -> ExecutionProfileResponse:
-        await self.ensure_builtins()
         if any(p.name.lower() == name.lower() for p in await self._repo.list()):
             raise StateConflictError(f"A profile named {name!r} already exists")
         profile_id = f"profile-{uuid4().hex[:12]}"
@@ -224,16 +236,15 @@ class ExecutionProfileService:
 
     async def resolve(self, profile_id: str | None) -> ResolvedProfile:
         """Pin the latest revision of a profile for a new job. Unavailable profiles are refused."""
-        await self.ensure_builtins()
         profiles = await self._repo.list()
         if profile_id is None:
             stored = next((p for p in profiles if p.is_default), None) or next(
-                p for p in profiles if p.id == DEFAULT_PROFILE_ID
+                (p for p in profiles if p.id == DEFAULT_PROFILE_ID), None
             )
         else:
             stored = next((p for p in profiles if p.id == profile_id), None)
-            if stored is None:
-                raise ProfileNotFoundError(profile_id)
+        if stored is None:
+            raise ProfileNotFoundError(profile_id or DEFAULT_PROFILE_ID)
         response = self._response(stored)
         if not response.available:
             raise StateConflictError(response.unavailable_reason or f"Profile {stored.name} is unavailable")
@@ -254,7 +265,6 @@ class ExecutionProfileService:
         return ExecutionProfileSpec.model_validate_json(found[1]) if found else None
 
     async def _stored(self, profile_id: str) -> StoredProfile:
-        await self.ensure_builtins()
         stored = await self._repo.get(profile_id)
         if stored is None:
             raise ProfileNotFoundError(profile_id)

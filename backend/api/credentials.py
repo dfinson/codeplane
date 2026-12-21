@@ -217,7 +217,7 @@ async def update_jira_credential_email(
     body: UpdateJiraCredentialRequest,
     sf: FromDishka[async_sessionmaker[AsyncSession]],
 ) -> CredentialResponse:
-    """Remediate a legacy Jira credential without reading or replacing its token."""
+    """Set a Jira credential's account email without reading or replacing its token."""
     async with sf() as session:
         repo = CredentialRepository(session)
         credential = await repo.get(credential_id)

@@ -6,10 +6,10 @@ import json
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import delete, literal, select, update
+from sqlalchemy import delete, select, update
 
-from backend.models.db import DecisionRow, JobRow, TaskLinkDependencyRow, TaskLinkRow
-from backend.models.domain import DecisionResolution, TaskLink, TaskLinkState
+from backend.models.db import TaskLinkDependencyRow, TaskLinkRow
+from backend.models.domain import TaskLink, TaskLinkState
 from backend.persistence.repository import BaseRepository
 
 TASK_LINK_OUTPUT_ROUTES = frozenset({"tracker_write"})
@@ -251,7 +251,13 @@ class TaskLinkRepository(BaseRepository):
 
     async def list_by_project(self, project_id: str) -> list[TaskLink]:
         """List every TaskLink for a Project, ordered by creation time."""
-        stmt = select(TaskLinkRow).where(TaskLinkRow.project_id == project_id).order_by(TaskLinkRow.created_at)
+        return await self.list_by_projects([project_id])
+
+    async def list_by_projects(self, project_ids: list[str] | None) -> list[TaskLink]:
+        """List TaskLinks for several Projects (every Project when ``None``) in one query."""
+        stmt = select(TaskLinkRow).order_by(TaskLinkRow.created_at)
+        if project_ids is not None:
+            stmt = stmt.where(TaskLinkRow.project_id.in_(project_ids))
         result = await self._session.execute(stmt)
         return await self._hydrate(list(result.scalars().all()))
 
@@ -267,18 +273,6 @@ class TaskLinkRepository(BaseRepository):
         result = await self._session.execute(stmt)
         return await self._hydrate_one(result.scalar_one_or_none())
 
-    async def list_legacy_unlinked_starting(self) -> list[TaskLink]:
-        """Startup-only repair candidates; never release these during admission."""
-        result = await self._session.execute(
-            select(TaskLinkRow)
-            .where(
-                TaskLinkRow.job_id.is_(None),
-                TaskLinkRow.state == TaskLinkState.starting,
-            )
-            .order_by(TaskLinkRow.created_at, TaskLinkRow.id)
-        )
-        return await self._hydrate(list(result.scalars().all()))
-
     async def list_linked(self) -> list[TaskLink]:
         """Startup recovery inputs, including historical completed predecessors."""
         result = await self._session.execute(
@@ -290,22 +284,6 @@ class TaskLinkRepository(BaseRepository):
             )
         )
         return await self._hydrate(list(result.scalars().all()))
-
-    async def list_approved_legacy_starts(self) -> list[tuple[TaskLink, str]]:
-        """Find retained legacy start associations even when the owner Job has no task."""
-        result = await self._session.execute(
-            select(TaskLinkRow, DecisionRow.job_id)
-            .join(DecisionRow, DecisionRow.proposed_action == literal("spawn_task:") + TaskLinkRow.id)
-            .join(
-                JobRow,
-                (JobRow.id == DecisionRow.job_id) & (JobRow.project_id == TaskLinkRow.project_id),
-            )
-            .where(TaskLinkRow.job_id.is_(None), DecisionRow.resolution == DecisionResolution.approved)
-            .order_by(DecisionRow.requested_at, DecisionRow.id)
-        )
-        pairs = list(result.all())
-        links = await self._hydrate([row for row, _ in pairs])
-        return [(link, owner_job_id) for link, (_, owner_job_id) in zip(links, pairs, strict=True)]
 
     async def compare_and_set_state(
         self,
@@ -331,23 +309,6 @@ class TaskLinkRepository(BaseRepository):
             return None
         return await self.get(task_link_id)
 
-    async def set_job_id(self, task_link_id: str, job_id: str) -> TaskLink | None:
-        """Legacy link assignment, guarded against double-spawn and live claims."""
-        stmt = (
-            update(TaskLinkRow)
-            .where(
-                TaskLinkRow.id == task_link_id,
-                TaskLinkRow.job_id.is_(None),
-                TaskLinkRow.state != TaskLinkState.starting,
-            )
-            .values(job_id=job_id, updated_at=datetime.now(UTC))
-        )
-        result = await self._session.execute(stmt)
-        await self._session.flush()
-        if result.rowcount == 0:  # type: ignore[attr-defined]
-            return None
-        return await self.get(task_link_id)
-
     async def claim_ready(self, task_link_id: str) -> TaskLink | None:
         """Claim within the caller's Job/attachment transaction; do not commit alone."""
         stmt = (
@@ -363,32 +324,6 @@ class TaskLinkRepository(BaseRepository):
         await self._session.flush()
         if result.rowcount == 0:  # type: ignore[attr-defined]
             return None
-        return await self.get(task_link_id)
-
-    async def claim_ready_and_commit(self, task_link_id: str) -> TaskLink | None:
-        """Legacy compatibility only; production starts must use TaskExecutionService.
-
-        Retained for old callers and recovery fixtures that reproduce an
-        abandoned pre-upgrade claim. New starts never commit a jobless claim.
-        """
-        claimed = await self.claim_ready(task_link_id)
-        await self._session.commit()
-        return claimed
-
-    async def recover_start_claim(self, task_link_id: str) -> TaskLink | None:
-        """Legacy failed-insert rollback; not used by application task execution."""
-        await self._session.rollback()
-        stmt = (
-            update(TaskLinkRow)
-            .where(
-                TaskLinkRow.id == task_link_id,
-                TaskLinkRow.state == TaskLinkState.starting,
-                TaskLinkRow.job_id.is_(None),
-            )
-            .values(state=TaskLinkState.ready, updated_at=datetime.now(UTC))
-        )
-        await self._session.execute(stmt)
-        await self._session.commit()
         return await self.get(task_link_id)
 
     async def attach_claimed_job(
@@ -413,17 +348,3 @@ class TaskLinkRepository(BaseRepository):
         if result.rowcount == 0:  # type: ignore[attr-defined]
             return None
         return await self.get(task_link_id)
-
-    async def set_state(self, task_link_id: str, state: TaskLinkState) -> TaskLink | None:
-        """Compatibility transition; protect an unlinked start from stale projections."""
-        current = await self.get(task_link_id)
-        if current is None or (current.job_id is None and current.state == TaskLinkState.starting):
-            return None
-        if state in {TaskLinkState.ready, TaskLinkState.waiting} and current.job_id is not None:
-            return None
-        return await self.compare_and_set_state(
-            task_link_id,
-            state,
-            expected_state=current.state,
-            expected_job_id=current.job_id,
-        )

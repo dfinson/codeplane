@@ -268,10 +268,6 @@ class RecipeSelection(RecipeModel):
     parameters: dict[str, JsonValue] = Field(default_factory=dict, max_length=64)
 
 
-class ResolveDefaultRecipeRequest(RecipeModel):
-    plan_first: bool = False
-
-
 class RecipeInputReceipt(RecipeModel):
     type: RecipeValueType
     present: bool

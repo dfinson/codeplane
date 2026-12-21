@@ -153,19 +153,12 @@ async def update_project(
 
 @router.get("/task-links", response_model=TaskLinkListResponse)
 async def list_open_task_links(
-    project_service: FromDishka[ProjectService],
-    recipe_service: FromDishka[RecipeService],
+    execution_service: FromDishka[TaskExecutionService],
     project_id: str | None = Query(default=None, alias="projectId"),
 ) -> TaskLinkListResponse:
     """Planned work not yet started, for one Project or every Project, in one request."""
-    project_ids = [project_id] if project_id else [project.id for project in await project_service.list()]
-    items = [
-        _task_link_to_response(task)
-        for pid in project_ids
-        for task in await recipe_service.list_task_links(pid)
-        if task.job_id is None and task.state != "completed"
-    ]
-    return TaskLinkListResponse(items=items)
+    links = await execution_service.list_unstarted_task_links(project_id)
+    return TaskLinkListResponse(items=[_task_link_to_response(task) for task in links])
 
 
 @router.get("/settings/projects/{project_id}/task-links", response_model=TaskLinkListResponse)
@@ -246,17 +239,18 @@ async def start_project_coordinator(
     try:
         pin = await profiles.resolve(body.profile_id)
     except ProfileNotFoundError as exc:
-        raise HTTPException(status_code=422, detail=f"Unknown execution profile {body.profile_id!r}") from exc
-    job, existing = await jobs.start_coordinator(project, pin, body.prompt)
-    if not existing:
-        try:
+        raise HTTPException(status_code=422, detail=f"Unknown execution profile {exc.args[0]!r}") from exc
+    try:
+        job, existing = await jobs.start_coordinator(project, pin, body.prompt)
+        if not existing:
             await session.commit()
-        except IntegrityError:
-            # A concurrent request started the coordinator first; ux_jobs_active_coordinator rejected this one.
-            await session.rollback()
-            job, existing = await jobs.start_coordinator(project, pin, body.prompt)
-            if not existing:
-                raise
+    except IntegrityError:
+        # A concurrent request started the coordinator first; ux_jobs_active_coordinator
+        # rejected this insert at flush or commit. Return the winner.
+        await session.rollback()
+        job, existing = await jobs.start_coordinator(project, pin, body.prompt)
+        if not existing:
+            raise
     if not existing:
 
         async def _setup_and_start() -> None:

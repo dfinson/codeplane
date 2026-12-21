@@ -141,6 +141,8 @@ class TestGitHubAdapter:
             assert await GitHubAdapter().pr_status("https://github.com/o/r/pull/1") is None
         with patch("backend.services.adapters.platform_adapter._run_cli", return_value=(0, "not json", "")):
             assert await GitHubAdapter().pr_status("https://github.com/o/r/pull/1") is None
+        with patch("backend.services.adapters.platform_adapter._run_cli", return_value=(0, '{"state": ""}', "")):
+            assert await GitHubAdapter().pr_status("https://github.com/o/r/pull/1") is None
 
 
 class TestSummarizeChecks:

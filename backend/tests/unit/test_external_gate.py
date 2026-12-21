@@ -33,6 +33,7 @@ from backend.models.schemas.external_gate import (
     ExternalGateSourceRequest,
     ExternalGateSourceResponse,
 )
+from backend.services.external_gate_cli import relay
 from backend.services.runtime.external_gate import ExternalGateAuthenticationError
 from backend.services.runtime.service import RuntimeService
 from backend.tests.native_gates.qualify_runtime_integration import composed_runtime as composed_runtime
@@ -182,7 +183,7 @@ async def run_owner(composed_runtime, local_flowise, scenario, *, auto_external=
     return job, await host.start_native(job.id, family="flowise", target=target, invoke=invoke)
 
 
-async def test_same_request_in_process_http_and_stdin_consumes_only_once(composed_runtime, local_flowise, gate_server):
+async def test_same_request_in_process_and_stdin_consumes_only_once(composed_runtime, local_flowise, gate_server):
     host, approvals, governance, _ = composed_runtime
     pending: asyncio.Queue[SessionEvent] = asyncio.Queue()
     ready = asyncio.Event()
@@ -206,18 +207,6 @@ async def test_same_request_in_process_http_and_stdin_consumes_only_once(compose
             status = await client.get(f"/api/gate/{issued.source_id}/requests/same-request")
             assert status.status_code == 200 and status.json()["phase"] == "pending"
             direct = asyncio.create_task(host.external_gates.before_call(issued.source_id, issued.credential, request))
-            http = asyncio.create_task(
-                client.post(
-                    f"/api/gate/{issued.source_id}/invoke",
-                    json={
-                        "request_id": "same-request",
-                        "tool_name": request.tool_name,
-                        "tool_input": request.tool_input,
-                        "session_id": request.session_id,
-                        "tool_call_id": request.tool_call_id,
-                    },
-                )
-            )
             process = await asyncio.create_subprocess_exec(
                 str(Path(sys.executable).with_name("cpl")),
                 "gate",
@@ -244,13 +233,12 @@ async def test_same_request_in_process_http_and_stdin_consumes_only_once(compose
             ).encode()
             cli = asyncio.create_task(process.communicate(stdin))
             ready.set()
-            direct_result, http_result, (stdout, stderr) = await asyncio.gather(direct, http, cli)
-            assert http_result.status_code == 200, http_result.text
+            direct_result, (stdout, stderr) = await asyncio.gather(direct, cli)
             assert process.returncode == 0, stderr.decode()
             cli_result = json.loads(stdout)
             if cli_result["decision"] == "deny":
                 assert cli_result["reason"] == "single_use", stderr.decode()
-            outcomes.extend((direct_result.decision, http_result.json()["decision"], cli_result["decision"]))
+            outcomes.extend((direct_result.decision, cli_result["decision"]))
         return outcomes.count("allow") == 1
 
     job, owner = await run_owner(composed_runtime, local_flowise, scenario, auto_external=False)
@@ -423,12 +411,14 @@ async def test_gate_credentials_do_not_grant_operator_or_sibling_authority(
                 headers={"Authorization": f"Bearer {issued.credential}"},
             )
             assert denied.status_code == 401
-            allowed = await external.post(
-                f"/api/gate/{issued.source_id}/invoke",
-                headers={"Authorization": f"Bearer {issued.credential}"},
-                json={"tool": "external.local", "input": {"value": "local"}, "session_id": "native-hook-session"},
-            )
-            assert allowed.status_code == 200 and allowed.json()["decision"] == "allow"
+        allowed = await asyncio.to_thread(
+            relay,
+            json.dumps({"tool": "external.local", "input": {"value": "local"}, "session_id": "native-hook-session"}),
+            url=gate_server,
+            source=issued.source_id,
+            credential=issued.credential,
+        )
+        assert allowed.decision == "allow"
         return True
 
     _, owner = await run_owner(composed_runtime, local_flowise, scenario)

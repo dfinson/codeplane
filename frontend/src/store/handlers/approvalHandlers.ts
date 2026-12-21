@@ -9,10 +9,25 @@ import type { SSEHandler, AppState } from "./types";
 // Handlers
 // ---------------------------------------------------------------------------
 
+/**
+ * Shift a job's open-decision count so the board banner tracks live decisions.
+ * Recipe-attempt decisions stay out of Job-level state, like every attributed event.
+ */
+function adjustOpenDecisions(state: AppState, payload: Record<string, unknown>, jobId: string | undefined, delta: number): Pick<AppState, "jobs"> | null {
+  const job = jobId ? state.jobs[jobId] : undefined;
+  if (!job || typeof payload.attemptId === "string") return null;
+  const openDecisionCount = Math.max(0, (job.openDecisionCount ?? 0) + delta);
+  if (openDecisionCount === job.openDecisionCount) return null;
+  return { jobs: { ...state.jobs, [job.id]: { ...job, openDecisionCount } } };
+}
+
 export function handleApprovalRequested(state: AppState, payload: Record<string, unknown>): Partial<AppState> | null {
-  if (payload.batchManaged === true) return null;
+  const approvalId = payload.approvalId as string;
+  // Batch-managed requests still create a decision row, so they count too.
+  const counted = state.approvals[approvalId] ? null : adjustOpenDecisions(state, payload, payload.jobId as string, 1);
+  if (payload.batchManaged === true) return counted;
   const approval: ApprovalRequest = {
-    id: payload.approvalId as string,
+    id: approvalId,
     jobId: payload.jobId as string,
     description: payload.description as string,
     proposedAction: (payload.proposedAction as string | null) ?? null,
@@ -23,6 +38,7 @@ export function handleApprovalRequested(state: AppState, payload: Record<string,
     notes: null,
   };
   return {
+    ...counted,
     approvals: { ...state.approvals, [approval.id]: approval },
   };
 }
@@ -30,8 +46,11 @@ export function handleApprovalRequested(state: AppState, payload: Record<string,
 export function handleApprovalResolved(state: AppState, payload: Record<string, unknown>): Partial<AppState> | null {
   const approvalId = payload.approvalId as string;
   const existing = state.approvals[approvalId];
+  if (existing?.resolution) return null;
+  const counted = adjustOpenDecisions(state, payload, (payload.jobId as string | undefined) ?? existing?.jobId, -1);
   if (existing) {
     return {
+      ...counted,
       approvals: {
         ...state.approvals,
         [approvalId]: {
@@ -42,7 +61,7 @@ export function handleApprovalResolved(state: AppState, payload: Record<string, 
       },
     };
   }
-  return null;
+  return counted;
 }
 
 export function handleBatchApprovalRequested(state: AppState, payload: Record<string, unknown>): Partial<AppState> | null {

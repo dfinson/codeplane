@@ -1,8 +1,4 @@
-"""Runtime job execution sub-package.
-
-Re-exports the public API so existing ``from backend.services.runtime_service``
-imports continue to work via the compatibility shim at the old module path.
-"""
+"""Runtime job execution sub-package."""
 
 from backend.services.runtime.service import (
     AgentSession,

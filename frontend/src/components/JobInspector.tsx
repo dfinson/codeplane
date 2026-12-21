@@ -1,5 +1,5 @@
 import { Suspense } from "react";
-import { Link, Route, Routes, useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { Maximize2 } from "lucide-react";
 import { useStore } from "../store";
 import { Sheet } from "./ui/sheet";
@@ -13,19 +13,20 @@ const JobDetailScreen = lazyRetry(() =>
 /**
  * Contextual inspector: `?inspect=<jobId>` opens the full job view (live chat,
  * TOC, diffs, artifacts) beside the current screen so the board, filters and
- * scope stay in place. The job view itself is unchanged; it is rendered at a
- * virtual `/jobs/:jobId` location so its route params resolve as on the full page.
+ * scope stay in place.
  */
 export function JobInspector() {
   const [params, setParams] = useSearchParams();
   const jobId = params.get("inspect");
   const title = useStore((s) => (jobId ? s.jobs[jobId]?.title : null));
 
+  // Opening pushes an entry so Back closes the inspector; closing replaces it so
+  // Forward cannot reopen it. Either way the board filters stay in the URL.
   const close = () => setParams((current) => {
     const next = new URLSearchParams(current);
     next.delete("inspect");
     return next;
-  });
+  }, { replace: true });
 
   if (!jobId) return null;
   return (
@@ -46,9 +47,7 @@ export function JobInspector() {
       )}
     >
       <Suspense fallback={<div className="flex justify-center py-20"><Spinner size="lg" /></div>}>
-        <Routes location={`/jobs/${encodeURIComponent(jobId)}`}>
-          <Route path="/jobs/:jobId" element={<JobDetailScreen key={jobId} />} />
-        </Routes>
+        <JobDetailScreen key={jobId} embeddedJobId={jobId} />
       </Suspense>
     </Sheet>
   );

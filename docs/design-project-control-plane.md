@@ -125,8 +125,8 @@ A project keeps its current shape: `projects` with a `repo_paths` JSON list. Rep
 attributes of a project. They are not entities with their own pages.
 
 - **Repository is a filter and a target, not a place.** Every scoped view accepts `?repo=` and every
-  launch form has a repository picker. Repository-level jobs, cost, and settings pages are deleted and
-  redirect to the project view with the filter applied (section 11).
+  launch form has a repository picker. Repository-level jobs and cost pages are deleted. Their content
+  is the project history and analytics views with `?repo=` (section 11).
 - **Add `projects.archived_at`.** Archived projects drop out of the switcher, the boards, and the
   inbox, but their history stays. This fixes the E2E clutter without deleting data.
 - **No repository table.** Per-repository settings stay in the existing project settings JSON. A
@@ -219,11 +219,10 @@ coordinator.
 **Orchestrators stay optional.** "New task" launches a worker job directly. A coordinator never sits
 between the user and a single task.
 
-**Chats are retired, not converted.** Existing chats were stateless sidecar exchanges, so turning them
-into sessions would invent context they never had. Migration keeps `chats` and `chat_messages`
-read-only. Their transcripts render in the inspector as "Archived conversation". Jobs keep `chat_id`, so
-a launched job still links to its origin. `/chats/:id` redirects to the archived transcript. New chats
-cannot be created. Writes, the chat service, and `ProjectChats.tsx` (773 lines) are deleted.
+**Chats are deleted, not converted.** Existing chats were stateless sidecar exchanges, so turning them
+into sessions would invent context they never had. A migration drops `chats` and `chat_messages` and
+their data. `/chats/*` routes render Not Found. The chat service, its API, and `ProjectChats.tsx`
+(773 lines) are deleted.
 
 ### 3.4 Decisions
 
@@ -390,8 +389,8 @@ gates, workspace leases, revisions, and runs are unchanged. What changes:
   `profile_revision_id` and `workflow`, and a launch sets at most one. With neither, the project's
   default profile (Direct) applies. `JobCreationScreen`, the MCP launch tool and the API change in
   the same commit.
-- Workflows sit under Settings, then Advanced, then Workflows (`/workflows/:id?`). `/recipes/:id?`
-  redirects there.
+- Workflows sit under Settings, then Advanced, then Workflows (`/workflows/:id?`). `/recipes/*` is
+  retired with no redirect.
 - A Workflow's agent steps may reference a profile instead of inlining model, capabilities, and
   workspace. Inline fields stay valid.
 - Existing revisions and runs are untouched. In-flight runs continue because each run pins its
@@ -508,18 +507,22 @@ phase list for display (Factory declares Specify, Review spec, Implement, Spar, 
 Direct-sized run reports from Implement), and the card shows the current phase. CodePlane never
 interprets phase names.
 
-### 5.3 Agent principals
+### 5.3 Who may authorize
 
-Each hosted session receives `CODEPLANE_URL` and a session-scoped token in its MCP configuration. The
-token:
+`authorization` decisions need positive proof of a human, not an agent identity:
 
-- identifies `agent:<job_id>`,
-- grants only the host capability tools for its own project,
-- cannot resolve `authorization` decisions,
-- is revoked when the job reaches a terminal state, and reissued on resume.
+- the served UI proves a human with the HttpOnly `cpl_ui` session cookie plus a matching `X-CSRF-Token`
+  header, and records `resolved_by = 'user:<principal>'`, `resolution_channel = 'web'`;
+- the operator's MCP client proves itself with the operator token stored in
+  `CODEPLANE_HOME/operator-token`, and records `resolution_channel = 'mcp-operator'`.
 
-The operator's MCP access (a human using an MCP client) keeps operator authentication and records
-`resolution_channel = 'mcp-operator'`.
+Every other caller, including a hosted agent session calling the REST API or MCP from localhost, gets
+`403`. Transport authentication trusts localhost when remote access is off, so it is not used as proof.
+Hosted agents can still raise decisions and resolve `judgment` decisions their own session owns.
+
+A session-scoped agent token was considered and dropped. The rule above already denies agents, and a
+token that nothing issues or checks would only be dead code. It becomes worth adding when agents need
+project-scoped read limits, which this change does not introduce.
 
 ### 5.4 CohortEX changes (in the CohortEX repository)
 
@@ -570,8 +573,8 @@ documented as the standalone surface and not used when hosted. Factory run recor
   the non-project filters, so Inbox in CodePlane switches to Inbox in NexusWealth.
 - **Filters persist in the URL** (nuqs) and, per scope and view, in local storage. Deep links reproduce
   exactly what the sender saw.
-- **The inspector opens beside the view.** `?inspect=job:<id>`, `?inspect=decision:<id>`,
-  `?inspect=work:<id>`, and `?inspect=chat:<id>` (an archived chat, read-only) open a resizable side
+- **The inspector opens beside the view.** `?inspect=job:<id>`, `?inspect=decision:<id>` and
+  `?inspect=work:<id>` open a resizable side
   sheet on desktop and a full-height sheet on phones.
   Closing it returns to the same scroll position and filters. `/jobs/:jobId` still opens the full-page
   session.
@@ -700,18 +703,18 @@ Kept as is: Monaco, xterm, Recharts, TanStack Virtual, sonner, react-router 7.
 |---|---|---|---|
 | 1 | A derived board cannot represent planned work that has no job yet. | Planned items stay as `task_links` rows. Only execution state is derived. | Kept |
 | 2 | Turning jobs into chat-capable sessions overloads the job concept. | Jobs already are agent sessions with state, resume, and events. A second table would duplicate all of that and split the board. `role` is the only addition. | Kept |
-| 3 | Retiring chat loses a cheap, low-cost conversation with no worktree. | An Investigation session with `workspace: snapshot` covers it with real tools. Archived chats stay readable. | Kept. Monitor cost of Investigation sessions vs old chat turns. |
+| 3 | Retiring chat loses a cheap, low-cost conversation with no worktree. | An Investigation session with `workspace: snapshot` covers it with real tools. Chats are deleted outright (user decision), so there is no second conversation model to keep alive. | Kept. Monitor cost of Investigation sessions vs old chat turns. |
 | 4 | Renaming `approvals` to `decisions` risks breaking the runtime. | The rename is one SQLite statement that also rewrites inbound foreign keys. The few direct references (ORM, two FK strings, one raw query, the metrics allowlist) change in the same commit, and the test suite runs against the migrated schema. | Kept |
 | 5 | Profiles may become recipes by another name. | A profile has no steps, routes, or bindings, and the schema rejects them. Ordering belongs to Workflows. | Kept |
 | 6 | Profiles that reference CohortEX agents hardcode CohortEX. | The profile stores an agent *name*. Availability is checked from the provider's installed agents. CodePlane ships Direct, Review, and Investigation without CohortEX. | Kept |
 | 7 | An opaque `phase` string loses the ability to show progress. | The profile declares its ordered phase list for display. CodePlane renders and never interprets it. | Kept |
-| 8 | Agents with MCP access can approve their own actions today. | Session-scoped agent principals plus the authorization rule. Shipped first (phase 0). | **Changed plan order.** Security fix moved to phase 0. |
+| 8 | Agents with MCP access can approve their own actions today. | Authorization resolves require human proof (UI cookie plus CSRF) or the operator MCP token (section 5.3). Shipped first (phase 0). | **Changed plan order.** Security fix moved to phase 0. Session-scoped agent tokens dropped as unneeded. |
 | 8a | Rejecting agent tokens does not stop an agent that calls the REST API from localhost without one, because localhost and auth-disabled requests count as authenticated. | Authorization resolution requires positive human proof: the UI session cookie plus a CSRF header. An anonymous localhost resolve gets `403`. | **Changed.** Added to phase 0 with a test. |
 | 8b | Deriving board state from jobs could drop the guard that stops two dispatchers starting the same task. | `task_links.state` stays as the start claim (`ready` to `starting` compare-and-set). Only display state is derived. | **Changed.** Column kept, double-claim test added. |
 | 8c | A coordinator session has no repository, which `ck_jobs_workspace_identity` rejects. | Migration 0102 rebuilds the check with a coordinator branch and adds a partial unique index for one active coordinator per project. | **Changed.** Constraint work added to 0102. |
 | 9 | A global inbox across many projects becomes noise. | Group by urgency (authorization first), collapse signals per work item, and snooze signals (not decisions). | Kept |
 | 10 | assistant-ui may not fit decisions and artifacts. | Gated spike with an exit to extending `CuratedFeed`. | Gated |
-| 11 | URL-scoped routes break existing bookmarks. | Every current route has a redirect (section 11), with tests. | Kept |
+| 11 | Retired routes break existing bookmarks. | Accepted by decision: no backward compatibility. Retired routes render Not Found, under test (section 11). | Accepted |
 | 12 | Removing the Standard recipe's context brief may hurt weaker models. | Freehand shows lower-tier models favor first-party harnesses. Direct uses the provider's own harness. The Standard definition stays as an ordinary Workflow a user can pick. | Kept. Track success rate by profile in Insights. |
 | 13 | One coordinator per project is too restrictive. | It prevents two Foremen from competing for the same work items. Leads are child sessions, not second coordinators. | Kept |
 | 14 | Dropping CohortEX heartbeats loses liveness detection. | CodePlane observes the agent process and session directly, which is stronger than a self-reported beat. | Kept when hosted. Standalone keeps beats. |
@@ -719,32 +722,46 @@ Kept as is: Monaco, xterm, Recharts, TanStack Virtual, sonner, react-router 7.
 | 16 | A full frontend rewrite stalls delivery. | Phases ship view by view. Each phase deletes the screens and endpoints it replaces in the same change, so old and new never run side by side. | Kept |
 | 17 | Hosting Factory in CodePlane needs a methodology change. | It does not. Factory asks its host for a decision channel and a wake. CodePlane provides `codeplane_decision.request` and `codeplane_session.hold`, and the profile adds no gates of its own. | Kept |
 | 18 | The PR attention signal and the hold wake have no data source, because CodePlane can create a PR but not read one. | `PlatformAdapter.pr_status` on the adapters that already exist, polled for jobs with open PRs. | **Changed.** Added to P1. |
+| 19 | Polling every open PR every two minutes with sequential `gh` calls stalls on many PRs and takes the write lock for nothing. | At most 4 reads at once, a write only when state, checks or review changed, per-job backoff (1, 2, 4 ... 32 cycles) when `gh` cannot answer, and no polling for platforms without `pr_status`. A missing state is unknown, never `OPEN`. | **Changed.** |
+
+### 10.1 Design forks taken in the implementation
+
+These are choices the implementation made where a reasonable alternative exists.
+
+| Fork | Taken | Why | Cost accepted |
+|---|---|---|---|
+| Card click | Opens the inspector beside the board. The full session stays one click away. | The board keeps its scroll and filters, which matters most on a phone. The job card itself is unchanged. | One extra click to reach the full page from a card. |
+| Server state | TanStack Query for new projections (work, inbox, profiles, task links). The existing Zustand job store and SSE dispatcher stay. | Rewriting the job store risks the job card, CuratedFeed and StoryTOC, which are off limits. SSE events invalidate the Query keys. | Two stores side by side until jobs move to Query. |
+| Coordinator failures | A failed coordinator appears in the inbox failed list like any job. | A dead Foreman is something the user must act on. | It is listed even though it owns no change. |
+| Profile or workflow | A launch takes one or the other. The API returns `422` when both are sent. | A workflow fixes the step order, which a profile deliberately does not. Mixing them gives two owners of the sequence. | No profile limits on workflow runs yet. |
+| Manual recovery | A job whose profile says `recovery: manual` is failed at startup with a recovery reason and shows in the inbox with Resume. | Failing is the existing terminal state the inbox already reads, so no new state machine branch. | It reads as a failure rather than "paused". |
+| Default profile missing | Job creation returns `422 Unknown execution profile 'direct'`. | Startup always seeds the built-ins. Falling back to no profile would hide a broken install. | Harnesses that skip startup must seed profiles. |
 
 ---
 
-## 11. Route migration
+## 11. Routes
 
-| Current route | New route |
+There is no backward compatibility. Retired routes are not redirected, they render Not Found. Old
+bookmarks to removed screens stop working by design.
+
+**Live routes.** Global and project scopes compose the same screens.
+
+| Global | Project scope |
 |---|---|
-| `/` | `/all/work` |
-| `/jobs/new` | current view with `?launch=1` |
-| `/jobs/:jobId` | unchanged (full-page session) |
-| `/history` | `/all/work?status=done,failed&view=table` |
-| `/analytics` | `/all/insights` |
-| `/recipes/:definitionId?` | `/workflows/:definitionId?` |
-| `/chats`, `/projects/id/:p/chats` | `/all/agents?archived=1`, `/p/:p/agents?archived=1` |
-| `/chats/:chatId`, `/projects/id/:p/chats/:chatId` | the same agents route with `inspect=chat:<chatId>` |
-| `/projects` | `/all/work` with the project switcher open |
-| `/projects/id/:p` | `/p/:p/work` |
-| `/projects/id/:p/board` | `/p/:p/work` |
-| `/projects/id/:p/board/task/:t` | `/p/:p/work?inspect=work:<t>` |
-| `/projects/id/:p/settings` | `/settings/projects/:p` |
-| `/projects/id/:p/repos/:r/jobs` | `/p/:p/work?repo=<r>&view=table` |
-| `/projects/id/:p/repos/:r/cost` | `/p/:p/insights?repo=<r>` |
-| `/projects/id/:p/repos/:r/settings` | `/settings/projects/:p?repo=<r>` |
-| `/settings` | `/settings` (same route, with an Advanced section that holds Workflows) |
-| `/projects/:repoPath/...` (legacy) | resolve the project, then apply the rows above |
-| `/shared/:token` | unchanged |
+| `/` (board) | `/projects/id/:p/board`, `/projects/id/:p/board/task/:t` |
+| `/inbox` | `/projects/id/:p/inbox` |
+| `/agents`, `/agents/:jobId` | `/projects/id/:p/agents`, `/projects/id/:p/agents/:jobId` |
+| `/history` | `/projects/id/:p/history` |
+| `/analytics` | `/projects/id/:p/analytics` |
+| `/projects` | `/projects/id/:p` opens the project board and keeps its query string |
+| `/settings`, `/settings/profiles` | `/projects/id/:p/settings`, `/projects/id/:p/repos/:r/settings` |
+
+Every scoped view accepts `?repo=`. Unscoped routes: `/jobs/new`, `/jobs/:jobId`,
+`/workflows/:definitionId?`, `/shared/:token`.
+
+**Retired with no redirect:** `/chats/*`, `/projects/id/:p/chats/*`, `/recipes/*`,
+`/projects/:repoPath/*`, `/projects/id/:p/repos/:r/jobs`, `/projects/id/:p/repos/:r/cost`.
+Repository job and cost views are the project history and analytics views with `?repo=`.
 
 ---
 
@@ -759,9 +776,10 @@ Kept as is: Monaco, xterm, Recharts, TanStack Virtual, sonner, react-router 7.
 - P3: `KanbanBoard`, `KanbanColumn`, `RepoBoard` (513 total) and `MobileJobList` (150), replaced by
   `WorkBoard`
 - P4: `ProjectChats.tsx` (773), `chat_service` write paths, chat REST write endpoints
-- P5: `RecipeLaunchPicker` (152), replaced by the profile picker in `LaunchSheet`, and default-recipe
-  resolution on launch (`/api/recipes/resolve-default`). The Standard and Plan First definitions stay
-  as ordinary Workflows.
+- P5: `RecipeLaunchPicker` (152), replaced by the profile picker in `LaunchSheet`, plus default-recipe
+  resolution (`/api/workflows/resolve-default`) and the generated compatibility graph
+  (`backend/services/recipe/compatibility.py`). Existing published revisions stay as ordinary
+  Workflows.
 
 **Consolidated:**
 
@@ -783,9 +801,9 @@ charts, `RecipeDefinitionEditor` (now the Workflow editor), and the job runtime.
 
 ```mermaid
 flowchart TD
-  P0[P0 Authorization: decisions rename, actor columns, agent principals, MCP resolve rule]
+  P0[P0 Authorization: decisions rename, actor columns, human-proof resolve rule on REST and MCP]
   P1[P1 Data layer: TanStack Query, SSE invalidation, /api/work, /api/inbox, pr_status, derived task state]
-  P2[P2 Shell: shadcn, scoped routes, redirects, switcher, phone tab bar, archived projects]
+  P2[P2 Shell: shadcn, scoped routes, switcher, phone tab bar, archived projects]
   P3[P3 Work, Inbox, Inspector components]
   P4[P4 Sessions: conversation surface, role=coordinator, chat retirement]
   P5[P5 Profiles: tables, Direct default, Workflows rename, profile or workflow on launch]
@@ -803,11 +821,11 @@ flowchart TD
 
 | Phase | Backend | Frontend | Migration | Exit criteria |
 |---|---|---|---|---|
-| **P0** | Rename `approvals` to `decisions` and `Approval*` classes to `Decision*`, decision columns, session-scoped tokens, the authorization rule on REST and MCP, human-proof requirement (session cookie plus CSRF) for authorization resolves | Show "approved by" on resolved decisions | 0099 rename, columns, backfill `requested_by` on all rows and `resolved_by` on resolved rows | No code references `approvals`. An agent token gets `403` on resolving an authorization decision. An anonymous localhost request with auth disabled also gets `403`. A UI resolution records `user:<principal>`. |
+| **P0** | Rename `approvals` to `decisions` and `Approval*` classes to `Decision*`, decision columns, the authorization rule on REST and MCP, human-proof requirement (session cookie plus CSRF) for authorization resolves | Show "approved by" on resolved decisions | 0099 rename, columns, backfill `requested_by` on all rows and `resolved_by` on resolved rows | No code references `approvals`. An agent session gets `403` on resolving an authorization decision. An anonymous localhost request with auth disabled also gets `403`. A UI resolution records `user:<principal>`. |
 | **P1** | `GET /api/work`, `GET /api/inbox` projections. `PlatformAdapter.pr_status` on GitHub, Azure DevOps and GitLab, and a poller for jobs with open PRs. Board readers derive post-start state from jobs, `_refresh` stops writing it, and `TaskLinkState` narrows. Double-claim concurrency test on `claim_ready`. | QueryClient, SSE-to-Query bridge, migrate job list and job detail reads | 0100 maps post-start `task_links.state` rows to `starting` | The existing boards render from Query with no regressions. Reconnect resyncs once. Two concurrent starts of one task create one job. A failing check on an open PR appears in the inbox. |
-| **P2** | `projects.archived_at` | `AppShell`, `ProjectSwitcher`, scoped routes, redirects, command palette on cmdk, phone tab bar. Deletes the section 12 P2 files. | 0101 `archived_at` | Every route in section 11 redirects, under test. Switching project keeps the view and filters. |
+| **P2** | `projects.archived_at` | `AppShell`, `ProjectSwitcher`, scoped routes, command palette on cmdk, phone tab bar. Deletes the section 12 P2 files. | 0101 `archived_at` | Retired routes in section 11 render Not Found, under test. Switching project keeps the view and filters. |
 | **P3** | none | `WorkBoard`, `WorkCard`, `FilterBar`, `AttentionInbox`, `DecisionCard`, `Inspector`. Deletes the section 12 P3 files. | none | Global and project boards are one component. Journeys 1, 2, 7, and 10 pass on desktop and phone. |
-| **P4** | `jobs.role`, workspace check rebuilt with a coordinator branch, one active coordinator per project (partial unique index). Chat write endpoints removed, archived chats read-only. | `AgentConversation`, Agents view, archived conversation viewer, assistant-ui spike decision. Deletes `ProjectChats`. | 0102 `role`, check rebuild, partial index | Journeys 5 and 9 pass. No route can create a chat. A second concurrent coordinator start returns the existing one. |
+| **P4** | `jobs.role`, workspace check rebuilt with a coordinator branch, one active coordinator per project (partial unique index). Chat tables, endpoints and UI deleted. | `AgentConversation`, Agents view, assistant-ui spike decision. Deletes `ProjectChats`. | 0100 `role`, check rebuild, partial index, drop `chats`, `chat_messages` and `jobs.chat_id` | Journeys 5 and 9 pass. No route can create a chat. A second concurrent coordinator start returns the existing one. |
 | **P5** | Profile tables, built-ins, `profile_revision_id` on jobs. `JobCreateRequest.recipe` replaced by `profile_revision_id` or `workflow`. Direct profile's optional in-session `plan_review`. | `LaunchSheet` with profiles, Workflows under Advanced. Deletes `RecipeLaunchPicker`. | 0103 profiles. Jobs pinned to a recipe revision stay pinned. | Journeys 3 and 4 pass. In-flight recipe runs complete unchanged. |
 | **P6** | Three MCP host capability tools including `codeplane_session.hold`, the host note naming the decision channel, idempotent reports and decision requests, dependency-gated spawn | Phase display on cards, delegated work tree | none | A test agent spawns two independent sessions and one dependent session, requests a decision, and reads it back. The dependent starts only after the prerequisite satisfies its rule (`pr_created` or `merged` by default, `merged` when requested). `hold` returns within 2s of a resolved decision, a user message, or a PR check change. |
 | **C1** | (CohortEX) lane-tools CodePlane backend, docs | none | none | Foreman and Factory run hosted with no dashboard process. The same agents run standalone with the dashboard. |
@@ -838,11 +856,11 @@ interrupted session.
 | 6 | Coordinate multiple independent changes | Two children run in parallel. A third declared `after` the first with `on: merged` shows "blocked by" until the first's PR merges, then starts with no user action. |
 | 7 | Find and resolve outstanding decisions | The inbox lists every open decision across projects, sorted authorization first. Approve takes 2 interactions. The row shows "answered", then "applied" after the agent acknowledges. The resolution records the user principal. |
 | 8 | Review specifications and pull requests | A `plan_review` decision opens the bound brief text or spec site in the inspector with Approve and Request changes, and the held Factory session resumes within 2s of the answer. A PR attention signal (failed check, unanswered thread, base ahead) opens Changes and Checks tabs without leaving the inbox. |
-| 9 | Recover interrupted sessions | After a server restart, interrupted sessions appear in the inbox with Resume. Resume continues the same session with the same profile revision and a reissued agent token. |
+| 9 | Recover interrupted sessions | After a server restart, interrupted sessions appear in the inbox with Resume. Resume continues the same session with the same profile revision. A profile with `recovery: manual` is not resumed automatically. |
 | 10 | Inspect execution details, artifacts, diffs, and costs | From a card, the inspector shows Conversation, Changes (Monaco diff), Checks, and Cost tabs. Closing it restores the board state. |
 | 11 | All of the above on a phone | Every journey completes at 390x844 with no horizontal scroll, touch targets of at least 44px, and the inspector as a full-screen sheet. |
-| 12 | Security | An agent token cannot resolve an authorization decision, spawn outside its project, or read another project's sessions. An anonymous localhost request with auth disabled cannot resolve an authorization decision. |
-| 13 | Preservation | Every route in section 11 redirects. Historic decisions show `legacy:unknown`. Archived chats render read-only. In-flight recipe runs finish. |
+| 12 | Security | A hosted agent session cannot resolve an authorization decision over REST or MCP. An anonymous localhost request with auth disabled cannot resolve an authorization decision. |
+| 13 | Preservation | Live routes in section 11 resolve and retired routes render Not Found. Historic decisions show `legacy:unknown`. Chats and their data are deleted. In-flight workflow runs finish. |
 
 ---
 

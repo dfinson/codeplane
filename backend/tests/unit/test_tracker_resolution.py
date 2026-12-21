@@ -25,6 +25,7 @@ from backend.services.tracker_resolution import (
 )
 from backend.services.tracker_write_service import TrackerWriteAction, TrackerWriteRequest
 from backend.tests.schema import create_schema
+from backend.tests.task_links import seed_task_job
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
@@ -96,7 +97,7 @@ async def test_resolves_ticket_and_tracker_link_for_jobs_task_link(session: Asyn
         tracker_ticket_ref="ABC-123",
         prompt_override="do it",
     )
-    await TaskLinkRepository(session).set_job_id(task_link.id, "job-1")
+    await seed_task_job(session, task_link.id, "job-1")
     await session.commit()
 
     resolved = await resolve_tracker_for_job(session, "job-1")
@@ -123,7 +124,7 @@ async def test_raises_when_task_link_has_no_paired_ticket(session: AsyncSession)
         project_id,
         entries=[{"repo_path": "/repo/a", "story_node_id": "story-1", "depends_on": []}],
     )
-    await TaskLinkRepository(session).set_job_id(task_link[0].id, "job-1")
+    await seed_task_job(session, task_link[0].id, "job-1")
     await session.commit()
 
     with pytest.raises(TrackerResolutionError, match="no explicit TrackerLink/ticket pair"):
@@ -149,7 +150,7 @@ async def test_raises_when_project_has_no_tracker_link(session: AsyncSession) ->
         tracker_ticket_ref="ABC-123",
         prompt_override="do it",
     )
-    await TaskLinkRepository(session).set_job_id(task_link.id, "job-1")
+    await seed_task_job(session, task_link.id, "job-1")
     await session.commit()
     await tracker_repo.delete_for_project(project_id=project_id, link_id="link-1")
     await session.commit()
@@ -188,7 +189,7 @@ async def test_resolves_explicit_link_instead_of_first_project_link(
         tracker_ticket_ref="ABC-123",
         prompt_override="do it",
     )
-    await TaskLinkRepository(session).set_job_id(task_link.id, "job-1")
+    await seed_task_job(session, task_link.id, "job-1")
     await session.commit()
 
     resolved = await resolve_tracker_for_job(session, "job-1")

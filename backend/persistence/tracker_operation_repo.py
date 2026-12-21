@@ -8,10 +8,9 @@ from typing import TYPE_CHECKING, Any, cast
 from sqlalchemy import or_, select, update
 from sqlalchemy.dialects.sqlite import insert
 
-from backend.models.db import DecisionRow, JobRow, TrackerOperationRow
-from backend.models.domain import CodePlaneError, Decision, StateConflictError
+from backend.models.db import JobRow, TrackerOperationRow
+from backend.models.domain import CodePlaneError, StateConflictError
 from backend.models.schemas.tracker_operations import TrackerOperationResponse
-from backend.persistence.decision_repo import DecisionRepository
 from backend.persistence.repository import BaseRepository
 
 if TYPE_CHECKING:
@@ -141,10 +140,6 @@ class TrackerOperationRepository(BaseRepository):
             .order_by(TrackerOperationRow.created_at, TrackerOperationRow.id)
         )
         return [self._response(row) for row in await self._session.scalars(statement)]
-
-    async def list_approvals(self) -> list[Decision]:
-        rows = await self._session.scalars(select(DecisionRow).order_by(DecisionRow.requested_at, DecisionRow.id))
-        return [DecisionRepository._to_domain(row) for row in rows]
 
     async def live_job_id(self, operation: TrackerOperationResponse) -> str:
         if operation.job_id is None:

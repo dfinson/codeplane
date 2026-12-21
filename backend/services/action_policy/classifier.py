@@ -1,4 +1,4 @@
-"""Application-owned action and decision contracts, including legacy wire values."""
+"""Application-owned action and decision contracts."""
 
 from __future__ import annotations
 
@@ -39,7 +39,7 @@ SECURITY_CRITICAL_REASON_CODES = frozenset(
 
 
 def is_security_critical(reason_code: str | None) -> bool:
-    """Preserve non-waivable legacy reasons at both trust and monitor boundaries."""
+    """Return whether a reason is non-waivable at both trust and monitor boundaries."""
     if not reason_code:
         return False
     return reason_code in SECURITY_CRITICAL_REASON_CODES or reason_code.startswith("internal_error")
@@ -106,7 +106,7 @@ class Action:
 
 @dataclass(frozen=True, slots=True)
 class Classification:
-    """Normalized decision, retaining the legacy bridge's measured risk fields."""
+    """Normalized decision with its measured risk fields."""
 
     recommended_action: RecommendedAction
     reason_code: str

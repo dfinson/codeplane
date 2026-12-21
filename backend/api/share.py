@@ -11,12 +11,8 @@ from fastapi import APIRouter, Request
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from starlette.responses import StreamingResponse
 
-from backend.models.api_schemas import (
-    JobResponse,
-    JobSnapshotResponse,
-    JobTelemetryResponse,
-    ShareTokenResponse,
-)
+from backend.models.api_schemas import JobResponse, JobSnapshotResponse, ShareTokenResponse
+from backend.models.schemas.telemetry import JobTelemetryResponse
 from backend.persistence.decision_repo import DecisionRepository
 from backend.services.analytics.telemetry_query_service import TelemetryQueryService
 from backend.services.artifacts.diff_service import DiffService

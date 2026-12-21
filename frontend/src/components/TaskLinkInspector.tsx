@@ -175,7 +175,6 @@ function SelectedTaskInspector({ projectId, taskId }: { projectId: string; taskI
         <div><dt className="text-xs text-muted-foreground">Execution provider / requested model</dt><dd>{inspection.sdk} / {inspection.model ?? "Provider default, not a served-model claim"}</dd></div>
         <div><dt className="text-xs text-muted-foreground">Preset / mode</dt><dd>{inspection.preset} / {inspection.mode}</dd></div>
         <div><dt className="text-xs text-muted-foreground">Recipe revision</dt><dd>{inspection.recipeRevisionId ?? "No recipe revision selected for this Task's Start path"}</dd></div>
-        <div><dt className="text-xs text-muted-foreground">Chain gate</dt><dd>{inspection.requiresChainApproval ? "Approval required" : "No attached-chain gate"}</dd></div>
       </dl>
       {inspection.pendingApprovalIds.length > 0 && <p className="break-words text-sm">Pending approval identities: {inspection.pendingApprovalIds.join(", ")}</p>}
       {inspection.disabledReason && <p className="text-sm">{inspection.disabledReason}</p>}

@@ -692,9 +692,16 @@ class TestApprovalTool:
             merge_service=mock_merge_service,
             task_execution_service=execution,
         )
-        resolved = _make_approval(
-            resolved_at=datetime.now(UTC), resolution="approved", proposed_action="spawn_task:link-1"
+        action = json.dumps(
+            {
+                "schemaVersion": 1,
+                "kind": "spawn_task",
+                "taskLinkId": "link-1",
+                "predecessorJobId": "job-1",
+                "sessionCount": 1,
+            }
         )
+        resolved = _make_approval(resolved_at=datetime.now(UTC), resolution="approved", proposed_action=action)
         mock_approval.resolve = AsyncMock(return_value=resolved)
 
         result = await _tool(server, "codeplane_approval")(

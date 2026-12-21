@@ -674,7 +674,7 @@ class TestStartReplacement:
 
     def test_replays_managed_tunnel_ownership_exactly(self, tmp_path: Path) -> None:
         """Restart must replay the recorded ownership exactly (AD-8) so a managed
-        connector is started again rather than falling back to the legacy
+        connector is started again rather than falling back to the default
         auto-detect path."""
         profile = _remote_profile(provider="devtunnel", tunnel_name="cpl-managed1", tunnel_ownership="managed")
 

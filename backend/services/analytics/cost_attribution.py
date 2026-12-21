@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any, NotRequired, TypedDict
 import structlog
 from sqlalchemy.exc import DBAPIError
 
-from backend.models.api_schemas import ExecutionPhase
+from backend.models.schemas.base import ExecutionPhase
 from backend.services.tools.tool_classifier import (
     classify_action_from_tools,
     classify_shell_command,

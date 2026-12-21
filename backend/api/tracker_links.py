@@ -19,13 +19,13 @@ from pydantic import Field
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from starlette.responses import Response
 
-from backend.models.api_schemas import (
+from backend.models.schemas.base import CamelModel
+from backend.models.schemas.tracker_operations import (
     ReconcileTrackerOperationRequest,
     RetryTrackerOperationRequest,
     TrackerOperationListResponse,
     TrackerOperationResponse,
 )
-from backend.models.schemas.base import CamelModel
 from backend.persistence.credential_repo import CredentialRepository
 from backend.persistence.project_repo import ProjectRepository
 from backend.persistence.tracker_link_repo import (

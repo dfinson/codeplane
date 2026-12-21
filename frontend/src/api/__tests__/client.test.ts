@@ -434,6 +434,22 @@ describe("unregisterRepo", () => {
       expect(mockFetch.mock.calls[0]![0]).toBe("/api/auth/csrf");
       expect((mockFetch.mock.calls[1]![1] as RequestInit).headers).toMatchObject({ "X-CSRF-Token": "issued" });
     });
+
+    it("reissues a stale UI session once and retries the mutation", async () => {
+      mockFetch
+        .mockResolvedValueOnce(jsonResponse({ detail: "Trusting a session requires a human UI session" }, 403))
+        .mockResolvedValueOnce(jsonResponse({ csrfToken: "fresh" }))
+        .mockResolvedValueOnce(jsonResponse({ resolved: 1 }));
+      await expect(trustJob("j-1")).resolves.toEqual({ resolved: 1 });
+      expect(mockFetch.mock.calls[1]![0]).toBe("/api/auth/csrf");
+      expect((mockFetch.mock.calls[2]![1] as RequestInit).headers).toMatchObject({ "X-CSRF-Token": "fresh" });
+    });
+
+    it("does not retry a mutation refused for another reason", async () => {
+      mockFetch.mockResolvedValueOnce(jsonResponse({ detail: "Forbidden" }, 403));
+      await expect(trustJob("j-1")).rejects.toMatchObject({ status: 403 });
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+    });
   });
 
   describe("detachTrackerLink", () => {

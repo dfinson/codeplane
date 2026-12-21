@@ -27,12 +27,11 @@ import asyncio
 import contextlib
 import secrets
 import time
-from collections import OrderedDict, deque
-from typing import TYPE_CHECKING, Any
+from collections import deque
+from typing import TYPE_CHECKING
 
 import structlog
 
-from backend.models.currency import optional_float, sum_known, verified_usd
 from backend.models.events import EventKind
 from backend.services.adapters.agent_adapter import UtilityCompletionError
 from backend.services.completers.lightweight_completer import LightweightCompleter
@@ -54,9 +53,6 @@ _ORPHAN_CHECK_INTERVAL_S = 30.0
 
 # Standby pool — keep this many sessions ready to hand off instantly
 _STANDBY_POOL_SIZE = 2
-
-# Maximum number of closed-job metric snapshots to retain
-_CLOSED_JOBS_MAX = 500
 
 # Retry count for one-shot callers
 _TIMEOUT_RETRIES = 1
@@ -105,13 +101,8 @@ class SidecarSession:
         # Windowed lifetime limits
         self._max_turns = max_turns
         self._timeout_s = timeout_s
-        # Metrics — only accessed via += after each call, safe under GIL
+        # Completed calls, counted against the windowed max_turns limit
         self.call_count: int = 0
-        self.total_latency_ms: float = 0.0
-        self.total_input_tokens: int = 0
-        self.total_output_tokens: int = 0
-        self.total_cost_usd: float | None = None
-        self.last_call_at: float | None = None
 
     @property
     def expired(self) -> bool:
@@ -120,14 +111,9 @@ class SidecarSession:
             return True
         return self._timeout_s is not None and (time.monotonic() - self.created_at) >= self._timeout_s
 
-    def _reset_metrics(self) -> None:
-        """Zero out all metric counters (used when recycling back to pool)."""
+    def _reset_turns(self) -> None:
+        """Reset the windowed turn counter when recycling back to the pool."""
         self.call_count = 0
-        self.total_latency_ms = 0.0
-        self.total_input_tokens = 0
-        self.total_output_tokens = 0
-        self.total_cost_usd = None
-        self.last_call_at = None
 
     async def _ensure_primed(self, prompt: str) -> str:
         """Prepend system prompt on the very first call, then let all
@@ -154,7 +140,6 @@ class SidecarSession:
         """
         effective = await self._ensure_primed(prompt)
         for attempt in range(_TIMEOUT_RETRIES + 1):
-            t0 = time.monotonic()
             try:
                 result = await asyncio.wait_for(
                     self._adapter.complete(
@@ -172,15 +157,7 @@ class SidecarSession:
                 continue
             if not result.text or not result.text.strip():
                 raise UtilityCompletionError("Text-only completion returned no text", reason="empty_response")
-            elapsed_ms = (time.monotonic() - t0) * 1000
             self.call_count += 1
-            self.total_latency_ms += elapsed_ms
-            self.total_input_tokens += result.input_tokens
-            self.total_output_tokens += result.output_tokens
-            self.total_cost_usd = sum_known(
-                (self.total_cost_usd, optional_float(verified_usd(getattr(result, "usage", ()))))
-            )
-            self.last_call_at = time.monotonic()
             return result.text or ""
         return ""
 
@@ -209,13 +186,8 @@ class AgenticSidecarSession:
         self.created_at: float = time.monotonic()
         self._max_turns = max_turns
         self._timeout_s = timeout_s
-        # Metrics
+        # Completed runs, counted against the windowed max_turns limit
         self.call_count: int = 0
-        self.total_latency_ms: float = 0.0
-        self.total_input_tokens: int = 0
-        self.total_output_tokens: int = 0
-        self.total_cost_usd: float | None = None
-        self.last_call_at: float | None = None
 
     @property
     def expired(self) -> bool:
@@ -231,7 +203,6 @@ class AgenticSidecarSession:
         message is returned.
         """
 
-        t0 = time.monotonic()
         config = self._session_config
         # Override prompt for this invocation
         config = type(config)(
@@ -270,10 +241,7 @@ class AgenticSidecarSession:
         except (TimeoutError, OSError, RuntimeError):
             log.warning("agentic_sidecar_session_error", session_id=session_id, exc_info=True)
         finally:
-            elapsed_ms = (time.monotonic() - t0) * 1000
             self.call_count += 1
-            self.total_latency_ms += elapsed_ms
-            self.last_call_at = time.monotonic()
             self._session_id = None
 
         if not final_text:
@@ -324,17 +292,7 @@ class SidecarSessionManager:
         # Named sessions bound to a job (job_id → {name → session})
         self._jobs: dict[str, dict[str, SidecarSession]] = {}
 
-        # Snapshots of per-job metrics preserved after close_job() (LRU-bounded)
-        self._closed_jobs: OrderedDict[str, dict[str, object]] = OrderedDict()
-
         self._bg_tasks: list[asyncio.Task[None]] = []
-
-        # Global metrics (accumulated from closed sessions)
-        self._global_call_count: int = 0
-        self._global_latency_ms: float = 0.0
-        self._global_input_tokens: int = 0
-        self._global_output_tokens: int = 0
-        self._global_cost_usd: float | None = None
 
     @property
     def model(self) -> str:
@@ -465,7 +423,7 @@ class SidecarSessionManager:
             return False
         if len(self._pool) < self._pool_size:
             session._primed = False  # noqa: SLF001
-            session._reset_metrics()  # noqa: SLF001
+            session._reset_turns()  # noqa: SLF001
             self._pool.append(session)
         log.debug("sidecar_session_released", token=token[:8])
         return True
@@ -494,8 +452,6 @@ class SidecarSessionManager:
             existing = job_sidecars[name]
             if not existing.expired:
                 return existing
-            # Expired windowed session — close it and replace
-            self._accumulate_global(existing)
 
         if token is not None:
             session = self._warm.pop(token, None)
@@ -530,7 +486,6 @@ class SidecarSessionManager:
         if session is None:
             return None
         if session.expired:
-            self._accumulate_global(session)
             del job_sidecars[name]
             log.debug("sidecar_session_expired", job_id=job_id, name=name)
             return None
@@ -550,7 +505,6 @@ class SidecarSessionManager:
             return
         session = job_sidecars.pop(name, None)
         if session is not None:
-            self._accumulate_global(session)
             log.debug("sidecar_session_closed", job_id=job_id, name=name)
         if not job_sidecars:
             self._jobs.pop(job_id, None)
@@ -560,38 +514,7 @@ class SidecarSessionManager:
         job_sidecars = self._jobs.pop(job_id, None)
         if job_sidecars is None:
             return
-        total_calls = 0
-        total_latency = 0.0
-        total_input = 0
-        total_output = 0
-        total_cost: float | None = None
-        for session in job_sidecars.values():
-            self._accumulate_global(session)
-            total_calls += session.call_count
-            total_latency += session.total_latency_ms
-            total_input += session.total_input_tokens
-            total_output += session.total_output_tokens
-            total_cost = sum_known((total_cost, session.total_cost_usd))
-        if total_calls > 0:
-            self._closed_jobs[job_id] = {
-                "callCount": total_calls,
-                "avgLatencyMs": round(total_latency / total_calls, 1),
-                "totalLatencyMs": round(total_latency, 1),
-                "inputTokens": total_input,
-                "outputTokens": total_output,
-                "costUsd": round(total_cost, 6) if total_cost is not None else None,
-            }
-            while len(self._closed_jobs) > _CLOSED_JOBS_MAX:
-                self._closed_jobs.popitem(last=False)
         log.debug("sidecar_job_closed", job_id=job_id, sidecars=list(job_sidecars.keys()))
-
-    def _accumulate_global(self, session: SidecarSession) -> None:
-        """Add a session's metrics to the global counters."""
-        self._global_call_count += session.call_count
-        self._global_latency_ms += session.total_latency_ms
-        self._global_input_tokens += session.total_input_tokens
-        self._global_output_tokens += session.total_output_tokens
-        self._global_cost_usd = sum_known((self._global_cost_usd, session.total_cost_usd))
 
     # -- Non-job one-shot (Completable protocol) -----------------------------
 
@@ -624,49 +547,10 @@ class SidecarSessionManager:
             raise UtilityCompletionError("Text-only completion failed", reason="sdk_error") from exc
         finally:
             session.job_id = None
-            self._accumulate_global(session)
             if system_prompt is None and len(self._pool) < self._pool_size:
                 session._primed = False  # noqa: SLF001
-                session._reset_metrics()  # noqa: SLF001
+                session._reset_turns()  # noqa: SLF001
                 self._pool.append(session)
-
-    # -- Metrics -------------------------------------------------------------
-
-    def get_metrics(self) -> dict[str, Any]:
-        """Return global + per-job sidecar session metrics."""
-        active_calls = 0
-        active_latency = 0.0
-        for job_sidecars in self._jobs.values():
-            for s in job_sidecars.values():
-                active_calls += s.call_count
-                active_latency += s.total_latency_ms
-        total_calls = self._global_call_count + active_calls
-        total_latency = self._global_latency_ms + active_latency
-
-        per_job: dict[str, dict[str, object]] = {}
-        per_job.update(self._closed_jobs)
-        for job_id, job_sidecars in self._jobs.items():
-            jc = sum(s.call_count for s in job_sidecars.values())
-            jl = sum(s.total_latency_ms for s in job_sidecars.values())
-            per_job[job_id] = {
-                "callCount": jc,
-                "avgLatencyMs": round(jl / jc, 1) if jc else 0,
-                "totalLatencyMs": round(jl, 1),
-                "inputTokens": sum(s.total_input_tokens for s in job_sidecars.values()),
-                "outputTokens": sum(s.total_output_tokens for s in job_sidecars.values()),
-                "costUsd": sum_known(s.total_cost_usd for s in job_sidecars.values()),
-            }
-
-        return {
-            "global": {
-                "totalCalls": total_calls,
-                "avgLatencyMs": round(total_latency / total_calls, 1) if total_calls else 0,
-                "activeJobs": len(self._jobs),
-                "poolSize": len(self._pool),
-                "warmTokens": len(self._warm),
-            },
-            "jobs": per_job,
-        }
 
     # -- Background tasks ----------------------------------------------------
 

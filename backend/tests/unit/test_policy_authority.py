@@ -39,9 +39,7 @@ async def _services(tmp_path, session_factory):
         selected_for_new=contract.id,
     )
     pin = await contracts.fresh("job-1", "admission")
-    ledger = GovernanceLedger(
-        application_db(tmp_path, "job-1", "job-2", state="running"), legacy_source=tmp_path / "governance.db"
-    )
+    ledger = GovernanceLedger(application_db(tmp_path, "job-1", "job-2", state="running"))
     await ledger.initialize()
     audit = GovernanceAudit(tmp_path / "audit", ledger)
     await audit.initialize()

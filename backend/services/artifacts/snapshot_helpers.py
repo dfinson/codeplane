@@ -472,7 +472,7 @@ async def assemble_snapshot(
                         output=row.output,
                         input_tokens=row.input_tokens or 0,
                         output_tokens=row.output_tokens or 0,
-                        # The legacy secondary-session number carries no currency proof.
+                        # The stored secondary-session number carries no currency proof.
                         cost_usd=None,
                         entries=entries,
                     )

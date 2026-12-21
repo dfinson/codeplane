@@ -5,27 +5,14 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from backend.models.domain import (
-    JobState,
-    RepoNotAllowedError,
-    StateConflictError,
-    TaskLinkState,
-)
+from backend.models.domain import RepoNotAllowedError, StateConflictError
 
 if TYPE_CHECKING:
-    from collections.abc import Coroutine
-
     from backend.models.domain import Job, TaskLink
-    from backend.persistence.job_repo import JobRepository
     from backend.persistence.task_link_repo import TaskLinkRepository
     from backend.persistence.tracker_link_repo import TrackerLinkRepository
-    from backend.services.job.decision_service import DecisionService
-    from backend.services.job.job_service import JobService
     from backend.services.project.project_service import ProjectService
     from backend.services.task_execution_service import TaskExecutionService
-    from backend.services.tracker_write_service import TrackerWriteOutcome, TrackerWriteService
-
-_SUCCESSFUL_RESOLUTIONS = frozenset({"merged", "pr_created"})
 
 
 class RecipeService:
@@ -36,24 +23,13 @@ class RecipeService:
         task_link_repo: TaskLinkRepository,
         project_service: ProjectService,
         *,
-        job_service: JobService | None = None,
-        job_repo: JobRepository | None = None,
-        decision_service: DecisionService | None = None,
         tracker_link_repo: TrackerLinkRepository | None = None,
-        tracker_write_service: TrackerWriteService | None = None,
         execution_service: TaskExecutionService | None = None,
     ) -> None:
         self._task_link_repo = task_link_repo
         self._project_service = project_service
-        self._job_service = job_service
-        self._job_repo = job_repo
-        self._decision_service = decision_service
         self._tracker_link_repo = tracker_link_repo
-        self._tracker_write_service = tracker_write_service
         self._execution = execution_service
-        # Kept for callers that drain this public attribute. Durable intents
-        # replace coroutine-based delivery, so execution never appends to it.
-        self.pending_tracker_writes: list[Coroutine[None, None, TrackerWriteOutcome]] = []
 
     async def create_manual_task_link(
         self,
@@ -94,11 +70,8 @@ class RecipeService:
         )
 
     async def list_task_links(self, project_id: str) -> list[TaskLink]:
-        """List tasks; when injected, the coordinator owns state reconciliation."""
-        if self._execution is not None:
-            return await self._execution.list_task_links(project_id)
-        await self._project_service.get(project_id)
-        return await self._refresh_states(await self._task_link_repo.list_by_project(project_id))
+        """List tasks; the coordinator owns state reconciliation."""
+        return await self._require_execution().list_task_links(project_id)
 
     @staticmethod
     def _derive_prompt(task_link: TaskLink) -> str:
@@ -116,53 +89,6 @@ class RecipeService:
             "This prompt only identifies which task to implement."
         )
 
-    async def _is_satisfied(self, predecessor_id: str, links_by_id: dict[str, TaskLink]) -> bool:
-        target = links_by_id.get(predecessor_id)
-        if target is None or target.job_id is None or self._job_repo is None:
-            return False
-        job = await self._job_repo.get(target.job_id)
-        return (
-            job is not None and job.state == JobState.completed and str(job.resolution or "") in _SUCCESSFUL_RESOLUTIONS
-        )
-
-    async def _refresh_states(self, links: list[TaskLink]) -> list[TaskLink]:
-        """Compatibility for session-owned listing; never release a start claim."""
-        if self._job_repo is None:
-            return links
-        links_by_id = {link.id: link for link in links}
-        refreshed: list[TaskLink] = []
-        for link in links:
-            if link.state == TaskLinkState.starting and link.job_id is None:
-                refreshed.append(link)
-                continue
-            if link.job_id is not None:
-                job = await self._job_repo.get(link.job_id)
-                if job is None:
-                    desired = TaskLinkState.failed
-                elif job.state == JobState.completed:
-                    desired = (
-                        TaskLinkState.completed
-                        if str(job.resolution or "") in _SUCCESSFUL_RESOLUTIONS
-                        else TaskLinkState.failed
-                    )
-                elif job.state in {JobState.failed, JobState.canceled}:
-                    desired = TaskLinkState.failed
-                else:
-                    desired = TaskLinkState.running
-            else:
-                satisfied = all([await self._is_satisfied(dep, links_by_id) for dep in link.depends_on])
-                desired = TaskLinkState.ready if satisfied else TaskLinkState.waiting
-            if link.state != desired:
-                updated = await self._task_link_repo.compare_and_set_state(
-                    link.id,
-                    desired,
-                    expected_state=link.state,
-                    expected_job_id=link.job_id,
-                )
-                link = updated or link
-            refreshed.append(link)
-        return refreshed
-
     def _require_execution(self) -> TaskExecutionService:
         if self._execution is None:
             raise StateConflictError("Task execution requires the application's shared TaskExecutionService.")
@@ -173,13 +99,9 @@ class RecipeService:
         return await self._require_execution().start_task_link(project_id, task_link_id)
 
     async def handle_job_completed(self, job_id: str, *, resolution: str | None) -> list[Job]:
-        if self._execution is None and self._job_service is None:
-            return []
         return await self._require_execution().handle_job_completed(job_id, resolution=resolution)
 
     async def spawn_approved_task_link(self, task_link_id: str, *, parent_job_id: str | None) -> Job | None:
-        if self._execution is None and self._job_service is None:
-            return None
         return await self._require_execution().spawn_approved_task_link(task_link_id, parent_job_id=parent_job_id)
 
     async def handle_job_failed(self, job_id: str) -> None:

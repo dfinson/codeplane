@@ -576,7 +576,7 @@ class ClaudeAdapter(BaseAgentAdapter):
                 EventKind.session_ended,
                 {"result": getattr(message, "result", None)},
             )
-        # Legacy sessions still end through the queue sentinel.
+        # Sessions without an attempt end through the queue sentinel.
 
     async def _process_stream_event(
         self,

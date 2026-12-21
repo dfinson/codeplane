@@ -2,8 +2,8 @@
 
 The final package has no TraceForge/title dependency, compatibility extra,
 retained-policy executor or old parser. Application-owned canonical history,
-24 native formats, profile identities, raw records, conversion receipts,
-ledger counters, scoped grants and MIT provenance remain.
+24 native formats, profile identities, raw records, ledger counters,
+scoped grants and MIT provenance remain.
 
 The rollback-capable transition implementation is commit
 `287483a7cd931589ce67140e915116896fa4f39a`. Preserve its exact source, `uv.lock`,
@@ -26,12 +26,14 @@ fixtures are not backups of an operator's production data.
    Existing Job pins and grants are not rewritten. An unavailable old pin
    cannot resume in the final package.
 
-`cpl governance-transition import-legacy` remains an application-owned,
-explicit data import and integrity comparison. It does not execute TF or
-change provider selection. `select-provider standalone` can activate only
-the current final implementation. Final-runtime `reconcile-retained` and
-old-parser conversion refuse execution and identify the preserved release.
-No error asks the operator to install TF into the final package.
+The final runtime has no governance import, retained-accounting
+reconciliation or checkpoint conversion; those steps exist only in the
+transition release. `cpl governance-transition` offers only `quiesce` and
+`select-provider`, and `select-provider standalone` can activate only the
+current final implementation. Migration 0101 drops the retained import,
+merge and receipt tables and the `legacy_checkpoint_json` column. Native
+checkpoints other than version 2 are refused. No error asks the operator to
+install TF into the final package.
 
 ## Rollback and historical access
 
@@ -42,8 +44,7 @@ events, counters, approvals or artifacts. A Job whose exact implementation is
 unavailable remains refused, even in the retained release.
 
 Canonical event/history APIs remain available without the old parser.
-Reconciled version-2 acquisition checkpoints retain their original conversion
-evidence. Historical re-enrichment rebuilds structural tool display and duration
+Historical re-enrichment rebuilds structural tool display and duration
 with application-owned pairing. It does not rewrite raw payloads, reclassify
 risk, regenerate titles or invoke a model.
 

@@ -45,7 +45,7 @@ class ExecutionContractPin(BaseModel):
     contract: ExecutionContract
 
 
-class LegacyStartIntent(BaseModel):
+class StartIntent(BaseModel):
     """Accepted start inputs, independent of whether invocation has begun."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -58,7 +58,7 @@ class LegacyStartIntent(BaseModel):
     dispatch_prompt: str | None = None
 
     @model_validator(mode="after")
-    def valid_handoff(self) -> LegacyStartIntent:
+    def valid_handoff(self) -> StartIntent:
         if self.handoff_required and (self.source_session_number is None or self.resume_sdk_session_id is not None):
             raise ValueError("A deferred handoff requires an exact source session and no native-history target")
         if self.handoff_required and self.dispatch_prompt is not None:
@@ -67,7 +67,7 @@ class LegacyStartIntent(BaseModel):
 
 
 class ExecutionAdmission(BaseModel):
-    """A declared legacy invocation, not a successful execution or SDK session."""
+    """A declared non-recipe invocation, not a successful execution or SDK session."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -75,4 +75,4 @@ class ExecutionAdmission(BaseModel):
     job_id: Identity
     origin: Literal["creation", "continuation"]
     previous_admission_id: Identity | None = None
-    start_intent: LegacyStartIntent | None = None
+    start_intent: StartIntent | None = None

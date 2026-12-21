@@ -9,9 +9,9 @@ from backend.services.setup.checks import (
 )
 from backend.services.setup.service import (
     diagnose_configuration,
-    execute_setup_wizard,
     validate_preflight,
 )
+from backend.services.setup.wizard import execute_setup_wizard
 
 __all__ = [
     "AgentAuthStatus",

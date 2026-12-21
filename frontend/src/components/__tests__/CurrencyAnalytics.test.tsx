@@ -64,7 +64,7 @@ describe("currency provenance analytics", () => {
 
   it("does not turn a nullable custom currency query into a zero heatmap cell", () => {
     render(<MetricViz viz="heatmap" config={{}} data={[
-      { x: "legacy", y: "USD", value: null }, { x: "verified", y: "USD", value: 0 },
+      { x: "unverified", y: "USD", value: null }, { x: "verified", y: "USD", value: 0 },
     ]} />);
     expect(screen.getByText("Unknown")).toBeInTheDocument();
     expect(screen.getByText("0")).toBeInTheDocument();

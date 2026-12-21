@@ -42,7 +42,7 @@ vi.mock("./hooks/useShellIndicators", () => ({
 import { fetchProjects } from "./api/client";
 
 async function renderApp(route = "/") {
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } });
   let currentPath = "";
   const result = render(
     <QueryClientProvider client={queryClient}>
@@ -132,11 +132,28 @@ describe("App", () => {
   });
 
   it("routes a project board to the same board component as the global scope", async () => {
+    vi.mocked(fetchProjects).mockResolvedValue({ items: [{ id: "proj-1", name: "One", repoPaths: ["/r"] }] } as never);
     await renderApp("/projects/id/proj-1/board");
     await waitFor(() => expect(screen.getByTestId("board")).toBeInTheDocument());
   });
 
+  it("shows project not found instead of an empty board for an unknown project", async () => {
+    await renderApp("/projects/id/nope/board");
+    expect(await screen.findByRole("heading", { name: "Project not found" })).toBeInTheDocument();
+    expect(screen.queryByTestId("board")).not.toBeInTheDocument();
+  });
+
+  it("shows a retryable error instead of an empty board when projects fail to load", async () => {
+    vi.mocked(fetchProjects).mockRejectedValueOnce(new Error("down"));
+    await renderApp("/projects/id/proj-1/board");
+    expect(await screen.findByText("Couldn't load this project.")).toBeInTheDocument();
+    vi.mocked(fetchProjects).mockResolvedValue({ items: [{ id: "proj-1", name: "One", repoPaths: ["/r"] }] } as never);
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(screen.getByTestId("board")).toBeInTheDocument());
+  });
+
   it("keeps a task deep link on the board so its inspector opens in place", async () => {
+    vi.mocked(fetchProjects).mockResolvedValue({ items: [{ id: "proj-1", name: "One", repoPaths: ["/r"] }] } as never);
     const { path } = await renderApp("/projects/id/proj-1/board/task/t-1");
     await waitFor(() => expect(screen.getByTestId("board")).toBeInTheDocument());
     expect(path()).toBe("/projects/id/proj-1/board/task/t-1");
@@ -144,45 +161,24 @@ describe("App", () => {
 
   it.each([
     ["/projects/id/proj-1", "/projects/id/proj-1/board"],
-    ["/projects/id/proj-1/repos/r%2Fa/jobs", "/projects/id/proj-1/history?repo=r%2Fa"],
-    ["/projects/id/proj-1/repos/r%2Fa/cost", "/projects/id/proj-1/analytics?repo=r%2Fa"],
-    ["/projects/id/proj-1/chats/c-1", "/projects/id/proj-1/agents"],
-    ["/chats/c-1", "/agents"],
-    ["/recipes/def-1", "/workflows/def-1"],
-  ])("redirects %s to %s", async (from, to) => {
+    ["/projects/id/proj-1?repo=r%2Fa", "/projects/id/proj-1/board?repo=r%2Fa"],
+  ])("opens the project root %s on its board", async (from, to) => {
     const { path } = await renderApp(from);
     await waitFor(() => expect(path()).toBe(to));
   });
+
+  it.each(["/chats/c-1", "/recipes/def-1", "/projects/id/proj-1/chats/c-1", "/projects/id/proj-1/repos/r%2Fa/jobs"])(
+    "treats retired route %s as not found",
+    async (route) => {
+      await renderApp(route);
+      expect(await screen.findByRole("heading", { name: "Page not found" })).toBeInTheDocument();
+    },
+  );
 
   it("renders a not-found page for unknown routes", async () => {
     await renderApp("/no-such-page");
     expect(await screen.findByRole("heading", { name: "Page not found" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Go to Jobs" })).toHaveAttribute("href", "/");
-  });
-
-  it("redirects a legacy repository path containing a percent sign without decoding twice", async () => {
-    const repoPath = String.raw`C:\repos\100%done`;
-    vi.mocked(fetchProjects).mockResolvedValue({
-      items: [{ id: "proj-1", name: "Percent", repoPaths: [repoPath] }],
-    } as never);
-
-    await renderApp(`/projects/${encodeURIComponent(repoPath)}/board`);
-
-    await waitFor(() => expect(screen.getByTestId("board")).toBeInTheDocument());
-    expect(fetchProjects).toHaveBeenCalledOnce();
-  });
-
-  it.each([
-    ["jobs", "/projects/id/proj-1/history?repo=C%3A%5Crepos%5Capi"],
-    ["cost", "/projects/id/proj-1/analytics?repo=C%3A%5Crepos%5Capi"],
-    ["chats", "/projects/id/proj-1/agents"],
-  ])("maps a legacy repository %s URL to the project view", async (suffix, to) => {
-    const repoPath = String.raw`C:\repos\api`;
-    vi.mocked(fetchProjects).mockResolvedValue({
-      items: [{ id: "proj-1", name: "Api", repoPaths: [repoPath] }],
-    } as never);
-    const { path } = await renderApp(`/projects/${encodeURIComponent(repoPath)}/${suffix}`);
-    await waitFor(() => expect(path()).toBe(to));
   });
 
   it("toggles terminal drawer on button click", async () => {

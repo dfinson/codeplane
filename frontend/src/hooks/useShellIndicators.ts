@@ -1,9 +1,8 @@
 import { useMemo } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { useStore } from "../store";
+import { LIVE_STATES } from "../lib/jobStates";
 import { useInbox } from "./useInbox";
-
-const LIVE_STATES = new Set(["preparing", "queued", "running", "waiting_for_approval", "review"]);
 
 /**
  * Badges for the navigation: open inbox items per Project (`""` is the total)

@@ -28,19 +28,17 @@ from backend.config import (
     CPLConfig,
     load_config,
 )
-from backend.models.api_schemas import (  # type: ignore[attr-defined]
+from backend.models.api_schemas import (
     ArtifactResponse,
     CreateJobResponse,
     DecisionResolution,
     DecisionResponse,
     HealthResponse,
-    HealthStatus,
     JobListResponse,
     JobResponse,
     SendMessageResponse,
     UpdateSettingsRequest,
     WorkspaceEntry,
-    WorkspaceEntryType,
     WorkspaceListResponse,
 )
 from backend.models.domain import (
@@ -51,9 +49,10 @@ from backend.models.domain import (
     SDKModelMismatchError,
     StateConflictError,
 )
+from backend.models.schemas.base import HealthStatus, WorkspaceEntryType
 from backend.persistence.tracker_operation_repo import TrackerOperationNotFoundError
 from backend.services.artifacts.artifact_service import ArtifactService
-from backend.services.auth.principals import agent_principal, has_operator_token
+from backend.services.auth.principals import has_operator_token
 from backend.services.git.git_service import GitError, GitService
 from backend.services.job.job_service import JobService
 from backend.services.settings_service import apply_settings_update, config_to_settings_response
@@ -294,8 +293,8 @@ def _register_job_tool(mcp: FastMCP, mcp_state: MCPState) -> None:
                         pin = await ExecutionProfileService(
                             ExecutionProfileRepository(session), config
                         ).resolve_for_job(profile_id)
-                    except ProfileNotFoundError:
-                        return {"error": f"Unknown execution profile {profile_id!r}"}
+                    except ProfileNotFoundError as exc:
+                        return {"error": f"Unknown execution profile {exc.args[0]!r}"}
                     except StateConflictError as exc:
                         return {"error": str(exc)}
                     explicit = {name for name, value in (("model", model), ("sdk", sdk)) if value is not None}
@@ -596,8 +595,6 @@ def _register_approval_tool(mcp: FastMCP, mcp_state: MCPState) -> None:
     ) -> McpToolResult:
         svc = mcp_state.decision_service
         request = _http_request(ctx)
-        if request is not None and agent_principal(request) is not None:
-            return {"error": "Forbidden: agent session tokens cannot manage approvals", "status": 403}
 
         if action == "list":
             if not job_id:

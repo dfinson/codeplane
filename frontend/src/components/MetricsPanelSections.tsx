@@ -1,12 +1,11 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useMemo } from "react";
 import {
-  ChevronDown, ChevronRight, Brain,
+  ChevronDown, ChevronRight,
   BookOpen, Zap,
 } from "lucide-react";
-import { fetchSidecarSessionMetrics, type ModelPricing, type SidecarSessionMetrics } from "../api/client";
+import type { ModelPricing } from "../api/client";
 import { Tooltip } from "./ui/tooltip";
 import { cn } from "../lib/utils";
-import { useStore } from "../store";
 import { SDK_COST_CONFIG } from "./metricsCostConfig";
 import { sumKnown } from "../lib/currency";
 import type {
@@ -262,62 +261,6 @@ export function SidecarSessionsSection({ sessions }: { sessions: SidecarSession[
             ))}
           </tbody>
         </table>
-      )}
-    </div>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// SidecarSessionJobMetrics (legacy — kept for backward compat, delegates to SidecarSessionsSection)
-// ---------------------------------------------------------------------------
-
-export function SidecarSessionJobMetrics({ jobId }: { jobId: string }) {
-  const [metrics, setMetrics] = useState<SidecarSessionMetrics | null>(null);
-  const [expanded, setExpanded] = useState(false);
-  const telemetryVersion = useStore((s) => s.telemetryVersions[jobId] ?? 0);
-  useEffect(() => {
-    fetchSidecarSessionMetrics()
-      .then(setMetrics)
-      .catch(() => {});
-  }, [jobId, telemetryVersion]);
-
-  const jobMetrics = metrics?.jobs?.[jobId];
-  if (!jobMetrics || jobMetrics.callCount === 0) return null;
-
-  const latencyColor = jobMetrics.avgLatencyMs > 5000
-    ? "text-red-400"
-    : jobMetrics.avgLatencyMs > 2000
-      ? "text-yellow-400"
-      : "text-green-400";
-
-  const hasTokens = jobMetrics.inputTokens > 0 || jobMetrics.outputTokens > 0;
-
-  return (
-    <div className="rounded-md border border-border overflow-hidden">
-      <button
-        className="flex w-full items-center gap-2 px-3 py-2 bg-muted/30 hover:bg-muted/50 transition-colors text-left"
-        onClick={() => setExpanded((c) => !c)}
-      >
-        {expanded ? <ChevronDown size={11} className="text-muted-foreground shrink-0" /> : <ChevronRight size={11} className="text-muted-foreground shrink-0" />}
-        <Brain size={12} className="text-purple-400 shrink-0" />
-        <span className="text-xs font-medium text-foreground">Sidecar Session</span>
-        <span className="ml-auto flex items-center gap-3 text-xs text-muted-foreground tabular-nums">
-          <span>{jobMetrics.callCount} calls</span>
-          {hasTokens && <span>{formatTokens(jobMetrics.inputTokens + jobMetrics.outputTokens)} tok</span>}
-          {(jobMetrics.costUsd ?? -1) > 0 && <span className="text-green-400">{formatUsd(jobMetrics.costUsd)}</span>}
-          <span className={latencyColor}>{formatDuration(jobMetrics.avgLatencyMs)} avg</span>
-          <span>{formatDuration(jobMetrics.totalLatencyMs)}</span>
-        </span>
-      </button>
-      {expanded && (
-        <div className="px-3 py-2 grid grid-cols-3 gap-2">
-          <CompactStat label="Calls" value={String(jobMetrics.callCount)} />
-          <CompactStat label="Avg Latency" value={formatDuration(jobMetrics.avgLatencyMs)} warn={jobMetrics.avgLatencyMs > 5000} />
-          <CompactStat label="Total Time" value={formatDuration(jobMetrics.totalLatencyMs)} />
-          {hasTokens && <CompactStat label="Input" value={formatTokens(jobMetrics.inputTokens)} />}
-          {hasTokens && <CompactStat label="Output" value={formatTokens(jobMetrics.outputTokens)} />}
-          {(jobMetrics.costUsd ?? -1) > 0 && <CompactStat label="Cost" value={formatUsd(jobMetrics.costUsd)} />}
-        </div>
       )}
     </div>
   );

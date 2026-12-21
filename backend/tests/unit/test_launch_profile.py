@@ -92,11 +92,10 @@ class TestRuntimeContract:
         assert restored.get("authMode") == "access_only"
         assert restored["passwordSource"] == {"kind": "not_required"}
 
-    def test_legacy_remote_profile_without_password_fails_closed(self) -> None:
+    def test_profile_without_auth_mode_is_rejected(self) -> None:
         data = _remote_profile().to_dict()
-        data["passwordSource"] = {"kind": "not_required"}
-        data.pop("authMode", None)
-        with pytest.raises(LaunchProfileInvalidError, match="auth|password"):
+        data.pop("authMode")
+        with pytest.raises(LaunchProfileInvalidError, match="authMode"):
             LaunchProfile.from_dict(data)
 
     def test_access_only_rejects_non_cloudflare_profile(self) -> None:

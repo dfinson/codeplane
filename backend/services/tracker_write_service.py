@@ -153,11 +153,7 @@ def _matches(operation: TrackerOperationResponse, approval: Decision) -> bool:
     if approval.job_id != operation.job_ref:
         return False
     action = _parse_action(approval)
-    if action is None:
-        return False
-    if operation.source_key == f"legacy:{approval.id}":
-        return bool(action == json.loads(_request(operation).proposed_action()))
-    return action == _action(operation)
+    return action is not None and action == _action(operation)
 
 
 def _snapshot(approval: Decision) -> TrackerDecisionSnapshot:
@@ -810,12 +806,6 @@ class TrackerWriteService:
         if self._worker is not None and not self._worker.done():
             raise StateConflictError("Tracker recovery must precede starting its worker")
         async with self._factory()() as session:
-            approvals = await TrackerOperationRepository(session).list_approvals()
-        for approval in approvals:
-            action = _parse_action(approval)
-            if action is not None and "operationId" not in action:
-                await self._import_legacy(approval, action)
-        async with self._factory()() as session:
             operations = await TrackerOperationRepository(session).list_states()
         for operation in operations:
             if operation.state == "dispatching":
@@ -824,43 +814,3 @@ class TrackerWriteService:
                 await self._provision(operation, create=False)
             if operation.decision_ref is not None:
                 await self._reject_extras(operation)
-
-    async def _import_legacy(self, approval: Decision, action: dict[str, Any]) -> None:
-        source_key = f"legacy:{approval.id}"
-        async with serialized_write(self._factory()) as session:
-            repo = TrackerOperationRepository(session)
-            if await repo.get_by_source_key(source_key) is not None:
-                return
-            try:
-                operation = await self._new_operation(
-                    session,
-                    approval.job_id,
-                    TrackerWriteRequest(
-                        action["trackerLinkId"],
-                        action["ticketRef"],
-                        TrackerWriteAction(action["action"]),
-                        action["value"],
-                    ),
-                    source_key=source_key,
-                    task_link_id=None,
-                )
-            except (TrackerResolutionError, TrackerAdapterError) as exc:
-                # Legacy JSON did not snapshot provider identity. Never invent or rebind missing routing.
-                log.warning(
-                    "tracker_legacy_import_missing_identity", decision_id=approval.id, error_type=type(exc).__name__
-                )
-                return
-            operation.decision_id = approval.id
-            operation.decision_ref = approval.id
-            operation.decision_snapshot = _snapshot(approval)
-            operation.created_at = approval.requested_at
-            if approval.resolution == DecisionResolution.approved:
-                operation.state = TrackerWriteState.uncertain
-                operation.error_code = "legacy_delivery_unknown"
-                operation.error_detail = "Legacy approved request has no durable dispatch history"
-                operation.completed_at = datetime.now(UTC)
-            elif approval.resolution == DecisionResolution.rejected:
-                operation.state = TrackerWriteState.rejected
-                operation.completed_at = approval.resolved_at or datetime.now(UTC)
-            created = await repo.create(operation)
-        await self._publish(created)

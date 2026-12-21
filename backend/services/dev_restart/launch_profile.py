@@ -128,16 +128,7 @@ class LaunchProfile:
     started_pid: int
     started_process_time: float
     written_at: str
-    auth_mode: str | None = None
-
-    @property
-    def effective_auth_mode(self) -> str:
-        """Missing legacy posture is inferred conservatively, never Access-only."""
-        if self.auth_mode is not None:
-            return self.auth_mode
-        if self.remote or self.password_source.kind != "not_required":
-            return "password"
-        return "local"
+    auth_mode: str
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -154,7 +145,7 @@ class LaunchProfile:
             "tunnelOrigin": self.tunnel_origin,
             "tunnelOriginReusable": self.tunnel_origin_reusable,
             "passwordSource": self.password_source.to_dict(),
-            "authMode": self.effective_auth_mode,
+            "authMode": self.auth_mode,
             "tunnelCredentialSource": self.tunnel_credential_source.to_dict(),
             "startedPid": self.started_pid,
             "startedProcessTime": self.started_process_time,
@@ -226,6 +217,7 @@ class LaunchProfile:
         started_pid = _require_int("startedPid")
         started_process_time = _require_number("startedProcessTime")
         written_at = _require_str("writtenAt")
+        auth_mode = _require_str("authMode")
 
         profile = LaunchProfile(
             schema_version=schema_version,
@@ -245,15 +237,15 @@ class LaunchProfile:
             started_pid=started_pid,
             started_process_time=started_process_time,
             written_at=written_at,
-            auth_mode=data.get("authMode"),
+            auth_mode=auth_mode,
         )
         profile.validate_combination()
         return profile
 
     def validate_combination(self) -> None:
         """Reject impossible local/remote field combinations (AC 5)."""
-        mode = self.effective_auth_mode
-        if not isinstance(mode, str) or mode not in {"local", "password", "access_only"}:
+        mode = self.auth_mode
+        if mode not in {"local", "password", "access_only"}:
             raise LaunchProfileInvalidError("invalid authMode")
         if mode == "access_only":
             if not self.remote or self.provider != "cloudflare":

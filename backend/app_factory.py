@@ -332,7 +332,7 @@ def _mount_spa_fallback(app: FastAPI) -> None:
     from starlette.responses import FileResponse
 
     from backend.services.auth.middleware import _is_https_request
-    from backend.services.auth.principals import issue_ui_session
+    from backend.services.auth.principals import is_browser_document_request, issue_ui_session
 
     _index_html = str(_FRONTEND_DIR / "index.html")
     _no_cache_headers = {
@@ -354,7 +354,8 @@ def _mount_spa_fallback(app: FastAPI) -> None:
             if candidate.is_file():
                 return FileResponse(str(candidate))
             index = FileResponse(_index_html, headers=_no_cache_headers)
-            issue_ui_session(request, index, secure=_is_https_request(request))
+            if is_browser_document_request(request):
+                issue_ui_session(request, index, secure=_is_https_request(request))
             return index
         return JSONResponse({"detail": "Not found"}, status_code=404)
 

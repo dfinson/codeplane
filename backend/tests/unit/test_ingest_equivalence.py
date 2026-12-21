@@ -3,8 +3,7 @@
 Drives the real ``NativeJsonlSource`` tail path and bundled Copilot/Claude mappings
 against recorded vendor JSONL and asserts the emitted canonical ``SessionEvent``
 stream carries the same dotted ``EventKind``s and the same salient payload/metadata
-fields the retired hand-rolled watchers produced. Version-1 replay explicitly uses
-the optional legacy implementation rather than fabricating a new-decoder checkpoint.
+fields the retired hand-rolled watchers produced.
 
 Claude fixtures are ported from the deleted ``test_claude_session_watcher.py``
 inline JSONL shapes (user / assistant-text / thinking / tool_use / tool_result).
@@ -244,67 +243,6 @@ class TestClaudeImportedEquivalence:
         assert completed.payload["tool_call_id"] == "tu_1"
         assert completed.payload["success"] is True
         assert completed.payload["result"] == "file contents here"
-
-    async def test_unconverted_legacy_reattach_preserves_checkpoint_without_replaying(
-        self,
-        claude_watcher: ClaudeSessionStateWatcher,
-        event_processor: AsyncMock,
-        db_session: async_sessionmaker[AsyncSession],
-        tmp_path: Path,
-    ) -> None:
-        """An old offset cannot be silently reinterpreted by the final parser."""
-        await _insert_job(db_session, "job-re", JobSource.claude_cli, "sess-re")
-        _prime(claude_watcher, "sess-re", "job-re")
-
-        jsonl = tmp_path / "sess-re.jsonl"
-        _write_jsonl(
-            jsonl,
-            [
-                {"type": "user", "message": {"content": "first"}},
-                {"type": "assistant", "message": {"content": [{"type": "text", "text": "second"}]}},
-                {"type": "last-prompt"},
-            ],
-        )
-
-        from backend.persistence.job_repo import JobRepository
-        from backend.services.ingest._base import _advance_prefix, _canonical_record
-
-        async with db_session() as session:
-            repo = JobRepository(session)
-            await repo.update_ingest_checkpoint(
-                "job-re",
-                {
-                    "version": 1,
-                    "record_count": 1,
-                    "external_session_id": "sess-re",
-                    "mapping_sha256": "retained-parser-identity",
-                    "prefix_sha256": _advance_prefix(
-                        bytes(32), _canonical_record({"type": "user", "message": {"content": "first"}})
-                    ).hex(),
-                },
-                1,
-            )
-            await session.commit()
-
-        await asyncio.wait_for(
-            claude_watcher._tail_traceforge_events(
-                "sess-re", "job-re", jsonl, initial_skip_count=1, finalize_on_raw=claude_watcher._raw_terminal
-            ),
-            timeout=10,
-        )
-
-        kinds = [
-            call.args[1].kind
-            for call in event_processor.process_event.call_args_list
-            if not call.kwargs.get("replay") and call.args[1].kind not in _CONTROL_PLANE_KINDS
-        ]
-        assert EventKind.message_user not in kinds
-        assert EventKind.message_assistant not in kinds
-        async with db_session() as session:
-            retained = await JobRepository(session).get_ingest_checkpoint("job-re")
-        assert retained["version"] == 1
-        assert retained["mapping_sha256"] == "retained-parser-identity"
-        assert "source" not in retained
 
 
 class TestCopilotImportedEquivalence:

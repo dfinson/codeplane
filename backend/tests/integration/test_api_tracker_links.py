@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from backend.tests.schema import create_schema
+from backend.tests.task_links import seed_task_job
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -266,7 +267,7 @@ class TestTrackerOperations:
                 tracker_ticket_ref="owner/repo#7",
                 prompt_override="Originating task",
             )
-            await TaskLinkRepository(session).set_job_id(task.id, "operation-job")
+            await seed_task_job(session, task.id, "operation-job")
         tool = self._mcp_tracker(session_factory, decision_service, service)
         caller = asyncio.create_task(
             tool(

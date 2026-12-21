@@ -24,26 +24,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/sidecar-sessions/metrics": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Sidecar Session Metrics
-         * @description Return sidecar session metrics (global + per-job).
-         */
-        get: operations["sidecar_session_metrics_api_sidecar_sessions_metrics_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/jobs/suggest-names": {
         parameters: {
             query?: never;
@@ -76,7 +56,7 @@ export interface paths {
         };
         /**
          * List Jobs
-         * @description List jobs with optional state filter and cursor pagination.
+         * @description List jobs with optional state, project and repository filters and cursor pagination.
          *
          *     Pass archived=true to list only archived jobs, archived=false to
          *     exclude them. Default (None) returns all jobs.
@@ -901,10 +881,10 @@ export interface paths {
         put?: never;
         /**
          * Resolve Decision
-         * @description Approve or reject a pending approval request.
+         * @description Approve or reject a pending decision.
          *
          *     Story 5.4 (AC #1): when an approval created for a gated chain's dependent
-         *     spawn (``proposed_action`` of the form ``"spawn_task:{task_link_id}"``) is
+         *     spawn (a version 1 ``spawn_task`` JSON ``proposed_action``) is
          *     approved, the deferred spawn is performed here and the new job is started.
          *     Rejection (AC #3) needs no extra handling — the TaskLink simply keeps
          *     ``job_id = None``, and a later dependency-satisfying event creates a fresh,
@@ -989,7 +969,8 @@ export interface paths {
          * @description Issue (or refresh) the human UI session cookie and return its CSRF token.
          *
          *     The served SPA also receives these cookies with ``index.html``; this
-         *     endpoint covers dev servers and expired cookies.
+         *     endpoint covers dev servers and expired cookies. Only a same-origin browser
+         *     fetch qualifies, so a plain HTTP client (an agent's shell tool) is refused.
          */
         get: operations["get_ui_session_api_auth_csrf_get"];
         put?: never;
@@ -1182,7 +1163,7 @@ export interface paths {
         };
         /**
          * List Repos
-         * @description List every Project-owned or legacy-registered repository path.
+         * @description List every Project-owned or config-registered repository path.
          */
         get: operations["list_repos_api_settings_repos_get"];
         put?: never;
@@ -2111,33 +2092,33 @@ export interface paths {
          * Preview Proxy
          * @description Reverse-proxy a request to a local development server.
          */
-        get: operations["preview_proxy_api_preview__port___path__delete"];
+        get: operations["preview_proxy_api_preview__port___path__put"];
         /**
          * Preview Proxy
          * @description Reverse-proxy a request to a local development server.
          */
-        put: operations["preview_proxy_api_preview__port___path__delete"];
+        put: operations["preview_proxy_api_preview__port___path__put"];
         /**
          * Preview Proxy
          * @description Reverse-proxy a request to a local development server.
          */
-        post: operations["preview_proxy_api_preview__port___path__delete"];
+        post: operations["preview_proxy_api_preview__port___path__put"];
         /**
          * Preview Proxy
          * @description Reverse-proxy a request to a local development server.
          */
-        delete: operations["preview_proxy_api_preview__port___path__delete"];
+        delete: operations["preview_proxy_api_preview__port___path__put"];
         options?: never;
         /**
          * Preview Proxy
          * @description Reverse-proxy a request to a local development server.
          */
-        head: operations["preview_proxy_api_preview__port___path__delete"];
+        head: operations["preview_proxy_api_preview__port___path__put"];
         /**
          * Preview Proxy
          * @description Reverse-proxy a request to a local development server.
          */
-        patch: operations["preview_proxy_api_preview__port___path__delete"];
+        patch: operations["preview_proxy_api_preview__port___path__put"];
         trace?: never;
     };
     "/api/jobs/{job_id}/share": {
@@ -2509,7 +2490,7 @@ export interface paths {
         head?: never;
         /**
          * Update Jira Credential Email
-         * @description Remediate a legacy Jira credential without reading or replacing its token.
+         * @description Set a Jira credential's account email without reading or replacing its token.
          */
         patch: operations["update_jira_credential_email_api_settings_credentials__credential_id__jira_email_patch"];
         trace?: never;
@@ -3096,23 +3077,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/workflows/resolve-default": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Resolve Default Recipe */
-        post: operations["resolve_default_recipe_api_workflows_resolve_default_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/workflows/revisions/{revision_id}": {
         parameters: {
             query?: never;
@@ -3399,23 +3363,6 @@ export interface paths {
         put?: never;
         /** Reported */
         post: operations["reported_api_gate__source_id__requests__request_id__observations_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/gate/{source_id}/invoke": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Legacy Invoke */
-        post: operations["legacy_invoke_api_gate__source_id__invoke_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4042,7 +3989,7 @@ export interface components {
          * ArtifactType
          * @enum {string}
          */
-        ArtifactType: "diff_snapshot" | "agent_summary" | "session_snapshot" | "session_log" | "agent_plan" | "telemetry_report" | "approval_history" | "agent_log" | "document" | "custom";
+        ArtifactType: "diff_snapshot" | "agent_summary" | "session_log" | "agent_plan" | "telemetry_report" | "approval_history" | "agent_log" | "document" | "custom";
         /** Body_transcribe_api_voice_transcribe_post */
         Body_transcribe_api_voice_transcribe_post: {
             /** Audio */
@@ -5979,8 +5926,6 @@ export interface components {
             costUsage: components["schemas"]["UsageAmount"][];
             /** Estimatedcostusd */
             estimatedCostUsd?: number | null;
-            /** Legacycostunverified */
-            legacyCostUnverified?: number | null;
             /**
              * Available
              * @default false
@@ -8546,14 +8491,6 @@ export interface components {
             /** Notes */
             notes?: string | null;
         };
-        /** ResolveDefaultRecipeRequest */
-        ResolveDefaultRecipeRequest: {
-            /**
-             * Planfirst
-             * @default false
-             */
-            planFirst: boolean;
-        };
         /**
          * ResolveGateRequest
          * @description Operator resolution for a sidecar gate verdict.
@@ -9222,42 +9159,6 @@ export interface components {
              */
             toolCallCount: number;
         };
-        /** SidecarSessionGlobalMetrics */
-        SidecarSessionGlobalMetrics: {
-            /** Totalcalls */
-            totalCalls: number;
-            /** Avglatencyms */
-            avgLatencyMs: number;
-            /** Activejobs */
-            activeJobs: number;
-            /** Poolsize */
-            poolSize: number;
-            /** Warmtokens */
-            warmTokens: number;
-        };
-        /** SidecarSessionJobMetrics */
-        SidecarSessionJobMetrics: {
-            /** Callcount */
-            callCount: number;
-            /** Avglatencyms */
-            avgLatencyMs: number;
-            /** Totallatencyms */
-            totalLatencyMs: number;
-            /** Inputtokens */
-            inputTokens: number;
-            /** Outputtokens */
-            outputTokens: number;
-            /** Costusd */
-            costUsd: number | null;
-        };
-        /** SidecarSessionMetricsResponse */
-        SidecarSessionMetricsResponse: {
-            global: components["schemas"]["SidecarSessionGlobalMetrics"];
-            /** Jobs */
-            jobs: {
-                [key: string]: components["schemas"]["SidecarSessionJobMetrics"];
-            };
-        };
         /**
          * SidecarSessionSummary
          * @description Per-session-kind cost/token summary for sidecar sessions within a job.
@@ -9567,8 +9468,6 @@ export interface components {
             disabledReason: string | null;
             /** Pendingapprovalids */
             pendingApprovalIds: string[];
-            /** Requireschainapproval */
-            requiresChainApproval: boolean;
             /** Sdk */
             sdk: string;
             /** Model */
@@ -11111,26 +11010,6 @@ export interface operations {
             };
         };
     };
-    sidecar_session_metrics_api_sidecar_sessions_metrics_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SidecarSessionMetricsResponse"];
-                };
-            };
-        };
-    };
     suggest_names_api_jobs_suggest_names_post: {
         parameters: {
             query?: never;
@@ -11171,6 +11050,8 @@ export interface operations {
                 limit?: number;
                 cursor?: string | null;
                 archived?: boolean | null;
+                projectId?: string | null;
+                repo?: string | null;
             };
             header?: never;
             path?: never;
@@ -14291,7 +14172,7 @@ export interface operations {
             };
         };
     };
-    preview_proxy_api_preview__port___path__delete: {
+    preview_proxy_api_preview__port___path__put: {
         parameters: {
             query?: never;
             header?: never;
@@ -14321,7 +14202,7 @@ export interface operations {
             };
         };
     };
-    preview_proxy_api_preview__port___path__delete: {
+    preview_proxy_api_preview__port___path__put: {
         parameters: {
             query?: never;
             header?: never;
@@ -14351,7 +14232,7 @@ export interface operations {
             };
         };
     };
-    preview_proxy_api_preview__port___path__delete: {
+    preview_proxy_api_preview__port___path__put: {
         parameters: {
             query?: never;
             header?: never;
@@ -14381,7 +14262,7 @@ export interface operations {
             };
         };
     };
-    preview_proxy_api_preview__port___path__delete: {
+    preview_proxy_api_preview__port___path__put: {
         parameters: {
             query?: never;
             header?: never;
@@ -14411,7 +14292,7 @@ export interface operations {
             };
         };
     };
-    preview_proxy_api_preview__port___path__delete: {
+    preview_proxy_api_preview__port___path__put: {
         parameters: {
             query?: never;
             header?: never;
@@ -14441,7 +14322,7 @@ export interface operations {
             };
         };
     };
-    preview_proxy_api_preview__port___path__delete: {
+    preview_proxy_api_preview__port___path__put: {
         parameters: {
             query?: never;
             header?: never;
@@ -16479,39 +16360,6 @@ export interface operations {
             };
         };
     };
-    resolve_default_recipe_api_workflows_resolve_default_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ResolveDefaultRecipeRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RecipeRevisionResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     get_recipe_revision_api_workflows_revisions__revision_id__get: {
         parameters: {
             query?: never;
@@ -17202,37 +17050,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    legacy_invoke_api_gate__source_id__invoke_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                source_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ExternalGateDecision"];
-                };
             };
             /** @description Validation Error */
             422: {

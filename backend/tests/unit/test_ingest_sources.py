@@ -735,7 +735,7 @@ class TestNativeReattach:
                     "emitted_event_count": 1,
                     "source": source_checkpoint,
                     "timestamp_anchor": identity.anchor.isoformat(),
-                    "output_contract": "codeplane-native-v1",
+                    "output_contract": "codeplane-native-v2",
                     "external_session_id": "sess-skip",
                     "mapping_sha256": identity.mapping_digest,
                     "prefix_sha256": _advance_prefix(

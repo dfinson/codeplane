@@ -61,9 +61,20 @@ class TabErrorBoundary extends Component<{ children: ReactNode }, { error: Error
 }
 
 
-export function JobDetailScreen() {
+interface JobDetailScreenProps {
+  /**
+   * Set when rendered inside another screen (Agents pane, board inspector),
+   * which owns the URL. Lifecycle actions then leave the user where they are
+   * instead of jumping to the board.
+   */
+  embeddedJobId?: string;
+}
+
+export function JobDetailScreen({ embeddedJobId }: JobDetailScreenProps = {}) {
   const [searchParams] = useSearchParams();
-  const { jobId } = useParams<{ jobId: string }>();
+  const params = useParams<{ jobId: string }>();
+  const embedded = embeddedJobId !== undefined;
+  const jobId = embeddedJobId ?? params.jobId;
   const navigate = useNavigate();
   const jobs = useStore(selectJobs);
   const job: JobSummary | undefined = jobId ? jobs[jobId] : undefined;
@@ -108,6 +119,7 @@ export function JobDetailScreen() {
   const projectBoardUrl = owningProject
     ? `/projects/id/${encodeURIComponent(owningProject.id)}/board`
     : "/";
+  const leaveAfter = useCallback((to: string) => { if (!embedded) navigate(to); }, [embedded, navigate]);
 
   useEffect(() => {
     if (!job?.projectId) {
@@ -324,7 +336,9 @@ export function JobDetailScreen() {
   }, [job, jobId, createTerminalSession]);
 
   // Open a job-scoped SSE connection for full event streaming (no suppression
-  // even when >20 active jobs). Closed automatically when navigating away.
+  // even when >20 active jobs). Embedded views need it too: the backend sends
+  // job-scoped-only kinds (transcript deltas, logs) only on this stream, and the
+  // store dedups events both streams deliver. Closed when the view unmounts.
   useSSE(jobId);
 
   useEffect(() => {
@@ -432,9 +446,9 @@ export function JobDetailScreen() {
       useStore.getState().upsertJobs([updated as JobSummary], readSeq);
       useStore.getState().patchJob(updated.id, { archivedAt: new Date().toISOString() });
       toast.success("Job canceled and cleaned up");
-      navigate(projectBoardUrl);
+      leaveAfter(projectBoardUrl);
     } catch (e) { toast.error(String(e)); }
-  }, [jobId, navigate, projectBoardUrl]);
+  }, [jobId, leaveAfter, projectBoardUrl]);
 
   const handleResume = useCallback(async () => {
     if (!jobId) return;
@@ -450,10 +464,10 @@ export function JobDetailScreen() {
         archivedAt: null,
       });
       toast.success(`Resumed: ${result.id}`);
-      navigate(`/jobs/${jobId}`);
+      leaveAfter(`/jobs/${jobId}`);
     } catch (e) { toast.error(String(e)); }
     finally { setActionLoading(false); }
-  }, [jobId, navigate]);
+  }, [jobId, leaveAfter]);
 
   const doDiscardJob = useCallback(async (toastMsg: string) => {
     if (!jobId) return;
@@ -462,9 +476,9 @@ export function JobDetailScreen() {
       await archiveJob(jobId);
       useStore.getState().patchJob(jobId, { resolution: "discarded", archivedAt: new Date().toISOString() });
       toast.success(toastMsg);
-      navigate(projectBoardUrl);
+      leaveAfter(projectBoardUrl);
     } catch (e) { toast.error(String(e)); }
-  }, [jobId, navigate, projectBoardUrl]);
+  }, [jobId, leaveAfter, projectBoardUrl]);
 
   const handleResolve = useCallback(async (action: "merge" | "smart_merge" | "create_pr" | "agent_merge") => {
     if (!jobId) return;
@@ -580,7 +594,7 @@ export function JobDetailScreen() {
     contextItems.push(job.repo && !job.observationOnly
       ? <Link
           key="repo"
-          to={`/projects/id/${encodeURIComponent(owningProject.id)}/repos/${encodeURIComponent(job.repo)}/jobs`}
+          to={`/projects/id/${encodeURIComponent(owningProject.id)}/history?${new URLSearchParams({ repo: job.repo })}`}
           className={linkClass}
         >
           {pathBasename(job.repo) || job.repo}
@@ -670,7 +684,7 @@ export function JobDetailScreen() {
       />
 
       {completeOpen && job && (
-        <CompleteJobDialog job={job} open onClose={() => setCompleteOpen(false)} onArchived={() => navigate(projectBoardUrl)} />
+        <CompleteJobDialog job={job} open onClose={() => setCompleteOpen(false)} onArchived={() => leaveAfter(projectBoardUrl)} />
       )}
 
       {/* Tab content — activity sidebar is scoped to Live tab only */}

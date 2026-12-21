@@ -1,4 +1,4 @@
-"""Immutable legacy admission transitions in the existing application event store."""
+"""Immutable execution admission transitions in the existing application event store."""
 
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ from backend.persistence.repository import BaseRepository
 _DECLARED = "execution.admission.declared"
 _ABANDONED = "execution.admission.abandoned"
 _STARTED = "execution.admission.start_reserved"
-_NAMESPACE = ("control", "legacy-admission")
+_NAMESPACE = ("control", "admission")
 
 
 def _identity(job_id: str, admission_id: str, kind: str) -> str:
@@ -27,7 +27,7 @@ def _identity(job_id: str, admission_id: str, kind: str) -> str:
         uuid.uuid5(
             uuid.NAMESPACE_URL,
             json.dumps(
-                ["codeplane-legacy-admission-v1", job_id, admission_id, kind],
+                ["codeplane-admission-v1", job_id, admission_id, kind],
                 separators=(",", ":"),
             ),
         )
@@ -41,7 +41,7 @@ def _trusted(event: SessionEvent, job_id: str) -> None:
         or event.metadata.namespace != _NAMESPACE
         or event.metadata.integration_binding_id is not None
     ):
-        raise StateConflictError("Legacy execution admission has untrusted provenance")
+        raise StateConflictError("Execution admission has untrusted provenance")
 
 
 class ExecutionAdmissionRepository(BaseRepository):
@@ -54,16 +54,16 @@ class ExecutionAdmissionRepository(BaseRepository):
     async def _require_managed(self, job_id: str) -> None:
         job = await JobRepository(self._session).get(job_id)
         if job is None or job.observation_only or job.source != JobSource.managed:
-            raise StateConflictError("Only managed Job admission may declare a legacy execution")
+            raise StateConflictError("Only managed Job admission may declare an execution")
 
     async def _declared(self, job_id: str, admission_id: str) -> ExecutionAdmission:
         event = await EventRepository(self._session).get(_identity(job_id, admission_id, _DECLARED))
         if event is None or event.kind != _DECLARED:
-            raise StateConflictError("Current legacy admission declaration is missing")
+            raise StateConflictError("Current admission declaration is missing")
         _trusted(event, job_id)
         admission = ExecutionAdmission.model_validate(event.payload)
         if admission.job_id != job_id or admission.id != admission_id:
-            raise StateConflictError("Legacy admission identity changed")
+            raise StateConflictError("Admission identity changed")
         return admission
 
     async def current(self, job_id: str) -> ExecutionAdmission | None:
@@ -85,7 +85,7 @@ class ExecutionAdmissionRepository(BaseRepository):
         if event.kind == _DECLARED:
             admission = ExecutionAdmission.model_validate(event.payload)
             if admission.job_id != job_id or event.id != _identity(job_id, admission.id, _DECLARED):
-                raise StateConflictError("Legacy admission declaration identity changed")
+                raise StateConflictError("Admission declaration identity changed")
             return admission
         abandoned_id = event.payload.get("admission_id")
         if (
@@ -95,14 +95,14 @@ class ExecutionAdmissionRepository(BaseRepository):
             or not isinstance(abandoned_id, str)
             or event.id != _identity(job_id, abandoned_id, _ABANDONED)
         ):
-            raise StateConflictError("Legacy admission retirement identity changed")
+            raise StateConflictError("Admission retirement identity changed")
         abandoned = await self._declared(job_id, abandoned_id)
         previous_id = abandoned.previous_admission_id
         if event.payload.get("restored_admission_id") != previous_id:
-            raise StateConflictError("Legacy admission rollback target changed")
+            raise StateConflictError("Admission rollback target changed")
         return await self._declared(job_id, previous_id) if previous_id is not None else None
 
-    async def declare_legacy(
+    async def declare(
         self,
         admission: ExecutionAdmission,
         *,
@@ -114,11 +114,11 @@ class ExecutionAdmissionRepository(BaseRepository):
             or admission.previous_admission_id != expected_current
             or (admission.origin == "creation" and expected_current is not None)
         ):
-            raise StateConflictError("Legacy admission changed before the Job transaction committed")
+            raise StateConflictError("Admission changed before the Job transaction committed")
         events = EventRepository(self._session)
         identity = _identity(admission.job_id, admission.id, _DECLARED)
         if await events.get(identity) is not None:
-            raise StateConflictError("Legacy admission identities cannot be reused")
+            raise StateConflictError("Admission identities cannot be reused")
         await events.append(
             new_event(
                 admission.job_id,
@@ -133,7 +133,7 @@ class ExecutionAdmissionRepository(BaseRepository):
     async def is_unstarted(self, admission: ExecutionAdmission) -> bool:
         """Only a recorded intent can prove an admission is still awaiting first start."""
         if await self.current(admission.job_id) != admission:
-            raise StateConflictError("Legacy admission changed before its start state was read")
+            raise StateConflictError("Admission changed before its start state was read")
         witness = await EventRepository(self._session).get(_identity(admission.job_id, admission.id, _STARTED))
         if witness is not None:
             _trusted(witness, admission.job_id)
@@ -142,7 +142,7 @@ class ExecutionAdmissionRepository(BaseRepository):
                 or witness.payload.get("admission_id") != admission.id
                 or not isinstance(witness.payload.get("contract_recorded"), bool)
             ):
-                raise StateConflictError("Legacy admission start witness is invalid")
+                raise StateConflictError("Admission start witness is invalid")
             return False
         if admission.start_intent is None:
             return False
@@ -158,12 +158,12 @@ class ExecutionAdmissionRepository(BaseRepository):
         return handle is None
 
     async def mark_started(self, admission: ExecutionAdmission, *, contract_recorded: bool) -> None:
-        """Record reserved start after the pin, or explicitly unrecorded legacy use."""
+        """Record reserved start after the pin, or explicitly without a recorded contract."""
         from backend.persistence.execution_contract_repo import _decode as decode_pin
         from backend.persistence.execution_contract_repo import _identity as pin_identity
 
         if await self.current(admission.job_id) != admission:
-            raise StateConflictError("Cannot start a replaced legacy admission")
+            raise StateConflictError("Cannot start a replaced admission")
         events = EventRepository(self._session)
         pin = await events.get(pin_identity(admission.job_id, admission.id))
         if contract_recorded:
@@ -171,14 +171,14 @@ class ExecutionAdmissionRepository(BaseRepository):
                 raise StateConflictError("A governed start witness requires its committed contract pin")
             decode_pin(pin, admission.job_id, admission.id)
         elif pin is not None:
-            raise StateConflictError("A recorded execution contract cannot become legacy-unrecorded")
+            raise StateConflictError("A recorded execution contract cannot become unrecorded")
         identity = _identity(admission.job_id, admission.id, _STARTED)
         payload = {"admission_id": admission.id, "contract_recorded": contract_recorded}
         previous = await events.get(identity)
         if previous is not None:
             _trusted(previous, admission.job_id)
             if previous.kind != _STARTED or previous.payload != payload:
-                raise StateConflictError("Legacy admission start evidence changed")
+                raise StateConflictError("Admission start evidence changed")
             return
         await events.append(
             new_event(
@@ -196,7 +196,7 @@ class ExecutionAdmissionRepository(BaseRepository):
             raise ValueError("Admission abandonment requires a recorded reason")
         current = await self.current(admission.job_id)
         if current != admission:
-            raise StateConflictError("Cannot abandon a replaced legacy admission")
+            raise StateConflictError("Cannot abandon a replaced admission")
         await EventRepository(self._session).append(
             new_event(
                 admission.job_id,

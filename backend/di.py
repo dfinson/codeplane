@@ -383,18 +383,12 @@ class RequestProvider(Provider):
         self,
         task_link_repo: TaskLinkRepository,
         project_service: ProjectService,
-        job_service: JobService,
-        job_repo: JobRepository,
-        decision_service: DecisionService,
         tracker_link_repo: TrackerLinkRepository,
         execution_service: TaskExecutionService,
     ) -> RecipeService:
         return RecipeService(
             task_link_repo,
             project_service,
-            job_service=job_service,
-            job_repo=job_repo,
-            decision_service=decision_service,
             tracker_link_repo=tracker_link_repo,
             execution_service=execution_service,
         )

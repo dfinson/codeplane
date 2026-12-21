@@ -9,6 +9,7 @@ Exercises:
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 from uuid import uuid4
@@ -16,6 +17,8 @@ from uuid import uuid4
 import pytest
 
 from backend.models.db import JobRow
+from backend.models.domain import TaskLinkState
+from backend.tests.task_links import seed_task_job
 from backend.tests.unit.test_ingest_sources import _TASK_ID
 from backend.tests.unit.test_ingest_sources import native_control_stack as native_control_stack
 
@@ -29,6 +32,18 @@ if TYPE_CHECKING:
     from backend.services.job.decision_service import DecisionService
 
     from .conftest import SeedJobFn
+
+
+def _spawn_action(task_link_id: str, predecessor_job_id: str, session_count: int) -> str:
+    return json.dumps(
+        {
+            "schemaVersion": 1,
+            "kind": "spawn_task",
+            "taskLinkId": task_link_id,
+            "predecessorJobId": predecessor_job_id,
+            "sessionCount": session_count,
+        }
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -214,7 +229,7 @@ class TestResolveApproval:
         tmp_path: object,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        """Story 5.4, AC #1: approving a `spawn_task:{task_link_id}` approval
+        """Story 5.4, AC #1: approving a version 1 ``spawn_task`` approval
         performs the deferred spawn and starts the new job."""
         import asyncio
         from pathlib import Path
@@ -254,19 +269,25 @@ class TestResolveApproval:
             created = await task_link_repo.upsert_many(
                 project.id,
                 [
+                    {"repo_path": repo_path, "story_node_id": "1-2-a", "depends_on": [], "epic_id": "epic-1"},
                     {
                         "repo_path": repo_path,
                         "story_node_id": "1-2-b",
-                        "depends_on": [],
+                        "depends_on": [f"{repo_path}::1-2-a"],
                         "epic_id": "epic-1",
-                    }
+                    },
                 ],
             )
+            await seed_task_job(session, created[0].id, job_id, state=TaskLinkState.completed)
             await session.commit()
-            dependent_link = created[0]
+            dependent_link = created[1]
+            parent = await session.get(JobRow, job_id)
+            assert parent is not None
 
         approval = await decision_service.create_request(
-            job_id, "Ready to spawn", proposed_action=f"spawn_task:{dependent_link.id}"
+            job_id,
+            "Ready to spawn",
+            proposed_action=_spawn_action(dependent_link.id, job_id, parent.session_count),
         )
 
         runtime_started = asyncio.Event()
@@ -312,7 +333,9 @@ class TestResolveApproval:
 
         monkeypatch.setattr(RecipeService, "spawn_approved_task_link", boom)
         job_id = await seed_job()
-        approval = await decision_service.create_request(job_id, "Ready to spawn", proposed_action="spawn_task:tl-x")
+        approval = await decision_service.create_request(
+            job_id, "Ready to spawn", proposed_action=_spawn_action("tl-x", job_id, 1)
+        )
 
         resp = await client.post(f"/api/decisions/{approval.id}/resolve", json={"resolution": "approved"})
 
@@ -361,7 +384,7 @@ class TestResolveApproval:
             dependent_link = created[0]
 
         approval = await decision_service.create_request(
-            job_id, "Ready to spawn", proposed_action=f"spawn_task:{dependent_link.id}"
+            job_id, "Ready to spawn", proposed_action=_spawn_action(dependent_link.id, job_id, 1)
         )
 
         resp = await client.post(

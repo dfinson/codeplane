@@ -124,7 +124,7 @@ function JobReviewPanel({ jobId }: { jobId: string }) {
     <p className="text-xs text-muted-foreground">Review records retain rationale only. They neither approve execution, merge code, create a PR nor update a tracker.</p>
     <p className="text-sm">Delivery: {job?.resolution ?? "Unresolved"}. Merge and PR remain separate actions.</p>
     {run ? <p className="text-xs">{run.snapshot.definition.name} / revision {run.snapshot.revision} / run {run.runNumber}: {run.state}</p> :
-      <p className="text-xs text-muted-foreground">{run === undefined ? "Reading Job identity..." : "Legacy Job: no recipe identity is invented."}</p>}
+      <p className="text-xs text-muted-foreground">{run === undefined ? "Reading Job identity..." : "No recipe run: this Job was started without a recipe."}</p>}
     <fieldset disabled={busy || pendingRequest.current !== null} className="space-y-2">
       <legend className="text-sm font-medium">Select retained attempt evidence (up to 20)</legend>
       {steps?.items.map((step) => <label key={step.id} className="flex items-start gap-2 text-xs">

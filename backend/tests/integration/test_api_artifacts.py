@@ -254,30 +254,30 @@ class TestDownloadArtifact:
 @pytest.fixture
 def download_homes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Path]:
     import backend.config as config
-    import backend.services.artifacts.artifact_service as mod
 
     home = tmp_path / "home"
     active = tmp_path / "configured" / "artifacts"
-    legacy = home / ".codeplane" / "artifacts"
-    for root in (active, legacy):
+    default = home / ".codeplane" / "artifacts"
+    for root in (active, default):
         root.mkdir(parents=True)
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
     monkeypatch.setenv("CODEPLANE_HOME", str(active.parent))
     monkeypatch.setattr(config, "_codeplane_dir", None)
-    monkeypatch.setattr(mod, "_ARTIFACTS_BASE", legacy, raising=False)
-    return {"active": active, "legacy": legacy}
+    return {"active": active, "default": default}
 
 
 class TestArtifactHomeDownloads:
-    @pytest.mark.parametrize("location", ["active", "legacy", "default"])
+    @pytest.mark.parametrize("location", ["active", "default"])
     async def test_persisted_downloads_preserve_bytes_and_metadata_without_migration(
         self, location, download_homes, client, seed_job, session_factory, monkeypatch
     ):
+        import backend.config as config
         from backend.persistence.artifact_repo import ArtifactRepository
 
         if location == "default":
             monkeypatch.delenv("CODEPLANE_HOME")
-        root = download_homes["legacy" if location == "default" else location]
+            monkeypatch.setattr(config, "_codeplane_dir", None)
+        root = download_homes[location]
         job_id = await seed_job(job_id="job-owner")
         path = root / job_id / "art-1-output.txt"
         path.parent.mkdir()
@@ -295,38 +295,32 @@ class TestArtifactHomeDownloads:
         assert persisted is not None
         assert persisted.disk_path == str(path)
         assert persisted.size_bytes == len(before)
-        if location == "legacy":
-            assert list(download_homes["active"].rglob("*")) == []
 
-    @pytest.mark.parametrize("location", ["active", "legacy"])
     async def test_missing_persisted_files_and_unknown_ids_remain_404(
-        self, location, download_homes, client, seed_job, session_factory
+        self, download_homes, client, seed_job, session_factory
     ):
         job_id = await seed_job(job_id="job-owner")
-        path = download_homes[location] / job_id / "art-1-missing.txt"
+        path = download_homes["active"] / job_id / "art-1-missing.txt"
         await _insert_artifact(session_factory, job_id=job_id, disk_path=str(path))
         response = await client.get("/api/artifacts/art-1")
         assert response.status_code == 404
         assert response.json()["detail"] == "Artifact file missing from disk"
         assert (await client.get("/api/artifacts/unregistered")).status_code == 404
 
-    @pytest.mark.parametrize(
-        "escape", ["arbitrary", "traversal", "active_symlink", "legacy_symlink", "wrong_job", "wrong_artifact"]
-    )
-    async def test_persisted_record_does_not_authorize_unbounded_or_other_legacy_files(
+    @pytest.mark.parametrize("escape", ["arbitrary", "traversal", "symlink", "default_home"])
+    async def test_persisted_record_does_not_authorize_unbounded_or_foreign_files(
         self, escape, download_homes, client, seed_job, session_factory, tmp_path
     ):
         job_id = await seed_job(job_id="job-owner")
         outside = tmp_path / "outside.txt"
         outside.write_text("must not be served", encoding="utf-8")
-        legacy = download_homes["legacy"]
+        active = download_homes["active"]
         if escape == "arbitrary":
             path = outside
         elif escape == "traversal":
-            path = legacy / ".." / ".." / ".." / outside.name
-        elif escape in {"active_symlink", "legacy_symlink"}:
-            root = download_homes["active" if escape == "active_symlink" else "legacy"]
-            path = root / job_id / "art-1-output.txt"
+            path = active / ".." / ".." / outside.name
+        elif escape == "symlink":
+            path = active / job_id / "art-1-output.txt"
             target_dir = tmp_path / "outside-dir"
             target_dir.mkdir()
             (target_dir / path.name).write_text("must not be served", encoding="utf-8")
@@ -337,9 +331,9 @@ class TestArtifactHomeDownloads:
             else:
                 path.parent.symlink_to(target_dir, target_is_directory=True)
         else:
-            path = legacy / ("another-job" if escape == "wrong_job" else job_id)
+            path = download_homes["default"] / job_id
             path.mkdir()
-            path /= "art-other-output.txt" if escape == "wrong_artifact" else "art-1-output.txt"
+            path /= "art-1-output.txt"
             path.write_text("another artifact", encoding="utf-8")
         await _insert_artifact(session_factory, job_id=job_id, disk_path=str(path))
         response = await client.get("/api/artifacts/art-1")

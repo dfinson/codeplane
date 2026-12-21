@@ -9,7 +9,7 @@ import type { JobSummary } from "../../store";
 
 vi.mock("../../api/client", () => ({
   fetchJobs: vi.fn(),
-  fetchProjects: vi.fn().mockResolvedValue({ items: [] }),
+  fetchProjects: vi.fn().mockResolvedValue({ items: [{ id: "p1", name: "One", repoPaths: ["/repos/test", "/repos/other"] }] }),
 }));
 
 function render(ui: ReactElement) {
@@ -63,6 +63,22 @@ describe("HistoryScreen", () => {
 
     await waitFor(() => {
       expect(fetchJobs).toHaveBeenCalledWith({ state: "review,completed,failed,canceled", limit: 100, archived: true });
+    });
+  });
+
+  it("asks the server for the project and repo in scope", async () => {
+    vi.mocked(fetchJobs).mockResolvedValue({ items: [], cursor: null, hasMore: false } as any);
+
+    render(
+      <MemoryRouter initialEntries={["/projects/id/p1/history?repo=%2Frepos%2Ftest"]}>
+        <HistoryScreen />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(fetchJobs).toHaveBeenLastCalledWith({
+        state: "review,completed,failed,canceled", limit: 100, archived: true, projectId: "p1", repo: "/repos/test",
+      });
     });
   });
 

@@ -235,7 +235,7 @@ function starterDefinition(): RecipeDefinition {
   return {
     name: "Implementation with command check",
     description:
-      "An explicit command-check definition. Compatibility agent verification remains a separate choice.",
+      "An explicit command-check definition: implement, run a declared check, then human review.",
     kind: "recipe",
     parameters: {
       request: {
@@ -450,7 +450,7 @@ export function RecipeDefinitionEditor() {
           history.items.some((item) => item.definitionId !== definitionId)
         ) {
           throw new Error(
-            "Recipe response belongs to another definition. Reload this definition.",
+            "Workflow response belongs to another definition. Reload this definition.",
           );
         }
         adoptDraft(loaded);
@@ -822,10 +822,10 @@ export function RecipeDefinitionEditor() {
   if (!definition)
     return (
       <div className="mx-auto max-w-3xl space-y-3 p-4">
-        {busy ? <p role="status">Loading recipe...</p> : errorBanner}
+        {busy ? <p role="status">Loading workflow...</p> : errorBanner}
         {!busy && (
           <Button variant="secondary" onClick={() => navigate("/workflows")}>
-            Open recipe library
+            Open workflow library
           </Button>
         )}
       </div>
@@ -836,7 +836,7 @@ export function RecipeDefinitionEditor() {
       <header className="flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-0 flex-1">
           <h1 className="break-words text-xl font-semibold">
-            {definition.name || "Untitled recipe"}
+            {definition.name || "Untitled workflow"}
           </h1>
           <p className="mt-1 text-[0.8125rem] text-muted-foreground">
             {definition.description || "Configure work, not an execution."}
@@ -912,7 +912,7 @@ export function RecipeDefinitionEditor() {
       )}
       <div className="flex flex-wrap items-center gap-2">
         <select
-          aria-label="Recipe library"
+          aria-label="Workflow library"
           className={`${inputStyle} sm:max-w-md`}
           value={draft?.id ?? ""}
           disabled={busy}
@@ -960,7 +960,7 @@ export function RecipeDefinitionEditor() {
       >
         <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_12rem]">
           <Input
-            aria-label="Recipe name"
+            aria-label="Workflow name"
             value={definition.name}
             onChange={(event) =>
               change({ ...definition, name: event.target.value })
@@ -978,12 +978,12 @@ export function RecipeDefinitionEditor() {
                 change({ ...definition, kind: event.target.value });
             }}
           >
-            <option value="recipe">Recipe</option>
+            <option value="recipe">Workflow</option>
             <option value="block">Reusable block</option>
           </select>
         </div>
         <Input
-          aria-label="Recipe description"
+          aria-label="Workflow description"
           value={definition.description}
           onChange={(event) =>
             change({ ...definition, description: event.target.value })
@@ -991,7 +991,7 @@ export function RecipeDefinitionEditor() {
         />
         <div className="grid items-start gap-4 md:grid-cols-[270px_minmax(0,1fr)]">
           <aside className="min-w-0 rounded-lg border border-border bg-card p-3">
-            <h2 className="mb-3 text-sm font-semibold">Recipe steps</h2>
+            <h2 className="mb-3 text-sm font-semibold">Workflow steps</h2>
             <div className="space-y-2">
               {steps.map((step) => (
                 <button
@@ -1625,7 +1625,7 @@ export function RecipeDefinitionEditor() {
                           }}
                         >
                           <option value="">Unbound</option>
-                          <option value="parameter">Recipe parameter</option>
+                          <option value="parameter">Workflow parameter</option>
                           <option value="output">Exact step output</option>
                           <option value="literal">Literal JSON value</option>
                         </select>
@@ -2128,7 +2128,7 @@ export function RecipeDefinitionEditor() {
         </div>
         <details className="rounded-lg border border-border bg-card p-4">
           <summary className="cursor-pointer text-sm font-semibold">
-            Recipe inputs and reusable block outputs
+            Workflow inputs and reusable block outputs
           </summary>
           <div className="mt-3 space-y-3">
             {Object.entries(definition.parameters ?? {}).map(

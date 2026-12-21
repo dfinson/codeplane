@@ -24,6 +24,7 @@ from backend.persistence.job_repo import JobRepository
 from backend.persistence.project_repo import ProjectRepository
 from backend.persistence.task_link_repo import TaskLinkRepository
 from backend.services.task_execution_service import TaskExecutionService
+from backend.tests.task_links import seed_task_job
 
 if TYPE_CHECKING:
     from unittest.mock import AsyncMock
@@ -152,7 +153,7 @@ class TestJobCompletionSpawnsTaskLinks:
             second_link = next(link for link in created if link.story_node_id == "1-2-second")
 
             await _seed_completed_job(session, "job-first", repo_path, project.id)
-            await task_link_repo.set_job_id(first_link.id, "job-first")
+            await seed_task_job(session, first_link.id, "job-first")
             await session.commit()
 
         execution = TaskExecutionService(session_factory, config, git_service=mock_git_service)

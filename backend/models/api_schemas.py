@@ -1,8 +1,7 @@
 """Pydantic request/response schemas — single source of truth for the API contract.
 
 Base model, enums, and telemetry schemas live in ``backend.models.schemas``
-sub-modules for navigability. Everything is re-exported here so existing
-``from backend.models.api_schemas import X`` imports continue to work.
+sub-modules; import them from their defining module.
 """
 
 from __future__ import annotations
@@ -23,42 +22,20 @@ from backend.models.domain import (  # noqa: TC001 — Pydantic resolves annotat
     Preset,
     Resolution,
 )
-
-# Domain-grouped sub-modules — canonical definitions for base types and telemetry.
-# Re-exported here for backward compatibility.
-from backend.models.schemas.base import *  # noqa: E402,F401,F403
-from backend.models.schemas.external_gate import *  # noqa: E402,F401,F403
-from backend.models.schemas.integrations import *  # noqa: E402,F401,F403
-from backend.models.schemas.metrics import *  # noqa: E402,F401,F403
-from backend.models.schemas.recipes import *  # noqa: E402,F401,F403
-from backend.models.schemas.reviews import *  # noqa: E402,F401,F403
-from backend.models.schemas.telemetry import *  # noqa: E402,F401,F403
-from backend.models.schemas.tracker_operations import (
-    ReconcileTrackerOperationRequest as ReconcileTrackerOperationRequest,
+from backend.models.schemas.base import (
+    ArtifactType,
+    CamelModel,
+    DiffFileStatus,
+    DiffLineType,
+    ExecutionPhase,
+    HealthStatus,
+    LogLevel,
+    ResolutionAction,
+    WorkspaceEntryType,
 )
-from backend.models.schemas.tracker_operations import (
-    RetryTrackerOperationRequest as RetryTrackerOperationRequest,
-)
-from backend.models.schemas.tracker_operations import (
-    TrackerDecisionSnapshot as TrackerDecisionSnapshot,
-)
-from backend.models.schemas.tracker_operations import (
-    TrackerOperationListResponse as TrackerOperationListResponse,
-)
-from backend.models.schemas.tracker_operations import (
-    TrackerOperationResponse as TrackerOperationResponse,  # noqa: TC001 -- Pydantic resolves this at runtime.
-)
-from backend.models.schemas.tracker_operations import (
-    TrackerOperationState as TrackerOperationState,
-)
-from backend.models.schemas.tracker_operations import (
-    TrackerProviderReceipt as TrackerProviderReceipt,
-)
-from backend.models.schemas.tracker_operations import (
-    TrackerReconciliation as TrackerReconciliation,
-)
-from backend.models.schemas.tracker_operations import (
-    TrackerTargetKind as TrackerTargetKind,
+from backend.models.schemas.recipes import (  # noqa: TC001 - Pydantic resolves annotations at runtime.
+    RecipeRunResponse,
+    RecipeSelection,
 )
 from backend.models.session_event import EventMetadata  # noqa: TC001 - Pydantic resolves annotations at runtime.
 from backend.models.usage import UsageAmount  # noqa: TC001 - Pydantic resolves annotations at runtime.
@@ -71,6 +48,9 @@ if TYPE_CHECKING:
 
 
 class CreateJobRequest(CamelModel):
+    # Unknown keys fail loudly so a misspelled or retired field never silently changes what launches.
+    model_config = ConfigDict(extra="forbid")
+
     repo: str
     prompt: str
     project_id: str | None = None
@@ -340,7 +320,7 @@ class JobResponse(CamelModel):
     mode: JobMode = JobMode.standard
     total_cost_usd: float | None = None
     cost_usage: list[UsageAmount] | None = None
-    """Source-typed cost totals. The legacy total_cost_usd field alone proves no currency."""
+    """Source-typed cost totals. The bare total_cost_usd field alone proves no currency."""
     total_tokens: int | None = None
     input_tokens: int | None = None
     output_tokens: int | None = None
@@ -805,7 +785,6 @@ class TaskLinkInspectionResponse(CamelModel):
     can_start: bool
     disabled_reason: str | None
     pending_approval_ids: list[str]
-    requires_chain_approval: bool
     sdk: str
     model: str | None
     preset: Preset
@@ -1557,7 +1536,7 @@ class StoryBlock(CamelModel):
     level: int | None = None  # heading depth (2 = ##, 3 = ###)
     # Beat fields
     beat_kind: str | None = None  # decide | backtrack | insight | verify
-    # Reference fields (coerce int→str for legacy cached payloads)
+    # Reference fields (span ids are integer telemetry_spans keys, serialized as str)
     span_id: str | None = None
 
     @field_validator("span_id", mode="before")

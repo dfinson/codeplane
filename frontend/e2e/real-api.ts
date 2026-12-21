@@ -16,6 +16,12 @@ import { expect } from "@playwright/test";
 export const BASE_URL = process.env.CODEPLANE_E2E_BASE_URL ?? "http://127.0.0.1:8080";
 
 /** A short random suffix so every run seeds distinct prompts, names and repos. */
+/** Accessible-name matcher for a job's Kanban card ("Job: <title or id>, <state>"). */
+export function boardCardName(job: RealJob): RegExp {
+  const label = (job.title || job.id).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`^Job: ${label}, `);
+}
+
 export function uniqueSuffix(): string {
   return randomBytes(4).toString("hex");
 }
@@ -43,7 +49,6 @@ export interface RealJob {
   title?: string | null;
   state: string;
   parentJobId?: string | null;
-  chatId?: string | null;
   worktreePath?: string | null;
   archivedAt?: string | null;
 }
@@ -200,24 +205,6 @@ export async function createReviewJobWithDiff(label: string): Promise<{
   return { job, projectId, repo, suffix };
 }
 
-export interface RealChat {
-  id: string;
-  title: string;
-  projectId: string | null;
-}
-
-export async function createChat(title: string, projectId: string): Promise<RealChat> {
-  return api<RealChat>("POST", "/chats", { title, projectId }, 201);
-}
-
-export async function postChatMessage(chatId: string, content: string): Promise<void> {
-  await api("POST", `/chats/${encodeURIComponent(chatId)}/messages`, { role: "user", content }, 201);
-}
-
-/** Launch a job from a chat; the backend stores the chat id on the job. */
-export async function launchChatJob(chatId: string, repo: string): Promise<RealJob> {
-  return api<RealJob>("POST", `/chats/${encodeURIComponent(chatId)}/launch-job`, { repo }, 201);
-}
 
 /** Create and publish a recipe or block definition; returns the published revision id. */
 export async function publishRecipe(definition: Record<string, unknown>): Promise<string> {
@@ -232,7 +219,7 @@ export async function publishRecipe(definition: Record<string, unknown>): Promis
 }
 
 export async function createRecipeJob(repo: string, prompt: string, revisionId: string): Promise<RealJob> {
-  return api<RealJob>("POST", "/jobs", { repo, prompt, recipe: { revisionId } }, 201);
+  return api<RealJob>("POST", "/jobs", { repo, prompt, workflow: { revisionId } }, 201);
 }
 
 export interface RecipeStepInstance {

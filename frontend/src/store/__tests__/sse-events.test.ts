@@ -1,4 +1,6 @@
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, vi } from "vitest";
+import { queryClient } from "../../lib/queryClient";
+import { INBOX_QUERY_KEY } from "../../lib/queryKeys";
 import {
   beginJobRead,
   resetJobReadOrder,
@@ -796,7 +798,7 @@ describe("dispatchSSEEvent — additional events", () => {
     expect(selectJobTranscript("job-1")(useStore.getState())).toHaveLength(1);
   });
 
-  it("keeps distinct events that share a legacy sequence value", () => {
+  it("keeps distinct events that share a sequence value", () => {
     useStore.getState().dispatchSSEEvent("message.assistant", {
       jobId: "job-1",
       eventId: "evt-1",
@@ -1020,6 +1022,69 @@ describe("snapshot SSE event", () => {
   });
 });
 
+describe("open decision count", () => {
+  const requested = (approvalId: string, extra: Record<string, unknown> = {}) =>
+    useStore.getState().dispatchSSEEvent("permission.requested", {
+      approvalId,
+      jobId: "job-1",
+      description: "Run tests",
+      ...extra,
+    });
+  const resolved = (approvalId: string) =>
+    useStore.getState().dispatchSSEEvent("permission.resolved", {
+      approvalId,
+      jobId: "job-1",
+      resolution: "approved",
+      timestamp: "2025-01-01T00:01:00Z",
+    });
+  const count = () => useStore.getState().jobs["job-1"]?.openDecisionCount;
+
+  beforeEach(() => {
+    useStore.setState({ jobs: { "job-1": makeJob({ id: "job-1", state: "waiting_for_approval" }) } });
+  });
+
+  it("rises on a new decision and falls when it is resolved", () => {
+    requested("a-1");
+    requested("a-2", { batchManaged: true });
+    expect(count()).toBe(2);
+    resolved("a-1");
+    expect(count()).toBe(1);
+  });
+
+  it("ignores a replayed request and a repeated resolution", () => {
+    requested("a-1");
+    requested("a-1");
+    expect(count()).toBe(1);
+    resolved("a-1");
+    resolved("a-1");
+    expect(count()).toBe(0);
+  });
+
+  it("never drops below zero", () => {
+    resolved("unknown");
+    expect(count()).toBe(0);
+  });
+
+  it("derives counts from pending rows in a snapshot", () => {
+    const pending = (id: string) => ({
+      id,
+      jobId: "job-1",
+      description: "Pending",
+      proposedAction: null,
+      requestedAt: "2025-01-01T00:00:00Z",
+      resolvedAt: null,
+      resolution: null,
+      requiresExplicitApproval: false,
+    });
+    useStore.getState().dispatchSSEEvent("snapshot", {
+      jobs: [makeJob({ id: "job-1", state: "waiting_for_approval" }), makeJob({ id: "job-2" })],
+      pendingApprovals: [pending("a-1"), pending("a-2")],
+    });
+    expect(count()).toBe(2);
+    expect(useStore.getState().jobs["job-2"]?.openDecisionCount).toBe(0);
+  });
+});
+
 // ---- Empty selector sentinels ---------------------------------------------
 
 describe("selector sentinels", () => {
@@ -1236,5 +1301,31 @@ describe("orchestration events", () => {
     const feed = selectOrchestrationEvents("job-1")(useStore.getState());
     expect(feed.map((entry) => entry.id)).toEqual(["ev-old", "ev-shared", "ev-live"]);
     expect(feed[0]!.payload).toEqual({ childJobId: "c", origin: "follow_up", taskLinkId: null });
+  });
+});
+
+describe("inbox invalidation", () => {
+  it("coalesces a burst of inbox-affecting events into one refetch and ignores unrelated events", async () => {
+    // Let any refresh scheduled by earlier tests (on real timers) fire first.
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    vi.useFakeTimers();
+    const invalidate = vi.spyOn(queryClient, "invalidateQueries").mockResolvedValue();
+    try {
+      const dispatch = useStore.getState().dispatchSSEEvent;
+      dispatch("telemetry.updated", { jobId: "job-1", totalCostUsd: 1 });
+      dispatch("diff.updated", { jobId: "job-1", changedFiles: [] });
+      vi.runAllTimers();
+      expect(invalidate).not.toHaveBeenCalled();
+
+      dispatch("permission.requested", { jobId: "job-1", approvalId: "a1", description: "x" });
+      dispatch("job.state_changed", { jobId: "job-1", newState: "running" });
+      dispatch("tracker.operation_updated", {});
+      vi.runAllTimers();
+      expect(invalidate).toHaveBeenCalledTimes(1);
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: INBOX_QUERY_KEY });
+    } finally {
+      invalidate.mockRestore();
+      vi.useRealTimers();
+    }
   });
 });

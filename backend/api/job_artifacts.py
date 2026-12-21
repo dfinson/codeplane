@@ -24,7 +24,6 @@ from backend.models.api_schemas import (
     LogListResponse,
     PlanStepPayload,
     ProgressHeadlinePayload,
-    ResolutionAction,
     ResolveJobRequest,
     ResolveJobResponse,
     RestoreRequest,
@@ -42,6 +41,7 @@ from backend.models.api_schemas import (
 )
 from backend.models.domain import JobState, Resolution
 from backend.models.events import TRANSCRIPT_KINDS, EventKind
+from backend.models.schemas.base import ResolutionAction
 from backend.persistence.decision_repo import DecisionRepository
 from backend.persistence.event_repo import EventRepository
 from backend.persistence.story_version_repo import StoryVersionRepository

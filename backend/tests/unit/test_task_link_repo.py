@@ -230,63 +230,8 @@ class TestCreateManual:
         assert second.chain_root_id == second.id
 
 
-class TestSetJobIdAndGetByJobId:
-    """Story 4.5: guarded job_id assignment (AC #3) and completion lookup (AC #1)."""
-
-    @pytest.mark.asyncio
-    async def test_set_job_id_persists_and_returns_updated_task_link(self, session: AsyncSession) -> None:
-        project_id = await _make_project(session)
-        repo = TaskLinkRepository(session)
-
-        created = await repo.upsert_many(
-            project_id,
-            [{"repo_path": "/repo/a", "story_node_id": "1-1-task", "depends_on": [], "epic_id": None}],
-        )
-        await session.commit()
-        task_link_id = created[0].id
-        await _make_job(session, "job-123")
-
-        updated = await repo.set_job_id(task_link_id, "job-123")
-        await session.commit()
-
-        assert updated is not None
-        assert updated.job_id == "job-123"
-
-        listed = await repo.list_by_project(project_id)
-        assert listed[0].job_id == "job-123"
-
-    @pytest.mark.asyncio
-    async def test_set_job_id_is_a_no_op_once_already_set(self, session: AsyncSession) -> None:
-        project_id = await _make_project(session)
-        repo = TaskLinkRepository(session)
-
-        created = await repo.upsert_many(
-            project_id,
-            [{"repo_path": "/repo/a", "story_node_id": "1-1-task", "depends_on": [], "epic_id": None}],
-        )
-        await session.commit()
-        task_link_id = created[0].id
-        await _make_job(session, "job-123")
-        await _make_job(session, "job-456")
-
-        first = await repo.set_job_id(task_link_id, "job-123")
-        await session.commit()
-        assert first is not None and first.job_id == "job-123"
-
-        # Second attempt with a different job id must be rejected — a
-        # TaskLink is never spawned a second time (Story 4.5, AC #3).
-        second = await repo.set_job_id(task_link_id, "job-456")
-        await session.commit()
-        assert second is None
-
-        listed = await repo.list_by_project(project_id)
-        assert listed[0].job_id == "job-123"
-
-    @pytest.mark.asyncio
-    async def test_set_job_id_returns_none_for_missing_row(self, session: AsyncSession) -> None:
-        repo = TaskLinkRepository(session)
-        result = await repo.set_job_id("does-not-exist", "job-1")
-        assert result is None
+class TestGetByJobId:
+    """Story 4.5: completion lookup (AC #1)."""
 
     @pytest.mark.asyncio
     async def test_get_by_job_id_finds_matching_row(self, session: AsyncSession) -> None:
@@ -299,7 +244,8 @@ class TestSetJobIdAndGetByJobId:
         )
         await session.commit()
         await _make_job(session, "job-123")
-        await repo.set_job_id(created[0].id, "job-123")
+        assert await repo.claim_ready(created[0].id) is not None
+        assert await repo.attach_claimed_job(created[0].id, "job-123") is not None
         await session.commit()
 
         found = await repo.get_by_job_id("job-123")
@@ -345,8 +291,8 @@ class TestTaskLinkLifecycle:
             )
         )[0]
 
-        claimed = await repo.claim_ready_and_commit(task_link.id)
-        duplicate_claim = await repo.claim_ready_and_commit(task_link.id)
+        claimed = await repo.claim_ready(task_link.id)
+        duplicate_claim = await repo.claim_ready(task_link.id)
         assert claimed is not None and claimed.state == TaskLinkState.starting
         assert duplicate_claim is None
 
@@ -355,45 +301,6 @@ class TestTaskLinkLifecycle:
         assert attached is not None
         assert attached.job_id == "job-claimed"
         assert attached.state == TaskLinkState.running
-
-    @pytest.mark.asyncio
-    async def test_recover_claim_rolls_back_pending_job_and_restores_ready_state(
-        self,
-        session: AsyncSession,
-    ) -> None:
-        project_id = await _make_project(session)
-        repo = TaskLinkRepository(session)
-        task_link = (
-            await repo.upsert_many(
-                project_id,
-                [{"repo_path": "/repo/a", "story_node_id": "root", "depends_on": [], "epic_id": None}],
-            )
-        )[0]
-        claimed = await repo.claim_ready_and_commit(task_link.id)
-        assert claimed is not None and claimed.state == TaskLinkState.starting
-
-        now = datetime.now(UTC)
-        session.add(
-            JobRow(
-                id="job-not-attached",
-                repo="/repo/a",
-                project_id=project_id,
-                prompt="do the thing",
-                state=JobState.preparing,
-                base_ref="main",
-                permission_mode="full_auto",
-                preset="autonomous",
-                sdk="copilot",
-                created_at=now,
-                updated_at=now,
-            )
-        )
-        await session.flush()
-
-        recovered = await repo.recover_start_claim(task_link.id)
-
-        assert recovered is not None and recovered.state == TaskLinkState.ready
-        assert await session.get(JobRow, "job-not-attached") is None
 
 
 class TestTaskLinkDependencies:

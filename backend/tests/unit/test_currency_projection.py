@@ -245,7 +245,7 @@ async def test_mixed_currency_native_roles_and_unknown_attribution_reach_api(ses
             summaries,
         )
         response = await query.get_telemetry("job-1")
-        assert response.total_cost == 0.5 and response.legacy_cost_unverified == 2.81
+        assert response.total_cost == 0.5
         assert response.sidecar_sessions[0].total_cost_usd is None
 
 
@@ -454,44 +454,6 @@ async def test_shutdown_premium_on_scout_session_is_scout_usage_with_its_model(s
             )
         ).scalar_one()
         assert primary_row == 0
-
-
-@pytest.mark.parametrize("unit,amount", [("copilot_cost_unit", "2.31"), ("USD", "0"), ("USD", "0.5"), (None, None)])
-async def test_sidecar_in_memory_currency_uses_typed_evidence_not_legacy_number(unit, amount):
-    from unittest.mock import AsyncMock
-
-    from backend.services.adapters.agent_adapter import CompletionResult
-    from backend.services.sidecar.session import SidecarSessionManager
-
-    usage = (
-        ()
-        if unit is None
-        else (
-            UsageAmount(
-                amount=amount,
-                unit=unit,
-                currency="USD" if unit == "USD" else None,
-                verified=unit == "USD",
-                producer="claude" if unit == "USD" else "copilot",
-                model="fixture",
-                job_id=None,
-                execution_epoch=None,
-                role="utility",
-                source="native",
-            ),
-        )
-    )
-    adapter = AsyncMock()
-    adapter.complete.return_value = CompletionResult(text="inert", cost_usd=999, usage=usage)
-    manager = SidecarSessionManager(adapter, model="fixture", pool_size=0)
-    try:
-        await manager.open("job-1", "fixture").complete("inert")
-        expected = float(amount) if unit == "USD" else None
-        assert manager.get_metrics()["jobs"]["job-1"]["costUsd"] == expected
-        manager.close_job("job-1")
-        assert manager.get_metrics()["jobs"]["job-1"]["costUsd"] == expected
-    finally:
-        await manager.shutdown()
 
 
 @pytest.mark.parametrize("known", [True, False])
@@ -867,13 +829,10 @@ async def test_custom_currency_queries_can_reuse_internal_names(session_factory,
 
 
 @pytest.mark.parametrize("defect", ["duplicate", "conflict", "empty-source", "string-verified"])
-async def test_sidecar_and_scalar_helper_apply_the_same_measurement_rule(defect):
+async def test_verified_usd_rejects_ambiguous_measurements(defect):
     from decimal import Decimal
-    from unittest.mock import AsyncMock
 
     from backend.models.currency import verified_usd
-    from backend.services.adapters.agent_adapter import CompletionResult
-    from backend.services.sidecar.session import SidecarSessionManager
 
     raw = dict(
         amount=Decimal("1.25"),
@@ -896,14 +855,6 @@ async def test_sidecar_and_scalar_helper_apply_the_same_measurement_rule(defect)
         values = [UsageAmount.model_construct(**{**raw, "verified": "true"})]
     expected = Decimal("1.25") if defect == "duplicate" else None
     assert verified_usd(values) == expected
-    adapter = AsyncMock()
-    adapter.complete.return_value = CompletionResult(text="inert", usage=tuple(values))
-    manager = SidecarSessionManager(adapter, model="fixture", pool_size=0)
-    try:
-        await manager.open("job-1", "fixture").complete("inert")
-        assert manager.get_metrics()["jobs"]["job-1"]["costUsd"] == (float(expected) if expected is not None else None)
-    finally:
-        await manager.shutdown()
 
 
 async def test_mixed_known_turn_and_unknown_turn_do_not_claim_complete_attribution(session_factory):

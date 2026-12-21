@@ -7,7 +7,7 @@
 
 import { test, expect } from "@playwright/test";
 import type { Job, ProjectResponse } from "../src/api/types";
-import { makeProjectBoard, mockLegacyRecipe, setupProjectBoardMocks, sseStreamOnce } from "./helpers";
+import { mockLegacyRecipe, setupProjectBoardMocks, sseStreamOnce } from "./helpers";
 
 // ---------------------------------------------------------------------------
 // Fixtures
@@ -39,6 +39,9 @@ const MOCK_JOB: Job = {
   source: "managed",
   mode: "standard",
   observationOnly: false,
+  sessionCount: 1,
+  role: "worker",
+  openDecisionCount: 0,
 };
 const PROJECT: ProjectResponse = {
   id: "project-1", name: "test-repo", repoPaths: [REPOSITORY], createdAt: NOW, updatedAt: NOW,
@@ -116,8 +119,8 @@ async function setupBaseMocks(page: import("@playwright/test").Page, jobs: unkno
     });
   });
 
-  // Project board is scoped under a Project (AD-2) — mock the owning Project
-  // so RepoLayout/RepoBoard resolve "/tmp/test-repo" to a real project route.
+  // The board is scoped under a Project (AD-2), so mock the owning Project
+  // so the scoped board can resolve "/tmp/test-repo" to a real project route.
   await page.route("**/api/settings/projects", async (route) => {
     if (route.request().method() !== "GET") return route.fallback();
     await route.fulfill({
@@ -130,7 +133,7 @@ async function setupBaseMocks(page: import("@playwright/test").Page, jobs: unkno
   });
 
   // Board is keyed by project id (not repo path); mock the single-project
-  // fetch and its task-links so RepoBoard resolves cleanly.
+  // fetch and its task-links so the scoped board resolves.
   await page.route("**/api/settings/projects/project-1", async (route) => {
     if (route.request().method() !== "GET") return route.fallback();
     await route.fulfill({
@@ -145,7 +148,7 @@ async function setupBaseMocks(page: import("@playwright/test").Page, jobs: unkno
       }),
     });
   });
-  await page.route("**/api/settings/projects/project-1/task-links", async (route) => {
+  await page.route("**/api/task-links?*", async (route) => {
     await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ items: [] }) });
   });
 
@@ -224,8 +227,8 @@ test.describe("Job Creation", () => {
     await page.route("**/api/jobs/job-1/diff*", async (route) => {
       await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ items: [] }) });
     });
-    await page.route("**/api/jobs/job-1/approvals*", async (route) => {
-      await route.fulfill({ status: 200, contentType: "application/json", body: "[]" });
+    await page.route("**/api/jobs/job-1/decisions*", async (route) => {
+      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ items: [] }) });
     });
 
     await page.goto("/jobs/new");
@@ -250,28 +253,25 @@ test.describe("Job Creation", () => {
 test.describe("Project board SSE Integration", () => {
   test("job appears on project board via SSE snapshot event", async ({ page }) => {
     await setupBaseMocks(page, [MOCK_JOB]);
-    await setupProjectBoardMocks(page, PROJECT, () => makeProjectBoard(PROJECT, { in_progress: [MOCK_JOB] }));
+    await setupProjectBoardMocks(page, PROJECT, () => [MOCK_JOB]);
 
     await page.goto("/projects/id/project-1/board");
 
     const active = page.getByRole("region", { name: "In Progress" });
-    await expect(active.getByRole("link", { name: "Open Job", exact: true })).toHaveAttribute("href", "/jobs/job-1");
-    await expect(active).toContainText("Job: running");
-    await expect(page.getByLabel("Persisted Project totals")).toContainText("1 standalone job");
+    await expect(active.getByRole("button", { name: "Job: job-1, Running" })).toBeVisible();
   });
 
   test("SSE job_state_changed updates job card on project board", async ({ page }) => {
     // Start with a running job
     await setupBaseMocks(page, [MOCK_JOB]);
-    let board = makeProjectBoard(PROJECT, { in_progress: [MOCK_JOB] });
-    await setupProjectBoardMocks(page, PROJECT, () => board);
+    await setupProjectBoardMocks(page, PROJECT, () => [MOCK_JOB]);
     let releaseEvent!: () => void;
     const released = new Promise<void>((resolve) => { releaseEvent = resolve; });
     const serveEvents = sseStreamOnce([
       { event: "snapshot", data: { jobs: [MOCK_JOB], pendingApprovals: [] } },
       { event: "job.state_changed", data: {
         id: "job-1-review", session_id: MOCK_JOB.id, kind: "job.state_changed",
-        timestamp: NOW, payload: { state: "review" }, metadata: {},
+        timestamp: NOW, payload: { state: "review", new_state: "review" }, metadata: {},
       } },
     ]);
     await page.route("**/api/events*", async (route) => {
@@ -281,15 +281,11 @@ test.describe("Project board SSE Integration", () => {
 
     await page.goto("/projects/id/project-1/board");
     const activeColumn = page.getByRole("region", { name: "In Progress" });
-    await expect(activeColumn.getByRole("link", { name: "Open Job" })).toHaveAttribute("href", "/jobs/job-1");
-    await expect(activeColumn).toContainText("Job: running");
-    board = makeProjectBoard(PROJECT, { needs_decision: [{ ...MOCK_JOB, state: "review" }] });
+    await expect(activeColumn.getByRole("button", { name: "Job: job-1, Running" })).toBeVisible();
     releaseEvent();
-    const decisions = page.getByRole("region", { name: "Needs a decision" });
-    await expect(decisions.getByRole("link", { name: "Open Job" })).toHaveAttribute("href", "/jobs/job-1");
-    await expect(decisions).toContainText("Job: review");
-    await expect(activeColumn.getByRole("link", { name: "Open Job" })).toHaveCount(0);
-    await expect(page.getByLabel("Persisted Project totals")).toContainText("1 standalone job / 1 in review");
+    const awaiting = page.getByRole("region", { name: "Awaiting Input" });
+    await expect(awaiting.getByRole("button", { name: "Job: job-1, In Review" })).toBeVisible();
+    await expect(activeColumn.getByRole("button", { name: /^Job: job-1,/ })).toHaveCount(0);
   });
 });
 
@@ -316,8 +312,8 @@ test.describe("Job Detail — Live Events", () => {
     await page.route("**/api/jobs/job-1/diff*", async (route) => {
       await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ items: [] }) });
     });
-    await page.route("**/api/jobs/job-1/approvals*", async (route) => {
-      await route.fulfill({ status: 200, contentType: "application/json", body: "[]" });
+    await page.route("**/api/jobs/job-1/decisions*", async (route) => {
+      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ items: [] }) });
     });
   });
 
@@ -384,8 +380,8 @@ test.describe("Job Detail — Success & Resolution", () => {
         body: JSON.stringify({ items: [{ path: "src/main.ts", status: "modified", additions: 5, deletions: 2, hunks: [] }] }),
       });
     });
-    await page.route("**/api/jobs/job-1/approvals*", async (route) => {
-      await route.fulfill({ status: 200, contentType: "application/json", body: "[]" });
+    await page.route("**/api/jobs/job-1/decisions*", async (route) => {
+      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ items: [] }) });
     });
 
     await page.goto("/jobs/job-1");
@@ -429,8 +425,8 @@ test.describe("Job Detail — Success & Resolution", () => {
         body: JSON.stringify({ items: [{ path: "src/main.ts", status: "modified", additions: 5, deletions: 2, hunks: [] }] }),
       });
     });
-    await page.route("**/api/jobs/job-1/approvals*", async (route) => {
-      await route.fulfill({ status: 200, contentType: "application/json", body: "[]" });
+    await page.route("**/api/jobs/job-1/decisions*", async (route) => {
+      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ items: [] }) });
     });
     await page.route("**/api/jobs/job-1/snapshot*", async (route) => {
       await route.fulfill({

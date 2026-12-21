@@ -1,14 +1,13 @@
 """Caller principals for decision authority.
 
-Three kinds of caller can reach decision endpoints:
+Two kinds of caller may resolve ``authorization`` decisions:
 
 - a human using the served UI, proved by an HttpOnly ``cpl_ui`` cookie plus a
   matching ``X-CSRF-Token`` header derived from it;
 - the operator's MCP client, proved by the operator token stored in
-  ``CODEPLANE_HOME/operator-token``;
-- a hosted agent session, identified by a session-scoped ``cpa_`` bearer token.
+  ``CODEPLANE_HOME/operator-token``.
 
-Only the first two may resolve ``authorization`` decisions. Transport
+Any other caller, including a hosted agent session, cannot. Transport
 authentication (``middleware.is_request_authenticated``) trusts any localhost
 caller when remote access is off, so it is not proof of a human.
 
@@ -24,7 +23,6 @@ import hmac
 import os
 import secrets
 import time
-from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 import structlog
@@ -42,24 +40,10 @@ UI_COOKIE_NAME = "cpl_ui"
 CSRF_COOKIE_NAME = "cpl_csrf"
 CSRF_HEADER = "x-csrf-token"
 OPERATOR_TOKEN_HEADER = "x-codeplane-operator-token"
-AGENT_TOKEN_PREFIX = "cpa_"
 UI_SESSION_TTL: float = 30 * 86400
 
 _ui_secret: bytes | None = None
 _operator_token: str | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class AgentPrincipal:
-    job_id: str
-    project_id: str
-
-    @property
-    def name(self) -> str:
-        return f"agent:{self.job_id}"
-
-
-_agent_tokens: dict[str, AgentPrincipal] = {}
 
 
 # --- human UI session -------------------------------------------------------
@@ -144,8 +128,6 @@ def csrf_token_for_response(response: Response) -> str:
 
 def has_human_session(request: Request) -> bool:
     """Positive proof that a human using the served UI made this request."""
-    if agent_principal(request) is not None:
-        return False
     token = request.cookies.get(UI_COOKIE_NAME)
     header = request.headers.get(CSRF_HEADER)
     if not _valid_ui_token(token) or not header:
@@ -189,62 +171,19 @@ def operator_token() -> str:
 
 
 def has_operator_token(request: Request | None) -> bool:
-    if request is None or agent_principal(request) is not None:
+    if request is None:
         return False
     presented = request.headers.get(OPERATOR_TOKEN_HEADER)
     if not presented:
         auth = request.headers.get("authorization", "")
-        if auth.lower().startswith("bearer ") and not auth[7:].startswith(AGENT_TOKEN_PREFIX):
+        if auth.lower().startswith("bearer "):
             presented = auth[7:].strip()
     if not presented:
         return False
     return hmac.compare_digest(presented.encode(), operator_token().encode())
 
 
-# --- agent session tokens ----------------------------------------------------
-
-
-def issue_agent_token(job_id: str, project_id: str) -> str:
-    """Issue a token for a hosted session, replacing any earlier one for the job."""
-    revoke_agent_tokens(job_id)
-    token = AGENT_TOKEN_PREFIX + secrets.token_urlsafe(32)
-    _agent_tokens[token] = AgentPrincipal(job_id=job_id, project_id=project_id)
-    return token
-
-
-def revoke_agent_tokens(job_id: str) -> int:
-    stale = [token for token, principal in _agent_tokens.items() if principal.job_id == job_id]
-    for token in stale:
-        del _agent_tokens[token]
-    return len(stale)
-
-
-def presented_agent_token(request: Request) -> str | None:
-    auth = request.headers.get("authorization", "")
-    if auth.lower().startswith("bearer "):
-        token = auth[7:].strip()
-        if token.startswith(AGENT_TOKEN_PREFIX):
-            return token
-    return None
-
-
-def agent_principal(request: Request | None) -> AgentPrincipal | None:
-    """Return the agent principal for a request carrying an agent token.
-
-    A request that presents an unknown or revoked agent token is still treated
-    as an agent (``AgentPrincipal`` with empty ids) so it can never pass as a
-    human or operator.
-    """
-    if request is None:
-        return None
-    token = presented_agent_token(request)
-    if token is None:
-        return None
-    return _agent_tokens.get(token) or AgentPrincipal(job_id="", project_id="")
-
-
 def _reset_for_testing() -> None:
     global _operator_token, _ui_secret  # noqa: PLW0603
     _ui_secret = None
-    _agent_tokens.clear()
     _operator_token = None

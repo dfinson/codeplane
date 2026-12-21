@@ -9,7 +9,7 @@ import { useSSE } from "./hooks/useSSE";
 import { useStore } from "./store";
 import { ScopeNav } from "./components/ScopeNav";
 import { JobInspector } from "./components/JobInspector";
-import { useProjects } from "./hooks/useProjects";
+import { ProjectScopeGate } from "./components/ProjectScopeGate";
 import { newJobPath, scopedPath, useScope } from "./hooks/useScope";
 import { useShellIndicators } from "./hooks/useShellIndicators";
 import { ConnectionStatusIndicator } from "./components/ConnectionStatusIndicator";
@@ -121,47 +121,11 @@ function NotFoundScreen() {
   );
 }
 
-const LEGACY_SUFFIX: Record<string, { view: string; repoFilter?: boolean }> = {
-  "": { view: "board" },
-  board: { view: "board" },
-  chats: { view: "agents" },
-  settings: { view: "settings" },
-  jobs: { view: "history", repoFilter: true },
-  cost: { view: "analytics", repoFilter: true },
-};
-
-/**
- * Resolves a legacy `/projects/:repoPath[/...]` URL (repo path as routing key)
- * to the owning Project's scoped view so old bookmarks keep working. Former
- * repo-keyed screens (jobs, cost) become the project view filtered by `?repo=`.
- */
-function LegacyRepoRedirect({ suffix }: { suffix: keyof typeof LEGACY_SUFFIX }) {
-  const { repoPath } = useParams<{ repoPath: string }>();
-  const decoded = repoPath ?? "";
-  const { data: projects, isError } = useProjects();
-  if (!decoded || isError) return <Navigate to="/projects" replace />;
-  if (!projects) return <RouteFallback />;
-  const project = projects.find((p) => p.repoPaths.includes(decoded));
-  if (!project) return <Navigate to="/projects" replace />;
-  const mapping = LEGACY_SUFFIX[suffix] ?? { view: "board" };
-  const query = mapping.repoFilter ? `?repo=${encodeURIComponent(decoded)}` : "";
-  return <Navigate to={`/projects/id/${encodeURIComponent(project.id)}/${mapping.view}${query}`} replace />;
-}
-
-/** Redirects within a project: `/projects/id/:projectId[/...]` to a scoped view, keeping `?repo=`. */
-function ProjectRedirect({ view, repoFromPath }: { view: string; repoFromPath?: boolean }) {
-  const { projectId, repoPath } = useParams<{ projectId: string; repoPath?: string }>();
+/** A project's root URL opens its board, keeping the caller's query string. */
+function ProjectRootRedirect() {
+  const { projectId } = useParams<{ projectId: string }>();
   const { search } = useLocation();
-  const params = new URLSearchParams(search);
-  if (repoFromPath && repoPath) params.set("repo", repoPath);
-  const query = params.toString();
-  return <Navigate to={`/projects/id/${encodeURIComponent(projectId ?? "")}/${view}${query ? `?${query}` : ""}`} replace />;
-}
-
-function ParamRedirect({ to }: { to: (params: Record<string, string | undefined>) => string }) {
-  const params = useParams();
-  const { search } = useLocation();
-  return <Navigate to={`${to(params)}${search}`} replace />;
+  return <Navigate to={`/projects/id/${encodeURIComponent(projectId ?? "")}/board${search}`} replace />;
 }
 
 const SIDEBAR_KEY = "codeplane.sidebarCollapsed";
@@ -321,32 +285,22 @@ export function App() {
 
                 {/* Project scope: the same screens, filtered to the project's repositories */}
                 <Route path="/projects" element={<ProjectsOverview />} />
-                <Route path="/projects/id/:projectId" element={<ProjectRedirect view="board" />} />
-                <Route path="/projects/id/:projectId/board" element={<ScopedBoard />} />
-                <Route path="/projects/id/:projectId/board/task/:taskLinkId" element={<ScopedBoard />} />
-                <Route path="/projects/id/:projectId/inbox" element={<InboxScreen />} />
-                <Route path="/projects/id/:projectId/agents" element={<AgentsScreen />} />
-                <Route path="/projects/id/:projectId/agents/:jobId" element={<AgentsScreen />} />
-                <Route path="/projects/id/:projectId/history" element={<HistoryScreen />} />
-                <Route path="/projects/id/:projectId/analytics" element={<AnalyticsScreen />} />
+                <Route path="/projects/id/:projectId" element={<ProjectRootRedirect />} />
+                <Route element={<ProjectScopeGate />}>
+                  <Route path="/projects/id/:projectId/board" element={<ScopedBoard />} />
+                  <Route path="/projects/id/:projectId/board/task/:taskLinkId" element={<ScopedBoard />} />
+                  <Route path="/projects/id/:projectId/inbox" element={<InboxScreen />} />
+                  <Route path="/projects/id/:projectId/agents" element={<AgentsScreen />} />
+                  <Route path="/projects/id/:projectId/agents/:jobId" element={<AgentsScreen />} />
+                  <Route path="/projects/id/:projectId/history" element={<HistoryScreen />} />
+                  <Route path="/projects/id/:projectId/analytics" element={<AnalyticsScreen />} />
+                </Route>
                 <Route path="/projects/id/:projectId/settings" element={<RepoSettings />} />
                 <Route path="/projects/id/:projectId/repos/:repoPath/settings" element={<RepoSettings />} />
-                <Route path="/projects/id/:projectId/repos/:repoPath/jobs" element={<ProjectRedirect view="history" repoFromPath />} />
-                <Route path="/projects/id/:projectId/repos/:repoPath/cost" element={<ProjectRedirect view="analytics" repoFromPath />} />
-                <Route path="/projects/id/:projectId/chats/*" element={<ProjectRedirect view="agents" />} />
-                {/* Legacy repo-path-keyed URLs resolve to the owning project's view. */}
-                <Route path="/projects/:repoPath" element={<LegacyRepoRedirect suffix="" />} />
-                <Route path="/projects/:repoPath/board" element={<LegacyRepoRedirect suffix="board" />} />
-                <Route path="/projects/:repoPath/chats" element={<LegacyRepoRedirect suffix="chats" />} />
-                <Route path="/projects/:repoPath/settings" element={<LegacyRepoRedirect suffix="settings" />} />
-                <Route path="/projects/:repoPath/jobs" element={<LegacyRepoRedirect suffix="jobs" />} />
-                <Route path="/projects/:repoPath/cost" element={<LegacyRepoRedirect suffix="cost" />} />
 
                 <Route path="/jobs/new" element={<JobCreationScreen />} />
                 <Route path="/jobs/:jobId" element={<JobDetailScreen />} />
                 <Route path="/workflows/:definitionId?" element={<WorkflowEditor />} />
-                <Route path="/recipes/:definitionId?" element={<ParamRedirect to={(p) => `/workflows${p.definitionId ? `/${encodeURIComponent(p.definitionId)}` : ""}`} />} />
-                <Route path="/chats/*" element={<Navigate to="/agents" replace />} />
                 <Route path="/settings" element={<SettingsScreen />} />
                 <Route path="/settings/profiles" element={<ProfilesScreen />} />
                 <Route path="*" element={<NotFoundScreen />} />

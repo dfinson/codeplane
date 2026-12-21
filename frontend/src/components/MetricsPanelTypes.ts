@@ -32,7 +32,6 @@ export interface SidecarSession {
 export interface TelemetryData {
   costUsage?: JobTelemetryResponse["costUsage"];
   estimatedCostUsd?: JobTelemetryResponse["estimatedCostUsd"];
-  legacyCostUnverified?: JobTelemetryResponse["legacyCostUnverified"];
   available: boolean;
   sdk?: string;
   model?: string;
@@ -252,28 +251,6 @@ export function formatActivityBucket(bucket: string): string {
       return "Communication";
     case "idle":
       return "Idle / Overhead";
-    // Legacy categories (older jobs before migration)
-    case "code_changes":
-      return "Implementation";
-    case "delegation":
-      return "Investigation";
-    case "refactoring":
-      return "Implementation";
-    case "feature_dev":
-      return "Implementation";
-    case "code_reading":
-    case "search_discovery":
-    case "command_execution":
-      return "Investigation";
-    case "testing":
-      return "Verification";
-    case "build_deploy":
-      return "Setup";
-    case "bookkeeping":
-    case "other_tools":
-      return "Overhead";
-    case "user_communication":
-      return "Communication";
     // Phase labels (used in phase breakdown)
     case "environment_setup":
       return "Setup";
@@ -302,19 +279,6 @@ export const ACTIVITY_DESCRIPTIONS: Record<string, string> = {
   overhead: "Turns spent on internal housekeeping — todos, memory, intent tracking",
   reasoning: "Turns of explicit thinking with no user-facing output",
   communication: "Turns where the agent composed a message to you (no tool calls)",
-  // Legacy descriptions for older jobs
-  delegation: "Turns where the agent delegated work to sub-agents",
-  command_execution: "Turns where the agent ran shell commands",
-  code_reading: "Turns where the agent read files or checked diffs",
-  code_changes: "Turns where the agent edited/created files",
-  search_discovery: "Turns where the agent searched code or fetched URLs",
-  user_communication: "Turns where the agent composed a message to you",
-  bookkeeping: "Turns spent on internal housekeeping",
-  other_tools: "Turns using unclassified or custom tools",
-  refactoring: "Turns where the agent restructured or renamed code",
-  feature_dev: "Turns where the agent built new features",
-  testing: "Turns where the agent ran or wrote tests",
-  build_deploy: "Turns where the agent ran build or deploy commands",
 };
 
 
@@ -364,8 +328,4 @@ export const ACTIVITY_COLORS: Record<string, string> = {
   reasoning: "bg-indigo-400",
   overhead: "bg-gray-400",
   communication: "bg-violet-500",
-  // Legacy fallbacks
-  delegation: "bg-blue-500",
-  feature_dev: "bg-emerald-400",
-  refactoring: "bg-emerald-400",
 };

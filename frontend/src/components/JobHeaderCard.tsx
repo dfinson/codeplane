@@ -43,7 +43,7 @@ interface JobHeaderCardProps {
   onNavigateHome: () => void;
   onCostClick: () => void;
   actionProps: Omit<JobActionsProps, "layout">;
-  /** Where this job came from (project, repository, task, chat, parent job). */
+  /** Where this job came from (project, repository, task, parent job). */
   contextLinks?: ReactNode;
 }
 

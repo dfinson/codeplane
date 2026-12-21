@@ -24,6 +24,7 @@ from backend.services.job.decision_service import DecisionService
 from backend.services.runtime import RuntimeService
 from backend.services.tracker_write_service import TrackerWriteAction, TrackerWriteRequest, TrackerWriteService
 from backend.tests.schema import create_schema
+from backend.tests.task_links import seed_task_job
 
 
 @pytest.fixture
@@ -426,7 +427,7 @@ async def test_missing_live_dependency_cannot_dispatch_from_snapshot(tracker_db,
                 tracker_ticket_ref="owner/repo#7",
                 prompt_override="Test",
             )
-            await TaskLinkRepository(session).set_job_id(task.id, "job")
+            await seed_task_job(session, task.id, "job")
             await session.commit()
             task_id = task.id
     approvals = DecisionService(factory)
@@ -474,41 +475,6 @@ async def test_missing_live_dependency_cannot_dispatch_from_snapshot(tracker_db,
         with contextlib.suppress(asyncio.CancelledError):
             await dead_letter
         sse.close_all()
-
-
-@pytest.mark.parametrize(
-    "decision, expected", [(None, "awaiting_approval"), ("approved", "uncertain"), ("rejected", "rejected")]
-)
-async def test_legacy_approval_import_preserves_delivery_uncertainty(tracker_db, monkeypatch, decision, expected):
-    factory, _, _ = tracker_db
-    approvals = DecisionService(factory)
-    legacy = await approvals.create_request(
-        "job",
-        "Legacy comment",
-        proposed_action=_request().proposed_action(),
-        requires_explicit_approval=True,
-    )
-    if decision is not None:
-        await approvals.resolve(legacy.id, DecisionResolution(decision))
-    dispatch = AsyncMock()
-    monkeypatch.setattr("backend.services.tracker_resolution.dispatch_tracker_write", dispatch)
-    service = TrackerWriteService(approvals, session_factory=factory)
-    try:
-        await service.recover_on_startup()
-        await service.recover_on_startup()
-        operations = await service.list_operations("project")
-        assert len(operations) == 1
-        assert operations[0].state == expected
-        assert operations[0].decision_ref == legacy.id
-        service.wake()
-        await asyncio.sleep(0.1)
-        dispatch.assert_not_awaited()
-        if decision is None:
-            await approvals.resolve(legacy.id, DecisionResolution.rejected)
-            rejected = await _operation_at(service, operations[0].id, lambda item: item.state == "rejected")
-            assert rejected.decision_snapshot.resolution == "rejected"
-    finally:
-        await service.close()
 
 
 async def test_noncanonical_approved_request_cannot_override_canonical_denial(tracker_db, monkeypatch):

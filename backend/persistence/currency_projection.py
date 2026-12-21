@@ -1,6 +1,6 @@
 """Read-only currency views over existing canonical evidence and telemetry projections.
 
-Legacy numeric columns are never proof of a currency. No rows are rewritten and
+Stored numeric columns are never proof of a currency. No rows are rewritten and
 no accounting ledger is created. The connection's deterministic read function
 uses the same strict source qualifier as Python telemetry and costUsage.
 """
@@ -133,8 +133,7 @@ def currency_query(query: str) -> TextClause:
                 (SELECT SUM(json_extract(p.attrs_json, '$.estimated_cost_usd'))
                  FROM main.job_telemetry_spans p
                  WHERE p.job_id=s.job_id AND p.session_kind=s.session_kind
-                   AND json_extract(p.attrs_json, '$.cost_provenance')='estimate') AS estimated_cost_usd,
-                s.total_cost_usd AS legacy_cost_unverified
+                   AND json_extract(p.attrs_json, '$.cost_provenance')='estimate') AS estimated_cost_usd
             FROM source_summary s
             LEFT JOIN verified_cost u ON u.job_id = s.job_id AND u.session_kind = s.session_kind
         ),

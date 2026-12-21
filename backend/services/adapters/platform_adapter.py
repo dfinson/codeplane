@@ -234,8 +234,12 @@ class GitHubAdapter:
         except ValueError:
             log.info("github_pr_status_unparseable", url=url)
             return None
+        state = data.get("state")
+        if not state:
+            log.info("github_pr_status_missing_state", url=url)
+            return None
         return PRStatus(
-            state=str(data.get("state") or "OPEN"),
+            state=str(state),
             checks=summarize_checks(data.get("statusCheckRollup") or []),
             review_decision=data.get("reviewDecision") or None,
         )

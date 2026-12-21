@@ -70,7 +70,7 @@ async def test_restart_before_first_reserved_start_preserves_new_admission(tmp_p
         job = _make_job(repo=str(tmp_path), state=state)
         await _create_db_job(sessions, job)
         async with sessions() as session:
-            admission = await JobRepository(session).declare_initial_legacy_admission(job.id)
+            admission = await JobRepository(session).declare_initial_admission(job.id)
             await session.commit()
         assert await ExecutionContractRepository(sessions).get(job.id, admission.id) is None
 
@@ -166,7 +166,7 @@ async def test_restart_after_pin_before_started_witness_keeps_original_contract(
         job = _make_job(repo=str(tmp_path))
         await _create_db_job(sessions, job)
         async with sessions() as session:
-            admission = await JobRepository(session).declare_initial_legacy_admission(job.id)
+            admission = await JobRepository(session).declare_initial_admission(job.id)
             await session.commit()
         first, _, _ = _host(sessions, config, selected="old")
         pinned = await first.prepare_execution_contract(job.id, admission.id, recovery=False)
@@ -186,7 +186,7 @@ async def test_started_witness_cannot_precede_its_governed_pin(tmp_path):
         job = _make_job(repo=str(tmp_path))
         await _create_db_job(sessions, job)
         async with sessions() as session:
-            admission = await JobRepository(session).declare_initial_legacy_admission(job.id)
+            admission = await JobRepository(session).declare_initial_admission(job.id)
             await session.commit()
         async with sessions() as session:
             repository = ExecutionAdmissionRepository(session)
@@ -195,8 +195,8 @@ async def test_started_witness_cannot_precede_its_governed_pin(tmp_path):
             assert await repository.is_unstarted(admission)
 
 
-@pytest.mark.parametrize("old_state", ["missing_intent", "legacy_started"])
-async def test_unknown_or_started_legacy_admission_cannot_acquire_a_new_contract(tmp_path, old_state):
+@pytest.mark.parametrize("old_state", ["missing_intent", "unrecorded_started"])
+async def test_unknown_or_started_admission_cannot_acquire_a_new_contract(tmp_path, old_state):
     path = tmp_path / "history.db"
     config = CPLConfig(repos=[str(tmp_path)])
     async with _database(path) as sessions:
@@ -206,14 +206,14 @@ async def test_unknown_or_started_legacy_admission_cannot_acquire_a_new_contract
             repository = ExecutionAdmissionRepository(session)
             if old_state == "missing_intent":
                 admission = ExecutionAdmission(id="historical", job_id=job.id, origin="creation")
-                await repository.declare_legacy(admission, expected_current=None)
+                await repository.declare(admission, expected_current=None)
             else:
-                admission = await JobRepository(session).declare_initial_legacy_admission(job.id)
+                admission = await JobRepository(session).declare_initial_admission(job.id)
                 await repository.mark_started(admission, contract_recorded=False)
             await session.commit()
     async with _database(path) as sessions:
         restored, _, _ = _host(sessions, config)
-        restored._legacy_recoveries[job.id] = object()
+        restored._recoveries[job.id] = object()
         try:
             with pytest.raises(StateConflictError, match="missing historical"):
                 await restored._start_job(job)

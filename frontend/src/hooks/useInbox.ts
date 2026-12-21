@@ -1,8 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { fetchInbox } from "../api/client";
-
-/** Every inbox query shares this prefix so one invalidation refreshes all scopes. */
-export const INBOX_QUERY_KEY = ["inbox"] as const;
+import { INBOX_QUERY_KEY } from "../lib/queryKeys";
 
 /** Attention items for a Project, or for every Project when `projectId` is null. */
 export function useInbox(projectId: string | null) {

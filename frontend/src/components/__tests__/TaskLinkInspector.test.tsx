@@ -26,7 +26,7 @@ function link(id: string, dependsOn: string[], extra: Partial<TaskLinkResponse> 
 function inspection(task: TaskLinkResponse): TaskLinkInspection {
   return {
     task, prompt: `Prompt for ${task.id}`, promptSource: "stored_override", dependencies: [], canStart: false,
-    disabledReason: null, pendingApprovalIds: [], requiresChainApproval: false, sdk: "copilot", model: null,
+    disabledReason: null, pendingApprovalIds: [], sdk: "copilot", model: null,
     preset: "supervised", mode: "standard", recipeRevisionId: null,
   };
 }

@@ -182,7 +182,6 @@ class TestRuntimeContract:
             error = exc
         assert error is not None, "An empty string is not a successful provider response"
         assert type(error).__name__ == "UtilityCompletionError"
-        assert manager.get_metrics()["global"]["totalCalls"] == 0
 
 
 class TestSidecarSession:
@@ -237,16 +236,11 @@ class TestSidecarSession:
         assert call.kwargs["excluded_tools"] == ["*"]
 
     @pytest.mark.asyncio
-    async def test_metrics_updated(self) -> None:
+    async def test_completed_call_counts_toward_turn_window(self) -> None:
         adapter = _mock_adapter()
         session = SidecarSession(adapter)
         await session.complete("test")
         assert session.call_count == 1
-        assert session.total_input_tokens == 10
-        assert session.total_output_tokens == 5
-        assert session.total_cost_usd is None  # The legacy mock supplies no typed currency evidence.
-        assert session.last_call_at is not None
-        assert session.total_latency_ms >= 0
 
     @pytest.mark.asyncio
     async def test_timeout_retries_once(self) -> None:
@@ -279,22 +273,11 @@ class TestSidecarSession:
         with pytest.raises(TimeoutError):
             await session.complete("test", timeout=0.05)
 
-    def test_reset_metrics(self) -> None:
-        adapter = _mock_adapter()
-        session = SidecarSession(adapter)
+    def test_reset_turns(self) -> None:
+        session = SidecarSession(_mock_adapter())
         session.call_count = 5
-        session.total_latency_ms = 100.0
-        session.total_input_tokens = 50
-        session.total_output_tokens = 25
-        session.total_cost_usd = 0.01
-        session.last_call_at = 123.0
-        session._reset_metrics()
+        session._reset_turns()
         assert session.call_count == 0
-        assert session.total_latency_ms == 0.0
-        assert session.total_input_tokens == 0
-        assert session.total_output_tokens == 0
-        assert session.total_cost_usd is None
-        assert session.last_call_at is None
 
 
 # ===================================================================
@@ -508,60 +491,9 @@ class TestCloseJobAndMetrics:
         mgr.close_job("j1")
         assert "j1" not in mgr._jobs
 
-    def test_close_job_preserves_aggregated_metrics(self) -> None:
-        mgr = _make_manager()
-        mgr._fill_pool()
-        s1 = mgr.open("j1", "arbiter")
-        s2 = mgr.open("j1", "planner")
-        s1.call_count = 3
-        s1.total_latency_ms = 150.0
-        s1.total_input_tokens = 30
-        s1.total_output_tokens = 15
-        s1.total_cost_usd = 0.003
-        s2.call_count = 2
-        s2.total_latency_ms = 100.0
-        s2.total_input_tokens = 20
-        s2.total_output_tokens = 10
-        s2.total_cost_usd = 0.002
-
-        mgr.close_job("j1")
-
-        assert "j1" in mgr._closed_jobs
-        snap = mgr._closed_jobs["j1"]
-        assert snap["callCount"] == 5
-        assert snap["inputTokens"] == 50
-        assert snap["outputTokens"] == 25
-        assert snap["costUsd"] == 0.005
-        assert mgr._global_call_count == 5
-        assert mgr._global_cost_usd == 0.005
-
     def test_close_job_nonexistent_noop(self) -> None:
         mgr = _make_manager()
         mgr.close_job("nope")  # should not raise
-
-    def test_get_metrics_structure(self) -> None:
-        mgr = _make_manager(pool_size=2)
-        mgr._fill_pool()
-        mgr.open("j1", "arbiter")
-        metrics = mgr.get_metrics()
-        assert "global" in metrics
-        assert "jobs" in metrics
-        assert "totalCalls" in metrics["global"]
-        assert "activeJobs" in metrics["global"]
-        assert "poolSize" in metrics["global"]
-
-    def test_closed_jobs_capped(self) -> None:
-        mgr = _make_manager()
-        mgr._fill_pool()
-        from backend.services.sidecar.session import _CLOSED_JOBS_MAX
-
-        for i in range(_CLOSED_JOBS_MAX + 10):
-            s = mgr.open(f"j-{i}", "test")
-            s.call_count = 1
-            s.total_latency_ms = 1.0
-            mgr.close_job(f"j-{i}")
-
-        assert len(mgr._closed_jobs) <= _CLOSED_JOBS_MAX
 
 
 # ===================================================================

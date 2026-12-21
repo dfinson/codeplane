@@ -46,8 +46,8 @@ test.describe("Nonexistent Job", () => {
     await page.route("**/api/jobs/nonexistent-job/diff*", async (route) => {
       await route.fulfill({ status: 404, contentType: "application/json", body: "[]" });
     });
-    await page.route("**/api/jobs/nonexistent-job/approvals*", async (route) => {
-      await route.fulfill({ status: 404, contentType: "application/json", body: "[]" });
+    await page.route("**/api/jobs/nonexistent-job/decisions*", async (route) => {
+      await route.fulfill({ status: 404, contentType: "application/json", body: JSON.stringify({ items: [] }) });
     });
 
     await page.goto("/jobs/nonexistent-job");

@@ -14,6 +14,7 @@ import {
   createRepoProject,
   getJob,
   waitForState,
+  boardCardName,
   type RealJob,
   REAL_BACKEND_TEST_MS,
   cleanupSeeds,
@@ -81,18 +82,21 @@ test("a follow-up appears live in the parent's feed and job tree, and stays afte
   await expect(page).toHaveURL(new RegExp(`/jobs/${child.id}$`));
 });
 
-test("a follow-up started while the Project Board is open shows up linked to its parent", async ({ page }) => {
+test("a follow-up started while the parent is inspected on the Project Board shows up in its feed", async ({ page }) => {
   const parent = await reviewParent("board");
   await page.goto(`/projects/id/${encodeURIComponent(projectId)}/board`);
 
-  const parentCard = page.getByRole("article", { name: `Work item: ${parent.title ?? parent.id}` });
+  const parentCard = page.getByRole("button", { name: boardCardName(parent) });
   await expect(parentCard).toBeVisible({ timeout: 15_000 });
-  await expect(parentCard.getByTestId("job-lineage")).toHaveCount(0);
+  await parentCard.click();
+  await expect(page).toHaveURL(new RegExp(`[?&]inspect=${parent.id}`));
 
   const child = await startChild(parent, "board");
 
-  await expect(parentCard.getByTestId("job-lineage")).toContainText("1 child job", { timeout: 15_000 });
-  const childCard = page.getByRole("article", { name: `Work item: ${child.title ?? child.id}` });
-  await expect(childCard.getByTestId("job-lineage")).toContainText("Parent job:");
-  await expect(childCard.getByTestId("job-lineage").locator(jobHref(parent.id))).toBeVisible();
+  const card = page
+    .locator('[data-testid="orchestration-event"][data-kind="job.child_created"]')
+    .filter({ has: page.locator(jobHref(child.id)) });
+  await expect(card).toHaveCount(1, { timeout: 15_000 });
+  // Child jobs are reached through their parent, never as top-level board cards.
+  await expect(page.getByRole("button", { name: boardCardName(child) })).toHaveCount(0);
 });

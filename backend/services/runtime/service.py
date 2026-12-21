@@ -27,7 +27,6 @@ import structlog
 from sqlalchemy.exc import DBAPIError, OperationalError
 
 from backend.config import build_session_config
-from backend.models.api_schemas import ExecutionPhase
 from backend.models.domain import (
     TERMINAL_STATES,
     CurrentExecutionContext,
@@ -52,11 +51,14 @@ from backend.models.events import (
     SessionEvent,
     new_event,
 )
+from backend.models.schemas.base import ExecutionPhase
 from backend.models.session_event import EventMetadata
+from backend.persistence.execution_profile_repo import ExecutionProfileRepository
 from backend.persistence.job_repo import JobRepository
 from backend.services.adapters.integration_policy import IntegrationDisabledError, IntegrationPolicy
 from backend.services.completers.copilot_steer import NativeDeliveryError
 from backend.services.job.job_service import JobService
+from backend.services.profiles.profile_service import ExecutionProfileService
 from backend.services.runtime.attempt_bindings import (
     AttemptBinding,
     AttemptBindingConflictError,
@@ -103,7 +105,7 @@ from backend.validators import REF_PATTERN
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 
-    from backend.models.execution_contracts import ExecutionContract, ExecutionContractPin, LegacyStartIntent
+    from backend.models.execution_contracts import ExecutionContract, ExecutionContractPin, StartIntent
     from backend.models.schemas.recipes import RecipeRunResponse, RecipeSelection
     from backend.services.action_policy.classifier import RepoPolicy
     from backend.services.action_policy.production import StandaloneGovernance
@@ -236,6 +238,9 @@ _SERVER_RESTART_RECOVERY_INSTRUCTION = (
     "Resume this existing job in place from the current worktree and prior context. "
     "Do not start over or create a duplicate job."
 )
+_MANUAL_RECOVERY_REASON = (
+    "Interrupted by a server restart. This job's execution profile recovers manually: resume it when ready."
+)
 
 # Heartbeat configuration
 _HEARTBEAT_INTERVAL_S = 30
@@ -354,7 +359,7 @@ class RuntimeService:
         self._queue_advance_tasks: set[asyncio.Task[None]] = set()
         self._recipe_controllers: dict[str, RecipeExecutor] = {}
         self._recipe_runner_slots = asyncio.Semaphore(config.runtime.max_concurrent_jobs)
-        self._legacy_runner_slots: set[str] = set()
+        self._runner_slots: set[str] = set()
         self._queued_session_tokens: dict[str, str] = {}
         self._scout_tasks: dict[str, asyncio.Task[SessionConfig]] = {}
         self._agent_sessions: dict[str, AgentSession] = {}
@@ -371,8 +376,8 @@ class RuntimeService:
         self._repo_policies: dict[str, RepoPolicy] = {}
         self._execution_contracts: ExecutionContracts | None = None
         self._job_contract_pins: dict[str, ExecutionContractPin] = {}
-        self._legacy_recoveries: dict[str, object] = {}
-        self._legacy_handoffs: dict[str, PendingHandoff] = {}
+        self._recoveries: dict[str, object] = {}
+        self._handoffs: dict[str, PendingHandoff] = {}
         self._recipe_contract_pins: dict[str, ExecutionContractPin | None] = {}
         self._policy_batchers: dict[str, Any] = {}  # job_id → ApprovalBatcher
         self._dequeue_lock = asyncio.Lock()
@@ -760,8 +765,8 @@ class RuntimeService:
             if current is None:
                 raise RuntimeError("Job admission requires an owning asyncio task.")
             self._starting_tasks[job.id] = current
-        recovery = self._legacy_recoveries.get(job.id)
-        handoff = self._legacy_handoffs.get(job.id)
+        recovery = self._recoveries.get(job.id)
+        handoff = self._handoffs.get(job.id)
         try:
             await self._start_reserved_job(job, override_prompt, resume_sdk_session_id)
         finally:
@@ -770,10 +775,10 @@ class RuntimeService:
             if job.id not in self._tasks:
                 self._agent_sessions.pop(job.id, None)
             self._queued_session_tokens.pop(job.id, None)
-            if self._legacy_recoveries.get(job.id) is recovery:
-                self._legacy_recoveries.pop(job.id, None)
-            if self._legacy_handoffs.get(job.id) is handoff:
-                self._legacy_handoffs.pop(job.id, None)
+            if self._recoveries.get(job.id) is recovery:
+                self._recoveries.pop(job.id, None)
+            if self._handoffs.get(job.id) is handoff:
+                self._handoffs.pop(job.id, None)
 
     async def _start_reserved_job(
         self, job: Job, override_prompt: str | None = None, resume_sdk_session_id: str | None = None
@@ -840,8 +845,8 @@ class RuntimeService:
                 )
 
             if recipe_run is None:
-                pending_intent = await self._prepare_legacy_execution_contract(job.id)
-                if pending_intent is not None and job.id in self._legacy_recoveries:
+                pending_intent = await self._prepare_execution_contract_for_start(job.id)
+                if pending_intent is not None and job.id in self._recoveries:
                     if job.session_count != pending_intent.target_session_number:
                         raise StateConflictError("Pending admission summary numbering differs from its owning Job")
                     session_config = dataclass_replace(
@@ -860,7 +865,7 @@ class RuntimeService:
                             pending_intent.source_session_number,
                             pending_intent.target_session_number,
                         )
-                        self._legacy_handoffs[job.id] = restored_handoff
+                        self._handoffs[job.id] = restored_handoff
 
             # Plan mode: wrap the prompt for the planning session
             if (
@@ -887,7 +892,7 @@ class RuntimeService:
                 job_prompt=job.prompt or "",
                 repo=job.execution_repo,
             )
-            session_config = await self._complete_legacy_handoff(job, session_config)
+            session_config = await self._complete_deferred_handoff(job, session_config)
             async with self._recipe_runner_slots:
                 await self._activate_job_sidecars(job)
 
@@ -932,8 +937,8 @@ class RuntimeService:
                 name=f"job-{job.id}",
             )
         except asyncio.CancelledError:
-            if restored_handoff is not None and self._legacy_handoffs.get(job.id) is restored_handoff:
-                self._legacy_handoffs.pop(job.id, None)
+            if restored_handoff is not None and self._handoffs.get(job.id) is restored_handoff:
+                self._handoffs.pop(job.id, None)
             self._recipe_contract_pins.pop(job.id, None)
             self._agent_sessions.pop(job.id, None)
             self._starting_tasks.pop(job.id, None)
@@ -942,15 +947,19 @@ class RuntimeService:
             if self._sidecar_sessions is not None:
                 self._sidecar_sessions.close_job(job.id)
             raise
-        except Exception:
+        except Exception as exc:
             # Task creation failed after the DB CAS set state to running.
-            # Revert to the pre-claim state so the job isn't orphaned.
-            if restored_handoff is not None and self._legacy_handoffs.get(job.id) is restored_handoff:
-                self._legacy_handoffs.pop(job.id, None)
+            # A state conflict can never succeed on retry, so the Job fails.
+            # Any other error reverts to the pre-claim state so the job isn't orphaned.
+            if restored_handoff is not None and self._handoffs.get(job.id) is restored_handoff:
+                self._handoffs.pop(job.id, None)
             self._agent_sessions.pop(job.id, None)
             self._recipe_contract_pins.pop(job.id, None)
             self._starting_tasks.pop(job.id, None)
             log.error("job_start_task_creation_failed", job_id=job.id, exc_info=True)
+            if isinstance(exc, StateConflictError):
+                await self._fail_job(job.id, f"Start failed: {exc}")
+                raise
             async with self._session_factory() as session:
                 repo = JobRepository(session)
                 current = await repo.get(job.id)
@@ -1010,7 +1019,7 @@ class RuntimeService:
                     await self._fail_job(job_id, str(exc))
             else:
                 await self._recipe_runner_slots.acquire()
-                self._legacy_runner_slots.add(job_id)
+                self._runner_slots.add(job_id)
                 await self._run_job(job_id, agent_session, config, session_number=session_number)
         except asyncio.CancelledError:
             if self._shutting_down:
@@ -1065,9 +1074,6 @@ class RuntimeService:
             name=f"heartbeat-{job_id}",
         )
         self._heartbeat_tasks[job_id] = heartbeat_task
-
-        # Plan tracking is now handled entirely by TrailService's EventBus
-        # subscriber (handle_event) — no explicit start_tracking call needed.
 
         # Start telemetry tracking — init OTEL spans and SQLite summary row.
         from backend.services.analytics import telemetry as tel
@@ -1199,7 +1205,6 @@ class RuntimeService:
             heartbeat_task.cancel()
             self._heartbeat_tasks.pop(job_id, None)
             if self._trail_service is not None:
-                self._trail_service.stop_tracking(job_id)
                 persisted = await self._get_job(job_id)
                 succeeded = persisted is not None and persisted.state in (JobState.completed, JobState.review)
                 await self._trail_service.finalize(job_id, succeeded=succeeded)
@@ -1372,7 +1377,7 @@ class RuntimeService:
         """Load action policy from DB and wire the PolicyRouter into the adapter.
 
         The policy router is mandatory — if setup fails, the exception propagates
-        and the job will fail.  There is no legacy fallback path.
+        and the job will fail.
         """
         from backend.persistence.policy_repo import PolicyRepository
         from backend.services.action_policy.classifier import Preset, RepoPolicy
@@ -1481,13 +1486,13 @@ class RuntimeService:
     async def _cleanup_job_state(self, job_id: str) -> None:
         """Remove all per-job in-memory state and trigger post-job hooks."""
         await self._native_executions.cancel_job(job_id)
-        if job_id in self._legacy_runner_slots:
-            self._legacy_runner_slots.remove(job_id)
+        if job_id in self._runner_slots:
+            self._runner_slots.remove(job_id)
             self._recipe_runner_slots.release()
         self._queued_session_tokens.pop(job_id, None)
         self._job_contract_pins.pop(job_id, None)
-        self._legacy_recoveries.pop(job_id, None)
-        self._legacy_handoffs.pop(job_id, None)
+        self._recoveries.pop(job_id, None)
+        self._handoffs.pop(job_id, None)
         self._recipe_contract_pins.pop(job_id, None)
         # Last-resort guard: if the job is still non-terminal after all error
         # handlers have run, force it to failed so it doesn't stay stuck.
@@ -1806,7 +1811,6 @@ class RuntimeService:
 
         # TrailService finalize + cleanup
         if self._trail_service is not None:
-            self._trail_service.stop_tracking(job_id)
             await self._trail_service.finalize(job_id, succeeded=error_reason is None)
         await self._finalize_artifacts_safe(job_id)
         if self._trail_service is not None:
@@ -2626,9 +2630,6 @@ class RuntimeService:
 
     async def _apply_pinned_profile(self, job: Job, session_config: SessionConfig) -> SessionConfig:
         """Run the session under the profile revision the job pinned at launch."""
-        from backend.persistence.execution_profile_repo import ExecutionProfileRepository
-        from backend.services.profiles.profile_service import ExecutionProfileService
-
         assert job.profile_revision_id is not None
         async with self._session_factory() as session:
             spec = await ExecutionProfileService(ExecutionProfileRepository(session), self._config).pinned(
@@ -2644,9 +2645,9 @@ class RuntimeService:
             ),
         )
 
-    async def _prepare_legacy_execution_contract(
+    async def _prepare_execution_contract_for_start(
         self, job_id: str, *, required_policy: str | None = None
-    ) -> LegacyStartIntent | None:
+    ) -> StartIntent | None:
         from backend.persistence.database import serialized_write
         from backend.persistence.execution_admission_repo import ExecutionAdmissionRepository
         from backend.persistence.recipe_run_repo import RecipeRunRepository
@@ -2659,13 +2660,13 @@ class RuntimeService:
             unstarted = admission is not None and await admissions.is_unstarted(admission)
         if admission is None:
             if self._execution_contracts is not None:
-                raise StateConflictError("Legacy execution admission is unrecorded; explicit continuation is required")
+                raise StateConflictError("Execution admission is unrecorded; explicit continuation is required")
             return None
         if self._execution_contracts is not None:
             pin = await self.prepare_execution_contract(
                 job_id,
                 admission.id,
-                recovery=job_id in self._legacy_recoveries and not unstarted,
+                recovery=job_id in self._recoveries and not unstarted,
                 required_policy=required_policy,
             )
             if pin is None:
@@ -2678,10 +2679,10 @@ class RuntimeService:
             )
         return admission.start_intent if unstarted else None
 
-    async def _complete_legacy_handoff(self, job: Job, config: SessionConfig) -> SessionConfig:
+    async def _complete_deferred_handoff(self, job: Job, config: SessionConfig) -> SessionConfig:
         from backend.services.adapters.completion_context import CompletionContext, completion_context
 
-        pending = self._legacy_handoffs.pop(job.id, None)
+        pending = self._handoffs.pop(job.id, None)
         if pending is None:
             return config
         pin = self._job_contract_pins.get(job.id)
@@ -3132,8 +3133,8 @@ class RuntimeService:
         self._pending_starts.pop(job_id, None)
         self._queued_override_prompts.pop(job_id, None)
         self._queued_resume_session_ids.pop(job_id, None)
-        self._legacy_recoveries.pop(job_id, None)
-        self._legacy_handoffs.pop(job_id, None)
+        self._recoveries.pop(job_id, None)
+        self._handoffs.pop(job_id, None)
         task = self._tasks.get(job_id)
         starting = self._starting_tasks.get(job_id)
         if starting is not None and starting is not asyncio.current_task():
@@ -3185,7 +3186,7 @@ class RuntimeService:
         Publishes the transcript event locally for immediate UI feedback and
         suppresses the SDK echo to avoid showing the message twice.
 
-        Legacy non-recipe Jobs may resume when their primary session is absent.
+        Non-recipe Jobs may resume when their primary session is absent.
         Recipe messages require the selected attempt's exact execution handle.
         """
         from backend.persistence.recipe_run_repo import RecipeRunRepository
@@ -3869,6 +3870,15 @@ class RuntimeService:
             preparing = await svc.list_all_jobs(state=JobState.preparing)
             preparing_jobs.extend(preparing)
 
+            profiles = ExecutionProfileService(ExecutionProfileRepository(session), self._config)
+            manual_recovery = {
+                job.id
+                for job, _ in orphaned_jobs
+                if job.profile_revision_id
+                and (spec := await profiles.pinned(job.profile_revision_id)) is not None
+                and spec.recovery == "manual"
+            }
+
         for job in preparing_jobs:
             try:
                 IntegrationPolicy(self._config).require_enabled(job.sdk)
@@ -3876,7 +3886,7 @@ class RuntimeService:
                 await self._fail_job(job.id, str(exc))
                 continue
             log.info("recovering_preparing_job", job_id=job.id)
-            self._legacy_recoveries[job.id] = object()
+            self._recoveries[job.id] = object()
             asyncio.create_task(self.setup_and_start(job), name=f"recover-setup-{job.id}")
 
         recoverable = orphaned_jobs
@@ -3887,6 +3897,10 @@ class RuntimeService:
             # and deadlocking against the global write lock.
             for job, state in recoverable:
                 log.debug("recovering_orphaned_job", job_id=job.id, state=state)
+                if job.id in manual_recovery:
+                    log.info("orphaned_job_left_for_manual_resume", job_id=job.id)
+                    await self._fail_job(job.id, _MANUAL_RECOVERY_REASON)
+                    continue
                 try:
                     from backend.services.runtime.verify import recover_interrupted_verification
 
@@ -3907,10 +3921,13 @@ class RuntimeService:
             if job.source != JobSource.managed:
                 continue
             try:
-                self._legacy_recoveries[job.id] = object()
+                self._recoveries[job.id] = object()
                 await self.start_or_enqueue(job)
             except IntegrationDisabledError as exc:
                 await self._fail_job(job.id, str(exc))
+            except Exception:
+                # The start path already failed or re-queued this Job; one bad Job must not abort startup.
+                log.error("queued_job_recovery_failed", job_id=job.id, exc_info=True)
 
     async def shutdown(self) -> None:
         """Gracefully shut down all running jobs.

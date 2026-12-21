@@ -22,13 +22,7 @@ from enum import StrEnum
 from rich.console import Console
 
 from backend import config as backend_config
-from backend.services.setup.dependencies import (  # noqa: F401 — re-exported
-    DEPENDENCIES,
-    HOST_PLATFORM,
-    Dependency,
-)
-
-__all__ = ["HOST_PLATFORM", "DEPENDENCIES", "Dependency"]
+from backend.services.setup.dependencies import DEPENDENCIES, HOST_PLATFORM
 
 # ---------------------------------------------------------------------------
 # Constants

@@ -34,7 +34,7 @@ import {
   updateProject,
 } from "../../api/client";
 import { RepoSettings } from "../RepoSettings";
-import { PROJECTS_QUERY_KEY } from "../../hooks/useProjects";
+import { PROJECTS_QUERY_KEY } from "../../lib/queryKeys";
 
 describe("RepoSettings", () => {
   beforeEach(() => {

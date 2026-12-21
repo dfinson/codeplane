@@ -89,11 +89,6 @@ test.describe("Metrics Tab — Data Display", () => {
       });
     });
 
-    // Mock sidecar session metrics
-    await page.route("**/api/sidecar-sessions/metrics*", async (route) => {
-      await route.fulfill({ status: 404, contentType: "application/json", body: "{}" });
-    });
-
     // Mock model pricing
     await page.route("**/analytics/pricing*", async (route) => {
       await route.fulfill({

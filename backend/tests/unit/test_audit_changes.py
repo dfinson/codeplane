@@ -64,63 +64,64 @@ class TestSchemaReExports:
     """Verify that the barrel re-export in api_schemas keeps backward compat."""
 
     def test_camel_model_importable_from_both_paths(self) -> None:
-        from backend.models.api_schemas import CamelModel as FromBarrel
+        from backend.models.schemas.base import CamelModel as FromBarrel
         from backend.models.schemas.base import CamelModel as FromCanonical
 
         assert FromBarrel is FromCanonical
 
     def test_error_response_importable_from_both_paths(self) -> None:
-        from backend.models.api_schemas import ErrorResponse as FromBarrel
+        from backend.models.schemas.base import ErrorResponse as FromBarrel
         from backend.models.schemas.base import ErrorResponse as FromCanonical
 
         assert FromBarrel is FromCanonical
 
     def test_resolution_action_importable_from_both_paths(self) -> None:
-        from backend.models.api_schemas import ResolutionAction as FromBarrel
+        from backend.models.schemas.base import ResolutionAction as FromBarrel
         from backend.models.schemas.base import ResolutionAction as FromCanonical
 
         assert FromBarrel is FromCanonical
 
     def test_artifact_type_importable_from_both_paths(self) -> None:
-        from backend.models.api_schemas import ArtifactType as FromBarrel
+        from backend.models.schemas.base import ArtifactType as FromBarrel
         from backend.models.schemas.base import ArtifactType as FromCanonical
 
         assert FromBarrel is FromCanonical
 
     def test_execution_phase_importable_from_both_paths(self) -> None:
-        from backend.models.api_schemas import ExecutionPhase as FromBarrel
+        from backend.models.schemas.base import ExecutionPhase as FromBarrel
         from backend.models.schemas.base import ExecutionPhase as FromCanonical
 
         assert FromBarrel is FromCanonical
 
     def test_log_level_importable_from_both_paths(self) -> None:
-        from backend.models.api_schemas import LogLevel as FromBarrel
+        from backend.models.schemas.base import LogLevel as FromBarrel
         from backend.models.schemas.base import LogLevel as FromCanonical
 
         assert FromBarrel is FromCanonical
 
     def test_cost_attribution_bucket_importable_from_both_paths(self) -> None:
-        from backend.models.api_schemas import CostAttributionBucket as FromBarrel
+        from backend.models.schemas.telemetry import CostAttributionBucket as FromBarrel
         from backend.models.schemas.telemetry import CostAttributionBucket as FromCanonical
 
         assert FromBarrel is FromCanonical
 
     def test_scorecard_response_importable_from_both_paths(self) -> None:
-        from backend.models.api_schemas import ScorecardResponse as FromBarrel
+        from backend.models.schemas.telemetry import ScorecardResponse as FromBarrel
         from backend.models.schemas.telemetry import ScorecardResponse as FromCanonical
 
         assert FromBarrel is FromCanonical
 
     def test_turn_economics_importable_from_both_paths(self) -> None:
-        from backend.models.api_schemas import TurnEconomics as FromBarrel
+        from backend.models.schemas.telemetry import TurnEconomics as FromBarrel
         from backend.models.schemas.telemetry import TurnEconomics as FromCanonical
 
         assert FromBarrel is FromCanonical
 
     def test_schemas_init_re_exports(self) -> None:
         """The schemas __init__.py also re-exports everything."""
-        from backend.models.schemas import CamelModel, CostAttributionBucket
+        from backend.models.schemas.base import CamelModel
         from backend.models.schemas.base import CamelModel as Base
+        from backend.models.schemas.telemetry import CostAttributionBucket
         from backend.models.schemas.telemetry import CostAttributionBucket as Tel
 
         assert CamelModel is Base

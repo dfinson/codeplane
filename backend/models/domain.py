@@ -10,7 +10,7 @@ if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
     from datetime import datetime
 
-    from backend.models.api_schemas import ArtifactType, ExecutionPhase
+    from backend.models.schemas.base import ArtifactType, ExecutionPhase
     from backend.models.schemas.recipes import RecipeSelection
     from backend.models.usage import UsageAmount
 

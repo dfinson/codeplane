@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useState } from "react";
-import { fetchRecipes, fetchRecipeRevisions, resolveDefaultRecipe } from "../api/client";
+import { fetchRecipes, fetchRecipeRevisions } from "../api/client";
 import type { RecipeDraftList, RecipeRevision, RecipeRevisionList, RecipeSelection, RecipeValueType } from "../api/types";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
@@ -17,8 +17,12 @@ function matches(value: unknown, type: RecipeValueType): value is ParameterValue
     value.workspace.length > 0 && "commit" in value && typeof value.commit === "string" && /^(?:[a-fA-F0-9]{40}|[a-fA-F0-9]{64})$/.test(value.commit);
 }
 
-export function RecipeLaunchPicker({ planFirst, onChange, onCustomChange }: {
-  planFirst: boolean;
+/**
+ * Optional workflow pin for a new Job. With no workflow chosen the Job runs
+ * with its execution profile and this reports `null`; choosing a definition
+ * reports the exact published revision and its typed inputs.
+ */
+export function RecipeLaunchPicker({ onChange, onCustomChange }: {
   onChange: (selection: RecipeSelection | null) => void;
   onCustomChange?: (custom: boolean) => void;
 }) {
@@ -39,7 +43,7 @@ export function RecipeLaunchPicker({ planFirst, onChange, onCustomChange }: {
       setRevision(null);
       onChange(null);
     }
-  }, [definitionId, planFirst, onChange]);
+  }, [definitionId, onChange]);
   useEffect(() => {
     let disposed = false;
     setListError(null);
@@ -49,24 +53,19 @@ export function RecipeLaunchPicker({ planFirst, onChange, onCustomChange }: {
     return () => { disposed = true; };
   }, [draftPage, refresh]);
   useEffect(() => {
-    let disposed = false;
-    setLoading(true);
     setError(null);
     if (!definitionId) {
-      setRevision(null);
-      onChange(null);
-      resolveDefaultRecipe(planFirst).then((value) => {
-        if (!disposed) { setRevision(value); setValues({}); }
-      }).catch((cause: unknown) => { if (!disposed) setError(String(cause)); })
-        .finally(() => { if (!disposed) setLoading(false); });
-    } else {
-      fetchRecipeRevisions(definitionId, revisionPage.after, revisionPage.highWater).then((page) => {
-        if (!disposed) setRevisions(page);
-      }).catch((cause: unknown) => { if (!disposed) setError(String(cause)); })
-        .finally(() => { if (!disposed) setLoading(false); });
+      setLoading(false);
+      return;
     }
+    let disposed = false;
+    setLoading(true);
+    fetchRecipeRevisions(definitionId, revisionPage.after, revisionPage.highWater).then((page) => {
+      if (!disposed) setRevisions(page);
+    }).catch((cause: unknown) => { if (!disposed) setError(String(cause)); })
+      .finally(() => { if (!disposed) setLoading(false); });
     return () => { disposed = true; };
-  }, [definitionId, planFirst, revisionPage, refresh, onChange]);
+  }, [definitionId, revisionPage, refresh]);
   const parsed = useMemo(() => {
     const parameters: NonNullable<RecipeSelection["parameters"]> = {};
     const errors: Record<string, string> = {};
@@ -98,18 +97,18 @@ export function RecipeLaunchPicker({ planFirst, onChange, onCustomChange }: {
     setRevisionPage({ after: 0 });
     setDefinitionId(id);
   }
-  return <section aria-label="Launch recipe" className="space-y-3 rounded-md border border-border p-3">
-    <label className="block text-xs text-muted-foreground">Recipe
-      <select aria-label="Launch recipe definition" className="mt-1 h-9 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring" value={definitionId} onChange={(event) => chooseDefinition(event.target.value)}>
-        <option value="">Configured default</option>
-        {definitionId && !drafts?.items.some((item) => item.id === definitionId) && <option value={definitionId}>{revision?.definition.name ?? "Selected recipe"}</option>}
+  return <section aria-label="Launch workflow" className="space-y-3 rounded-md border border-border p-3">
+    <label className="block text-xs text-muted-foreground">Workflow
+      <select aria-label="Launch workflow definition"  className="mt-1 h-9 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring" value={definitionId} onChange={(event) => chooseDefinition(event.target.value)}>
+        <option value="">None (run with the profile)</option>
+        {definitionId && !drafts?.items.some((item) => item.id === definitionId) && <option value={definitionId}>{revision?.definition.name ?? "Selected workflow"}</option>}
         {drafts?.items.filter((item) => item.definition.kind !== "block").map((item) => <option key={item.id} value={item.id}>{item.definition.name}</option>)}
       </select>
     </label>
-    {drafts?.nextCursor != null && <Button variant="outline" size="sm" onClick={() => setDraftPage({ after: drafts.nextCursor!, highWater: drafts.highWater })}>More recipes</Button>}
-    {draftPage.after > 0 && <Button variant="outline" size="sm" onClick={() => setDraftPage({ after: 0, highWater: draftPage.highWater })}>First recipes</Button>}
+    {drafts?.nextCursor != null && <Button variant="outline" size="sm" onClick={() => setDraftPage({ after: drafts.nextCursor!, highWater: drafts.highWater })}>More workflows</Button>}
+    {draftPage.after > 0 && <Button variant="outline" size="sm" onClick={() => setDraftPage({ after: 0, highWater: draftPage.highWater })}>First workflows</Button>}
     {definitionId && <label className="block text-xs text-muted-foreground">Published revision
-      <select aria-label="Launch recipe revision" className="mt-1 h-9 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring" value={revision?.id ?? ""} onChange={(event) => {
+      <select aria-label="Launch workflow revision" className="mt-1 h-9 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring" value={revision?.id ?? ""} onChange={(event) => {
         onChange(null);
         setValues({});
         setRevision(revisions?.items.find((item) => item.id === event.target.value) ?? null);
@@ -120,18 +119,18 @@ export function RecipeLaunchPicker({ planFirst, onChange, onCustomChange }: {
       </select>
     </label>}
     {definitionId && revisions?.nextCursor != null && <Button variant="outline" size="sm" onClick={() => setRevisionPage({ after: revisions.nextCursor!, highWater: revisions.highWater })}>More revisions</Button>}
-    {definitionId && revisions?.items.length === 0 && !loading && <p className="text-sm">This recipe has no published revisions. Save and publish a valid definition before launch.</p>}
-    {loading && <p role="status" className="text-xs text-muted-foreground">Resolving recipe...</p>}
+    {definitionId && revisions?.items.length === 0 && !loading && <p className="text-sm">This workflow has no published revisions. Save and publish a valid definition before launch.</p>}
+    {loading && <p role="status" className="text-xs text-muted-foreground">Loading workflow...</p>}
     {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-    {listError && <p role="alert" className="text-sm text-destructive">Recipe list: {listError}</p>}
-    {(error || listError) && <Button variant="outline" size="sm" onClick={() => setRefresh((value) => value + 1)}>Retry recipe read</Button>}
+    {listError && <p role="alert" className="text-sm text-destructive">Workflow list: {listError}</p>}
+    {(error || listError) && <Button variant="outline" size="sm" onClick={() => setRefresh((value) => value + 1)}>Retry workflow read</Button>}
     {revision && <>
       <p className="text-sm font-semibold">{revision.definition.name} / revision {revision.revision}</p>
-      {definitionId && <p className="text-xs text-muted-foreground">This published graph controls planning and gates. Standard / Plan First only changes the configured default recipe.</p>}
+      <p className="text-xs text-muted-foreground">This published graph controls planning, gates and each step's agent, so the profile and execution mode do not apply.</p>
       {Object.entries(revision.definition.parameters ?? {}).map(([name, parameter]) => name === "request" && parameter.type === "string" ?
         <p key={name} className="text-xs text-muted-foreground">The Job request supplies the required request input.</p> :
         <label key={name} className="block space-y-1 text-xs text-muted-foreground">{name} ({parameter.type}{parameter.required === false ? ", optional" : ", required"})
-          <Input aria-label={`Recipe input ${name}`} value={values[name] ?? ""} placeholder={parameter.description || (parameter.type === "string" ? "Text" : "JSON value")} onChange={(event) => setValues((current) => ({ ...current, [name]: event.target.value }))} />
+          <Input aria-label={`Workflow input ${name}`} value={values[name] ?? ""} placeholder={parameter.description || (parameter.type === "string" ? "Text" : "JSON value")} onChange={(event) => setValues((current) => ({ ...current, [name]: event.target.value }))} />
           {parsed.errors[name] && <span className="block text-destructive">{parsed.errors[name]}</span>}
         </label>
       )}

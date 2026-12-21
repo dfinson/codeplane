@@ -98,7 +98,7 @@ retention:
 
 native_mappings:
   extra_dirs: []
-  migrated_user_dir: null  # Defaults to mappings/ under CODEPLANE_HOME (or ~/.codeplane)
+  user_dir: null  # Defaults to mappings/ under CODEPLANE_HOME (or ~/.codeplane)
 
 logging:
   level: info
@@ -247,9 +247,6 @@ class PlatformConfig:
 class TelemetryConfig:
     """Telemetry / observability configuration."""
 
-    # Retained legacy setting. Only the explicit export binding can enable
-    # sanitized network export; this field alone has no transport authority.
-    otel_exporter_endpoint: str = ""
     # Optional budget caps for burn-rate projection in the analytics dashboard.
     claude_monthly_budget_usd: float = 0.0
     # Copilot entitlement auto-detected from SDK quota snapshots, but overridable.
@@ -296,19 +293,17 @@ class NativeMappingsConfig:
     """Local declarative definitions, in explicit search order before user/bundled files."""
 
     extra_dirs: list[str] = field(default_factory=list)
-    migrated_user_dir: str | None = None
+    user_dir: str | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.extra_dirs, list) or any(
             not isinstance(path, str) or not path.strip() or "\x00" in path for path in self.extra_dirs
         ):
             raise ValueError("native_mappings.extra_dirs must be a list of nonempty directory paths")
-        if self.migrated_user_dir is not None and (
-            not isinstance(self.migrated_user_dir, str)
-            or not self.migrated_user_dir.strip()
-            or "\x00" in self.migrated_user_dir
+        if self.user_dir is not None and (
+            not isinstance(self.user_dir, str) or not self.user_dir.strip() or "\x00" in self.user_dir
         ):
-            raise ValueError("native_mappings.migrated_user_dir must be a nonempty directory path")
+            raise ValueError("native_mappings.user_dir must be a nonempty directory path")
 
 
 @dataclass
@@ -341,46 +336,13 @@ def _parse_section(raw: dict[str, Any], cls: type, key: str) -> Any:
 
 
 def _read_config_data(path: Path) -> dict[str, Any]:
-    """Read settings, retiring the obsolete analysis section atomically."""
-    target = path.resolve(strict=True)
-    original = target.read_bytes()
+    """Read settings, rejecting a document that is not a mapping."""
+    original = path.read_bytes()
     parsed = yaml.safe_load(original)
     if parsed is None and yaml.compose(original) is None:
         parsed = {}
     if not isinstance(parsed, dict):
         raise ValueError(f"CodePlane configuration must be a mapping: {path}")
-    if "coderecon" not in parsed:
-        return parsed
-
-    import tempfile
-
-    original_stat = target.stat()
-    del parsed["coderecon"]
-    temporary: Path | None = None
-    try:
-        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=target.parent, delete=False) as handle:
-            temporary = Path(handle.name)
-            yaml.safe_dump(parsed, handle, default_flow_style=False, sort_keys=False)
-            handle.flush()
-            os.fsync(handle.fileno())
-        current_stat = target.stat()
-        if (
-            path.resolve(strict=True) != target
-            or (current_stat.st_dev, current_stat.st_ino, current_stat.st_mtime_ns, current_stat.st_size)
-            != (original_stat.st_dev, original_stat.st_ino, original_stat.st_mtime_ns, original_stat.st_size)
-            or target.read_bytes() != original
-        ):
-            raise OSError(f"Configuration changed during structural retirement: {path}")
-        os.chmod(temporary, original_stat.st_mode)
-        os.replace(temporary, target)
-        temporary = None
-    except (OSError, yaml.YAMLError):
-        log.error("retired_analysis_config_removal_failed", path=str(path), exc_info=True)
-        raise
-    finally:
-        if temporary is not None:
-            temporary.unlink(missing_ok=True)
-    log.info("retired_analysis_config_removed", path=str(path))
     return parsed
 
 

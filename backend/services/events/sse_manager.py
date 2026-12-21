@@ -28,7 +28,7 @@ log = structlog.get_logger()
 # Dotted TF kinds delivered to the frontend. Kinds NOT in this allowlist are
 # internal-only (steps, sidecar internals, workspace prep, dead kinds) and are
 # never broadcast. The wire ``event:`` type IS the dotted kind and ``data:`` is
-# the TF event serialized as-is — no translation to any legacy wire vocabulary.
+# the TF event serialized as-is, with no translation to another wire vocabulary.
 # Derived job-state transitions (e.g. permission.requested ⇒ waiting_for_approval)
 # are computed by the frontend from these dotted kinds, not synthesized here.
 _BROADCAST_KINDS: frozenset[str] = frozenset(
@@ -152,7 +152,7 @@ def _serialize_tf_event(event: SessionEvent) -> str:
     """Serialize a ``SessionEvent`` to the SSE ``data:`` field as-is.
 
     The wire carries the event's own shape — its dotted ``kind``, ``payload``,
-    and ``metadata`` — with no translation to any legacy payload model. The
+    and ``metadata`` — with no translation to another payload model. The
     frontend consumes this shape directly.
     """
     return event.model_dump_json()

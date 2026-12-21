@@ -68,7 +68,7 @@ test("map and loop steps persist through save and reload", async ({ page, reques
   const recipeName = `E2E map loop ${Date.now()}`;
   await page.goto("/workflows");
   await expect(page.getByRole("heading", { name: "Step definition" })).toBeVisible();
-  await page.getByLabel("Recipe name", { exact: true }).fill(recipeName);
+  await page.getByLabel("Workflow name", { exact: true }).fill(recipeName);
 
   await addStep(page, "Lint each file");
   await page.getByLabel("Runner kind", { exact: true }).selectOption("map");
@@ -115,7 +115,7 @@ test("map and loop steps persist through save and reload", async ({ page, reques
   });
 
   await page.reload();
-  await expect(page.getByLabel("Recipe name", { exact: true })).toHaveValue(recipeName);
+  await expect(page.getByLabel("Workflow name", { exact: true })).toHaveValue(recipeName);
 
   await page.getByRole("button", { name: /Lint each file/ }).click();
   await expect(page.getByLabel("Runner kind", { exact: true })).toHaveValue("map");

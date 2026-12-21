@@ -11,7 +11,6 @@ import {
   Activity,
   ShieldCheck,
   ClipboardList,
-  Archive,
   Terminal,
   Package,
 } from "lucide-react";
@@ -43,9 +42,8 @@ interface Artifact {
 
 type CollectionStatus = ArtifactListResponse["collectionStatus"];
 
-/** Display key — the actual group a given artifact is rendered under.
- *  This may differ from the raw `type` (e.g. legacy `document`-typed
- *  agent.log files are reclassified to `agent_log`). */
+/** Display key — the group an artifact is rendered under. Export-only
+ *  types are collapsed into `exports`. */
 type DisplayType =
   | "agent_summary"
   | "diff_snapshot"
@@ -69,8 +67,6 @@ const TYPE_ICON: Record<string, LucideIcon> = {
   document: BookOpen,
   custom: Package,
   exports: Activity,
-  // Legacy / fallback
-  session_snapshot: Archive,
 };
 
 const TYPE_LABEL: Record<string, string> = {
@@ -117,12 +113,6 @@ const GROUP_ORDER: Record<string, number> = {
 function classifyArtifact(a: Artifact): DisplayType {
   // Telemetry + plan → "exports" bucket
   if (EXPORT_TYPES.has(a.type)) return "exports";
-  // Legacy: agent.log stored as type=document → reclassify
-  if (a.type === "document" && a.name.endsWith("agent.log")) return "agent_log";
-  // New type from backend
-  if (a.type === "agent_log") return "agent_log";
-  // Legacy session_snapshot → treat as session_log
-  if (a.type === "session_snapshot") return "session_log";
   return a.type as DisplayType;
 }
 

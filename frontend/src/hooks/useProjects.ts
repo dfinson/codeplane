@@ -2,8 +2,7 @@ import { useCallback } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { fetchProjects } from "../api/client";
 import type { ProjectResponse } from "../api/types";
-
-export const PROJECTS_QUERY_KEY = ["projects"] as const;
+import { PROJECTS_QUERY_KEY } from "../lib/queryKeys";
 
 export function useProjects() {
   return useQuery({

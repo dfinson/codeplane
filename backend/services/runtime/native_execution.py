@@ -199,7 +199,7 @@ class NativeExecutions:
     ) -> asyncio.Task[T]:
         """Internal composition entry: claim a queued Job and create its real task.
 
-        A caller must already have persisted the Job and its legacy declaration
+        A caller must already have persisted the Job and its admission declaration
         through JobService. No public API accepts Python objects or code.
         """
         host = self.host
@@ -236,7 +236,7 @@ class NativeExecutions:
                     if not await JobRepository(session).claim_for_start(job_id):
                         raise StateConflictError("Native Job start claim was lost")
                     claimed = True
-                await host._prepare_legacy_execution_contract(job_id, required_policy=POLICY_VERSION)
+                await host._prepare_execution_contract_for_start(job_id, required_policy=POLICY_VERSION)
                 pin = host._job_contract_pins[job_id]
                 if pin.contract.policy.id != POLICY_VERSION:
                     raise StateConflictError("Native execution requires a cp-policy-v1 admission authority")
@@ -286,7 +286,7 @@ class NativeExecutions:
 
                 task = asyncio.create_task(run(), name=f"job-{job_id}")
                 host._tasks[job_id] = task
-                host._legacy_runner_slots.add(job_id)
+                host._runner_slots.add(job_id)
                 reserved = False
                 return task
         except BaseException:

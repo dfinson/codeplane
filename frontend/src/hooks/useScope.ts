@@ -29,6 +29,12 @@ export interface Scope {
   /** Repository paths in scope. Empty in the global scope (no restriction). */
   repoPaths: string[];
   view: ScopedView | null;
+  /**
+   * Whether `repoPaths` can be trusted. A project scope is `loading` until the
+   * project list arrives, `error` when it failed and `missing` when the id is
+   * unknown; in each case `repoPaths` is empty and must not filter anything.
+   */
+  status: "ready" | "loading" | "error" | "missing";
 }
 
 /**
@@ -37,13 +43,17 @@ export interface Scope {
  */
 export function useScope(): Scope {
   const { pathname } = useLocation();
-  const { data: projects } = useProjects();
+  const { data: projects, isError } = useProjects();
   return useMemo(() => {
     const raw = pathname.match(PROJECT_PATH)?.[1];
     const projectId = raw ? decodeURIComponent(raw) : null;
     const project = projectId ? projects?.find((p) => p.id === projectId) : undefined;
-    return { projectId, project, repoPaths: project?.repoPaths ?? [], view: viewOf(pathname) };
-  }, [pathname, projects]);
+    const status: Scope["status"] = !projectId || project ? "ready"
+      : projects ? "missing"
+      : isError ? "error"
+      : "loading";
+    return { projectId, project, repoPaths: project?.repoPaths ?? [], view: viewOf(pathname), status };
+  }, [pathname, projects, isError]);
 }
 
 /**

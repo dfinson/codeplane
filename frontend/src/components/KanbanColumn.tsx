@@ -7,11 +7,13 @@ import { Button } from "./ui/button";
 interface KanbanColumnProps {
   title: string;
   jobs: JobSummary[];
+  onOpen: (jobId: string) => void;
+  projectNameOf: (job: JobSummary) => string | undefined;
   onLoadMore?: () => void;
   hasMore?: boolean;
   /** True when a search filter hides every job this column would otherwise show. */
   filtered?: boolean;
-  /** Cards rendered before the jobs (planned tasks), counted in the header. */
+  /** Cards rendered before the jobs (planned tasks), counted separately in the header. */
   prepend?: ReactNode;
   prependCount?: number;
 }
@@ -19,6 +21,8 @@ interface KanbanColumnProps {
 export const KanbanColumn = memo(function KanbanColumn({
   title,
   jobs,
+  onOpen,
+  projectNameOf,
   onLoadMore,
   hasMore,
   filtered,
@@ -30,7 +34,7 @@ export const KanbanColumn = memo(function KanbanColumn({
       <div className="flex items-center justify-between px-4 py-3 border-b border-border shrink-0">
         <span className="text-sm font-semibold text-muted-foreground">{title}</span>
         <span className="inline-flex items-center rounded-full border border-border px-2 py-0.5 text-xs font-medium text-muted-foreground">
-          {jobs.length + prependCount}
+          {jobs.length}{prependCount > 0 && ` + ${prependCount} planned`}
         </span>
       </div>
 
@@ -87,7 +91,7 @@ export const KanbanColumn = memo(function KanbanColumn({
             );
           })()
         ) : (
-          jobs.map((job) => <JobCard key={job.id} job={job} />)
+          jobs.map((job) => <JobCard key={job.id} job={job} onOpen={onOpen} projectName={projectNameOf(job)} />)
         )}
         {hasMore && onLoadMore && (
           <Button variant="ghost" size="sm" className="w-full" onClick={onLoadMore}>

@@ -6,8 +6,10 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
 
 from backend.models.db import ExecutionProfileRevisionRow, ExecutionProfileRow
+from backend.models.domain import StateConflictError
 from backend.persistence.repository import BaseRepository
 
 if TYPE_CHECKING:
@@ -69,18 +71,22 @@ class ExecutionProfileRepository(BaseRepository):
         checksum: str,
         now: datetime,
     ) -> None:
-        self._session.add(
-            ExecutionProfileRow(
-                id=profile_id,
-                name=name,
-                builtin=builtin,
-                is_default=is_default,
-                latest_revision=1,
-                created_at=now,
-                updated_at=now,
-            )
-        )
-        await self._session.flush()
+        try:
+            # A savepoint keeps the request session usable when a concurrent create took the name.
+            async with self._session.begin_nested():
+                self._session.add(
+                    ExecutionProfileRow(
+                        id=profile_id,
+                        name=name,
+                        builtin=builtin,
+                        is_default=is_default,
+                        latest_revision=1,
+                        created_at=now,
+                        updated_at=now,
+                    )
+                )
+        except IntegrityError as exc:
+            raise StateConflictError(f"A profile named {name!r} already exists") from exc
         self._session.add(
             ExecutionProfileRevisionRow(
                 id=revision_id,

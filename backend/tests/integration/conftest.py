@@ -74,7 +74,15 @@ async def engine() -> AsyncGenerator[AsyncEngine, None]:
 async def session_factory(
     engine: AsyncEngine,
 ) -> async_sessionmaker[AsyncSession]:
-    return async_sessionmaker(engine, expire_on_commit=False)
+    from backend.persistence.execution_profile_repo import ExecutionProfileRepository
+    from backend.services.profiles.profile_service import ExecutionProfileService
+
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    # Lifespan seeds built-in profiles at startup; these tests build the app without it.
+    async with factory() as session:
+        await ExecutionProfileService(ExecutionProfileRepository(session), CPLConfig()).ensure_builtins()
+        await session.commit()
+    return factory
 
 
 # ---------------------------------------------------------------------------
@@ -342,7 +350,7 @@ async def client(app: FastAPI) -> AsyncGenerator[AsyncClient, None]:
     async with AsyncClient(transport=transport, base_url="http://test") as ac:
         # The default client is the operator using the served UI: it holds the
         # human session cookie and sends the CSRF header like the SPA does.
-        csrf = (await ac.get("/api/auth/csrf")).json()["csrfToken"]
+        csrf = (await ac.get("/api/auth/csrf", headers={"Sec-Fetch-Site": "same-origin"})).json()["csrfToken"]
         ac.headers["X-CSRF-Token"] = csrf
         yield ac
 

@@ -5,9 +5,6 @@ import { StateBadge, stateLabel } from "./StateBadge";
 import { SdkBadge } from "./SdkBadge";
 import { Tooltip } from "./ui/tooltip";
 import { jobCostWithTokens } from "../lib/jobCost";
-import { useOpenJob } from "../hooks/useOpenJob";
-import { useScope } from "../hooks/useScope";
-import { useProjects } from "../hooks/useProjects";
 
 function elapsed(createdAt: string): string {
   const ms = Date.now() - new Date(createdAt).getTime();
@@ -79,11 +76,14 @@ function PrBadge({ job }: { job: JobSummary }) {
   );
 }
 
-export const JobCard = memo(function JobCard({ job }: { job: JobSummary }) {
-  const openJob = useOpenJob();
-  const scope = useScope();
-  const { data: projects } = useProjects();
-  const projectName = !scope.projectId && job.projectId ? projects?.find((p) => p.id === job.projectId)?.name : undefined;
+export interface JobCardProps {
+  job: JobSummary;
+  onOpen: (jobId: string) => void;
+  /** Owning project's name, shown only outside a project scope. */
+  projectName?: string;
+}
+
+export const JobCard = memo(function JobCard({ job, onOpen, projectName }: JobCardProps) {
   const pendingDecision = useStore((state) => {
     if (!job.openDecisionCount) return undefined;
     for (const approval of Object.values(state.approvals)) {
@@ -101,7 +101,7 @@ export const JobCard = memo(function JobCard({ job }: { job: JobSummary }) {
   return (
     <button
       className="w-full shrink-0 text-left rounded-lg border border-border bg-background p-3 cursor-pointer transition-colors hover:border-primary/60 hover:bg-accent overflow-hidden"
-      onClick={() => openJob(job.id)}
+      onClick={() => onOpen(job.id)}
       aria-label={`Job: ${job.title || job.id}, ${stateLabel(job.state)}`}
     >
       <div className="flex justify-between items-start gap-2 mb-1.5">

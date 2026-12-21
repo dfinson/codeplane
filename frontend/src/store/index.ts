@@ -6,11 +6,6 @@
  */
 
 import { create } from "zustand";
-
-// ---------------------------------------------------------------------------
-// Types — re-exported from ./types for backward compatibility.
-// ---------------------------------------------------------------------------
-
 import { fetchSDKs, fetchModels, fetchTrackerOperations, createTerminalSession as apiCreateTerminalSession, deleteTerminalSession as apiDeleteTerminalSession } from "../api/client";
 import { sseHandlers, enrichJob, mergeTrackerOperations } from "./sseHandlers";
 export { enrichJob } from "./sseHandlers";
@@ -18,10 +13,10 @@ import { deepSnakeToCamel, deriveJobStateFrame } from "./sseNormalize";
 import { isOrchestrationKind, mergeOrchestrationEntries } from "./handlers/orchestrationHandlers";
 import { pathBasename } from "../lib/paths";
 import { queryClient } from "../lib/queryClient";
-import { INBOX_QUERY_KEY } from "../hooks/useInbox";
+import { INBOX_QUERY_KEY } from "../lib/queryKeys";
 import { mergeTranscriptEntries, removePairedToolStarts } from "../lib/transcriptIdentity";
 
-// Re-export all types so existing `import { ... } from "../store"` still works
+// Public store API: state types and selectors are consumed via `../store`.
 export type {
   ConnectionStatus,
   JobSummary,
@@ -207,6 +202,21 @@ function secondarySessionsFromSnapshot(
 
 /** Frequent job-record updates that never change lifecycle fields. */
 const NON_ORDERING_JOB_EVENTS = new Set(["progress.headline"]);
+
+// Inbox rows are open decisions, failed jobs, PRs needing attention and
+// tracker deliveries needing a human (backend/persistence/inbox_repo.py).
+const INBOX_EVENT = /^(permission\.|tracker\.|job\.(state_changed|failed|archived|resolved|pr_status_changed|title_updated))/;
+const INBOX_REFRESH_DELAY_MS = 500;
+let _inboxRefreshTimer: ReturnType<typeof setTimeout> | null = null;
+
+/** Coalesce bursts of inbox-affecting events into one refetch. */
+function scheduleInboxRefresh(): void {
+  if (_inboxRefreshTimer !== null) return;
+  _inboxRefreshTimer = setTimeout(() => {
+    _inboxRefreshTimer = null;
+    void queryClient.invalidateQueries({ queryKey: INBOX_QUERY_KEY });
+  }, INBOX_REFRESH_DELAY_MS);
+}
 
 let _jobOrderClock = 0;
 const _jobAppliedSeq = new Map<string, number>();
@@ -699,8 +709,8 @@ export const useStore = create<AppState>((set, get) => ({
     }
     if (/^(job|recipe|permission|tracker|task_link)\./.test(eventType)) {
       set((state) => ({ projectBoardVersion: state.projectBoardVersion + 1 }));
-      void queryClient.invalidateQueries({ queryKey: INBOX_QUERY_KEY });
     }
+    if (INBOX_EVENT.test(eventType)) scheduleInboxRefresh();
 
     // `snapshot` is a passthrough camelCase frame (not a traceforge event) and
     // never drives a derived state transition.

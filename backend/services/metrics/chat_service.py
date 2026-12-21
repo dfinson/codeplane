@@ -97,7 +97,7 @@ tool_error_count, description, job_mode, total_cost_with_sidecar_usd
 
 Notes:
 - Composite PK: (job_id, session_kind)
-- total_cost_usd is source-qualified USD; legacy_cost_unverified retains the old numeric value without currency proof.
+- total_cost_usd is source-qualified USD.
 - estimated_cost_usd is separately labeled estimated API-equivalent cost, not verified spend.
 - Filter session_kind = 'job' for main session metrics
 - repo contains full path -- use LIKE '%/repo_name' for matching

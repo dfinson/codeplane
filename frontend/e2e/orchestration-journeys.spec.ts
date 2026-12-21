@@ -232,55 +232,6 @@ test.describe("Orchestration journeys (real backend)", () => {
     await expect(page.getByText("beta").first()).toBeVisible({ timeout: 15_000 });
   });
 
-  test("chat-launched-job: a job launched from the Chats page carries chatId and is listed by the chat", async ({ page }) => {
-    test.setTimeout(120_000);
-    const api = page.request;
-    const tag = uniqueTag();
-    project = await createRepoAndProject(api, BASE, tag);
-    const title = `Chat ${tag}`;
-
-    await page.goto("/chats");
-    await page.getByPlaceholder("New chat title").fill(title);
-    await page.getByLabel("Chat Project").selectOption({ label: project.name });
-    await page.getByRole("button", { name: "Start", exact: true }).click();
-    await expect(page.getByRole("heading", { level: 2, name: title })).toBeVisible({ timeout: 15_000 });
-
-    // The Project stores a normalized path, so match the option by the repo folder name.
-    const repoSelect = page.getByLabel("Repository for launched Job");
-    const repoName = project.repoPath.split(/[\\/]/).pop()!;
-    const repoOption = repoSelect.locator("option", { hasText: repoName });
-    await expect(repoOption).toHaveCount(1, { timeout: 15_000 });
-    const repoValue = (await repoOption.getAttribute("value"))!;
-    const launch = page.getByRole("button", { name: /Launch Job/ });
-    // Selecting a chat or loading its task links resets the chosen repository, so reselect until it holds.
-    await expect(async () => {
-      await repoSelect.selectOption(repoValue);
-      await expect(launch).toBeEnabled({ timeout: 1_000 });
-      await page.waitForTimeout(500);
-      await expect(repoSelect).toHaveValue(repoValue, { timeout: 500 });
-    }).toPass({ timeout: 20_000 });
-    await launch.click();
-    await expect(page.getByText("Job launched from Chat")).toBeVisible({ timeout: 15_000 });
-    await expect(page).toHaveURL(/\/jobs\/[^/]+$/, { timeout: 15_000 });
-    const jobId = decodeURIComponent(new URL(page.url()).pathname.split("/").pop()!);
-
-    const chats = (await (await api.get("/api/chats")).json()) as { items: { id: string; title: string }[] } | { id: string; title: string }[];
-    const chatList = Array.isArray(chats) ? chats : chats.items;
-    const chat = chatList.find((c) => c.title === title);
-    expect(chat, "chat created through the UI").toBeTruthy();
-
-    const job = await getJob(api, BASE, jobId);
-    expect(job.chatId).toBe(chat!.id);
-    const chatJobs = await api.get(`/api/chats/${encodeURIComponent(chat!.id)}/jobs`);
-    expect(chatJobs.status()).toBe(200);
-    expect(((await chatJobs.json()) as { id: string }[]).map((j) => j.id)).toContain(jobId);
-
-    // The job page the UI navigated to renders this job.
-    const nav = await openLineage(page, jobId);
-    await expect(nav.getByText("This job has no parent or child jobs.")).toBeVisible();
-    await waitForState(api, BASE, jobId, "review");
-  });
-
   test("orchestration-events-replay: child_created events are in the snapshot and lineage survives a reload", async ({ page }) => {
     test.setTimeout(120_000);
     const api = page.request;
@@ -318,7 +269,7 @@ test.describe("Orchestration journeys (real backend)", () => {
     await page.getByRole("button", { name: "Review", exact: true }).click();
     const panel = page.getByRole("complementary", { name: "Evidence for this decision" });
     await expect(panel).toBeVisible({ timeout: 15_000 });
-    await expect(panel.getByText("Legacy Job: no recipe identity is invented.")).toBeVisible({ timeout: 15_000 });
+    await expect(panel.getByText("No recipe run: this Job was started without a recipe.")).toBeVisible({ timeout: 15_000 });
 
     await panel.getByRole("button", { name: "Retain selected review evidence" }).click();
     await expect(panel.getByRole("status")).toHaveText("Selected code and evidence retained. Rationale has not been recorded.", { timeout: 15_000 });

@@ -9,13 +9,13 @@ from typing import TYPE_CHECKING, Any, TypedDict
 from backend.models.session_event import EventMetadata, SessionEvent
 
 if TYPE_CHECKING:
-    from backend.models.api_schemas import ExecutionPhase
     from backend.models.domain import (
         DecisionResolution,
         GitMergeOutcome,
         JobState,
         Resolution,
     )
+    from backend.models.schemas.base import ExecutionPhase
 
 __all__ = [
     "TRANSCRIPT_KINDS",

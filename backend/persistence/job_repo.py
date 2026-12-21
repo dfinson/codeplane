@@ -61,11 +61,11 @@ class IngestCheckpointState:
 class JobRepository(BaseRepository):
     """Database access for job records."""
 
-    async def declare_initial_legacy_admission(self, job_id: str) -> ExecutionAdmission:
+    async def declare_initial_admission(self, job_id: str) -> ExecutionAdmission:
         """Join the caller's new-Job transaction without owning its commit."""
         import uuid
 
-        from backend.models.execution_contracts import ExecutionAdmission, LegacyStartIntent
+        from backend.models.execution_contracts import ExecutionAdmission, StartIntent
         from backend.persistence.execution_admission_repo import ExecutionAdmissionRepository
 
         job = await self.get(job_id)
@@ -75,7 +75,7 @@ class JobRepository(BaseRepository):
             id=str(uuid.uuid4()),
             job_id=job_id,
             origin="creation",
-            start_intent=LegacyStartIntent(
+            start_intent=StartIntent(
                 instruction=job.prompt,
                 dispatch_prompt=job.prompt,
                 target_session_number=job.session_count,
@@ -83,7 +83,7 @@ class JobRepository(BaseRepository):
             if job.state in {JobState.preparing, JobState.queued}
             else None,
         )
-        return await ExecutionAdmissionRepository(self._session).declare_legacy(admission, expected_current=None)
+        return await ExecutionAdmissionRepository(self._session).declare(admission, expected_current=None)
 
     async def _update_row(self, job_id: str, **updates: Any) -> None:
         """Fetch a job row by ID and apply field updates with optimistic locking.
@@ -230,7 +230,7 @@ class JobRepository(BaseRepository):
             title=job.title,
             description=job.description,
             worktree_name=job.worktree_name,
-            permission_mode=job.preset.value,  # legacy column — just store the preset name
+            permission_mode=job.preset.value,  # column stores the preset name
             preset=job.preset,
             session_count=job.session_count,
             sdk_session_id=job.sdk_session_id,
@@ -374,16 +374,24 @@ class JobRepository(BaseRepository):
         limit: int = 50,
         cursor: str | None = None,
         include_archived: bool | None = None,
+        project_id: str | None = None,
+        repo: str | None = None,
     ) -> builtins.list[Job]:
         """List jobs, optionally filtered by state, with cursor-based pagination.
 
         Args:
             include_archived: None = all jobs, False = exclude archived, True = only archived.
+            project_id: only jobs owned by this project.
+            repo: only jobs targeting this repository path.
         """
         stmt = select(JobRow).order_by(JobRow.created_at.desc(), JobRow.id.desc())
         if state is not None:
             states = [s.strip() for s in state.split(",")]
             stmt = stmt.where(JobRow.state.in_(states))
+        if project_id is not None:
+            stmt = stmt.where(JobRow.project_id == project_id)
+        if repo is not None:
+            stmt = stmt.where(JobRow.repo == repo)
         if include_archived is False:
             stmt = stmt.where(JobRow.archived_at.is_(None))
         elif include_archived is True:

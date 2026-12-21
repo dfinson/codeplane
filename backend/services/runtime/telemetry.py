@@ -14,9 +14,9 @@ from typing import TYPE_CHECKING
 import structlog
 from sqlalchemy.exc import DBAPIError
 
-from backend.models.api_schemas import ExecutionPhase
 from backend.models.domain import JobState
 from backend.models.events import EventKind, new_event
+from backend.models.schemas.base import ExecutionPhase
 
 if TYPE_CHECKING:
     from collections.abc import Callable

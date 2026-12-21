@@ -14,10 +14,6 @@ vi.mock("../../api/client", () => ({
   }),
   fetchArtifacts: vi.fn().mockResolvedValue({ items: [] }),
   fetchArtifactContent: vi.fn(),
-  fetchSidecarSessionMetrics: vi.fn().mockResolvedValue({
-    global: { totalCalls: 0, avgLatencyMs: 0, activeJobs: 0, poolSize: 0, warmTokens: 0 },
-    jobs: {},
-  }),
 }));
 
 import { fetchJobTelemetry } from "../../api/client";
