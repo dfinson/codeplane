@@ -497,7 +497,7 @@ export function RecipeDefinitionEditor() {
       setRevisions(history);
       setPublishedId(receipt.id);
       if (!definitionId)
-        navigate(`/recipes/${encodeURIComponent(receipt.definitionId)}`, {
+        navigate(`/workflows/${encodeURIComponent(receipt.definitionId)}`, {
           replace: true,
         });
       return true;
@@ -674,7 +674,7 @@ export function RecipeDefinitionEditor() {
       }
       void loadLibrary();
       if (!definitionId)
-        navigate(`/recipes/${encodeURIComponent(saved.id)}`, { replace: true });
+        navigate(`/workflows/${encodeURIComponent(saved.id)}`, { replace: true });
     } catch (failure) {
       if (owner.current === request)
         setError(failure instanceof Error ? failure.message : String(failure));
@@ -706,7 +706,7 @@ export function RecipeDefinitionEditor() {
       const copied = await copyRecipeRevision(publishedId, copyName.trim());
       if (owner.current !== request) return;
       void loadLibrary();
-      navigate(`/recipes/${encodeURIComponent(copied.id)}`);
+      navigate(`/workflows/${encodeURIComponent(copied.id)}`);
     } catch (failure) {
       if (owner.current === request)
         setError(failure instanceof Error ? failure.message : String(failure));
@@ -722,7 +722,7 @@ export function RecipeDefinitionEditor() {
       );
       return;
     }
-    navigate(id ? `/recipes/${encodeURIComponent(id)}` : "/recipes");
+    navigate(id ? `/workflows/${encodeURIComponent(id)}` : "/workflows");
     if (!id && !definitionId) {
       owner.current += 1;
       publicationRef.current = null;
@@ -824,7 +824,7 @@ export function RecipeDefinitionEditor() {
       <div className="mx-auto max-w-3xl space-y-3 p-4">
         {busy ? <p role="status">Loading recipe...</p> : errorBanner}
         {!busy && (
-          <Button variant="secondary" onClick={() => navigate("/recipes")}>
+          <Button variant="secondary" onClick={() => navigate("/workflows")}>
             Open recipe library
           </Button>
         )}

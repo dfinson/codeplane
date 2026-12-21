@@ -183,8 +183,6 @@ export const selectOrchestrationEvents = (jobId: string) => (state: AppState) =>
 export const selectGraphVersion = (jobId: string | null | undefined) => (state: AppState) =>
   (jobId ? state.graphVersions[jobId] : undefined) ?? 0;
 
-export const selectChatJobVersion = (chatId: string | null | undefined) => (state: AppState) =>
-  (chatId ? state.chatJobVersions[chatId] : undefined) ?? 0;
 
 export const selectTaskLinkVersion = (projectId: string | null | undefined) => (state: AppState) =>
   (projectId ? state.taskLinkVersions[projectId] : undefined) ?? 0;

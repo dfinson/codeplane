@@ -1,0 +1,176 @@
+"""Inbox reads: open decisions, failed or interrupted sessions and PRs needing attention."""
+
+from __future__ import annotations
+
+import json
+from typing import TYPE_CHECKING
+
+from sqlalchemy import and_, or_, select
+
+from backend.models.db import DecisionRow, JobRow, ProjectRow, TrackerOperationRow
+from backend.models.schemas.inbox import InboxItem
+from backend.persistence.repository import BaseRepository
+
+if TYPE_CHECKING:
+    from sqlalchemy.sql import Select
+
+_INTERRUPT_MARKERS = ("restart", "interrupt")
+_DELIVERY_HUMAN_STATES = ("uncertain", "failed", "not_applied")
+_LIMIT = 500
+
+
+def _scoped(query: Select, project_id: str | None) -> Select:
+    return query.where(JobRow.project_id == project_id) if project_id else query
+
+
+def _alternatives(raw: str | None) -> list[str]:
+    try:
+        value = json.loads(raw or "[]")
+    except ValueError:
+        return []
+    return [str(entry) for entry in value] if isinstance(value, list) else []
+
+
+class InboxRepository(BaseRepository):
+    async def items(self, project_id: str | None) -> list[InboxItem]:
+        return [
+            *await self._decisions(project_id),
+            *await self._failed(project_id),
+            *await self._prs(project_id),
+            *await self._deliveries(project_id),
+        ]
+
+    async def _deliveries(self, project_id: str | None) -> list[InboxItem]:
+        # Operations awaiting approval with a linked decision already surface as that decision.
+        query = (
+            select(TrackerOperationRow, JobRow.title, ProjectRow.name)
+            .outerjoin(JobRow, JobRow.id == TrackerOperationRow.job_id)
+            .outerjoin(ProjectRow, ProjectRow.id == TrackerOperationRow.project_id)
+            .where(
+                or_(
+                    TrackerOperationRow.state.in_(_DELIVERY_HUMAN_STATES),
+                    and_(
+                        TrackerOperationRow.state == "awaiting_approval",
+                        TrackerOperationRow.decision_id.is_(None),
+                    ),
+                )
+            )
+            .order_by(TrackerOperationRow.updated_at)
+            .limit(_LIMIT)
+        )
+        if project_id:
+            query = query.where(TrackerOperationRow.project_ref == project_id)
+        return [
+            InboxItem(
+                id=f"delivery:{op.id}",
+                kind="tracker_delivery",
+                job_id=op.job_id,
+                job_title=job_title,
+                project_id=op.project_id,
+                project_name=project_name,
+                title=f"Tracker {op.action} on {op.ticket_ref}: {op.state.replace('_', ' ')}",
+                detail=op.error_detail or op.error_code,
+                created_at=op.updated_at,
+            )
+            for op, job_title, project_name in (await self._session.execute(query)).all()
+        ]
+
+    async def _decisions(self, project_id: str | None) -> list[InboxItem]:
+        query = (
+            select(DecisionRow, JobRow, ProjectRow.name)
+            .join(JobRow, JobRow.id == DecisionRow.job_id)
+            .outerjoin(ProjectRow, ProjectRow.id == JobRow.project_id)
+            .where(DecisionRow.resolution.is_(None))
+            .order_by(DecisionRow.requested_at)
+            .limit(_LIMIT)
+        )
+        rows = (await self._session.execute(_scoped(query, project_id))).all()
+        return [
+            InboxItem(
+                id=f"decision:{decision.id}",
+                kind="decision",
+                decision_kind=decision.kind,
+                category=decision.category,
+                decision_id=decision.id,
+                job_id=job.id,
+                job_title=job.title,
+                project_id=job.project_id,
+                project_name=project_name,
+                title=decision.question or decision.description,
+                detail=decision.proposed_action or decision.why,
+                recommendation=decision.recommendation,
+                alternatives=_alternatives(decision.alternatives),
+                from_coordinator=job.role == "coordinator",
+                created_at=decision.requested_at,
+            )
+            for decision, job, project_name in rows
+        ]
+
+    async def _failed(self, project_id: str | None) -> list[InboxItem]:
+        query = (
+            select(JobRow, ProjectRow.name)
+            .outerjoin(ProjectRow, ProjectRow.id == JobRow.project_id)
+            .where(JobRow.state == "failed", JobRow.archived_at.is_(None))
+            .order_by(JobRow.updated_at)
+            .limit(_LIMIT)
+        )
+        items: list[InboxItem] = []
+        for job, project_name in (await self._session.execute(_scoped(query, project_id))).all():
+            reason = job.failure_reason or ""
+            interrupted = any(marker in reason.lower() for marker in _INTERRUPT_MARKERS)
+            items.append(
+                InboxItem(
+                    id=f"job:{job.id}",
+                    kind="interrupted" if interrupted else "failed",
+                    job_id=job.id,
+                    job_title=job.title,
+                    project_id=job.project_id,
+                    project_name=project_name,
+                    title=f"{'Interrupted' if interrupted else 'Failed'}: {job.title or job.id}",
+                    detail=reason or None,
+                    resumable=not job.observation_only,
+                    from_coordinator=job.role == "coordinator",
+                    created_at=job.updated_at,
+                )
+            )
+        return items
+
+    async def _prs(self, project_id: str | None) -> list[InboxItem]:
+        query = (
+            select(JobRow, ProjectRow.name)
+            .outerjoin(ProjectRow, ProjectRow.id == JobRow.project_id)
+            .where(
+                JobRow.pr_url.is_not(None),
+                JobRow.archived_at.is_(None),
+                JobRow.pr_state == "OPEN",
+                or_(
+                    JobRow.pr_checks == "failure",
+                    JobRow.pr_review_decision.in_(("CHANGES_REQUESTED", "REVIEW_REQUIRED")),
+                ),
+            )
+            .order_by(JobRow.pr_checked_at)
+            .limit(_LIMIT)
+        )
+        items: list[InboxItem] = []
+        for job, project_name in (await self._session.execute(_scoped(query, project_id))).all():
+            if job.pr_checks == "failure":
+                kind, title = "checks_failed", "Checks failing"
+            elif job.pr_review_decision == "CHANGES_REQUESTED":
+                kind, title = "review_finding", "Changes requested"
+            else:
+                kind, title = "pr_attention", "Review required"
+            items.append(
+                InboxItem(
+                    id=f"pr:{job.id}",
+                    kind=kind,
+                    job_id=job.id,
+                    job_title=job.title,
+                    project_id=job.project_id,
+                    project_name=project_name,
+                    title=f"{title}: {job.title or job.pr_url}",
+                    pr_url=job.pr_url,
+                    from_coordinator=job.role == "coordinator",
+                    created_at=job.pr_checked_at or job.updated_at,
+                )
+            )
+        return items

@@ -30,12 +30,12 @@ import { RecipeDefinitionEditor } from "../RecipeDefinitionEditor";
 const now = "2026-11-15T22:00:00Z";
 let savedDraft: RecipeDraft | null = null;
 
-function renderEditor(path = "/recipes") {
+function renderEditor(path = "/workflows") {
   return render(
     <MemoryRouter initialEntries={[path]}>
       <Routes>
         <Route
-          path="/recipes/:definitionId?"
+          path="/workflows/:definitionId?"
           element={<RecipeDefinitionEditor />}
         />
       </Routes>
@@ -229,7 +229,7 @@ describe("RecipeDefinitionEditor", () => {
         ],
       },
     };
-    renderEditor("/recipes/loaded");
+    renderEditor("/workflows/loaded");
     const input = await screen.findByLabelText("Command arguments");
     expect(input).toHaveValue(JSON.stringify(argv, null, 2));
     fireEvent.change(input, {

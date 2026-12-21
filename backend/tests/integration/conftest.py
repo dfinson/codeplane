@@ -197,7 +197,6 @@ def api_routes() -> list[BaseRoute]:
     """
     from backend.api import (
         artifacts,
-        chats,
         credentials,
         decisions,
         events,
@@ -240,7 +239,6 @@ def api_routes() -> list[BaseRoute]:
         projects,
         share,
         terminal,
-        chats,
         tracker_links,
         recipes,
         integrations,

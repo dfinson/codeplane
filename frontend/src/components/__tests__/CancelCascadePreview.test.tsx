@@ -9,7 +9,7 @@ vi.mock("../../api/client", () => ({
 }));
 
 function node(id: string, title: string | null, depth: number, state = "running"): JobGraphNode {
-  return { id, title, state, parentJobId: null, chatId: null, depth, childCount: 0 };
+  return { id, title, state, parentJobId: null, depth, childCount: 0 };
 }
 
 beforeEach(() => {

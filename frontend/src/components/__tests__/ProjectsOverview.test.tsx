@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { act, render, screen, waitFor, fireEvent, within } from "@testing-library/react";
+import { act, screen, waitFor, fireEvent, within } from "@testing-library/react";
+import { renderWithQuery } from "../../test/renderWithQuery";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 
 vi.mock("../../api/client", () => ({
@@ -45,7 +46,7 @@ describe("ProjectsOverview", () => {
       items: [makeSummary()],
     } as any);
 
-    render(
+    renderWithQuery(
       <MemoryRouter>
         <ProjectsOverview />
       </MemoryRouter>,
@@ -63,7 +64,7 @@ describe("ProjectsOverview", () => {
       ],
     } as any);
 
-    render(
+    renderWithQuery(
       <MemoryRouter>
         <ProjectsOverview />
       </MemoryRouter>,
@@ -78,22 +79,22 @@ describe("ProjectsOverview", () => {
     expect(within(alphaCard!).getByText("3 failed")).toBeInTheDocument();
   });
 
-  it("opens a Project card on its Overview", async () => {
+  it("opens a Project card on its board", async () => {
     vi.mocked(fetchProjectsSummary).mockResolvedValueOnce({
       items: [makeSummary()],
     } as any);
 
-    render(
+    renderWithQuery(
       <MemoryRouter initialEntries={["/projects"]}>
         <Routes>
           <Route path="/projects" element={<ProjectsOverview />} />
-          <Route path="/projects/id/:projectId" element={<div>Project overview</div>} />
+          <Route path="/projects/id/:projectId/board" element={<div>Project board</div>} />
         </Routes>
       </MemoryRouter>,
     );
 
     fireEvent.click(await screen.findByRole("button", { name: /My Project/i }));
-    expect(await screen.findByText("Project overview")).toBeInTheDocument();
+    expect(await screen.findByText("Project board")).toBeInTheDocument();
   });
 
   it("fetches the summary exactly once on mount, not per project (batch call)", async () => {
@@ -101,7 +102,7 @@ describe("ProjectsOverview", () => {
       items: [makeSummary({ id: "proj-1" }), makeSummary({ id: "proj-2" }), makeSummary({ id: "proj-3" })],
     } as any);
 
-    render(
+    renderWithQuery(
       <MemoryRouter>
         <ProjectsOverview />
       </MemoryRouter>,
@@ -117,7 +118,7 @@ describe("ProjectsOverview", () => {
         .mockResolvedValueOnce({ items: [makeSummary({ name: "Alpha", failedCount: 1 })] })
         .mockResolvedValueOnce({ items: [makeSummary({ name: "Alpha", failedCount: 2 })] })
         .mockRejectedValueOnce(new Error("offline"));
-      render(<MemoryRouter><ProjectsOverview /></MemoryRouter>);
+      renderWithQuery(<MemoryRouter><ProjectsOverview /></MemoryRouter>);
       await act(async () => {});
       expect(screen.getByRole("button", { name: "1 failed" })).toBeInTheDocument();
       await act(async () => { await vi.advanceTimersByTimeAsync(30000); });
@@ -133,7 +134,7 @@ describe("ProjectsOverview", () => {
   it("shows an empty state when there are no projects", async () => {
     vi.mocked(fetchProjectsSummary).mockResolvedValueOnce({ items: [] } as any);
 
-    render(
+    renderWithQuery(
       <MemoryRouter>
         <ProjectsOverview />
       </MemoryRouter>,
@@ -146,7 +147,7 @@ describe("ProjectsOverview", () => {
   it("shows an error state with Retry instead of the empty state when loading fails", async () => {
     vi.mocked(fetchProjectsSummary).mockRejectedValueOnce(new Error("boom"));
 
-    render(
+    renderWithQuery(
       <MemoryRouter>
         <ProjectsOverview />
       </MemoryRouter>,
@@ -163,7 +164,7 @@ describe("ProjectsOverview", () => {
       .mockRejectedValueOnce(new Error("boom"))
       .mockResolvedValueOnce({ items: [makeSummary({ id: "proj-1", name: "Alpha" })] } as any);
 
-    render(
+    renderWithQuery(
       <MemoryRouter>
         <ProjectsOverview />
       </MemoryRouter>,
@@ -186,7 +187,7 @@ describe("ProjectsOverview", () => {
       repoPaths: ["/home/user/new-repo"],
     } as any);
 
-    render(
+    renderWithQuery(
       <MemoryRouter>
         <ProjectsOverview />
       </MemoryRouter>,
@@ -215,7 +216,7 @@ describe("ProjectsOverview", () => {
       items: [makeSummary({ id: "proj-1", name: "Alpha" })],
     } as any);
 
-    render(
+    renderWithQuery(
       <MemoryRouter>
         <ProjectsOverview />
       </MemoryRouter>,
@@ -233,7 +234,7 @@ describe("ProjectsOverview", () => {
       ],
     } as any);
 
-    render(
+    renderWithQuery(
       <MemoryRouter>
         <ProjectsOverview />
       </MemoryRouter>,
@@ -253,7 +254,7 @@ describe("ProjectsOverview", () => {
       items: [makeSummary({ id: "proj-1", name: "Alpha" })],
     } as any);
 
-    render(
+    renderWithQuery(
       <MemoryRouter>
         <ProjectsOverview />
       </MemoryRouter>,
@@ -275,7 +276,7 @@ describe("ProjectsOverview", () => {
       ],
     } as any);
 
-    render(
+    renderWithQuery(
       <MemoryRouter>
         <ProjectsOverview />
       </MemoryRouter>,
@@ -299,7 +300,7 @@ describe("ProjectsOverview", () => {
       ],
     } as any);
 
-    render(
+    renderWithQuery(
       <MemoryRouter>
         <ProjectsOverview />
       </MemoryRouter>,

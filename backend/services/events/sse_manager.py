@@ -56,6 +56,7 @@ _BROADCAST_KINDS: frozenset[str] = frozenset(
         EventKind.job_resolved,
         EventKind.job_archived,
         EventKind.job_title_updated,
+        EventKind.job_pr_status_changed,
         EventKind.model_downgraded,
         EventKind.model_observed,
         EventKind.tool_group_summary,
@@ -77,7 +78,6 @@ _BROADCAST_KINDS: frozenset[str] = frozenset(
         EventKind.agent_completed,
         EventKind.agent_failed,
         EventKind.peer_message_sent,
-        EventKind.chat_job_launched,
         EventKind.task_link_updated,
     }
     | TRANSCRIPT_KINDS

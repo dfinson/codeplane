@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import { PlayCircle, CheckCircle2, Search, Plus } from "lucide-react";
 import { useStore, selectJobs, selectActiveJobs, selectSignoffJobs, selectAttentionJobs } from "../store";
@@ -9,6 +9,8 @@ import { KANBAN_COLUMNS } from "../constants/kanban";
 import type { KanbanColumn } from "../constants/kanban";
 import { Input } from "./ui/input";
 import { Button } from "./ui/button";
+import { useBoardFilters } from "../hooks/useBoardFilters";
+import { RepoFilter } from "./KanbanBoard";
 
 const TABS = [
   KANBAN_COLUMNS.IN_PROGRESS,
@@ -29,42 +31,37 @@ function filterForTab(state: AppState, tab: KanbanColumn): JobSummary[] {
   }
 }
 
-export function MobileJobList() {
+export function MobileJobList({ inProgressPrepend, inProgressPrependCount = 0 }: { inProgressPrepend?: ReactNode; inProgressPrependCount?: number } = {}) {
   const navigate = useNavigate();
   const [tab, setTab] = useState<KanbanColumn>(KANBAN_COLUMNS.IN_PROGRESS);
-  const [query, setQuery] = useState("");
+  const filters = useBoardFilters();
+  const { query, process, inScopeOnly } = filters;
   const jobs = useStore(selectJobs);
   const awaitingCount = useMemo(
-    () => filterForTab({ jobs } as AppState, KANBAN_COLUMNS.AWAITING_INPUT).length,
-    [jobs],
+    () => inScopeOnly(filterForTab({ jobs } as AppState, KANBAN_COLUMNS.AWAITING_INPUT)).length,
+    [jobs, inScopeOnly],
   );
 
-  const tabJobs = useMemo(() => filterForTab({ jobs } as AppState, tab), [jobs, tab]);
+  const tabJobs = useMemo(() => inScopeOnly(filterForTab({ jobs } as AppState, tab)), [jobs, tab, inScopeOnly]);
   const filterHidesJobs = !!query.trim() && tabJobs.length > 0;
-
-  const filtered = useMemo(() => {
-    if (!query.trim()) return tabJobs;
-    const q = query.trim().toLowerCase();
-    return tabJobs.filter(
-      (j) =>
-        (j.title ?? "").toLowerCase().includes(q) ||
-        j.id.toLowerCase().includes(q) ||
-        (j.repo ?? "").toLowerCase().includes(q) ||
-        (j.branch ?? "").toLowerCase().includes(q) ||
-        j.prompt.toLowerCase().includes(q),
-    );
-  }, [tabJobs, query]);
+  const filtered = useMemo(() => process(tabJobs), [tabJobs, process]);
+  const prepend = tab === KANBAN_COLUMNS.IN_PROGRESS ? inProgressPrepend : null;
+  const prependCount = tab === KANBAN_COLUMNS.IN_PROGRESS ? inProgressPrependCount : 0;
 
   return (
     <div className="md:hidden" style={{ paddingBottom: "calc(6rem + env(safe-area-inset-bottom, 0px))" }}>
-      <div className="relative mb-3">
+      <div className="flex items-center gap-2 mb-3">
+      <div className="relative flex-1">
         <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none" />
         <Input
           value={query}
-          onChange={(e) => setQuery(e.target.value)}
+          onChange={(e) => filters.setQuery(e.target.value)}
           placeholder="Filter active jobs…"
+          aria-label="Filter active jobs"
           className="pl-8 h-8 text-sm"
         />
+      </div>
+      <RepoFilter repoPaths={filters.scope.repoPaths} repo={filters.repo} onChange={filters.setRepo} className="h-8 gap-1.5 text-xs shrink-0" />
       </div>
       <div className="flex rounded-lg bg-muted p-1 mb-4 gap-0.5" role="group" aria-label="Job status">
         {TABS.map((t) => {
@@ -91,7 +88,8 @@ export function MobileJobList() {
         })}
       </div>
       <div className="flex flex-col gap-2">
-        {filtered.length === 0 ? (
+        {prepend}
+        {filtered.length === 0 && prependCount === 0 ? (
           (() => {
             if (filterHidesJobs) {
               return <p className="px-4 py-6 text-center text-sm text-muted-foreground">No jobs match your filter</p>;

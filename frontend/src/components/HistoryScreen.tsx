@@ -14,6 +14,9 @@ import { Input } from "./ui/input";
 import { Spinner } from "./ui/spinner";
 import { pathBasename } from "../lib/paths";
 import { JobLineage } from "./JobLineage";
+import { useBoardFilters } from "../hooks/useBoardFilters";
+import { scopedPath } from "../hooks/useScope";
+import { RepoFilter } from "./KanbanBoard";
 
 const HISTORY_STATES = "review,completed,failed,canceled";
 
@@ -28,7 +31,9 @@ const RESOLUTION_FILTERS = [
 
 export function HistoryScreen() {
   const navigate = useNavigate();
-  const archivedJobs = useStore(useShallow(selectArchivedJobs));
+  const allArchived = useStore(useShallow(selectArchivedJobs));
+  const { scope, repo, setRepo, inScopeOnly } = useBoardFilters();
+  const archivedJobs = useMemo(() => inScopeOnly(allArchived), [allArchived, inScopeOnly]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState("all");
@@ -101,12 +106,12 @@ export function HistoryScreen() {
 
   return (
     <div className="max-w-4xl mx-auto">
-      <Button variant="ghost" size="sm" onClick={() => navigate("/")} className="mb-4">
+      <Button variant="ghost" size="sm" onClick={() => navigate(scopedPath(scope.projectId, "board"))} className="mb-4">
         <ArrowLeft size={14} />
         Jobs
       </Button>
 
-      <h3 className="text-lg font-semibold text-foreground mb-4">Job History</h3>
+      <h3 className="text-lg font-semibold text-foreground mb-4">{scope.projectId ? `${scope.project?.name ?? "Project"} history` : "Job History"}</h3>
 
       {/* Filters */}
       <div className="flex flex-wrap gap-2 mb-4">
@@ -120,6 +125,7 @@ export function HistoryScreen() {
             aria-label="Search jobs"
           />
         </div>
+        <RepoFilter repoPaths={scope.repoPaths} repo={repo} onChange={setRepo} />
         <div className="flex rounded-lg bg-muted p-0.5 gap-0.5">
           {RESOLUTION_FILTERS.map((f) => (
             <button

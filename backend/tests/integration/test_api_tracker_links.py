@@ -216,7 +216,7 @@ class TestTrackerOperations:
         assert detail.status_code == 200
         assert detail.json()["jobId"] is None and detail.json()["projectId"] is None
         assert detail.json()["jobRef"] == "operation-job" and detail.json()["projectRef"] == "proj-1"
-        assert detail.json()["approvalSnapshot"]["id"] == failed.decision_ref
+        assert detail.json()["decisionSnapshot"]["id"] == failed.decision_ref
         retry = await client.post(
             endpoint + "/retry",
             json={"expectedVersion": failed.version, "requestId": "missing-owner"},

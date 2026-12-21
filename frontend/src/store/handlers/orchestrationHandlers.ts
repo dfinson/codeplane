@@ -1,8 +1,7 @@
 /**
- * Orchestration SSE handlers: child jobs, sub-agents, peer notes, chat
- * launches and task-link updates. Job-scoped kinds append a feed entry; all
- * kinds bump the version counters that graph, chat and task-chain views
- * watch to refetch.
+ * Orchestration SSE handlers: child jobs, sub-agents, peer notes and
+ * task-link updates. Job-scoped kinds append a feed entry; all kinds bump the
+ * version counters that graph and task-chain views watch to refetch.
  */
 
 import type { AppState, OrchestrationEntry, OrchestrationKind } from "../types";
@@ -14,7 +13,6 @@ const JOB_KINDS: ReadonlySet<string> = new Set<OrchestrationKind>([
   "agent.completed",
   "agent.failed",
   "peer.message_sent",
-  "chat.job_launched",
 ]);
 
 const ENVELOPE_KEYS = new Set(["jobId", "eventId", "timestamp", "kind", "metadata"]);
@@ -56,8 +54,6 @@ function appendEntry(state: AppState, payload: Record<string, unknown>, kind: Or
   for (const [key, value] of Object.entries(payload)) {
     if (!ENVELOPE_KEYS.has(key)) body[key] = value;
   }
-  // chat.job_launched names its job in the event body too, as snapshot payloads do.
-  if (kind === "chat.job_launched") body.jobId = jobId;
   const entry: OrchestrationEntry = { id, jobId, kind, timestamp, payload: body };
   return {
     orchestrationEvents: {
@@ -74,8 +70,6 @@ const handleJobScoped: SSEHandler = (state, payload, _getFresh, eventType) => {
     update.graphVersions = bump(state.graphVersions, payload.jobId, payload.childJobId);
   } else if (eventType === "peer.message_sent") {
     update.graphVersions = bump(state.graphVersions, payload.fromJobId, payload.toJobId);
-  } else if (eventType === "chat.job_launched") {
-    update.chatJobVersions = bump(state.chatJobVersions, payload.chatId);
   }
   return Object.keys(update).length > 0 ? update : null;
 };

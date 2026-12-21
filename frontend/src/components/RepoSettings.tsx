@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useParams, Link, useOutletContext } from "react-router-dom";
+import { useParams, Link } from "react-router-dom";
 import { GitBranch, Globe, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -17,11 +17,11 @@ import { Spinner } from "./ui/spinner";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { ConfirmDialog } from "./ui/confirm-dialog";
-import type { RepoLayoutOutletContext } from "./RepoLayout";
+import { useUpsertProject } from "../hooks/useProjects";
 
 export function RepoSettings() {
   const { projectId, repoPath } = useParams<{ projectId: string; repoPath?: string }>();
-  const layoutContext = useOutletContext<RepoLayoutOutletContext | null>();
+  const upsertProject = useUpsertProject();
 
   const [loading, setLoading] = useState(true);
   const [detail, setDetail] = useState<RepoDetailResponse | null>(null);
@@ -115,7 +115,7 @@ export function RepoSettings() {
       setProject(updated);
       setProjectName(updated.name);
       setRepoPaths(updated.repoPaths);
-      layoutContext?.onProjectUpdated(updated);
+      upsertProject(updated);
       toast.success("Project updated");
     } catch (error) {
       toast.error(String(error));
@@ -123,7 +123,7 @@ export function RepoSettings() {
     } finally {
       setSaving(false);
     }
-  }, [layoutContext, project, projectId, projectName, repoPaths]);
+  }, [upsertProject, project, projectId, projectName, repoPaths]);
 
   const saveProject = useCallback(async () => {
     if (!project) return;

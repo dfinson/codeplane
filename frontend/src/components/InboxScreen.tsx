@@ -1,0 +1,151 @@
+import { useMemo, useState } from "react";
+import { ShieldQuestion, GitPullRequest, Crown, AlertTriangle, RotateCcw, ExternalLink, Send } from "lucide-react";
+import { toast } from "sonner";
+import { useQueryClient } from "@tanstack/react-query";
+import { useStore } from "../store";
+import { resumeJob } from "../api/client";
+import type { InboxItem } from "../api/types";
+import { useScope } from "../hooks/useScope";
+import { useInbox, INBOX_QUERY_KEY } from "../hooks/useInbox";
+import { useOpenJob } from "../hooks/useOpenJob";
+import { InlineApprovalCard } from "./CuratedFeed";
+import { Button } from "./ui/button";
+import { Spinner } from "./ui/spinner";
+import { cn } from "../lib/utils";
+import { timeAgo, formatDateTime } from "../lib/time";
+
+type Group = "decisions" | "foreman" | "prs" | "deliveries" | "executions";
+
+const GROUPS: { key: Group; label: string; icon: typeof ShieldQuestion }[] = [
+  { key: "decisions", label: "Decisions", icon: ShieldQuestion },
+  { key: "foreman", label: "Foreman requests", icon: Crown },
+  { key: "prs", label: "Pull requests", icon: GitPullRequest },
+  { key: "deliveries", label: "Tracker updates", icon: Send },
+  { key: "executions", label: "Failed and interrupted", icon: AlertTriangle },
+];
+
+function groupOf(item: InboxItem): Group {
+  if (item.fromCoordinator) return "foreman";
+  if (item.kind === "decision") return "decisions";
+  if (item.kind === "pr_attention" || item.kind === "checks_failed" || item.kind === "review_finding") return "prs";
+  if (item.kind === "tracker_delivery") return "deliveries";
+  return "executions";
+}
+
+/**
+ * Inbox: everything that needs the user, from every session in scope, so no
+ * session has to be opened to discover an outstanding decision. Rows keep the
+ * project attention queue's style; decisions render the job view's own
+ * approval card, so answering here and in the session is the same action.
+ */
+export function InboxScreen() {
+  const scope = useScope();
+  const { data: items, isLoading, error, refetch } = useInbox(scope.projectId);
+
+  const grouped = useMemo(() => {
+    const out = new Map<Group, InboxItem[]>();
+    for (const item of [...(items ?? [])].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))) {
+      const key = groupOf(item);
+      out.set(key, [...(out.get(key) ?? []), item]);
+    }
+    return out;
+  }, [items]);
+
+  const title = scope.projectId ? `${scope.project?.name ?? "Project"} inbox` : "Inbox";
+
+  return (
+    <div className="max-w-4xl space-y-4">
+      <h1 className="text-xl font-semibold">{title}</h1>
+      <section className="space-y-4 rounded-lg border border-amber-500/30 bg-card p-4" aria-label="Needs your attention">
+        <header className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-sm font-semibold">Needs your attention</h2>
+          {items && <span className="text-xs text-muted-foreground">{items.length} {items.length === 1 ? "item" : "items"}, oldest first within each group</span>}
+        </header>
+        {isLoading && <div className="flex justify-center py-8"><Spinner /></div>}
+        {error && (
+          <div role="alert" className="flex items-center gap-3 text-sm text-destructive">
+            <span className="flex-1">Inbox read failed: {error instanceof Error ? error.message : String(error)}</span>
+            <Button size="sm" variant="outline" onClick={() => void refetch()}>Retry</Button>
+          </div>
+        )}
+        {items && items.length === 0 && <p className="text-sm text-muted-foreground">Nothing needs you right now.</p>}
+        {GROUPS.map(({ key, label, icon: Icon }) => {
+          const group = grouped.get(key);
+          if (!group?.length) return null;
+          return (
+            <div key={key} className="space-y-2">
+              <h3 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                <Icon size={12} aria-hidden="true" />{label} ({group.length})
+              </h3>
+              {group.map((item) => <InboxRow key={item.id} item={item} showProject={!scope.projectId} />)}
+            </div>
+          );
+        })}
+      </section>
+    </div>
+  );
+}
+
+function InboxRow({ item, showProject }: { item: InboxItem; showProject: boolean }) {
+  const openJob = useOpenJob();
+  const approval = useStore((state) => (item.decisionId ? state.approvals[item.decisionId] : undefined));
+  const client = useQueryClient();
+  const [resuming, setResuming] = useState(false);
+
+  async function resume() {
+    if (!item.jobId) return;
+    setResuming(true);
+    try {
+      await resumeJob(item.jobId);
+      toast.success("Session resumed");
+      await client.invalidateQueries({ queryKey: INBOX_QUERY_KEY });
+    } catch (cause) {
+      toast.error(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setResuming(false);
+    }
+  }
+
+  return (
+    <article className="space-y-2 rounded-md border border-border p-3 text-sm">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0 flex-1 space-y-1">
+          <h4 className="font-medium">{item.title}</h4>
+          <p className="flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
+            {showProject && item.projectName && (
+              <span className="rounded border border-border bg-muted/50 px-1 text-[0.6875rem] text-foreground/80">{item.projectName}</span>
+            )}
+            {item.jobId ? (
+              <button type="button" onClick={() => openJob(item.jobId!)} className="underline-offset-2 hover:text-foreground hover:underline">
+                {item.jobTitle || item.jobId}
+              </button>
+            ) : null}
+            <time dateTime={item.createdAt} title={formatDateTime(item.createdAt)}>{timeAgo(item.createdAt)}</time>
+          </p>
+          {item.detail && !approval && (item.kind === "decision"
+            ? <pre className="mt-1 max-h-24 overflow-auto whitespace-pre-wrap break-words rounded bg-muted/50 p-2 font-mono text-xs">{item.detail}</pre>
+            : <p className="text-xs text-muted-foreground/80">{item.detail}</p>)}
+          {item.recommendation && <p className="text-xs"><span className="text-muted-foreground">Recommended: </span>{item.recommendation}</p>}
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {item.kind === "interrupted" && item.resumable && (
+            <Button size="sm" onClick={() => void resume()} loading={resuming} className="min-h-[44px] sm:min-h-0">
+              <RotateCcw size={12} /> Resume
+            </Button>
+          )}
+          {item.prUrl && (
+            <Button asChild size="sm" variant="outline" className="min-h-[44px] sm:min-h-0">
+              <a href={item.prUrl} target="_blank" rel="noreferrer"><ExternalLink size={12} /> Pull request</a>
+            </Button>
+          )}
+          {item.jobId && !approval && (
+            <Button size="sm" variant={item.kind === "decision" ? "default" : "outline"} className={cn("min-h-[44px] sm:min-h-0")} onClick={() => openJob(item.jobId!)}>
+              {item.kind === "decision" ? "Review in session" : "Open session"}
+            </Button>
+          )}
+        </div>
+      </div>
+      {approval && <InlineApprovalCard approval={approval} />}
+    </article>
+  );
+}

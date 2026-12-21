@@ -43,7 +43,7 @@ export function makeJob(overrides: Record<string, unknown> = {}) {
 }
 
 export async function mockLegacyRecipe(page: Page, jobId: string) {
-  await page.route(`**/api/jobs/${encodeURIComponent(jobId)}/recipe/current`, async (route) => {
+  await page.route(`**/api/jobs/${encodeURIComponent(jobId)}/workflow/current`, async (route) => {
     if (route.request().method() !== "GET") return route.fallback();
     const response: RecipeCurrentRun = { run: null };
     await route.fulfill({ json: response });

@@ -190,7 +190,6 @@ class JobRepository(BaseRepository):
             enable_plan_tracking=row.enable_plan_tracking,
             version=row.version or 1,
             parent_job_id=row.parent_job_id,
-            chat_id=row.chat_id,
             source=row.source or "managed",
             external_session_id=row.external_session_id,
             integration_binding_id=row.integration_binding_id,
@@ -201,6 +200,14 @@ class JobRepository(BaseRepository):
             artifact_collection_error=row.artifact_collection_error,
             artifact_collection_session_count=row.artifact_collection_session_count or 0,
             artifact_collection_updated_at=row.artifact_collection_updated_at,
+            role=row.role or "worker",
+            agent=row.agent,
+            profile_id=row.profile_id,
+            profile_revision_id=row.profile_revision_id,
+            pr_state=row.pr_state,
+            pr_checks=row.pr_checks,
+            pr_review_decision=row.pr_review_decision,
+            pr_checked_at=row.pr_checked_at,
         )
 
     async def create(self, job: Job) -> Job:
@@ -241,7 +248,6 @@ class JobRepository(BaseRepository):
             enable_stall_detection=job.enable_stall_detection,
             enable_plan_tracking=job.enable_plan_tracking,
             parent_job_id=job.parent_job_id,
-            chat_id=job.chat_id,
             source=job.source,
             external_session_id=job.external_session_id,
             integration_binding_id=job.integration_binding_id,
@@ -252,6 +258,10 @@ class JobRepository(BaseRepository):
             artifact_collection_error=job.artifact_collection_error,
             artifact_collection_session_count=job.artifact_collection_session_count,
             artifact_collection_updated_at=job.artifact_collection_updated_at,
+            role=job.role,
+            agent=job.agent,
+            profile_id=job.profile_id,
+            profile_revision_id=job.profile_revision_id,
         )
         self._session.add(row)
         await self._session.flush()
@@ -345,6 +355,18 @@ class JobRepository(BaseRepository):
         if row is None:
             return None
         return self._to_domain(row)
+
+    async def get_active_coordinator(self, project_id: str) -> Job | None:
+        """The project's non-terminal coordinator, which ``ux_jobs_active_coordinator`` keeps unique."""
+        result = await self._session.execute(
+            select(JobRow).where(
+                JobRow.project_id == project_id,
+                JobRow.role == "coordinator",
+                JobRow.state.not_in(["completed", "failed", "canceled"]),
+            )
+        )
+        row = result.scalar_one_or_none()
+        return self._to_domain(row) if row is not None else None
 
     async def list(  # noqa: A003
         self,
@@ -524,12 +546,6 @@ class JobRepository(BaseRepository):
         result = await self._session.execute(stmt)
         return [self._to_domain(row) for row in result.scalars().all()]
 
-    async def list_by_chat(self, chat_id: str) -> builtins.list[Job]:
-        """List jobs launched from a chat, newest first."""
-        stmt = select(JobRow).where(JobRow.chat_id == chat_id).order_by(JobRow.created_at.desc(), JobRow.id.desc())
-        result = await self._session.execute(stmt)
-        return [self._to_domain(row) for row in result.scalars().all()]
-
     async def update_state(
         self,
         job_id: str,
@@ -638,7 +654,9 @@ class JobRepository(BaseRepository):
         """Update the worktree path and branch after workspace setup."""
         await self._update_row(job_id, worktree_path=worktree_path, branch=branch)
 
-    async def finish_workspace_setup(self, job_id: str, worktree_path: str, branch: str, updated_at: datetime) -> bool:
+    async def finish_workspace_setup(
+        self, job_id: str, worktree_path: str, branch: str | None, updated_at: datetime
+    ) -> bool:
         from sqlalchemy import update
 
         result = await self._session.execute(

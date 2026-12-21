@@ -287,6 +287,23 @@ export function handleMergeConflict(state: AppState, payload: Record<string, unk
   return null;
 }
 
+export function handleJobPrStatusChanged(state: AppState, payload: Record<string, unknown>): Partial<AppState> | null {
+  const jobId = payload.jobId as string;
+  const existing = state.jobs[jobId];
+  if (!existing) return null;
+  return {
+    jobs: {
+      ...state.jobs,
+      [jobId]: {
+        ...existing,
+        prState: (payload.prState as string | null | undefined) ?? null,
+        prChecks: (payload.prChecks as string | null | undefined) ?? null,
+        prReviewDecision: (payload.prReviewDecision as string | null | undefined) ?? null,
+      },
+    },
+  };
+}
+
 // SSEHandler type assertion to keep signatures compatible with the lookup table
 export const jobHandlers: Record<string, SSEHandler> = {
   "job.state_changed": handleJobStateChanged,
@@ -297,6 +314,7 @@ export const jobHandlers: Record<string, SSEHandler> = {
   "job.archived": handleJobArchived,
   "job.resolved": handleJobResolved,
   "job.title_updated": handleJobTitleUpdated,
+  "job.pr_status_changed": handleJobPrStatusChanged,
   "model.downgraded": handleModelDowngraded,
   "merge.completed": handleMergeCompleted,
   "merge.conflict": handleMergeConflict,

@@ -55,7 +55,6 @@ ORCHESTRATION_SNAPSHOT_KINDS = (
     EventKind.agent_completed,
     EventKind.agent_failed,
     EventKind.peer_message_sent,
-    EventKind.chat_job_launched,
 )
 
 

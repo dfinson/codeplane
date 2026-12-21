@@ -36,6 +36,7 @@ if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
     from backend.config import CPLConfig
+    from backend.models.domain import Project
     from backend.models.events import EventKind, SessionEvent
     from backend.persistence.credential_repo import CredentialRepository
     from backend.persistence.event_repo import EventRepository
@@ -45,6 +46,7 @@ if TYPE_CHECKING:
     from backend.services.events.event_bus import EventBus
     from backend.services.git.git_service import GitService
     from backend.services.merge_service import MergeService
+    from backend.services.profiles.profile_service import ResolvedProfile
     from backend.services.recipe.run_service import RecipeRunService
 
 log = structlog.get_logger()
@@ -308,6 +310,33 @@ class JobService:
             payload={"title": title, "description": description},
         )
 
+    async def start_coordinator(self, project: Project, pin: ResolvedProfile, prompt: str | None) -> tuple[Job, bool]:
+        """Return the project's running coordinator, or create one in its first repository.
+
+        The boolean is True when an existing coordinator was returned.
+        """
+        from backend.services.profiles.profile_service import apply_profile
+
+        if pin.spec.role != "coordinator":
+            raise StateConflictError(f"Profile {pin.name!r} is not a coordinator profile")
+        existing = await self._job_repo.get_active_coordinator(project.id)
+        if existing is not None:
+            return existing, True
+        if not project.repo_paths:
+            raise StateConflictError(f"Project {project.name!r} has no repositories")
+        spec = JobSpec(
+            repo=project.repo_paths[0],
+            prompt=prompt
+            or (
+                f"Coordinate project {project.name}. Recover its existing sessions, report its state, "
+                "and surface decisions that need me."
+            ),
+            project_id=project.id,
+            title=pin.name,
+            worktree_name=f"{pin.profile_id}-{project.id[:8]}",
+        )
+        return await self.create_job(apply_profile(spec, pin, explicit=())), False
+
     async def create_job(self, spec: JobSpec) -> Job:
         """Prepare and persist a new Job, retaining caller-owned commit behavior.
 
@@ -316,10 +345,10 @@ class JobService:
         closed read session between preparation and its attachment transaction.
         """
         selection = None
-        if spec.recipe is not None:
+        if spec.workflow is not None:
             if self._recipe_runs is None:
-                raise ServiceInitError("Recipe admission is unavailable.")
-            selection = await self._recipe_runs.prepare_job_selection(spec.recipe, spec.prompt)
+                raise ServiceInitError("Workflow admission is unavailable.")
+            selection = await self._recipe_runs.prepare_job_selection(spec.workflow, spec.prompt)
         job = await self.persist_prepared_job(
             await self.prepare_job(spec),
             revalidate_project=False,
@@ -393,7 +422,6 @@ class JobService:
                 model=spec.model,
                 failure_reason=f"Naming failed: {exc}",
                 parent_job_id=spec.parent_job_id,
-                chat_id=spec.chat_id,
             )
 
         assert worktree_name is not None
@@ -432,8 +460,11 @@ class JobService:
             enable_stall_detection=spec.enable_stall_detection,
             enable_plan_tracking=spec.enable_plan_tracking,
             parent_job_id=spec.parent_job_id,
-            chat_id=spec.chat_id,
             mode=spec.mode,
+            role=spec.role,
+            agent=spec.agent,
+            profile_id=spec.profile_id,
+            profile_revision_id=spec.profile_revision_id,
         )
 
     async def persist_prepared_job(
@@ -519,6 +550,17 @@ class JobService:
                 )
 
         await _emit_progress("creating_workspace")
+
+        if job.role == "coordinator":
+            # Coordinators read the project checkout and delegate; capabilities
+            # exclude writes and shell, so they never get a worktree of their own.
+            now = datetime.now(UTC)
+            await self._job_repo.finish_workspace_setup(job_id, repo_path, None, now)
+            log.info("coordinator_workspace_ready", job_id=job_id, path=repo_path)
+            job = await self._job_repo.get(job_id)
+            if job is None:
+                raise JobNotFoundError(f"Job {job_id} disappeared after state update")
+            return job
 
         try:
             worktree_path, branch_name = await self._git.create_worktree(

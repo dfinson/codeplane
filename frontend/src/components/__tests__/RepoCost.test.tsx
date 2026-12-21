@@ -1,6 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, within } from "@testing-library/react";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
 import type { ModelComparisonRow } from "../../api/client-analytics";
 import type { UsageAmount } from "../../api/types";
 import { fetchModelComparison, fetchYield } from "../../api/client";
@@ -36,13 +35,8 @@ function card(label: string) {
 
 function renderCost(models: ModelComparisonRow[], costUsage: UsageAmount[] = []) {
   vi.mocked(fetchModelComparison).mockResolvedValue({ period: 30, repo: "repo", models, costUsage });
-  render(
-    <MemoryRouter initialEntries={["/projects/id/project-1/repos/repo/cost"]}>
-      <Routes>
-        <Route path="/projects/id/:projectId/repos/:repoPath/cost" element={<RepoCost />} />
-      </Routes>
-    </MemoryRouter>,
-  );
+  render(<RepoCost repo="repo" />);
+
 }
 
 beforeEach(() => {

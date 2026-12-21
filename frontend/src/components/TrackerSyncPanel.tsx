@@ -456,7 +456,7 @@ export function TrackerOperation({ operation: suppliedOperation }: { operation: 
         </dd></div>
         {operation.taskLinkRef && <div><dt className="inline text-muted-foreground">Task: </dt><dd className="inline">{operation.taskLinkRef}{!operation.taskLinkId && " (deleted)"}</dd></div>}
         {!operation.projectId && <div><dt className="inline text-muted-foreground">Project: </dt><dd className="inline">{operation.projectRef} (deleted)</dd></div>}
-        <div><dt className="inline text-muted-foreground">Approval: </dt><dd className="inline">{operation.approvalRef ?? "Not yet provisioned"}{operation.approvalRef && !operation.approvalId && " (deleted)"}</dd></div>
+        <div><dt className="inline text-muted-foreground">Approval: </dt><dd className="inline">{operation.decisionRef ?? "Not yet provisioned"}{operation.decisionRef && !operation.decisionId && " (deleted)"}</dd></div>
         {operation.retryOfId && <div><dt className="inline text-muted-foreground">Retry of: </dt><dd className="inline">{operation.retryOfId}</dd></div>}
         <div><dt className="inline text-muted-foreground">Updated: </dt><dd className="inline"><time dateTime={operation.updatedAt}>{new Date(operation.updatedAt).toLocaleString()}</time></dd></div>
       </dl>
@@ -500,10 +500,10 @@ export function TrackerOperation({ operation: suppliedOperation }: { operation: 
           </dl>
         </details>
       )}
-      {operation.approvalSnapshot && (
+      {operation.decisionSnapshot && (
         <details>
           <summary className="text-xs cursor-pointer">Retained approval evidence</summary>
-          <pre className="mt-1 whitespace-pre-wrap break-words text-xs">{JSON.stringify(operation.approvalSnapshot, null, 2)}</pre>
+          <pre className="mt-1 whitespace-pre-wrap break-words text-xs">{JSON.stringify(operation.decisionSnapshot, null, 2)}</pre>
         </details>
       )}
       {operation.state === "uncertain" && (

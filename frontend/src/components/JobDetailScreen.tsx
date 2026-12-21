@@ -6,7 +6,7 @@ import { useStore, selectJobs, enrichJob, selectJobDiffs, beginJobRead } from ".
 import type { JobSummary } from "../store";
 import { useSSE } from "../hooks/useSSE";
 import { formatJobTerminalLabel } from "../lib/terminalLabels";
-import { fetchJob, cancelJob, fetchJobTranscript, fetchJobDiff, fetchApprovals, resolveJob, fetchArtifacts, resumeJob, archiveJob, fetchJobSnapshot, fetchProject, fetchProjectTaskLinks, fetchChat, ApiError } from "../api/client";
+import { fetchJob, cancelJob, fetchJobTranscript, fetchJobDiff, fetchApprovals, resolveJob, fetchArtifacts, resumeJob, archiveJob, fetchJobSnapshot, fetchProject, fetchProjectTaskLinks, ApiError } from "../api/client";
 import { CuratedFeed } from "./CuratedFeed";
 import { ActivityTimeline } from "./ActivityTimeline";
 import { lazyRetry } from "../lib/lazyRetry";
@@ -150,42 +150,6 @@ export function JobDetailScreen() {
     return () => { ignore = true; };
   }, [parentJobId, storedParentTitle]);
   const parentJobLabel = storedParentTitle || fetchedParentTitle || parentJobId;
-
-  const sourceChatId = job?.chatId ?? null;
-  const [sourceChat, setSourceChat] = useState<{ id: string; title: string; projectId: string | null } | null>(null);
-  const [sourceChatStatus, setSourceChatStatus] = useState<"loading" | "ready" | "missing" | "error">("loading");
-  useEffect(() => {
-    setSourceChat(null);
-    setSourceChatStatus("loading");
-    if (!sourceChatId) return;
-    let ignore = false;
-    fetchChat(sourceChatId)
-      .then((chat) => {
-        if (ignore) return;
-        if (chat.id !== sourceChatId) {
-          setSourceChatStatus("error");
-          return;
-        }
-        setSourceChat({ id: chat.id, title: chat.title, projectId: chat.projectId ?? null });
-        setSourceChatStatus("ready");
-      })
-      .catch((error: unknown) => {
-        if (!ignore) setSourceChatStatus(error instanceof ApiError && error.status === 404 ? "missing" : "error");
-      });
-    return () => { ignore = true; };
-  }, [sourceChatId]);
-  const sourceChatUrl = sourceChatId && sourceChatStatus !== "missing"
-    ? sourceChat?.projectId
-      ? `/projects/id/${encodeURIComponent(sourceChat.projectId)}/chats/${encodeURIComponent(sourceChatId)}`
-      : `/chats/${encodeURIComponent(sourceChatId)}`
-    : null;
-  const sourceChatLabel = sourceChatStatus === "ready" && sourceChat?.title
-    ? sourceChat.title
-    : sourceChatStatus === "loading"
-      ? "Loading chat..."
-      : sourceChatStatus === "error"
-        ? "Chat (details unavailable)"
-        : "Chat";
 
   // Map a transcript turnId to the nearest activity-timeline step turnId.
   // Many transcript turns have no corresponding step in the activity timeline;
@@ -635,22 +599,6 @@ export function JobDetailScreen() {
     }
   } else {
     contextItems.push(<span key="project">Original project is unavailable</span>);
-  }
-  if (sourceChatId && sourceChatStatus === "missing") {
-    contextItems.push(<span key="chat" title="The chat that launched this job no longer exists">From a deleted chat</span>);
-  }
-  if (sourceChatUrl) {
-    contextItems.push(
-      <Link
-        key="chat"
-        to={sourceChatUrl}
-        className={linkClass}
-        title={`From chat: ${sourceChatLabel}`}
-        aria-label={`From chat: ${sourceChatLabel}`}
-      >
-        From chat: {sourceChatLabel}
-      </Link>,
-    );
   }
   if (parentJobId) {
     contextItems.push(

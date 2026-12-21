@@ -1005,6 +1005,7 @@ class CopilotAdapter(BaseAgentAdapter):
                     excluded_tools=_sdk_excluded_tools(excluded_tools or None),
                     available_tools=available_tools,
                     hooks=hooks,
+                    agent=config.agent,
                 )
                 log.info("sdk_session_resumed", sdk_session_id=_resume_id)
             except (JsonRpcError, ProcessExitedError, ConnectionError, TimeoutError):
@@ -1019,6 +1020,7 @@ class CopilotAdapter(BaseAgentAdapter):
                     tools=peer_tools,
                     excluded_tools=_sdk_excluded_tools(excluded_tools or None),
                     hooks=hooks,
+                    agent=config.agent,
                 )
         else:
             session = await client.create_session(
@@ -1031,6 +1033,7 @@ class CopilotAdapter(BaseAgentAdapter):
                 tools=peer_tools,
                 excluded_tools=_sdk_excluded_tools(excluded_tools or None),
                 hooks=hooks,
+                agent=config.agent,
             )
 
         session_id = session.session_id  # Use SDK-assigned ID as CodePlane's session identifier

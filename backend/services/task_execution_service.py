@@ -32,7 +32,6 @@ from backend.models.domain import (
     TaskLinkState,
 )
 from backend.models.events import EventKind, new_event
-from backend.persistence.chat_repo import ChatRepository
 from backend.persistence.database import serialized_write
 from backend.persistence.decision_repo import DecisionRepository
 from backend.persistence.job_repo import JobRepository
@@ -131,7 +130,6 @@ class _Snapshot:
     links: list[TaskLink]
     jobs: dict[str, Job]
     approvals: list[Decision]
-    gated: bool
 
     def dependencies(self) -> list[Job] | None:
         by_id = {link.id: link for link in self.links}
@@ -285,10 +283,7 @@ class TaskExecutionService:
             action = parse_spawn_action(approval.proposed_action)
             if action is not None and action["taskLinkId"] == task_id:
                 approvals[approval.id] = approval
-        gated = bool(task.depends_on) and (
-            await ChatRepository(session).get_attached_open_chat_for_chain(task.chain_root_id or task.id) is not None
-        )
-        return _Snapshot(task, links, jobs, list(approvals.values()), gated)
+        return _Snapshot(task, links, jobs, list(approvals.values()))
 
     @staticmethod
     def _decision(
@@ -309,8 +304,6 @@ class TaskExecutionService:
         if mode == "direct":
             if any(a.resolution is None for a in matching):
                 raise StateConflictError(f"TaskLink '{task.id}' has a pending chain approval.")
-            if snapshot.gated:
-                raise StateConflictError(f"TaskLink '{task.id}' belongs to a gated chain and requires approval.")
             return "start", None
         decisions = snapshot.decisions(legacy_root_parent_id=parent_job_id if mode == "approved" else None)
         if any(a.resolution is None for a in decisions):
@@ -340,7 +333,7 @@ class TaskExecutionService:
             if _utc(parent.completed_at or parent.updated_at) <= _utc(latest.requested_at):
                 return "skip", None
             return "gate", None
-        return ("gate", None) if snapshot.gated else ("start", None)
+        return "start", None
 
     async def inspect_task_link(self, project_id: str, task_id: str) -> TaskLinkInspectionResponse:
         from backend.services.recipe.recipe_service import RecipeService
@@ -410,12 +403,12 @@ class TaskExecutionService:
                 and (action := parse_spawn_action(approval.proposed_action)) is not None
                 and action["taskLinkId"] == task_id
             ],
-            requires_chain_approval=snapshot.gated,
+            requires_chain_approval=False,
             sdk=spec.sdk or IntegrationPolicy(self._config).default_sdk,
             model=spec.model,
             preset=spec.preset,
             mode=spec.mode,
-            recipe_revision_id=spec.recipe.revision_id if spec.recipe else None,
+            recipe_revision_id=spec.workflow.revision_id if spec.workflow else None,
         )
 
     async def _canceled_lineage_refusal(self, session: AsyncSession, task_id: str, parent_job_id: str) -> str | None:
@@ -603,7 +596,7 @@ class TaskExecutionService:
             await self._approvals.create_request(
                 job_id=parent.id,
                 description=(
-                    f"Chain is gated by an attached Chat: dependent task "
+                    f"Chain approval required: dependent task "
                     f"'{task.story_node_id or task.tracker_ticket_ref}' is ready to "
                     "spawn. Approve to start its job."
                 ),

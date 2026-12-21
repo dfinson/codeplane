@@ -16,7 +16,7 @@ const trackerCorrelations = [
   ["jobId", "jobRef"],
   ["taskLinkId", "taskLinkRef"],
   ["trackerLinkId", "trackerLinkRef"],
-  ["approvalId", "approvalRef"],
+  ["decisionId", "decisionRef"],
 ] as const;
 
 /** FK deletion can null a live correlation without advancing operation version. */
@@ -36,8 +36,8 @@ export function mergeTrackerOperations(
     if (previous) {
       for (const [liveKey, refKey] of trackerCorrelations) {
         const reference = previous[refKey];
-        // A null approvalId without an approvalRef is not a deletion: the
-        // canonical approval can still be provisioned by a newer version.
+        // A null decisionId without a decisionRef is not a deletion: the
+        // canonical decision can still be provisioned by a newer version.
         if (reference == null || reference !== operation[refKey]) continue;
         if ((previous[liveKey] === null || operation[liveKey] === null) && merged[liveKey] !== null) {
           merged = { ...merged, [liveKey]: null };

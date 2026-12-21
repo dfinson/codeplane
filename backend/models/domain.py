@@ -349,52 +349,6 @@ class ReviewComment:
 
 
 @dataclass
-class Chat:
-    """A persistent, purely conversational Chat with no git footprint.
-
-    ``project_id`` is nullable — a Chat started from global nav has none
-    until a Job is launched from it or it is attached to a chain, which
-    settles it. When set it references an existing Project (FK). This
-    dataclass and everything that produces it (``chat_service.py``) must
-    never depend on ``GitService`` (AD-12).
-    """
-
-    id: str
-    project_id: str | None
-    title: str
-    created_at: datetime
-    last_message_at: datetime
-    status: str = "open"
-    task_link_id: str | None = None
-
-
-@dataclass
-class ChatMessage:
-    """A single message in a Chat's transcript.
-
-    Append-only: messages are never edited or deleted. Ordered by
-    ``created_at`` to reconstruct the transcript used to seed a Job
-    launched from the Chat (Story 5.2, AD-12).
-    """
-
-    id: str
-    chat_id: str
-    role: str
-    content: str
-    created_at: datetime
-
-
-@dataclass
-class ChatTurnResult:
-    """Persisted result of one conversational Chat turn."""
-
-    user_message: ChatMessage
-    assistant_message: ChatMessage | None
-    state: Literal["assistant", "error"]
-    error: str | None = None
-
-
-@dataclass
 class SidecarTemplate:
     """A saved sidecar definition in the user's library."""
 
@@ -764,6 +718,8 @@ class SessionConfig:
         Callable[[str, str, str, str | None, str | None, str | None], Awaitable[dict[str, Any]]] | None
     ) = None
     execution_capabilities: frozenset[str] | None = None
+    # Agent definition the pinned execution profile names (for example "factory").
+    agent: str | None = None
     recipe_run_id: str | None = None
     recipe_revision: int | None = None
     step_instance_id: str | None = None
@@ -813,9 +769,13 @@ class JobSpec:
     enable_plan_tracking: bool | None = None
     parent_job_id: str | None = None
     parent_job_context: str | None = None
-    chat_id: str | None = None
     mode: JobMode = JobMode.standard
-    recipe: RecipeSelection | None = None
+    workflow: RecipeSelection | None = None
+    # Pinned from the launch profile. A workflow run leaves these unset.
+    role: str = "worker"
+    agent: str | None = None
+    profile_id: str | None = None
+    profile_revision_id: str | None = None
 
 
 @dataclass
@@ -889,23 +849,6 @@ class TaskLink:
 
 
 @dataclass
-class ChatChainStatus:
-    """Read-only narration snapshot for a Chat attached to a Task Recipe chain (Story 5.3).
-
-    Produced entirely by polling existing ``TaskLinkRepository``/``JobRepository``
-    reads — never by calling ``GitService`` or any job-creation function.
-    ``job_id``/``job_state`` are ``None`` when the attached TaskLink has not
-    yet spawned a Job.
-    """
-
-    task_link_id: str
-    story_node_id: str | None
-    repo_path: str
-    job_id: str | None
-    job_state: str | None
-
-
-@dataclass
 class MCPServerConfig:
     command: str
     args: list[str]
@@ -970,7 +913,6 @@ class Job:
     enable_plan_tracking: bool | None = None
     version: int = 1
     parent_job_id: str | None = None
-    chat_id: str | None = None
     source: str = "managed"
     external_session_id: str | None = None
     integration_binding_id: str | None = None
@@ -981,6 +923,14 @@ class Job:
     artifact_collection_error: str | None = None
     artifact_collection_session_count: int = 0
     artifact_collection_updated_at: datetime | None = None
+    role: str = "worker"
+    agent: str | None = None
+    profile_id: str | None = None
+    profile_revision_id: str | None = None
+    pr_state: str | None = None
+    pr_checks: str | None = None
+    pr_review_decision: str | None = None
+    pr_checked_at: datetime | None = None
 
     @property
     def execution_repo(self) -> str:

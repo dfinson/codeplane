@@ -92,7 +92,14 @@ class CreateJobRequest(CamelModel):
     enable_plan_tracking: bool | None = None
     session_token: str | None = Field(None, max_length=64)
     mode: JobMode | None = None
-    recipe: RecipeSelection | None = None
+    profile_id: str | None = Field(None, min_length=1, max_length=128)
+    workflow: RecipeSelection | None = None
+
+    @model_validator(mode="after")
+    def _profile_or_workflow(self) -> CreateJobRequest:
+        if self.profile_id is not None and self.workflow is not None:
+            raise ValueError("Choose an execution profile or a workflow, not both.")
+        return self
 
     @model_validator(mode="before")
     @classmethod
@@ -120,12 +127,12 @@ class ResumeJobRequest(CamelModel):
     instruction: str | None = Field(default=None, max_length=50_000)
     expected_run_id: str | None = Field(default=None, min_length=1, max_length=128)
     start_request_key: str | None = Field(default=None, min_length=1, max_length=128)
-    recipe: RecipeSelection | None = None
+    workflow: RecipeSelection | None = None
 
     @model_validator(mode="after")
     def _require_recipe_target(self) -> ResumeJobRequest:
-        if (self.start_request_key is not None or self.recipe is not None) and self.expected_run_id is None:
-            raise ValueError("Recipe continuation requires the expected run identity.")
+        if (self.start_request_key is not None or self.workflow is not None) and self.expected_run_id is None:
+            raise ValueError("Workflow continuation requires the expected run identity.")
         return self
 
 
@@ -276,6 +283,17 @@ class CreateJobResponse(CamelModel):
     created_at: datetime
 
 
+class StartCoordinatorRequest(CamelModel):
+    prompt: str | None = Field(None, max_length=20_000)
+    profile_id: str = Field("foreman", min_length=1, max_length=100)
+
+
+class StartCoordinatorResponse(CamelModel):
+    job_id: str
+    # True when the project's running coordinator was returned instead of a new one.
+    existing: bool
+
+
 class JobResponse(CamelModel):
     id: str
     repo: str | None
@@ -313,7 +331,6 @@ class JobResponse(CamelModel):
     enable_stall_detection: bool | None = None
     enable_plan_tracking: bool | None = None
     parent_job_id: str | None = None
-    chat_id: str | None = None
     source: str = "managed"
     external_session_id: str | None = None
     sdk_session_id: str | None = None
@@ -327,6 +344,15 @@ class JobResponse(CamelModel):
     total_tokens: int | None = None
     input_tokens: int | None = None
     output_tokens: int | None = None
+    role: str = "worker"
+    agent: str | None = None
+    profile_id: str | None = None
+    profile_revision_id: str | None = None
+    pr_state: str | None = None
+    pr_checks: str | None = None
+    pr_review_decision: str | None = None
+    profile_name: str | None = None
+    open_decision_count: int = 0
 
     @field_validator("project_id", mode="before")
     @classmethod
@@ -378,7 +404,6 @@ class JobResponse(CamelModel):
             enable_stall_detection=job.enable_stall_detection,
             enable_plan_tracking=job.enable_plan_tracking,
             parent_job_id=job.parent_job_id,
-            chat_id=job.chat_id,
             sdk_session_id=job.sdk_session_id,
             session_count=job.session_count,
             source=job.source,
@@ -386,6 +411,13 @@ class JobResponse(CamelModel):
             integration_binding_id=job.integration_binding_id,
             observation_only=job.observation_only,
             mode=JobMode(job.mode) if isinstance(job.mode, str) else JobMode.standard,
+            role=job.role,
+            agent=job.agent,
+            profile_id=job.profile_id,
+            profile_revision_id=job.profile_revision_id,
+            pr_state=job.pr_state,
+            pr_checks=job.pr_checks,
+            pr_review_decision=job.pr_review_decision,
             **overrides,
         )
 
@@ -468,7 +500,6 @@ class JobGraphNode(CamelModel):
     title: str | None
     state: str
     parent_job_id: str | None
-    chat_id: str | None
     depth: int  # graph: distance from lineage root; cancel-preview: distance from the canceled job
     child_count: int
     total_cost_usd: float | None = None
@@ -780,77 +811,6 @@ class TaskLinkInspectionResponse(CamelModel):
     preset: Preset
     mode: JobMode
     recipe_revision_id: str | None
-
-
-ProjectBoardColumn = Literal["ready_blocked", "in_progress", "needs_decision", "failed"]
-
-
-class ProjectBoardTotals(CamelModel):
-    task_count: int
-    linked_job_count: int
-    standalone_job_count: int
-    pending_approval_count: int
-    review_job_count: int
-    delivery_attention_count: int
-    work_counts: dict[ProjectBoardColumn, int]
-
-
-class ProjectRecipeStep(CamelModel):
-    id: str
-    title: str
-    state: str
-    reason: str | None
-
-
-class ProjectRecipeSummary(CamelModel):
-    run_id: str
-    revision: int
-    name: str
-    state: str
-    reason: str | None
-    steps: list[ProjectRecipeStep]
-    remaining_step_count: int
-
-
-class ProjectTaskSummary(CamelModel):
-    id: str
-    repo_path: str
-    story_node_id: str | None
-    tracker_ticket_ref: str | None
-    state: str
-
-
-class ProjectBoardItem(CamelModel):
-    id: str
-    column: ProjectBoardColumn
-    job: JobResponse | None
-    tasks: list[ProjectTaskSummary]
-    task_count: int
-    pending_approval_count: int
-    delivery_attention_count: int
-    recipe: ProjectRecipeSummary | None
-    has_failure: bool
-
-
-class ProjectBoardPage(CamelModel):
-    items: list[ProjectBoardItem]
-    next_cursor: str | None
-
-
-class ProjectBoardResponse(CamelModel):
-    project: ProjectResponse
-    totals: ProjectBoardTotals
-    columns: dict[ProjectBoardColumn, ProjectBoardPage]
-
-
-class ProjectDecisionPage(CamelModel):
-    items: list[DecisionResponse]
-    next_cursor: str | None
-
-
-class ProjectDeliveryPage(CamelModel):
-    items: list[TrackerOperationResponse]
-    next_cursor: str | None
 
 
 class RepoSummaryResponse(CamelModel):
@@ -1236,13 +1196,6 @@ class PeerMessageSentPayload(CamelModel):
     status: Literal["accepted", "unknown"]
 
 
-class ChatJobLaunchedPayload(CamelModel):
-    """``chat.job_launched``: published on the launched job's stream."""
-
-    chat_id: str
-    job_id: str
-
-
 class TaskLinkUpdatedPayload(CamelModel):
     """``task_link.updated``: broadcast (no job scope) on task-chain progress."""
 
@@ -1265,7 +1218,6 @@ class OrchestrationEventSchemas(CamelModel):
     agent_completed: AgentCompletedPayload | None = None
     agent_failed: AgentFailedPayload | None = None
     peer_message_sent: PeerMessageSentPayload | None = None
-    chat_job_launched: ChatJobLaunchedPayload | None = None
     task_link_updated: TaskLinkUpdatedPayload | None = None
 
 
@@ -1890,77 +1842,6 @@ class SidecarTemplateResponse(CamelModel):
 
 class SidecarTemplateListResponse(CamelModel):
     items: list[SidecarTemplateResponse]
-
-
-class CreateChatRequest(CamelModel):
-    """Create a new Chat. ``project_id`` is always user-overridable at creation."""
-
-    title: str = Field(min_length=1, max_length=200)
-    project_id: str | None = None
-
-
-class ChatResponse(CamelModel):
-    id: str
-    project_id: str | None
-    title: str
-    created_at: datetime
-    last_message_at: datetime
-    status: str
-    task_link_id: str | None = None
-
-
-class ChatListResponse(CamelModel):
-    items: list[ChatResponse]
-
-
-class AddChatMessageRequest(CamelModel):
-    """Append a message to a Chat's transcript."""
-
-    role: Literal["user"] = "user"
-    content: str = Field(min_length=1, max_length=50_000)
-
-
-class ChatMessageResponse(CamelModel):
-    id: str
-    chat_id: str
-    role: str
-    content: str
-    created_at: datetime
-
-
-class ChatTurnResponse(CamelModel):
-    """One user message plus its assistant completion or explicit failure."""
-
-    user_message: ChatMessageResponse
-    assistant_message: ChatMessageResponse | None = None
-    state: Literal["assistant", "error"]
-    error: str | None = None
-
-
-class LaunchJobFromChatRequest(CamelModel):
-    """Launch a Job from a Chat, seeded from its transcript (CAP-12/AD-12, Story 5.2)."""
-
-    repo: str = Field(min_length=1)
-    base_ref: str | None = None
-    branch: str | None = None
-    model: str | None = None
-    sdk: str | None = None
-
-
-class AttachChatToChainRequest(CamelModel):
-    """Attach a Chat to a Task Recipe chain via its entry TaskLink (Story 5.3)."""
-
-    task_link_id: str = Field(min_length=1)
-
-
-class ChatChainStatusResponse(CamelModel):
-    """Read-only narration snapshot of a Chat's attached chain (Story 5.3)."""
-
-    task_link_id: str
-    story_node_id: str | None
-    repo_path: str
-    job_id: str | None
-    job_state: str | None
 
 
 # ---------------------------------------------------------------------------

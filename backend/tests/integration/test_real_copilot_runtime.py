@@ -311,7 +311,7 @@ def real_runtime():
         runtime.close()
 
 
-def test_managed_chat_and_restart_evidence(real_runtime):
+def test_managed_job_and_restart_evidence(real_runtime):
     runtime = real_runtime
     failed = subprocess.run([sys.executable, "check.py"], cwd=runtime.repository, capture_output=True, text=True)
     assert failed.returncode != 0
@@ -329,27 +329,11 @@ def test_managed_chat_and_restart_evidence(real_runtime):
     assert snapshot["verificationResults"]
     (runtime.root / "managed-snapshot.json").write_text(json.dumps(snapshot, indent=2), encoding="utf-8")
 
-    chat = runtime.request("POST", "/api/chats", json={"title": "Discussion-only acceptance"})
-    turn = runtime.request(
-        "POST",
-        f"/api/chats/{chat['id']}/turns",
-        json={"content": "Remember the fixture word CITRUS for our discussion. Acknowledge it briefly."},
-    )
-    assert turn["state"] == "assistant"
-    turn = runtime.request(
-        "POST",
-        f"/api/chats/{chat['id']}/turns",
-        json={"content": "What fixture word did I ask you to remember? Reply with that word only."},
-    )
-    assert turn["state"] == "assistant"
-    assert "CITRUS" in turn["assistantMessage"]["content"]
     runtime.stop()
     runtime.start()
     restored = runtime.request("GET", f"/api/jobs/{job_id}/snapshot")
     assert restored["job"]["state"] == "review"
     assert restored["verificationResults"] == snapshot["verificationResults"]
-    messages = runtime.request("GET", f"/api/chats/{chat['id']}/messages")
-    assert len(messages) == 4
     assert runtime._git("rev-parse", "HEAD").strip() == runtime.base
     assert (runtime.repository / "sum.py").read_text(encoding="utf-8") == "def add(a, b):\n    return a - b\n"
 

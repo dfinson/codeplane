@@ -17,6 +17,8 @@ export { enrichJob } from "./sseHandlers";
 import { deepSnakeToCamel, deriveJobStateFrame } from "./sseNormalize";
 import { isOrchestrationKind, mergeOrchestrationEntries } from "./handlers/orchestrationHandlers";
 import { pathBasename } from "../lib/paths";
+import { queryClient } from "../lib/queryClient";
+import { INBOX_QUERY_KEY } from "../hooks/useInbox";
 import { mergeTranscriptEntries, removePairedToolStarts } from "../lib/transcriptIdentity";
 
 // Re-export all types so existing `import { ... } from "../store"` still works
@@ -71,7 +73,6 @@ export {
   selectContextHandoffs,
   selectOrchestrationEvents,
   selectGraphVersion,
-  selectChatJobVersion,
   selectTaskLinkVersion,
 } from "./selectors";
 
@@ -405,10 +406,6 @@ export const useStore = create<AppState>((set, get) => ({
   reviewPreparations: {},
   reviewHistoryPages: {},
   recipeAttemptControls: {},
-  projectBoards: {},
-  projectBoardPages: {},
-  projectApprovalPages: {},
-  projectDeliveryPages: {},
   projectBoardVersion: 0,
   taskLinkInspections: {},
   recipeCurrentRuns: {},
@@ -439,7 +436,6 @@ export const useStore = create<AppState>((set, get) => ({
   contextHandoffs: {},
   orchestrationEvents: {},
   graphVersions: {},
-  chatJobVersions: {},
   taskLinkVersions: {},
   connectionStatus: "reconnecting",
   reconnectAttempt: 0,
@@ -703,6 +699,7 @@ export const useStore = create<AppState>((set, get) => ({
     }
     if (/^(job|recipe|permission|tracker|task_link)\./.test(eventType)) {
       set((state) => ({ projectBoardVersion: state.projectBoardVersion + 1 }));
+      void queryClient.invalidateQueries({ queryKey: INBOX_QUERY_KEY });
     }
 
     // `snapshot` is a passthrough camelCase frame (not a traceforge event) and

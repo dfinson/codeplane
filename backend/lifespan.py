@@ -1204,6 +1204,21 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     )
     tracker_sync_service.start()
 
+    from backend.persistence.database import serialized_write as _profile_write
+    from backend.persistence.execution_profile_repo import ExecutionProfileRepository
+    from backend.services.profiles.profile_service import ExecutionProfileService
+    from backend.services.project.pr_status_poller import PRStatusPoller
+
+    async with _profile_write(session_factory) as _profile_session:
+        await ExecutionProfileService(ExecutionProfileRepository(_profile_session), config).ensure_builtins()
+
+    pr_status_poller = PRStatusPoller(
+        session_factory=session_factory,
+        platform_registry=services.platform_registry,
+        event_bus=event_bus,
+    )
+    pr_status_poller.start()
+
     # Build the dishka DI container with all services as context values
     container = make_async_container(
         AppProvider(),
@@ -1297,6 +1312,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         await asyncio.gather(_story_drain_task, return_exceptions=True)
         await services.tracker_write_service.close()
         await tracker_sync_service.stop()
+        await pr_status_poller.stop()
         await container.close()
         optional.mcp_stop_event.set()
         await optional.mcp_task

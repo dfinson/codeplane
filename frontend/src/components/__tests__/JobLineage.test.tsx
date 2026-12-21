@@ -7,7 +7,7 @@ import { JobLineage } from "../JobLineage";
 
 function makeJob(overrides: Partial<JobSummary> = {}): JobSummary {
   return {
-    id: "job-1", repo: "/repos/app", prompt: "p", state: "running", sessionCount: 1, baseRef: "main",
+    id: "job-1", repo: "/repos/app", prompt: "p", state: "running", sessionCount: 1, role: "worker", openDecisionCount: 0, baseRef: "main",
     worktreePath: null, branch: null, createdAt: "2025-01-01T00:00:00Z", updatedAt: "2025-01-01T00:00:00Z",
     completedAt: null, prUrl: null, ...overrides,
   };

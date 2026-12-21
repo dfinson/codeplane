@@ -33,6 +33,7 @@ from backend.services.completers.naming_service import NamingService
 from backend.services.events.event_bus import EventBus
 from backend.services.events.ingest_service import IngestService
 from backend.services.job.job_service import JobService, ProgressPreview
+from backend.services.profiles.profile_service import ExecutionProfileService, ProfileNotFoundError, apply_profile
 from backend.services.runtime import RuntimeService
 from backend.services.tool_formatters import format_tool_display, format_tool_display_full
 
@@ -107,9 +108,10 @@ def job_to_response(
     input_tokens: float | int | None = None,
     output_tokens: float | int | None = None,
     cost_usage: list[UsageAmount] | None = None,
+    extra: dict[str, Any] | None = None,
 ) -> JobResponse:
     """Map a domain Job to a JobResponse."""
-    overrides: dict[str, Any] = {}
+    overrides: dict[str, Any] = dict(extra or {})
     if progress_preview is not None:
         overrides["progress_headline"] = progress_preview.headline
         overrides["progress_summary"] = progress_preview.summary
@@ -124,6 +126,22 @@ def job_to_response(
     if cost_usage is not None:
         overrides["cost_usage"] = cost_usage
     return JobResponse.from_domain(job, **overrides)
+
+
+async def _board_overrides(session: AsyncSession, jobs: list[Job]) -> dict[str, dict[str, Any]]:
+    """Profile names and open decision counts the board shows on each card."""
+    from backend.persistence.decision_repo import DecisionRepository
+    from backend.persistence.execution_profile_repo import ExecutionProfileRepository
+
+    names = await ExecutionProfileRepository(session).names([j.profile_id for j in jobs if j.profile_id])
+    counts = await DecisionRepository(session).open_counts([j.id for j in jobs])
+    return {
+        j.id: {
+            "profile_name": names.get(j.profile_id) if j.profile_id else None,
+            "open_decision_count": counts.get(j.id, 0),
+        }
+        for j in jobs
+    }
 
 
 def _job_to_create_response(job: Job) -> CreateJobResponse:
@@ -179,6 +197,7 @@ async def create_job(
     event_bus: FromDishka[EventBus],
     session_factory: FromDishka[async_sessionmaker[AsyncSession]],
     config: FromDishka[CPLConfig],
+    profiles: FromDishka[ExecutionProfileService],
 ) -> CreateJobResponse:
     """Create a new job.
 
@@ -212,8 +231,19 @@ async def create_job(
         enable_stall_detection=body.enable_stall_detection,
         enable_plan_tracking=body.enable_plan_tracking,
         mode=body.mode or JobMode.standard,
-        recipe=body.recipe,
+        workflow=body.workflow,
     )
+    if body.workflow is None:
+        try:
+            pin = await profiles.resolve(body.profile_id)
+        except ProfileNotFoundError as exc:
+            raise HTTPException(status_code=422, detail=f"Unknown execution profile {body.profile_id!r}") from exc
+        if pin.spec.role == "coordinator":
+            raise HTTPException(
+                status_code=422,
+                detail="Coordinator profiles start from the project: POST /api/settings/projects/{id}/coordinator",
+            )
+        spec = apply_profile(spec, pin, body.model_fields_set)
 
     job = await svc.create_job(spec)
 
@@ -284,6 +314,7 @@ async def list_jobs(
 
     cost_by_job = await TelemetrySummaryRepository(session).batch_cost_tokens(job_ids)
     usage_by_job = await TelemetrySummaryRepository(session).batch_cost_usage(job_ids)
+    board = await _board_overrides(session, jobs)
 
     items = []
     for j in jobs:
@@ -297,6 +328,7 @@ async def list_jobs(
                 input_tokens=ct.get("input_tokens"),
                 output_tokens=ct.get("output_tokens"),
                 cost_usage=usage_by_job.get(j.id, []),
+                extra=board[j.id],
             )
         )
     return JobListResponse(items=items, cursor=next_cursor, has_more=has_more)
@@ -325,6 +357,7 @@ async def get_job(
         input_tokens=ct.get("input_tokens"),
         output_tokens=ct.get("output_tokens"),
         cost_usage=usage,
+        extra=(await _board_overrides(session, [job]))[job.id],
     )
 
 
@@ -359,7 +392,6 @@ async def _graph_nodes(session: AsyncSession, rows: list[tuple[Job, int, int]]) 
             title=job.title,
             state=job.state.value,
             parent_job_id=job.parent_job_id,
-            chat_id=job.chat_id,
             depth=depth,
             child_count=child_count,
             total_cost_usd=costs.get(job.id, {}).get("total_cost_usd"),
@@ -489,7 +521,7 @@ async def resume_job(
             body.instruction,
             expected_run_id=body.expected_run_id,
             start_request_key=body.start_request_key,
-            selection=body.recipe,
+            selection=body.workflow,
         )
         return RecipeResumeResponse(**job_to_response(job).model_dump(), recipe_run=run)
     job = await runtime_service.resume_job(job_id, body.instruction if body is not None else None)

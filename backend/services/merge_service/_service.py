@@ -536,6 +536,12 @@ class MergeService:
         """
         if job.observation_only:
             return MergeResult(status=MergeStatus.error, error="Observation history has no workspace to resolve")
+        # A coordinator runs in the project checkout with no branch of its own.
+        # There is nothing to merge, and discarding must never touch the checkout.
+        if job.role == "coordinator":
+            if action == "discard":
+                return MergeResult(status=MergeStatus.skipped)
+            return MergeResult(status=MergeStatus.error, error="A coordinator has no changes to merge")
         # Imported sessions use a separate resolution path that avoids
         # destructive local operations (no worktree removal, no branch
         # deletion, no checkout in the user's working directory).

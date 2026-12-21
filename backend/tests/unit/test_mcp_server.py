@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from backend.mcp.server import create_mcp_server
+from backend.models.domain import Decision
 from backend.tests.unit.conftest import make_job
 from backend.tests.unit.test_ingest_sources import _TASK_ID
 from backend.tests.unit.test_ingest_sources import native_control_stack as native_control_stack
@@ -16,8 +17,8 @@ from backend.tests.unit.test_ingest_sources import native_control_stack as nativ
 # ── Helpers ──────────────────────────────────────────────────────────
 
 
-def _make_approval(**overrides: object) -> MagicMock:
-    defaults = dict(
+def _make_approval(**overrides: object) -> Decision:
+    defaults: dict[str, object] = dict(
         id="apr-1",
         job_id="job-123",
         description="Run deploy?",
@@ -27,10 +28,7 @@ def _make_approval(**overrides: object) -> MagicMock:
         resolution=None,
     )
     defaults.update(overrides)
-    m = MagicMock()
-    for k, v in defaults.items():
-        setattr(m, k, v)
-    return m
+    return Decision(**defaults)  # type: ignore[arg-type]
 
 
 def _make_artifact(**overrides: object) -> MagicMock:
@@ -625,7 +623,7 @@ class TestApprovalTool:
     @pytest.mark.asyncio
     async def test_list(self, mcp_server, mock_approval) -> None:
         mock_approval.list_for_job = AsyncMock(return_value=[_make_approval()])
-        result = await _tool(mcp_server, "codeplane_approval")(action="list", job_id="job-123")
+        result = await _tool(mcp_server, "codeplane_approval")(action="list", ctx=None, job_id="job-123")
         assert isinstance(result, dict)
         assert "items" in result
         assert len(result["items"]) == 1
@@ -633,7 +631,7 @@ class TestApprovalTool:
 
     @pytest.mark.asyncio
     async def test_list_missing_job_id(self, mcp_server) -> None:
-        result = await _tool(mcp_server, "codeplane_approval")(action="list", job_id=None)
+        result = await _tool(mcp_server, "codeplane_approval")(action="list", ctx=None, job_id=None)
         assert "error" in result
 
     @pytest.mark.asyncio
@@ -642,9 +640,12 @@ class TestApprovalTool:
         mock_approval.resolve = AsyncMock(return_value=resolved)
 
         result = await _tool(mcp_server, "codeplane_approval")(
-            action="resolve", decision_id="apr-1", resolution="approved"
+            action="resolve", ctx=None, decision_id="apr-1", resolution="approved"
         )
         assert result["resolution"] == "approved"
+        mock_approval.resolve.assert_awaited_once()
+        assert mock_approval.resolve.await_args.args[0] == "apr-1"
+        assert mock_approval.resolve.await_args.kwargs["resolved_by"] == "mcp-operator"
 
     @pytest.mark.asyncio
     async def test_resolve_reject(self, mcp_server, mock_approval) -> None:
@@ -652,20 +653,22 @@ class TestApprovalTool:
         mock_approval.resolve = AsyncMock(return_value=resolved)
 
         result = await _tool(mcp_server, "codeplane_approval")(
-            action="resolve", decision_id="apr-1", resolution="rejected"
+            action="resolve", ctx=None, decision_id="apr-1", resolution="rejected"
         )
         assert result["resolution"] == "rejected"
 
     @pytest.mark.asyncio
     async def test_resolve_invalid_resolution(self, mcp_server) -> None:
         result = await _tool(mcp_server, "codeplane_approval")(
-            action="resolve", decision_id="apr-1", resolution="maybe"
+            action="resolve", ctx=None, decision_id="apr-1", resolution="maybe"
         )
         assert "error" in result
 
     @pytest.mark.asyncio
     async def test_resolve_missing_params(self, mcp_server) -> None:
-        result = await _tool(mcp_server, "codeplane_approval")(action="resolve", decision_id=None, resolution=None)
+        result = await _tool(mcp_server, "codeplane_approval")(
+            action="resolve", ctx=None, decision_id=None, resolution=None
+        )
         assert "error" in result
 
     @pytest.mark.asyncio
@@ -686,7 +689,9 @@ class TestApprovalTool:
         )
         mock_approval.resolve = AsyncMock(return_value=resolved)
 
-        result = await _tool(server, "codeplane_approval")(action="resolve", decision_id="apr-1", resolution="approved")
+        result = await _tool(server, "codeplane_approval")(
+            action="resolve", ctx=None, decision_id="apr-1", resolution="approved"
+        )
 
         assert "error" not in result
         assert result["id"] == "apr-1"

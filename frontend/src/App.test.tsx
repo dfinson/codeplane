@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
-import { MemoryRouter, Outlet } from "react-router-dom";
+import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
+import { MemoryRouter, useLocation } from "react-router-dom";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useStore } from "./store";
 import { App } from "./App";
 
@@ -25,30 +26,45 @@ vi.mock("./components/HistoryScreen", () => ({
 vi.mock("./components/TerminalDrawer", () => ({
   TerminalDrawer: () => <div data-testid="terminal-drawer" />,
 }));
-vi.mock("./components/RepoLayout", () => ({
-  RepoLayout: () => (
-    <div data-testid="repo-layout">
-      <Outlet />
-    </div>
-  ),
+vi.mock("./components/ScopedBoard", () => ({
+  ScopedBoard: () => <div data-testid="board">Board</div>,
 }));
-vi.mock("./components/RepoBoard", () => ({
-  RepoBoard: () => <div data-testid="repo-board">RepoBoard</div>,
+vi.mock("./components/AnalyticsScreen", () => ({
+  AnalyticsScreen: () => <div data-testid="analytics">Analytics</div>,
 }));
-vi.mock("./components/DashboardScreen", () => ({
-  DashboardScreen: () => <div data-testid="dashboard">Dashboard</div>,
+vi.mock("./components/RecipeDefinitionEditor", () => ({
+  RecipeDefinitionEditor: () => <div data-testid="workflows">Workflows</div>,
+}));
+vi.mock("./hooks/useShellIndicators", () => ({
+  useShellIndicators: () => ({ inboxCounts: {}, coordinatorProjects: new Set<string>() }),
 }));
 
 import { fetchProjects } from "./api/client";
 
 async function renderApp(route = "/") {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  let currentPath = "";
   const result = render(
-    <MemoryRouter initialEntries={[route]}>
-      <App />
-    </MemoryRouter>,
+    <QueryClientProvider client={queryClient}>
+      <MemoryRouter initialEntries={[route]}>
+        <App />
+        <LocationProbe onChange={(p) => { currentPath = p; }} />
+      </MemoryRouter>
+    </QueryClientProvider>,
   );
   await screen.findByTestId("terminal-drawer");
-  return result;
+  return { ...result, path: () => currentPath };
+}
+
+function LocationProbe({ onChange }: { onChange: (path: string) => void }) {
+  const location = useLocation();
+  onChange(location.pathname + location.search);
+  return null;
+}
+
+function openMenu() {
+  fireEvent.click(screen.getByLabelText("Open navigation menu"));
+  return within(screen.getByRole("dialog"));
 }
 
 beforeEach(() => {
@@ -70,12 +86,12 @@ describe("App", () => {
     expect(screen.getByText("CodePlane")).toBeInTheDocument();
   });
 
-  it("renders navigation links for settings and history", async () => {
+  it("renders scoped views and settings in the phone navigation drawer", async () => {
     await renderApp();
-    // Nav items are inside the slide-out menu — open it first
-    fireEvent.click(screen.getByLabelText("Open navigation menu"));
-    expect(screen.getByText("Settings")).toBeInTheDocument();
-    expect(screen.getByText("Job History")).toBeInTheDocument();
+    const menu = openMenu();
+    for (const label of ["Board", "Inbox", "Agents", "History", "Analytics", "Settings"]) {
+      expect(menu.getByText(label)).toBeInTheDocument();
+    }
   });
 
   it("shows connection status from store", async () => {
@@ -90,9 +106,9 @@ describe("App", () => {
     expect(screen.getByText("Reconnecting\u2026")).toBeInTheDocument();
   });
 
-  it("routes / to the jobs dashboard", async () => {
+  it("routes / to the global board", async () => {
     await renderApp("/");
-    await waitFor(() => expect(screen.getByTestId("dashboard")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByTestId("board")).toBeInTheDocument());
   });
 
   it("routes /jobs/new to JobCreationScreen", async () => {
@@ -115,9 +131,27 @@ describe("App", () => {
     await waitFor(() => expect(screen.getByTestId("history")).toBeInTheDocument());
   });
 
-  it("routes /projects/id/:projectId/board to RepoBoard", async () => {
+  it("routes a project board to the same board component as the global scope", async () => {
     await renderApp("/projects/id/proj-1/board");
-    await waitFor(() => expect(screen.getByTestId("repo-board")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByTestId("board")).toBeInTheDocument());
+  });
+
+  it("keeps a task deep link on the board so its inspector opens in place", async () => {
+    const { path } = await renderApp("/projects/id/proj-1/board/task/t-1");
+    await waitFor(() => expect(screen.getByTestId("board")).toBeInTheDocument());
+    expect(path()).toBe("/projects/id/proj-1/board/task/t-1");
+  });
+
+  it.each([
+    ["/projects/id/proj-1", "/projects/id/proj-1/board"],
+    ["/projects/id/proj-1/repos/r%2Fa/jobs", "/projects/id/proj-1/history?repo=r%2Fa"],
+    ["/projects/id/proj-1/repos/r%2Fa/cost", "/projects/id/proj-1/analytics?repo=r%2Fa"],
+    ["/projects/id/proj-1/chats/c-1", "/projects/id/proj-1/agents"],
+    ["/chats/c-1", "/agents"],
+    ["/recipes/def-1", "/workflows/def-1"],
+  ])("redirects %s to %s", async (from, to) => {
+    const { path } = await renderApp(from);
+    await waitFor(() => expect(path()).toBe(to));
   });
 
   it("renders a not-found page for unknown routes", async () => {
@@ -134,19 +168,29 @@ describe("App", () => {
 
     await renderApp(`/projects/${encodeURIComponent(repoPath)}/board`);
 
-    await waitFor(() => expect(screen.getByTestId("repo-board")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByTestId("board")).toBeInTheDocument());
     expect(fetchProjects).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ["jobs", "/projects/id/proj-1/history?repo=C%3A%5Crepos%5Capi"],
+    ["cost", "/projects/id/proj-1/analytics?repo=C%3A%5Crepos%5Capi"],
+    ["chats", "/projects/id/proj-1/agents"],
+  ])("maps a legacy repository %s URL to the project view", async (suffix, to) => {
+    const repoPath = String.raw`C:\repos\api`;
+    vi.mocked(fetchProjects).mockResolvedValue({
+      items: [{ id: "proj-1", name: "Api", repoPaths: [repoPath] }],
+    } as never);
+    const { path } = await renderApp(`/projects/${encodeURIComponent(repoPath)}/${suffix}`);
+    await waitFor(() => expect(path()).toBe(to));
   });
 
   it("toggles terminal drawer on button click", async () => {
     await renderApp();
-    // Terminal is inside the slide-out menu — open it, click terminal to open drawer
-    fireEvent.click(screen.getByLabelText("Open navigation menu"));
-    fireEvent.click(screen.getByText("Terminal").closest("button")!);
+    openMenu().getByText("Terminal").closest("button")!.click();
     expect(useStore.getState().terminalDrawerOpen).toBe(true);
-    // Re-open menu, click terminal again to close drawer
-    fireEvent.click(screen.getByLabelText("Open navigation menu"));
-    fireEvent.click(screen.getByText("Terminal").closest("button")!);
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    openMenu().getByText("Terminal").closest("button")!.click();
     expect(useStore.getState().terminalDrawerOpen).toBe(false);
   });
 
@@ -167,8 +211,6 @@ describe("App", () => {
       terminalSessions: { s1: {} as never, s2: {} as never },
     });
     await renderApp();
-    // Session count badge is shown inside the Terminal menu item
-    fireEvent.click(screen.getByLabelText("Open navigation menu"));
-    expect(screen.getByText("2")).toBeInTheDocument();
+    expect(openMenu().getByText("2")).toBeInTheDocument();
   });
 });

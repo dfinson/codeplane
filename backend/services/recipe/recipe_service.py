@@ -16,7 +16,6 @@ if TYPE_CHECKING:
     from collections.abc import Coroutine
 
     from backend.models.domain import Job, TaskLink
-    from backend.persistence.chat_repo import ChatRepository
     from backend.persistence.job_repo import JobRepository
     from backend.persistence.task_link_repo import TaskLinkRepository
     from backend.persistence.tracker_link_repo import TrackerLinkRepository
@@ -39,7 +38,6 @@ class RecipeService:
         *,
         job_service: JobService | None = None,
         job_repo: JobRepository | None = None,
-        chat_repo: ChatRepository | None = None,
         decision_service: DecisionService | None = None,
         tracker_link_repo: TrackerLinkRepository | None = None,
         tracker_write_service: TrackerWriteService | None = None,
@@ -49,7 +47,6 @@ class RecipeService:
         self._project_service = project_service
         self._job_service = job_service
         self._job_repo = job_repo
-        self._chat_repo = chat_repo
         self._decision_service = decision_service
         self._tracker_link_repo = tracker_link_repo
         self._tracker_write_service = tracker_write_service

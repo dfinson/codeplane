@@ -53,7 +53,7 @@ function AttemptEvidence({ inspection }: { inspection: RecipeAttemptInspection }
     </>}
     {evidence.kind === "human" && <dl className="divide-y divide-border">
       <Fact label="Decision">{evidence.decision ?? "Not recorded"}</Fact>
-      <Fact label="Approval">{evidence.approvalId ?? "Not bound"}</Fact>
+      <Fact label="Approval">{evidence.decisionId ?? "Not bound"}</Fact>
       <Fact label="Exact input checksum">{evidence.inputChecksum}</Fact>
       {gate?.notes && <Fact label="Decision notes">{gate.notes}</Fact>}
     </dl>}
@@ -235,7 +235,7 @@ function SelectedRecipeStepInspector({ jobId, runId, stepId, initialAttemptId }:
         {predecessor.stepId && <a className="text-xs text-primary underline" href={`/jobs/${encodeURIComponent(jobId)}?${new URLSearchParams({ run: runId, step: predecessor.stepId, ...(predecessor.attemptId ? { attempt: predecessor.attemptId } : {}) })}`}>Inspect producer and evidence</a>}
       </div>)}
       {(inspection.predecessors ?? []).length === 0 && <p className="text-xs text-muted-foreground">No predecessor bindings.</p>}
-      {attempt?.gate && <dl className="divide-y divide-border"><Fact label="Bound approval">{attempt.gate.binding.approvalId}</Fact><Fact label="Recorded decision">{attempt.gate.resolution ?? "Pending"}</Fact><Fact label="Exact decision inputs">{attempt.gate.binding.inputChecksum}</Fact></dl>}
+      {attempt?.gate && <dl className="divide-y divide-border"><Fact label="Bound approval">{attempt.gate.binding.decisionId}</Fact><Fact label="Recorded decision">{attempt.gate.resolution ?? "Pending"}</Fact><Fact label="Exact decision inputs">{attempt.gate.binding.inputChecksum}</Fact></dl>}
     </div>}
     {tab === "inputs" && <div className="space-y-3">
       {!attemptId && <><p className="text-sm text-muted-foreground">Not started. These are published bindings, not execution receipts.</p><Value value={definition.inputs} /></>}

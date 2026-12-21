@@ -868,12 +868,10 @@ Coordinated dispatch uses an exact live-execution token and refuses stale,
 non-running or gated targets. It never implicitly resumes or unpauses a job.
 Admission is distinct from execution, and uncertain delivery is not retried.
 
-Project creation and Chat responses are fenced by their exact target and
-operation generation. A completed request for an old form or conversation
-cannot clear a new draft, change the selected Chat, or navigate a newer view.
-Late clone/init results retain repository files and report registration
-cleanup separately. Chat drafts remain scoped to their conversation, and
-retrying a failed conversation read never resends a Chat or Job command.
+Project creation responses are fenced by their exact target and operation
+generation. A completed request for an old form cannot clear a new draft or
+navigate a newer view. Late clone/init results retain repository files and
+report registration cleanup separately.
 
 Project Boards read persisted Project ownership rather than the browser's Job
 page or a Project's current repository list. The four projected columns are
@@ -945,7 +943,6 @@ transport of an ordinary JWT, not a restart-scoped server credential.
 25. [Ross Review: Open Questions](#25-ross-review-open-questions)
 26. [MCP Orchestration Server](#26-mcp-orchestration-server)
 27. [Projects](#27-projects)
-28. [Chats](#28-chats)
 29. [Task Chains](#29-task-chains)
 
 ---
@@ -1100,7 +1097,7 @@ An LRU eviction policy keeps at most 30 jobs' per-job data (logs, transcript, di
 
 ### 3.4 Component Hierarchy
 
-The UI is project-first. `/` redirects to `/projects`, and every job, chat and board view is reached through its owning Project.
+The UI is project-first. `/` redirects to `/projects`, and every job and board view is reached through its owning Project.
 
 ```
 App (useSSE: single global SSE connection and event dispatcher)
@@ -1110,7 +1107,6 @@ App (useSSE: single global SSE connection and event dispatcher)
 │   │   ├── RepoBoard (/projects/id/:projectId/board[/task/:taskLinkId])
 │   │   │   ├── BoardColumn → WorkCard → JobLineage (parent link, child count)
 │   │   │   └── TaskLinkInspector
-│   │   ├── ProjectChats (/projects/id/:projectId/chats[/:chatId])
 │   │   ├── RepoSettings (/projects/id/:projectId[/repos/:repoPath]/settings)
 │   │   ├── RepoJobs (/projects/id/:projectId/repos/:repoPath/jobs)
 │   │   └── RepoCost (/projects/id/:projectId/repos/:repoPath/cost)
@@ -1130,7 +1126,6 @@ App (useSSE: single global SSE connection and event dispatcher)
 │   │   ├── RecipeLaunchPicker
 │   │   └── SidecarPicker
 │   ├── HistoryScreen (/history; HistoryRow → JobLineage)
-│   ├── ProjectChats (/chats[/:chatId])
 │   ├── RecipeDefinitionEditor (/recipes/:definitionId?)
 │   ├── AnalyticsScreen (/analytics)
 │   ├── SettingsScreen (/settings)
@@ -2932,7 +2927,7 @@ Rerunning a job creates a new job record. The original job is not mutated. The n
 - **Depth cap.** Automated task-chain spawns refuse to create a child deeper than `runtime.max_child_depth` (default 5). The TaskLink then fails instead of starting a Job.
 - **Cancel cascade.** `POST /api/jobs/{id}/cancel` also cancels every non-terminal descendant. `GET /api/jobs/{id}/cancel-preview` lists those descendants with their depth below the canceled Job, so the UI can confirm before canceling.
 - **Graph.** `GET /api/jobs/{id}/graph` returns the whole tree containing the Job, rooted at its topmost ancestor. Each node carries its depth, child count and aggregate cost. `edges` lists `parent` links, `peer_message` edges from durable peer receipts and `task_dependency` edges from predecessor task Jobs to dependent task Jobs, limited to Jobs in the tree.
-- **Events.** Creating a child emits `job.child_created` on the parent's stream. SDK sub-agents inside a Job emit `agent.spawned`, `agent.completed` and `agent.failed`. Peer delivery emits `peer.message_sent`, launching a Job from a Chat emits `chat.job_launched` and TaskLink state changes emit `task_link.updated`. `GET /api/events/schema` publishes each payload's shape so frontend types are generated.
+- **Events.** Creating a child emits `job.child_created` on the parent's stream. SDK sub-agents inside a Job emit `agent.spawned`, `agent.completed` and `agent.failed`. Peer delivery emits `peer.message_sent` and TaskLink state changes emit `task_link.updated`. `GET /api/events/schema` publishes each payload's shape so frontend types are generated.
 
 ---
 
@@ -3169,7 +3164,6 @@ CREATE TABLE jobs (
     version INTEGER NOT NULL DEFAULT 0,
     project_id TEXT NOT NULL,
     parent_job_id TEXT,
-    chat_id TEXT,                      -- Chat that launched the job (§28)
     source TEXT NOT NULL DEFAULT 'managed',
     external_session_id TEXT,
     tail_offset INTEGER NOT NULL DEFAULT 0,
@@ -3179,13 +3173,11 @@ CREATE TABLE jobs (
     updated_at TEXT NOT NULL,
     completed_at TEXT,
     FOREIGN KEY (project_id) REFERENCES projects(id),
-    FOREIGN KEY (parent_job_id) REFERENCES jobs(id),
-    CONSTRAINT fk_jobs_chat_id FOREIGN KEY (chat_id) REFERENCES chats(id) ON DELETE SET NULL
+    FOREIGN KEY (parent_job_id) REFERENCES jobs(id)
 );
-CREATE INDEX ix_jobs_chat_id ON jobs(chat_id);
 ```
 
-`parent_job_id` is the only parent/child link between jobs. `chat_id` records the Chat a job was launched from (§28.2); deleting the Chat leaves the job and clears the link.
+`parent_job_id` is the only parent/child link between jobs.
 
 #### job_story_versions
 
@@ -3576,7 +3568,7 @@ Job records and events are never deleted. They serve as an audit log.
 
 `TaskExecutionService` is application-scoped and shared by REST, MCP, and completion subscribers. It performs read-only Job preflight before a short serialized transaction that revalidates eligibility, creates the `preparing` Job, and attaches it to its TaskLink. Git discovery and naming do not commit a jobless reservation. Cancellation before commit leaves a retryable task. After commit, the existing runtime recovers the linked Job and prepares its workspace.
 
-Completion projections use conditional state updates. Replayed completion events cannot overwrite a live start. A dependency is satisfied only by a persisted completed Job resolved as `merged` or `pr_created`. Chat gating remains chain-scoped. The task transaction commits and closes before requesting an approval through `ApprovalService`. Structured spawn actions retain the predecessor's Job attempt, and legacy `spawn_task:<id>` approvals remain readable. Startup reconciles abandoned legacy claims and approved starts before admitting new commands, without starting the same Job twice.
+Completion projections use conditional state updates. Replayed completion events cannot overwrite a live start. A dependency is satisfied only by a persisted completed Job resolved as `merged` or `pr_created`. The task transaction commits and closes before requesting an approval through `ApprovalService`. Structured spawn actions retain the predecessor's Job attempt, and legacy `spawn_task:<id>` approvals remain readable. Startup reconciles abandoned legacy claims and approved starts before admitting new commands, without starting the same Job twice.
 
 Tracker approval and delivery are separate durable facts. Each `tracker_operations` row holds an immutable request identity, exact target and content, canonical approval association, dispatch phase, and outcome. Repeated recipe completion for the same Job attempt reuses the same source identity. The managed worker survives a canceled request caller and reconstructs approval associations after restart. Tracker output failure never changes a successfully completed task into a failed task.
 
@@ -5114,7 +5106,7 @@ The MCP server is always enabled and mounted at `/mcp`. These are hardcoded cons
 
 ### 27.1 Purpose
 
-A Project groups the repositories that belong to one product or workstream. It is the sole owner of repository membership (AD-5): every Job, TaskLink and TrackerLink belongs to exactly one Project, and a Chat belongs to at most one. A single-repository Project is an ordinary Project with one entry in `repo_paths`.
+A Project groups the repositories that belong to one product or workstream. It is the sole owner of repository membership (AD-5): every Job, TaskLink and TrackerLink belongs to exactly one Project. A single-repository Project is an ordinary Project with one entry in `repo_paths`.
 
 ### 27.2 Schema
 
@@ -5146,11 +5138,10 @@ CREATE INDEX ix_tracker_links_project_id ON tracker_links(project_id);
 | `jobs` | `project_id` (NOT NULL) | Rejected by the foreign key while jobs exist |
 | `task_links` | `project_id` (NOT NULL) | Rejected by the foreign key while task links exist |
 | `tracker_links` | `project_id` (NOT NULL) | Cascades: a link has no meaning without its Project |
-| `chats` | `project_id` (nullable) | Set to NULL: the Chat and its transcript survive |
 
 A TrackerLink joins a Project to a stored Credential. Deleting a Credential is rejected while a TrackerLink references it.
 
-A repository path resolves to its owning Project through `repo_paths`. Launching a Job from a Chat (§28.2) uses that lookup to check that the Chat and the Job share a Project.
+A repository path resolves to its owning Project through `repo_paths`.
 
 ### 27.4 API
 
@@ -5169,73 +5160,6 @@ A repository path resolves to its owning Project through `repo_paths`. Launching
 | `GET` | `/api/settings/projects/{project_id}/board/columns/{column}` | One page of a board column |
 | `GET` | `/api/settings/projects/{project_id}/board/approvals` | Pending approvals for the Project |
 | `GET` | `/api/settings/projects/{project_id}/board/deliveries` | Tracker deliveries for the Project |
-
----
-
-## 28. Chats
-
-### 28.1 Purpose
-
-A Chat is a persistent conversation with no git footprint. It never provisions a worktree, branch or Job by itself, and no chat code may reference `GitService` (AD-12). A Chat can launch any number of independent Jobs and can be attached to one task chain (§29).
-
-### 28.2 Schema
-
-```sql
-CREATE TABLE chats (
-    id TEXT PRIMARY KEY,
-    project_id TEXT,                          -- settled on first launch-job or attach-chain
-    title TEXT NOT NULL,
-    created_at TEXT NOT NULL,
-    last_message_at TEXT NOT NULL,
-    status TEXT NOT NULL DEFAULT 'open',
-    task_link_id TEXT,                        -- attached chain entry (§29)
-    CONSTRAINT fk_chats_project_id FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE SET NULL,
-    FOREIGN KEY (task_link_id) REFERENCES task_links(id)
-);
-CREATE INDEX ix_chats_project_id ON chats(project_id);
-CREATE INDEX ix_chats_task_link_id ON chats(task_link_id);
-
-CREATE TABLE chat_messages (
-    id TEXT PRIMARY KEY,
-    chat_id TEXT NOT NULL,
-    role TEXT NOT NULL,                       -- user | assistant
-    content TEXT NOT NULL,
-    created_at TEXT NOT NULL,
-    FOREIGN KEY (chat_id) REFERENCES chats(id)
-);
-CREATE INDEX ix_chat_messages_chat_id ON chat_messages(chat_id);
-```
-
-Messages are append-only. A Chat may start without a Project, for example from global navigation. Its `project_id` is settled by whichever happens first: launching a Job or attaching a chain.
-
-Jobs launched from a Chat record it in `jobs.chat_id` (§15.1), a nullable foreign key with `ON DELETE SET NULL`. A Chat therefore lists its Jobs with one indexed query, and a Job shows the Chat it came from.
-
-`ChatService.launch_job` enforces these rules:
-
-- The repository must belong to a Project. Otherwise the request is rejected with a state conflict.
-- If the Chat already has a Project, the repository's Project must match it. Otherwise the request is rejected.
-- If the Chat has no Project yet, it takes the repository's Project.
-- The Job's prompt is the Chat transcript. The Chat stays `open` and can launch more Jobs.
-
-Attaching a chain follows the same rule: the TaskLink's Project must match the Chat's Project, or settles it.
-
-### 28.3 API
-
-| Method | Path | Description |
-|---|---|---|
-| `POST` | `/api/chats` | Create a Chat, optionally in a Project |
-| `GET` | `/api/chats` | List Chats, optionally filtered by `project_id` |
-| `GET` | `/api/chats/{chat_id}` | Get a Chat |
-| `POST` | `/api/chats/{chat_id}/messages` | Append a message |
-| `GET` | `/api/chats/{chat_id}/messages` | List messages in order |
-| `POST` | `/api/chats/{chat_id}/turns` | Append a user message and generate the assistant reply |
-| `POST` | `/api/chats/{chat_id}/launch-job` | Create a Job from the transcript (returns `CreateJobResponse`, 201) |
-| `GET` | `/api/chats/{chat_id}/jobs` | Jobs launched from the Chat, newest first (`list[JobResponse]`) |
-| `POST` | `/api/chats/{chat_id}/attach-chain` | Attach the Chat to a chain through its entry TaskLink (`taskLinkId`) |
-| `POST` | `/api/chats/{chat_id}/detach-chain` | Detach the Chat from its chain |
-| `GET` | `/api/chats/{chat_id}/chain-status` | Read-only status of the attached TaskLink and its Job |
-
-`JobResponse.chatId` carries the launching Chat on every job read.
 
 ---
 
@@ -5307,7 +5231,7 @@ Both ends of a dependency edge are composite foreign keys over `(project_id, id)
 | `completed` | The Job completed |
 | `failed` | The Job failed |
 
-A predecessor counts as delivered only when its Job is `completed` with resolution `merged` or `pr_created`. When a Job completes, its successors are re-evaluated and move from `waiting` to `ready`. Starting a TaskLink atomically claims it (`ready` → `starting`) so that it cannot start twice. A TaskLink with predecessors in a chain that has an open, attached Chat (§28) is gated behind an operator approval instead of starting directly.
+A predecessor counts as delivered only when its Job is `completed` with resolution `merged` or `pr_created`. When a Job completes, its successors are re-evaluated and move from `waiting` to `ready`. Starting a TaskLink atomically claims it (`ready` → `starting`) so that it cannot start twice.
 
 ### 29.4 API
 

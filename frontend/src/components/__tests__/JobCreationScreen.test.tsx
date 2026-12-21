@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { act, render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { act, screen, fireEvent, waitFor } from "@testing-library/react";
+import { renderWithQuery } from "../../test/renderWithQuery";
 import { MemoryRouter } from "react-router-dom";
 
 // Mock API client
@@ -20,6 +21,7 @@ vi.mock("../../api/client", () => ({
   fetchRecipeRevisions: vi.fn(),
   resolveDefaultRecipe: vi.fn(),
   fetchSidecarTemplates: vi.fn().mockResolvedValue({ items: [] }),
+  fetchExecutionProfiles: vi.fn().mockResolvedValue({ items: [] }),
 }));
 
 // Mock sonner toast
@@ -75,6 +77,7 @@ import {
   fetchRecipes,
   fetchRecipeRevisions,
   resolveDefaultRecipe,
+  fetchExecutionProfiles,
 } from "../../api/client";
 import type { RecipeRevision } from "../../api/types";
 import { JobCreationScreen } from "../JobCreationScreen";
@@ -101,7 +104,7 @@ async function renderScreen(route = "/jobs/new") {
   // pre-populated with SDK + model data before the component renders.
   await useStore.getState().initSdksAndModels();
 
-  render(
+  renderWithQuery(
     <MemoryRouter initialEntries={[route]}>
       <JobCreationScreen />
     </MemoryRouter>,
@@ -131,6 +134,7 @@ vi.mock("react-router-dom", async () => {
 
 beforeEach(() => {
   vi.mocked(createJob).mockReset();
+  vi.mocked(fetchExecutionProfiles).mockResolvedValue({ items: [] });
   vi.mocked(fetchCredentials).mockResolvedValue({ credentials: [] });
   vi.mocked(fetchRecipes).mockReset().mockResolvedValue({ items: [], nextCursor: null, highWater: 0 });
   vi.mocked(fetchRecipeRevisions).mockReset().mockResolvedValue({ items: [], nextCursor: null, highWater: 0 });
@@ -316,7 +320,7 @@ describe("JobCreationScreen", () => {
 
     await waitFor(() => {
       expect(createJob).toHaveBeenCalledWith(expect.objectContaining({
-        recipe: { revisionId: "configured-standard", parameters: {} },
+        workflow: { revisionId: "configured-standard", parameters: {} },
       }));
     });
   });
@@ -347,11 +351,11 @@ describe("JobCreationScreen", () => {
     fireEvent.change(screen.getByLabelText("Recipe input count"), { target: { value: "3" } });
     fireEvent.click(screen.getByRole("button", { name: "Create Job" }));
     await waitFor(() => expect(createJob).toHaveBeenCalledWith(expect.objectContaining({
-      recipe: { revisionId: "custom-7", parameters: { count: 3 } },
+      workflow: { revisionId: "custom-7", parameters: { count: 3 } },
     })));
   });
 
-  it("says a pinned recipe controls approvals instead of the mode", async () => {
+  it("says a pinned workflow controls approvals instead of the mode", async () => {
     vi.mocked(fetchRecipes).mockResolvedValue({
       items: [{ id: "custom", version: 1, definition: defaultRevision.definition, createdAt: defaultRevision.publishedAt, updatedAt: defaultRevision.publishedAt }],
       nextCursor: null, highWater: 1,
@@ -361,7 +365,7 @@ describe("JobCreationScreen", () => {
     expect(screen.getByText("You approve the exact plan before implementation starts.")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /Advanced options/ }));
     fireEvent.change(await screen.findByLabelText("Launch recipe definition"), { target: { value: "custom" } });
-    expect(await screen.findByText(/The pinned recipe controls planning and approvals/)).toBeInTheDocument();
+    expect(await screen.findByText(/The pinned workflow controls planning and approvals/)).toBeInTheDocument();
     expect(screen.queryByText("You approve the exact plan before implementation starts.")).not.toBeInTheDocument();
   });
 
@@ -382,7 +386,35 @@ describe("JobCreationScreen", () => {
     vi.mocked(createJob).mockResolvedValueOnce({ id: "current-mode-job" } as any);
     fireEvent.click(screen.getByRole("button", { name: "Create Job" }));
     await waitFor(() => expect(createJob).toHaveBeenCalledWith(expect.objectContaining({
-      recipe: { revisionId: "configured-standard", parameters: {} },
+      workflow: { revisionId: "configured-standard", parameters: {} },
+    })));
+  });
+
+  it("seeds the visible controls from the chosen profile and launches with it", async () => {
+    const profile = (overrides: Record<string, unknown>) => ({
+      description: "", role: "worker", workspaceMode: "worktree", planReview: false, outcome: "",
+      recovery: "resume", builtin: true, isDefault: false, available: true, latestRevisionId: "r1",
+      createdAt: "2026-01-01", updatedAt: "2026-01-01", ...overrides,
+    });
+    vi.mocked(fetchExecutionProfiles).mockResolvedValue({ items: [
+      profile({ id: "direct", name: "Direct", isDefault: true }),
+      profile({ id: "careful", name: "Careful", planReview: true, preset: "locked" }),
+      profile({ id: "foreman", name: "Foreman", role: "coordinator" }),
+    ] } as any);
+    vi.mocked(createJob).mockResolvedValueOnce({ id: "j-profile" } as any);
+    await renderScreen();
+    await selectRepository();
+
+    expect(await screen.findByRole("button", { name: "Careful" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Foreman" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Careful" }));
+    expect(screen.getByText("You approve the exact plan before implementation starts.", { selector: "p" })).toBeInTheDocument();
+
+    fireEvent.change(screen.getByTestId("prompt-input"), { target: { value: "Ship it" } });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Create Job" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Create Job" }));
+    await waitFor(() => expect(createJob).toHaveBeenCalledWith(expect.objectContaining({
+      profileId: "careful", mode: "plan", preset: "locked",
     })));
   });
 

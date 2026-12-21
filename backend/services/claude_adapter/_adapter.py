@@ -666,6 +666,15 @@ class ClaudeAdapter(BaseAgentAdapter):
         # main-agent CODEPLANE_SYSTEM_PROMPT entirely.
         system_prompt = config.system_prompt_override or CODEPLANE_SYSTEM_PROMPT
 
+        # Claude has no main-agent selection, so the profile's agent runs as instructions.
+        if config.agent and not config.system_prompt_override:
+            from backend.services.profiles.agents import agent_instructions
+
+            instructions = agent_instructions("claude", config.agent)
+            if instructions is None:
+                raise RuntimeError(f"Agent {config.agent!r} is not installed for Claude")
+            system_prompt = system_prompt + "\n\n## Agent Instructions\n\n" + instructions
+
         # Workspace memory — curated context hidden from transcript
         if config.memory_context:
             system_prompt = system_prompt + "\n\n## Workspace Memory\n\n" + config.memory_context

@@ -883,3 +883,51 @@ class TestCreationPhasePreservation:
         assert await JobRepository(session).list_ids() == {"same-name", "same-name-2"}
         default_branch.assert_not_awaited()
         create_worktree.assert_not_awaited()
+
+
+class TestStartCoordinator:
+    @staticmethod
+    async def _foreman(session):
+        from backend.persistence.execution_profile_repo import ExecutionProfileRepository
+        from backend.services.profiles.profile_service import ExecutionProfileService
+
+        return await ExecutionProfileService(ExecutionProfileRepository(session), CPLConfig()).resolve("foreman")
+
+    async def test_creates_foreman_in_first_project_repo(self, job_service, session):
+        pin = await self._foreman(session)
+        project = await ProjectRepository(session).get("proj-default")
+        with patch.object(job_service, "create_job", new=AsyncMock(side_effect=lambda spec: spec)) as create:
+            spec, existing = await job_service.start_coordinator(project, pin, None)
+        assert existing is False
+        create.assert_awaited_once()
+        assert (spec.repo, spec.project_id, spec.role, spec.agent) == (
+            "/repos/test",
+            "proj-default",
+            "coordinator",
+            "foreman",
+        )
+        assert spec.profile_revision_id == pin.revision_id and spec.worktree_name
+
+    async def test_returns_running_coordinator_instead_of_starting_another(self, job_service, session):
+        from backend.tests.unit.conftest import make_job
+
+        pin = await self._foreman(session)
+        project = await ProjectRepository(session).get("proj-default")
+        running = await job_service.persist_prepared_job(
+            make_job(project_id="proj-default", repo="/repos/test", role="coordinator", state=JobState.running),
+            revalidate_project=False,
+        )
+        await session.commit()
+        with patch.object(job_service, "create_job", new=AsyncMock()) as create:
+            job, existing = await job_service.start_coordinator(project, pin, "status?")
+        assert existing is True and job.id == running.id
+        create.assert_not_awaited()
+
+    async def test_rejects_worker_profile(self, job_service, session):
+        from backend.persistence.execution_profile_repo import ExecutionProfileRepository
+        from backend.services.profiles.profile_service import ExecutionProfileService
+
+        pin = await ExecutionProfileService(ExecutionProfileRepository(session), CPLConfig()).resolve("factory")
+        project = await ProjectRepository(session).get("proj-default")
+        with pytest.raises(StateConflictError):
+            await job_service.start_coordinator(project, pin, None)

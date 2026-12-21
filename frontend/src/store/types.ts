@@ -8,7 +8,7 @@
 import type {
   DiffFileModel, Job, SDKInfo, StoryResponse, TrackerOperationResponse, TranscriptPayload,
   RecipeStepInspection, RecipeAttemptInspection, RecipeRun, RecipeRunList, RecipeStepList,
-  TaskLinkInspection, ProjectBoard, ProjectBoardPage, ProjectApprovalPage, ProjectDeliveryPage,
+  TaskLinkInspection,
   RecipeAttemptControl, ReviewPreparation, ReviewHistoryPage, JobPendingDecisionPage,
 } from "../api/types";
 
@@ -216,8 +216,7 @@ export type OrchestrationKind =
   | "agent.spawned"
   | "agent.completed"
   | "agent.failed"
-  | "peer.message_sent"
-  | "chat.job_launched";
+  | "peer.message_sent";
 
 /** A job-scoped orchestration event, live from SSE or replayed from the job snapshot. Payload keys are camelCase. */
 export interface OrchestrationEntry {
@@ -233,10 +232,6 @@ export interface AppState {
   reviewPreparations: Record<string, ReviewPreparation>;
   reviewHistoryPages: Record<string, ReviewHistoryPage>;
   recipeAttemptControls: Record<string, RecipeAttemptControl>;
-  projectBoards: Record<string, ProjectBoard>;
-  projectBoardPages: Record<string, ProjectBoardPage>;
-  projectApprovalPages: Record<string, ProjectApprovalPage>;
-  projectDeliveryPages: Record<string, ProjectDeliveryPage>;
   projectBoardVersion: number;
   taskLinkInspections: Record<string, TaskLinkInspection>;
   recipeCurrentRuns: Record<string, RecipeRun | null>;
@@ -286,12 +281,10 @@ export interface AppState {
 
   /** Context handoffs per job — shows what was passed between sessions. */
   contextHandoffs: Record<string, ContextHandoff[]>;
-  /** Orchestration events per job (child jobs, sub-agents, peer notes, chat launch). */
+  /** Orchestration events per job (child jobs, sub-agents, peer notes). */
   orchestrationEvents: Record<string, OrchestrationEntry[]>;
   /** Bumped when a job's graph gains a child or peer edge, keyed by jobId. */
   graphVersions: Record<string, number>;
-  /** Bumped when a chat launches a job, keyed by chatId. */
-  chatJobVersions: Record<string, number>;
   /** Bumped on task_link.updated, keyed by projectId. */
   taskLinkVersions: Record<string, number>;
 

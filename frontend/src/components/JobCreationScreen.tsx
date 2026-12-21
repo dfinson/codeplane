@@ -1,9 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState, useCallback } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { useExecutionProfiles } from "../hooks/useExecutionProfiles";
 import { ChevronDown, ChevronRight, PlaneTakeoff } from "lucide-react";
 import { toast } from "sonner";
 import { createJob, fetchProjects, fetchRepoDetail, suggestNames, fetchModelComparison, warmUtilitySession, releaseUtilitySession, fetchPolicySettings, fetchCredentials, fetchModels } from "../api/client";
-import type { CredentialResponse, ProjectResponse, SDKInfo, RecipeSelection } from "../api/types";
+import type { CredentialResponse, ExecutionProfile, ProjectResponse, SDKInfo, RecipeSelection } from "../api/types";
 import { useStore } from "../store";
 import { PromptWithVoice } from "./VoiceButton";
 import { SidecarPicker } from "./SidecarPicker";
@@ -59,6 +60,17 @@ export function JobCreationScreen() {
   const [preset, setPreset] = useState<"autonomous" | "supervised" | "locked">("supervised");
   const [mode, setMode] = useState<"standard" | "plan">("standard");
   const [recipeSelection, setRecipeSelection] = useState<RecipeSelection | null>(null);
+  const [profileId, setProfileId] = useState<string | null>(null);
+  const { data: profiles = [] } = useExecutionProfiles();
+  // Coordinator profiles (Foreman) start from the Agents screen, one per project.
+  const launchProfiles = profiles.filter((p) => p.role !== "coordinator");
+  const activeProfile = launchProfiles.find((p) => p.id === profileId) ?? launchProfiles.find((p) => p.isDefault) ?? launchProfiles[0];
+  // A profile seeds the controls it governs; the visible controls stay the source of what is sent.
+  const selectProfile = (profile: ExecutionProfile) => {
+    setProfileId(profile.id);
+    if (profile.preset) setPreset(profile.preset);
+    setMode(profile.planReview ? "plan" : "standard");
+  };
   const [settingsLoaded, setSettingsLoaded] = useState(false);
   const [sdk, setSdk] = useState<string | null>(null);
   const [copilotCredentialId, setCopilotCredentialId] = useState<string | null>(null);
@@ -326,8 +338,9 @@ export function JobCreationScreen() {
         copilotCredentialId: effectiveCredentialId ?? undefined,
         sessionToken: sessionTokenRef.current ?? undefined,
         projectId: selectedProjectId ?? undefined,
-        mode: mode !== "standard" ? mode : undefined,
-        recipe: recipeSelection,
+        mode,
+        profileId: activeProfile?.id,
+        workflow: recipeSelection,
       });
       jobCreatedRef.current = true;
       toast.success(`Job ${result.id} created`);
@@ -338,7 +351,7 @@ export function JobCreationScreen() {
       submittingRef.current = false;
       setSubmitting(false);
     }
-  }, [repo, prompt, voiceState, baseRef, branch, branchEdited, model, navigate, preset, mode, activeSdk, defaultSdk, selectedProjectId, effectiveCredentialId, accountModelsLoading, accountModelsError, recipeSelection]);
+  }, [repo, prompt, voiceState, baseRef, branch, branchEdited, model, navigate, preset, mode, activeSdk, defaultSdk, selectedProjectId, effectiveCredentialId, accountModelsLoading, accountModelsError, recipeSelection, activeProfile]);
 
   const enabledSdks = sdks.filter((s) => s.enabled);
   const showSdkSelector = enabledSdks.length > 1;
@@ -440,12 +453,41 @@ export function JobCreationScreen() {
           </div>
 
           <div className="flex flex-col gap-1.5">
+            <div className="flex items-center justify-between">
+              <Label>Profile</Label>
+              <Link to="/settings/profiles" className="text-xs text-muted-foreground hover:text-foreground">
+                More…
+              </Link>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {launchProfiles.map((p) => (
+                <Tooltip key={p.id} content={p.unavailableReason || p.description}>
+                  <button
+                    type="button"
+                    disabled={!p.available}
+                    aria-pressed={activeProfile?.id === p.id}
+                    onClick={() => selectProfile(p)}
+                    className={`flex-1 rounded-md border px-3 py-1.5 sm:py-1.5 min-h-[44px] sm:min-h-0 text-xs font-medium transition-colors disabled:opacity-40 ${
+                      activeProfile?.id === p.id
+                        ? "border-primary bg-primary text-primary-foreground"
+                        : "border-border bg-transparent text-muted-foreground hover:text-foreground hover:border-foreground/40"
+                    }`}
+                  >
+                    {p.name}
+                  </button>
+                </Tooltip>
+              ))}
+            </div>
+            {activeProfile && <p className="text-xs text-muted-foreground leading-snug">{activeProfile.description}</p>}
+          </div>
+
+          <div className="flex flex-col gap-1.5">
             <Label>Execution Mode</Label>
             <div className="flex gap-2">
               {(
                 [
-                  { value: "standard" as const, label: "Standard", tip: "The configured default recipe runs context and implementation steps." },
-                  { value: "plan" as const, label: "Plan First", tip: "The configured default recipe requires approval of the exact plan before implementation." },
+                  { value: "standard" as const, label: "Standard", tip: "The agent works through the change on its own." },
+                  { value: "plan" as const, label: "Plan First", tip: "You approve the exact plan before implementation starts." },
                 ]
               ).map(({ value, label, tip }) => (
                 <Tooltip key={value} content={tip}>
@@ -465,7 +507,7 @@ export function JobCreationScreen() {
             </div>
             <p className="text-xs text-muted-foreground leading-snug">
               {customRecipe
-                ? "The pinned recipe controls planning and approvals. This only changes the configured default recipe."
+                ? "The pinned workflow controls planning and approvals. This only changes the configured default workflow."
                 : mode === "standard"
                   ? "The agent gathers context, then implements."
                   : "You approve the exact plan before implementation starts."}

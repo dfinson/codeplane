@@ -42,7 +42,7 @@ function operation(overrides: Partial<TrackerOperationResponse> = {}): TrackerOp
     externalRef: "org/project", credentialIdRef: "credential-1", ticketRef: "org/repo#42",
     action: "comment", targetKind: "comment", value: "  Exact comment\n\nBody with trailing space. ",
     normalizedValue: null, normalizedTarget: overrides.normalizedValue ?? null,
-    approvalId: "approval-1", approvalRef: "approval-1", approvalSnapshot: null,
+    decisionId: "approval-1", decisionRef: "approval-1", decisionSnapshot: null,
     state: "uncertain", version: 3, retryOfId: null, providerReceipt: null,
     errorCode: "response_lost", errorDetail: "The provider response was lost.",
     reconciliation: null, createdAt: "2026-11-11T12:00:00Z", updatedAt: "2026-11-11T12:01:00Z",
@@ -273,7 +273,7 @@ describe("TrackerSyncPanel", () => {
     it("retains detached operations and deleted references without broken Job links", async () => {
       vi.mocked(fetchTrackerLinks).mockResolvedValue({ trackerLinks: [] });
       vi.mocked(fetchTrackerOperations).mockResolvedValue({ items: [
-        operation({ trackerLinkId: null, jobId: null, taskLinkId: null, approvalId: null }),
+        operation({ trackerLinkId: null, jobId: null, taskLinkId: null, decisionId: null }),
       ] });
       render(<TrackerSyncPanel />);
       expect(await screen.findByText("Delivery uncertain")).toBeInTheDocument();

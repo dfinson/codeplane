@@ -22,7 +22,6 @@ import {
   selectSignoffJobs,
   selectOrchestrationEvents,
   selectGraphVersion,
-  selectChatJobVersion,
   selectTaskLinkVersion,
 } from "../index";
 import type { DiffFileModel, TrackerOperationResponse } from "../../api/types";
@@ -52,7 +51,7 @@ function makeJob(overrides: Partial<JobSummary> = {}): JobSummary {
     repo: "/repos/test",
     prompt: "Fix the bug",
     state: "running",
-    sessionCount: 1,
+    sessionCount: 1, role: "worker", openDecisionCount: 0,
     baseRef: "main",
     worktreePath: "/repos/test",
     branch: "fix/bug",
@@ -315,7 +314,6 @@ beforeEach(() => {
     contextHandoffs: {},
     orchestrationEvents: {},
     graphVersions: {},
-    chatJobVersions: {},
     taskLinkVersions: {},
     telemetryVersions: {},
     artifactVersions: {},
@@ -1041,7 +1039,7 @@ describe("selector sentinels", () => {
         provider: "github", baseUrl: "https://github.com", externalRef: "org/project",
         credentialIdRef: "credential-1", ticketRef: "org/repo#1",
         action: "comment", targetKind: "comment", value: "  Exact body\n\n ", normalizedValue: null, normalizedTarget: null,
-        approvalId: "approval-1", approvalRef: "approval-1", approvalSnapshot: null,
+        decisionId: "approval-1", decisionRef: "approval-1", decisionSnapshot: null,
         state: "uncertain", version: 3, retryOfId: null, providerReceipt: null,
         errorCode: "response_lost", errorDetail: "Response lost", reconciliation: null,
         createdAt: "2026-11-11T12:00:00Z", updatedAt: "2026-11-11T12:01:00Z",
@@ -1094,7 +1092,7 @@ describe("selector sentinels", () => {
       useStore.getState().hydrateTrackerOperations([current]);
       const deleted = {
         ...current,
-        projectId: null, jobId: null, taskLinkId: null, trackerLinkId: null, approvalId: null,
+        projectId: null, jobId: null, taskLinkId: null, trackerLinkId: null, decisionId: null,
         state: "uncertain" as const, value: "Stale body", providerReceipt: null, reconciliation: null,
       };
       if (source === "rest") {
@@ -1104,7 +1102,7 @@ describe("selector sentinels", () => {
       }
       const expected = {
         ...current,
-        projectId: null, jobId: null, taskLinkId: null, trackerLinkId: null, approvalId: null,
+        projectId: null, jobId: null, taskLinkId: null, trackerLinkId: null, decisionId: null,
       };
       expect(useStore.getState().trackerOperations["op-1"]).toEqual(expected);
 
@@ -1126,16 +1124,16 @@ describe("selector sentinels", () => {
     });
 
     it("allows first canonical approval binding but retains a later equal-version approval deletion", () => {
-      const unbound = operation({ state: "awaiting_approval", version: 0, approvalId: null, approvalRef: null });
+      const unbound = operation({ state: "awaiting_approval", version: 0, decisionId: null, decisionRef: null });
       useStore.getState().hydrateTrackerOperations([unbound]);
-      const bound = { ...unbound, version: 1, approvalId: "approval-1", approvalRef: "approval-1" };
+      const bound = { ...unbound, version: 1, decisionId: "approval-1", decisionRef: "approval-1" };
       useStore.getState().dispatchSSEEvent("tracker.operation_updated", { operation: bound });
-      expect(useStore.getState().trackerOperations["op-1"]?.approvalId).toBe("approval-1");
+      expect(useStore.getState().trackerOperations["op-1"]?.decisionId).toBe("approval-1");
 
-      useStore.getState().hydrateTrackerOperations([{ ...bound, approvalId: null }]);
+      useStore.getState().hydrateTrackerOperations([{ ...bound, decisionId: null }]);
       useStore.getState().dispatchSSEEvent("tracker.operation_updated", { operation: bound });
       useStore.getState().hydrateTrackerOperations([unbound]);
-      expect(useStore.getState().trackerOperations["op-1"]).toEqual({ ...bound, approvalId: null });
+      expect(useStore.getState().trackerOperations["op-1"]).toEqual({ ...bound, decisionId: null });
     });
 
     it("does not interpret missing, older or differently referenced correlations as equal-version deletion", () => {
@@ -1145,8 +1143,8 @@ describe("selector sentinels", () => {
       useStore.getState().hydrateTrackerOperations([
         { ...current, jobId: null, version: 3 },
         { ...current, jobId: null, jobRef: "other-job" },
-        { ...current, approvalId: null, approvalRef: null },
-        { ...current, approvalId: undefined },
+        { ...current, decisionId: null, decisionRef: null },
+        { ...current, decisionId: undefined },
       ]);
       expect(useStore.getState().trackerOperations).toBe(currentMap);
       expect(useStore.getState().trackerOperations["op-1"]).toEqual(current);
@@ -1202,15 +1200,12 @@ describe("orchestration events", () => {
     expect(selectOrchestrationEvents("job-1")(useStore.getState())).toHaveLength(1);
   });
 
-  it("bumps both ends of a peer note and the launching chat", () => {
+  it("bumps both ends of a peer note", () => {
     wire("ev-peer", "peer.message_sent", "a", { message_id: "m", from_job_id: "a", to_job_id: "b", status: "accepted" }, "2026-01-01T00:00:00Z");
-    wire("ev-chat", "chat.job_launched", "a", { chat_id: "chat-1", job_id: "a" }, "2026-01-01T00:00:01Z");
     const state = useStore.getState();
     expect(selectGraphVersion("a")(state)).toBe(1);
     expect(selectGraphVersion("b")(state)).toBe(1);
-    expect(selectChatJobVersion("chat-1")(state)).toBe(1);
-    expect(selectOrchestrationEvents("a")(state).map((entry) => entry.kind)).toEqual(["peer.message_sent", "chat.job_launched"]);
-    expect(selectOrchestrationEvents("a")(state)[1]!.payload).toEqual({ chatId: "chat-1", jobId: "a" });
+    expect(selectOrchestrationEvents("a")(state).map((entry) => entry.kind)).toEqual(["peer.message_sent"]);
   });
 
   it("orders entries by instant, not by timestamp text", () => {

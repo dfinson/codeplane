@@ -17,9 +17,9 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    event,
     text,
 )
-from sqlalchemy import event, text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 # All DateTime columns use timezone=True so timestamps are stored
@@ -70,6 +70,43 @@ class RecipeRevisionRow(Base):
         UniqueConstraint("definition_id", "revision", name="uq_recipe_revision_number"),
         CheckConstraint("revision >= 1", name="ck_recipe_revision_number"),
     )
+
+
+class ExecutionProfileRow(Base):
+    """A named launch policy: which agent runs, in what workspace, with what outcome.
+
+    Profiles never describe step order. Revisions are immutable and jobs pin
+    the revision they launched with through ``jobs.profile_revision_id``.
+    """
+
+    __tablename__ = "execution_profiles"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    name: Mapped[str] = mapped_column(String, nullable=False, unique=True)
+    builtin: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="0")
+    is_default: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="0")
+    latest_revision: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
+    created_at: Mapped[datetime] = mapped_column(TZDateTime, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(TZDateTime, nullable=False)
+
+    __table_args__ = (
+        Index("ux_execution_profiles_default", "is_default", unique=True, sqlite_where=text("is_default = 1")),
+    )
+
+
+class ExecutionProfileRevisionRow(Base):
+    __tablename__ = "execution_profile_revisions"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    profile_id: Mapped[str] = mapped_column(
+        String, ForeignKey("execution_profiles.id", ondelete="CASCADE"), nullable=False
+    )
+    revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    spec_json: Mapped[str] = mapped_column(Text, nullable=False)
+    checksum: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(TZDateTime, nullable=False)
+
+    __table_args__ = (UniqueConstraint("profile_id", "revision", name="uq_execution_profile_revision"),)
 
 
 class RecipeRunRow(Base):
@@ -297,14 +334,6 @@ class JobRow(Base):
     completed_at: Mapped[datetime | None] = mapped_column(TZDateTime, nullable=True)
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
     parent_job_id: Mapped[str | None] = mapped_column(String, ForeignKey("jobs.id"), nullable=True)
-    # The chat that launched this job, if any. SET NULL keeps the job when
-    # its chat is deleted; ChatService enforces chat and job share a project.
-    # use_alter breaks the jobs -> chats -> task_links -> jobs sort cycle.
-    chat_id: Mapped[str | None] = mapped_column(
-        String,
-        ForeignKey("chats.id", ondelete="SET NULL", name="fk_jobs_chat_id", use_alter=True),
-        nullable=True,
-    )
     source: Mapped[str] = mapped_column(String, nullable=False, default="managed", server_default="managed")
     external_session_id: Mapped[str | None] = mapped_column(String, nullable=True)
     integration_binding_id: Mapped[str | None] = mapped_column(
@@ -327,14 +356,31 @@ class JobRow(Base):
         Integer, nullable=False, default=0, server_default="0"
     )
     artifact_collection_updated_at: Mapped[datetime | None] = mapped_column(TZDateTime, nullable=True)
+    # A coordinator is a project's long-lived orchestrating session (Foreman).
+    role: Mapped[str] = mapped_column(String, nullable=False, default="worker", server_default="worker")
+    # Provider agent the session runs as (for example a CohortEX agent name).
+    agent: Mapped[str | None] = mapped_column(String, nullable=True)
+    profile_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    profile_revision_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    # Read back from the hosting platform by the PR status poller.
+    pr_state: Mapped[str | None] = mapped_column(String, nullable=True)
+    pr_checks: Mapped[str | None] = mapped_column(String, nullable=True)
+    pr_review_decision: Mapped[str | None] = mapped_column(String, nullable=True)
+    pr_checked_at: Mapped[datetime | None] = mapped_column(TZDateTime, nullable=True)
 
     __table_args__ = (
+        CheckConstraint("role IN ('worker','coordinator')", name="ck_jobs_role"),
+        Index(
+            "ux_jobs_active_coordinator",
+            "project_id",
+            unique=True,
+            sqlite_where=text("role = 'coordinator' AND state NOT IN ('completed','failed','canceled')"),
+        ),
         CheckConstraint("observation_only = 0 OR source = 'integration'", name="ck_jobs_observation_source"),
         CheckConstraint(
             "(source = 'integration' AND observation_only = 1) OR (repo IS NOT NULL AND base_ref IS NOT NULL)",
             name="ck_jobs_workspace_identity",
         ),
-        Index("ix_jobs_chat_id", "chat_id"),
     )
 
 
@@ -1295,51 +1341,6 @@ class SecondarySessionRow(Base):
     metadata_json: Mapped[str] = mapped_column(Text, nullable=False, server_default="{}")
 
     __table_args__ = (Index("ix_secondary_sessions_job_id", "job_id"),)
-
-
-class ChatRow(Base):
-    """A persistent, purely conversational chat with no git footprint.
-
-    ``project_id`` is a nullable foreign key to ``projects.id``: a Chat may be
-    started from global navigation with no Project context, and is settled
-    later when a Job is launched from it or it is attached to a task chain.
-    Jobs launched from the Chat point back at it through ``jobs.chat_id``.
-    No column here or in ``ChatRepository``/``ChatService`` may ever
-    reference ``GitService`` (AD-12, NFR8).
-    """
-
-    __tablename__ = "chats"
-
-    id: Mapped[str] = mapped_column(String(36), primary_key=True)
-    project_id: Mapped[str | None] = mapped_column(
-        String,
-        ForeignKey("projects.id", ondelete="SET NULL", name="fk_chats_project_id"),
-        nullable=True,
-    )
-    title: Mapped[str] = mapped_column(String, nullable=False)
-    created_at: Mapped[datetime] = mapped_column(TZDateTime, nullable=False)
-    last_message_at: Mapped[datetime] = mapped_column(TZDateTime, nullable=False)
-    status: Mapped[str] = mapped_column(String, nullable=False, server_default="open")
-    task_link_id: Mapped[str | None] = mapped_column(String, ForeignKey("task_links.id"), nullable=True)
-
-    __table_args__ = (
-        Index("ix_chats_project_id", "project_id"),
-        Index("ix_chats_task_link_id", "task_link_id"),
-    )
-
-
-class ChatMessageRow(Base):
-    """A single append-only message in a Chat's transcript (Story 5.2)."""
-
-    __tablename__ = "chat_messages"
-
-    id: Mapped[str] = mapped_column(String(36), primary_key=True)
-    chat_id: Mapped[str] = mapped_column(String(36), ForeignKey("chats.id"), nullable=False)
-    role: Mapped[str] = mapped_column(String, nullable=False)
-    content: Mapped[str] = mapped_column(Text, nullable=False)
-    created_at: Mapped[datetime] = mapped_column(TZDateTime, nullable=False)
-
-    __table_args__ = (Index("ix_chat_messages_chat_id", "chat_id"),)
 
 
 class SecondarySessionEntryRow(Base):

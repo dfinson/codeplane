@@ -21,7 +21,7 @@ from backend.models.api_schemas import (
 )
 from backend.services.recipe.definition_service import RecipeDefinitionService
 
-router = APIRouter(prefix="/recipes", tags=["recipes"], route_class=DishkaRoute)
+router = APIRouter(prefix="/workflows", tags=["workflows"], route_class=DishkaRoute)
 
 
 @router.post("", response_model=RecipeDraftResponse, status_code=201)

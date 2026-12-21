@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback, useMemo, useRef } from "react";
-import { useNavigate, useOutletContext } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import { FolderGit2, PlayCircle, Clock, AlertTriangle, Plus, RotateCw } from "lucide-react";
 import { toast } from "sonner";
 import { fetchProjectsSummary } from "../api/client";
@@ -10,7 +10,7 @@ import { pathBasename } from "../lib/paths";
 import { matchesNameFilter } from "../lib/nameFilter";
 import { cn } from "../lib/utils";
 import { CreateProjectDialog } from "./CreateProjectDialog";
-import type { RepoLayoutOutletContext } from "./RepoLayout";
+import { useUpsertProject } from "../hooks/useProjects";
 import { Input } from "./ui/input";
 import { formatDateTime, timeAgo } from "../lib/time";
 
@@ -66,7 +66,7 @@ function ProjectCard({ project, onOpen }: { project: ProjectSummaryResponse; onO
 
 export function ProjectsOverview() {
   const navigate = useNavigate();
-  const layoutContext = useOutletContext<RepoLayoutOutletContext | null>();
+  const upsertProject = useUpsertProject();
   const [loading, setLoading] = useState(true);
   const [projects, setProjects] = useState<ProjectSummaryResponse[]>([]);
   const [filterQuery, setFilterQuery] = useState("");
@@ -111,7 +111,7 @@ export function ProjectsOverview() {
   }, [load]);
 
   function openProject(project: ProjectSummaryResponse) {
-    navigate(`/projects/id/${encodeURIComponent(project.id)}`);
+    navigate(`/projects/id/${encodeURIComponent(project.id)}/board`);
   }
 
   if (loading) {
@@ -152,7 +152,7 @@ export function ProjectsOverview() {
           open={createOpen}
           onClose={() => setCreateOpen(false)}
           onCreated={(project) => {
-            layoutContext?.onProjectCreated(project);
+            upsertProject(project);
             setProjects((current) => [...current, {
               ...project,
               activeJobCount: 0,
@@ -160,7 +160,7 @@ export function ProjectsOverview() {
               failedCount: 0,
               lastActivityAt: null,
             }]);
-            navigate(`/projects/id/${encodeURIComponent(project.id)}`);
+            navigate(`/projects/id/${encodeURIComponent(project.id)}/board`);
           }}
         />
       </div>
@@ -279,7 +279,7 @@ export function ProjectsOverview() {
         open={createOpen}
         onClose={() => setCreateOpen(false)}
         onCreated={(project) => {
-          layoutContext?.onProjectCreated(project);
+          upsertProject(project);
           setProjects((current) => [...current, {
             ...project,
             activeJobCount: 0,
@@ -287,7 +287,7 @@ export function ProjectsOverview() {
             failedCount: 0,
             lastActivityAt: null,
           }]);
-          navigate(`/projects/id/${encodeURIComponent(project.id)}`);
+          navigate(`/projects/id/${encodeURIComponent(project.id)}/board`);
         }}
       />
     </div>

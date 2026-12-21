@@ -1,58 +1,62 @@
-import { useState, useMemo, useRef, useEffect, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useMemo, useRef, type ReactNode } from "react";
 import { useHotkeys } from "react-hotkeys-hook";
-import { Search, ArrowDownUp } from "lucide-react";
+import { Search, ArrowDownUp, FolderGit2 } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
 import { useStore, selectSignoffJobs, selectActiveJobs, selectAttentionJobs } from "../store";
-import type { JobSummary } from "../store";
 import { KanbanColumn } from "./KanbanColumn";
 import { KANBAN_COLUMNS } from "../constants/kanban";
 import { Input } from "./ui/input";
 import { Button } from "./ui/button";
+import {
+  DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger,
+} from "./ui/dropdown-menu";
+import { SORT_OPTIONS, useBoardFilters, type SortKey } from "../hooks/useBoardFilters";
+import { pathBasename } from "../lib/paths";
 
-type SortKey = "newest" | "oldest" | "updated" | "alpha";
+const ALL_REPOS = "__all__";
 
-const SORT_OPTIONS: { key: SortKey; label: string }[] = [
-  { key: "newest", label: "Newest" },
-  { key: "oldest", label: "Oldest" },
-  { key: "updated", label: "Recently Updated" },
-  { key: "alpha", label: "A → Z" },
-];
-
-function sortJobs(jobs: JobSummary[], sort: SortKey): JobSummary[] {
-  const copy = [...jobs];
-  switch (sort) {
-    case "newest":
-      return copy.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-    case "oldest":
-      return copy.sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
-    case "updated":
-      return copy.sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
-    case "alpha":
-      return copy.sort((a, b) => (a.title ?? a.id).localeCompare(b.title ?? b.id));
-  }
-}
-
-function filterJobs(jobs: JobSummary[], query: string): JobSummary[] {
-  if (!query.trim()) return jobs;
-  const q = query.trim().toLowerCase();
-  return jobs.filter(
-    (j) =>
-      (j.title ?? "").toLowerCase().includes(q) ||
-      j.id.toLowerCase().includes(q) ||
-      (j.repo ?? "").toLowerCase().includes(q) ||
-      (j.branch ?? "").toLowerCase().includes(q) ||
-      j.prompt.toLowerCase().includes(q),
+/** Repo filter, shown only when the scope spans more than one repository. */
+export function RepoFilter({ repoPaths, repo, onChange, className }: {
+  repoPaths: string[];
+  repo: string | null;
+  onChange: (repo: string | null) => void;
+  className?: string;
+}) {
+  if (repoPaths.length < 2) return null;
+  const label = repo ? pathBasename(repo) || repo : "All repos";
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button variant="outline" size="sm" className={className ?? "h-8 gap-1.5 text-xs"} aria-label={`Repository: ${label}`}>
+          <FolderGit2 size={12} />
+          <span className="max-w-[10rem] truncate">{label}</span>
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        <DropdownMenuLabel>Repository</DropdownMenuLabel>
+        <DropdownMenuRadioGroup value={repo ?? ALL_REPOS} onValueChange={(v) => onChange(v === ALL_REPOS ? null : v)}>
+          <DropdownMenuRadioItem value={ALL_REPOS}>All repos</DropdownMenuRadioItem>
+          {repoPaths.map((path) => (
+            <DropdownMenuRadioItem key={path} value={path} title={path}>{pathBasename(path) || path}</DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 
-export function KanbanBoard() {
+export interface KanbanBoardProps {
+  /** Extra cards rendered at the top of In Progress (planned tasks), with their count. */
+  inProgressPrepend?: ReactNode;
+  inProgressPrependCount?: number;
+}
+
+export function KanbanBoard({ inProgressPrepend, inProgressPrependCount = 0 }: KanbanBoardProps = {}) {
   const activeJobs = useStore(useShallow(selectActiveJobs));
   const signoffJobs = useStore(useShallow(selectSignoffJobs));
   const attentionJobs = useStore(useShallow(selectAttentionJobs));
-
-  const [query, setQuery] = useState("");
-  const [sort, setSort] = useState<SortKey>("newest");
-  const [sortOpen, setSortOpen] = useState(false);
+  const filters = useBoardFilters();
+  const { query, sort, repo, process, inScopeOnly, scope } = filters;
   const filterInputRef = useRef<HTMLInputElement>(null);
 
   // "/" focuses the filter input (skip when already inside an input/textarea)
@@ -62,66 +66,15 @@ export function KanbanBoard() {
     filterInputRef.current?.focus();
   }, { preventDefault: true, useKey: true });
 
-  const process = (jobs: JobSummary[]) => sortJobs(filterJobs(jobs, query), sort);
-
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const filteredActive = useMemo(() => process(activeJobs), [activeJobs, query, sort]);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const filteredSignoff = useMemo(() => process(signoffJobs), [signoffJobs, query, sort]);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const filteredAttention = useMemo(() => process(attentionJobs), [attentionJobs, query, sort]);
+  const filteredActive = useMemo(() => process(activeJobs), [activeJobs, process]);
+  const filteredSignoff = useMemo(() => process(signoffJobs), [signoffJobs, process]);
+  const filteredAttention = useMemo(() => process(attentionJobs), [attentionJobs, process]);
+  const scopedActive = useMemo(() => inScopeOnly(activeJobs).length, [activeJobs, inScopeOnly]);
+  const scopedSignoff = useMemo(() => inScopeOnly(signoffJobs).length, [signoffJobs, inScopeOnly]);
+  const scopedAttention = useMemo(() => inScopeOnly(attentionJobs).length, [attentionJobs, inScopeOnly]);
 
   const currentSortLabel = SORT_OPTIONS.find((o) => o.key === sort)!.label;
   const hasQuery = !!query.trim();
-
-  const sortRef = useRef<HTMLDivElement>(null);
-  const sortButtonRef = useRef<HTMLButtonElement>(null);
-  const optionRefs = useRef<(HTMLButtonElement | null)[]>([]);
-
-  const closeSort = (returnFocus: boolean) => {
-    setSortOpen(false);
-    if (returnFocus) sortButtonRef.current?.focus();
-  };
-
-  const chooseSort = (key: SortKey) => {
-    setSort(key);
-    closeSort(true);
-  };
-
-  useEffect(() => {
-    if (!sortOpen) return;
-    const selected = SORT_OPTIONS.findIndex((o) => o.key === sort);
-    optionRefs.current[Math.max(selected, 0)]?.focus();
-    const onPointerDown = (e: PointerEvent) => {
-      if (sortRef.current && !sortRef.current.contains(e.target as Node)) closeSort(false);
-    };
-    document.addEventListener("pointerdown", onPointerDown);
-    return () => document.removeEventListener("pointerdown", onPointerDown);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sortOpen]);
-
-  const onSortListKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
-    const current = optionRefs.current.findIndex((el) => el === document.activeElement);
-    const last = SORT_OPTIONS.length - 1;
-    let next: number | null = null;
-    if (e.key === "ArrowDown") next = current >= last ? 0 : current + 1;
-    else if (e.key === "ArrowUp") next = current <= 0 ? last : current - 1;
-    else if (e.key === "Home") next = 0;
-    else if (e.key === "End") next = last;
-    else if (e.key === "Escape") {
-      e.preventDefault();
-      e.stopPropagation();
-      closeSort(true);
-      return;
-    } else if (e.key === "Tab") {
-      closeSort(false);
-      return;
-    }
-    if (next != null) {
-      e.preventDefault();
-      optionRefs.current[next]?.focus();
-    }
-  };
 
   return (
     <div className="flex flex-col gap-3 h-[calc(100dvh-140px)] max-md:hidden">
@@ -132,14 +85,15 @@ export function KanbanBoard() {
           <Input
             ref={filterInputRef}
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => filters.setQuery(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Escape") {
-                setQuery("");
+                filters.setQuery("");
                 filterInputRef.current?.blur();
               }
             }}
             placeholder="Filter active jobs…"
+            aria-label="Filter active jobs"
             className="pl-8 pr-8 h-8 text-sm"
           />
           {!query && (
@@ -148,56 +102,35 @@ export function KanbanBoard() {
             </kbd>
           )}
         </div>
-        <div className="relative" ref={sortRef}>
-          <Button
-            ref={sortButtonRef}
-            variant="outline"
-            size="sm"
-            className="h-8 gap-1.5 text-xs"
-            onClick={() => setSortOpen((v) => !v)}
-            onKeyDown={(e) => {
-              if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-                e.preventDefault();
-                setSortOpen(true);
-              }
-            }}
-            aria-haspopup="listbox"
-            aria-expanded={sortOpen}
-            aria-label={`Sort by: ${currentSortLabel}`}
-          >
-            <ArrowDownUp size={12} />
-            {currentSortLabel}
-          </Button>
-          {sortOpen && (
-            <div
-              role="listbox"
-              aria-label="Sort options"
-              onKeyDown={onSortListKeyDown}
-              className="absolute right-0 top-full mt-1 z-50 min-w-[160px] rounded-md border border-border bg-popover shadow-md py-1"
-            >
-              {SORT_OPTIONS.map((opt, i) => (
-                <button
-                  key={opt.key}
-                  ref={(el) => { optionRefs.current[i] = el; }}
-                  role="option"
-                  aria-selected={sort === opt.key}
-                  tabIndex={sort === opt.key ? 0 : -1}
-                  className={`w-full text-left px-3 py-1.5 text-xs hover:bg-accent focus:bg-accent focus:outline-none transition-colors ${sort === opt.key ? "text-primary font-medium" : "text-foreground"}`}
-                  onClick={() => chooseSort(opt.key)}
-                >
-                  {opt.label}
-                </button>
+        <RepoFilter repoPaths={scope.repoPaths} repo={repo} onChange={filters.setRepo} />
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button variant="outline" size="sm" className="h-8 gap-1.5 text-xs" aria-label={`Sort by: ${currentSortLabel}`}>
+              <ArrowDownUp size={12} />
+              {currentSortLabel}
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" aria-label="Sort options">
+            <DropdownMenuRadioGroup value={sort} onValueChange={(v) => filters.setSort(v as SortKey)}>
+              {SORT_OPTIONS.map((opt) => (
+                <DropdownMenuRadioItem key={opt.key} value={opt.key}>{opt.label}</DropdownMenuRadioItem>
               ))}
-            </div>
-          )}
-        </div>
+            </DropdownMenuRadioGroup>
+          </DropdownMenuContent>
+        </DropdownMenu>
       </div>
 
       {/* Board */}
       <div className="grid grid-cols-3 gap-3 flex-1 min-h-0 max-lg:grid-cols-2">
-        <KanbanColumn title={KANBAN_COLUMNS.IN_PROGRESS} jobs={filteredActive} filtered={hasQuery && activeJobs.length > 0} />
-        <KanbanColumn title={KANBAN_COLUMNS.AWAITING_INPUT} jobs={filteredSignoff} filtered={hasQuery && signoffJobs.length > 0} />
-        <KanbanColumn title={KANBAN_COLUMNS.FAILED} jobs={filteredAttention} filtered={hasQuery && attentionJobs.length > 0} />
+        <KanbanColumn
+          title={KANBAN_COLUMNS.IN_PROGRESS}
+          jobs={filteredActive}
+          filtered={hasQuery && scopedActive > 0}
+          prepend={inProgressPrepend}
+          prependCount={inProgressPrependCount}
+        />
+        <KanbanColumn title={KANBAN_COLUMNS.AWAITING_INPUT} jobs={filteredSignoff} filtered={hasQuery && scopedSignoff > 0} />
+        <KanbanColumn title={KANBAN_COLUMNS.FAILED} jobs={filteredAttention} filtered={hasQuery && scopedAttention > 0} />
       </div>
     </div>
   );

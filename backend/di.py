@@ -16,15 +16,15 @@ from dishka import Provider, Scope, from_context, provide
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from backend.config import CPLConfig
-from backend.persistence.chat_repo import ChatRepository
 from backend.persistence.cost_attribution_repo import CostAttributionRepository
 from backend.persistence.decision_repo import DecisionRepository
 from backend.persistence.event_repo import EventRepository
+from backend.persistence.execution_profile_repo import ExecutionProfileRepository
 from backend.persistence.file_access_repo import FileAccessRepository
+from backend.persistence.inbox_repo import InboxRepository
 from backend.persistence.integration_repo import IntegrationRepository
 from backend.persistence.job_repo import JobRepository
 from backend.persistence.latency_attribution_repo import LatencyAttributionRepository
-from backend.persistence.project_board_repo import ProjectBoardRepository
 from backend.persistence.project_repo import ProjectRepository
 from backend.persistence.recipe_repo import RecipeRepository
 from backend.persistence.recipe_run_repo import RecipeRunRepository
@@ -43,7 +43,6 @@ from backend.services.analytics.telemetry_query_service import TelemetryQuerySer
 from backend.services.artifacts.artifact_service import ArtifactService
 from backend.services.artifacts.diff_service import DiffService
 from backend.services.artifacts.review_comment_service import ReviewCommentService
-from backend.services.chat.chat_service import ChatService
 from backend.services.completers.naming_service import NamingService
 from backend.services.completers.narrator_completer import NarratorCompleter
 from backend.services.completers.voice_service import VoiceService
@@ -58,7 +57,7 @@ from backend.services.ingest.record_service import ObservationRecords
 from backend.services.job.decision_service import DecisionService
 from backend.services.job.job_service import JobService
 from backend.services.merge_service import MergeService
-from backend.services.project.board_service import ProjectBoardService
+from backend.services.profiles.profile_service import ExecutionProfileService
 from backend.services.project.project_service import ProjectService
 from backend.services.recipe.control import RecipeControlService
 from backend.services.recipe.definition_service import RecipeDefinitionService
@@ -286,27 +285,6 @@ class RequestProvider(Provider):
         return SidecarTemplateService(repo=repo, sidecar_sessions=sidecar_sessions)
 
     @provide
-    def chat_repo(self, session: AsyncSession) -> ChatRepository:
-        return ChatRepository(session)
-
-    @provide
-    def chat_service(
-        self,
-        repo: ChatRepository,
-        task_link_repo: TaskLinkRepository,
-        job_repo: JobRepository,
-        project_repo: ProjectRepository,
-        sidecar_sessions: SidecarSessionManager,
-    ) -> ChatService:
-        return ChatService(
-            repo=repo,
-            task_link_repo=task_link_repo,
-            job_repo=job_repo,
-            project_repo=project_repo,
-            completer=sidecar_sessions,
-        )
-
-    @provide
     def job_service(
         self,
         session: AsyncSession,
@@ -358,12 +336,16 @@ class RequestProvider(Provider):
         return ProjectRepository(session)
 
     @provide
-    def project_board_repo(self, session: AsyncSession) -> ProjectBoardRepository:
-        return ProjectBoardRepository(session)
+    def inbox_repo(self, session: AsyncSession) -> InboxRepository:
+        return InboxRepository(session)
 
     @provide
-    def project_board_service(self, projects: ProjectRepository, board: ProjectBoardRepository) -> ProjectBoardService:
-        return ProjectBoardService(projects, board)
+    def execution_profile_repo(self, session: AsyncSession) -> ExecutionProfileRepository:
+        return ExecutionProfileRepository(session)
+
+    @provide
+    def execution_profile_service(self, repo: ExecutionProfileRepository, config: CPLConfig) -> ExecutionProfileService:
+        return ExecutionProfileService(repo, config)
 
     @provide
     def project_service(
@@ -403,7 +385,6 @@ class RequestProvider(Provider):
         project_service: ProjectService,
         job_service: JobService,
         job_repo: JobRepository,
-        chat_repo: ChatRepository,
         decision_service: DecisionService,
         tracker_link_repo: TrackerLinkRepository,
         execution_service: TaskExecutionService,
@@ -413,7 +394,6 @@ class RequestProvider(Provider):
             project_service,
             job_service=job_service,
             job_repo=job_repo,
-            chat_repo=chat_repo,
             decision_service=decision_service,
             tracker_link_repo=tracker_link_repo,
             execution_service=execution_service,

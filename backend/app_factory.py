@@ -28,13 +28,14 @@ from backend import __version__
 from backend.api import (
     analytics,
     artifacts,
-    chats,
     credentials,
     decisions,
     events,
+    execution_profiles,
     external_gate,
     health,
     hooks,
+    inbox,
     integrations,
     job_artifacts,
     job_telemetry,
@@ -241,9 +242,10 @@ def _register_routes(app: FastAPI) -> None:
     app.include_router(credentials.router, prefix="/api")
     app.include_router(metrics.router, prefix="/api")
     app.include_router(sidecar_templates.router, prefix="/api")
-    app.include_router(chats.router, prefix="/api")
     app.include_router(projects.router, prefix="/api")
     app.include_router(tracker_links.router, prefix="/api")
+    app.include_router(inbox.router, prefix="/api")
+    app.include_router(execution_profiles.router, prefix="/api")
     app.include_router(recipes.router, prefix="/api")
     app.include_router(integrations.router, prefix="/api")
     app.include_router(external_gate.router, prefix="/api")

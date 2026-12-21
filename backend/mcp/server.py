@@ -246,7 +246,8 @@ def _register_job_tool(mcp: FastMCP, mcp_state: MCPState) -> None:
         description=(
             "Manage coding jobs. Actions: create, list, get, cancel, rerun, message."
             "\n\n"
-            "- create: repo (required), prompt (required), base_ref, branch"
+            "- create: repo (required), prompt (required), base_ref, branch, model, sdk, profile_id"
+            " (execution profile such as direct, factory, review or investigation; default profile when omitted)"
             "\n- list: state (filter), limit (default 50), cursor"
             "\n- get: job_id (required)"
             "\n- cancel: job_id (required)"
@@ -264,6 +265,7 @@ def _register_job_tool(mcp: FastMCP, mcp_state: MCPState) -> None:
         branch: str | None = None,
         model: str | None = None,
         sdk: str | None = None,
+        profile_id: str | None = None,
         state: str | None = None,
         limit: int = 50,
         cursor: str | None = None,
@@ -281,15 +283,36 @@ def _register_job_tool(mcp: FastMCP, mcp_state: MCPState) -> None:
                 svc = _make_job_service(mcp_state, session, config)
                 try:
                     from backend.models.domain import JobSpec
+                    from backend.persistence.execution_profile_repo import ExecutionProfileRepository
+                    from backend.services.profiles.profile_service import (
+                        ExecutionProfileService,
+                        ProfileNotFoundError,
+                        apply_profile,
+                    )
 
+                    try:
+                        pin = await ExecutionProfileService(ExecutionProfileRepository(session), config).resolve(
+                            profile_id
+                        )
+                    except ProfileNotFoundError:
+                        return {"error": f"Unknown execution profile {profile_id!r}"}
+                    except StateConflictError as exc:
+                        return {"error": str(exc)}
+                    if pin.spec.role == "coordinator":
+                        return {"error": "Coordinator profiles cannot be started as jobs"}
+                    explicit = {name for name, value in (("model", model), ("sdk", sdk)) if value is not None}
                     job = await svc.create_job(
-                        JobSpec(
-                            repo=repo,
-                            prompt=prompt,
-                            base_ref=base_ref,
-                            branch=branch,
-                            model=model,
-                            sdk=sdk,
+                        apply_profile(
+                            JobSpec(
+                                repo=repo,
+                                prompt=prompt,
+                                base_ref=base_ref,
+                                branch=branch,
+                                model=model,
+                                sdk=sdk,
+                            ),
+                            pin,
+                            explicit,
                         )
                     )
                 except RepoNotAllowedError as exc:
@@ -563,14 +586,14 @@ def _register_approval_tool(mcp: FastMCP, mcp_state: MCPState) -> None:
             "Manage approval requests. Actions: list, resolve."
             "\n\n"
             "- list: job_id (required)"
-            "\n- resolve: approval_id (required), resolution ('approved' or 'rejected')"
+            "\n- resolve: decision_id (required), resolution ('approved' or 'rejected')"
         ),
     )
     async def codeplane_approval(
         action: Literal["list", "resolve"],
         ctx: Context,
         job_id: str | None = None,
-        approval_id: str | None = None,
+        decision_id: str | None = None,
         resolution: str | None = None,
     ) -> McpToolResult:
         svc = mcp_state.decision_service
@@ -585,8 +608,8 @@ def _register_approval_tool(mcp: FastMCP, mcp_state: MCPState) -> None:
             return {"items": [DecisionResponse.from_domain(a).model_dump(mode="json") for a in approvals]}
 
         if action == "resolve":
-            if not approval_id or not resolution:
-                return {"error": "approval_id and resolution are required for resolve"}
+            if not decision_id or not resolution:
+                return {"error": "decision_id and resolution are required for resolve"}
             if resolution not in (DecisionResolution.approved, DecisionResolution.rejected):
                 return {"error": "Resolution must be 'approved' or 'rejected'"}
             from backend.models.domain import (
@@ -594,7 +617,7 @@ def _register_approval_tool(mcp: FastMCP, mcp_state: MCPState) -> None:
                 DecisionNotFoundError,
             )
 
-            existing = await svc.get(approval_id)
+            existing = await svc.get(decision_id)
             if (
                 existing is not None
                 and existing.category == DecisionCategory.authorization
@@ -603,7 +626,7 @@ def _register_approval_tool(mcp: FastMCP, mcp_state: MCPState) -> None:
                 return {"error": "Forbidden: authorization decisions require the operator MCP token", "status": 403}
             try:
                 a = await svc.resolve(
-                    approval_id,
+                    decision_id,
                     DecisionResolution(resolution),
                     resolved_by="mcp-operator",
                     channel="mcp-operator",
@@ -628,7 +651,7 @@ def _register_approval_tool(mcp: FastMCP, mcp_state: MCPState) -> None:
                         parent_job_id=a.job_id,
                     )
                 except Exception as exc:
-                    log.exception("mcp_task_spawn_link_failed", approval_id=a.id)
+                    log.exception("mcp_task_spawn_link_failed", decision_id=a.id)
                     response["spawn_error"] = f"Approval recorded but task spawn failed: {exc}"
                     return response
                 if job is not None:

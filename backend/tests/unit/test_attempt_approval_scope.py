@@ -273,10 +273,12 @@ async def test_exact_gate_decision_rejects_stale_snapshot_and_resolves_only_boun
             step.id,
             owner.id,
             request.model_copy(update={"input_checksum": "f" * 64}),
+            resolved_by="ui-session",
         )
         assert stale.status == "conflict" and (await approvals.get(approval.id)).resolution is None
-        accepted = await service.decide(run.job_id, run.id, step.id, owner.id, request)
+        accepted = await service.decide(run.job_id, run.id, step.id, owner.id, request, resolved_by="ui-session")
         assert accepted.status == "decided"
         resolved = await approvals.get(approval.id)
         assert resolved.resolution == decision
+        assert resolved.resolved_by == "ui-session"
         assert json.loads(resolved.notes)["attempt_id"] == owner.id

@@ -17,9 +17,8 @@ from sqlalchemy import select
 import backend
 from backend.config import CPLConfig
 from backend.models.db import JobRow
-from backend.models.domain import Chat, TaskLinkState
+from backend.models.domain import TaskLinkState
 from backend.persistence import database
-from backend.persistence.chat_repo import ChatRepository
 from backend.persistence.job_repo import JobRepository
 from backend.persistence.project_repo import ProjectRepository
 from backend.persistence.task_link_repo import TaskLinkRepository
@@ -72,12 +71,11 @@ def _recipe(session, config, git, approvals):
         ProjectService(ProjectRepository(session), config),
         job_service=JobService.from_session(session, config, git_service=git),
         job_repo=JobRepository(session),
-        chat_repo=ChatRepository(session),
         decision_service=approvals,
     )
 
 
-async def _seed(task_db, *, chain=False, gated=False):
+async def _seed(task_db, *, chain=False):
     factory, _, _, path = task_db
     async with factory() as session:
         entries = [{"repo_path": str(path), "story_node_id": "root", "depends_on": []}]
@@ -112,31 +110,8 @@ async def _seed(task_db, *, chain=False, gated=False):
             await session.flush()
             await repo.set_job_id(links[0].id, "predecessor")
             await repo.set_state(links[0].id, TaskLinkState.completed)
-        if gated:
-            now = datetime.now(UTC)
-            await ChatRepository(session).create(
-                Chat(
-                    id="chat",
-                    project_id="project",
-                    title="Gate",
-                    created_at=now,
-                    last_message_at=now,
-                    status="open",
-                    task_link_id=links[0].id,
-                )
-            )
         await session.commit()
         return links
-
-
-class _Approvals(DecisionService):
-    def __init__(self, factory):
-        super().__init__(factory)
-        self.entered = asyncio.Event()
-
-    async def create_request(self, *args, **kwargs):
-        self.entered.set()
-        return await super().create_request(*args, **kwargs)
 
 
 async def _cancel(task):
@@ -174,36 +149,6 @@ async def _completion(task_db, execution, git, approvals, *, outer_lock=True):
         if not outer_lock:
             await session.commit()
         return result
-
-
-async def _assert_gated_progress(task_db, *, outer_lock):
-    factory, config, _, _ = task_db
-    await _seed(task_db, chain=True, gated=True)
-    approvals = _Approvals(factory)
-    execution = _coordinator(factory, config, _git(), approvals)
-    task = asyncio.create_task(_completion(task_db, execution, _git(), approvals, outer_lock=outer_lock))
-    await asyncio.wait_for(approvals.entered.wait(), 3)
-    try:
-        await asyncio.wait_for(asyncio.shield(task), 0.5)
-        completed = True
-    except TimeoutError:
-        completed = False
-    pending = await approvals.list_pending()
-    await _cancel(task)
-    assert completed, f"Approval blocked: outer_lock={outer_lock}, persisted={len(pending)}"
-    assert len(pending) == 1
-    async with database.serialized_write(factory) as session:
-        assert await ProjectRepository(session).get("project") is not None
-    async with factory() as session:
-        assert (await session.execute(select(JobRow.id))).scalars().all() == ["predecessor"]
-
-
-async def test_production_writer_boundary_allows_gated_completion(task_db):
-    await _assert_gated_progress(task_db, outer_lock=True)
-
-
-async def test_separate_sqlite_writer_allows_gated_completion(task_db):
-    await _assert_gated_progress(task_db, outer_lock=False)
 
 
 async def test_cancelled_root_claim_is_retryable(task_db):
@@ -405,24 +350,6 @@ async def _behavior_evidence(task_db):
         tasks = {link.id: link for link in await TaskLinkRepository(session).list_by_project("project")}
         jobs = await JobRepository(session).list_all()
     return tasks, {job.id: job for job in jobs}
-
-
-async def _attach_behavior_chat(task_db, task_id, chat_id="behavior-chat"):
-    factory, _, _, _ = task_db
-    now = datetime.now(UTC)
-    async with factory() as session:
-        await ChatRepository(session).create(
-            Chat(
-                id=chat_id,
-                project_id="project",
-                title="Gate this chain",
-                created_at=now,
-                last_message_at=now,
-                status="open",
-                task_link_id=task_id,
-            )
-        )
-        await session.commit()
 
 
 @pytest.mark.parametrize(
@@ -769,27 +696,6 @@ async def test_cancel_cascade_reaches_descendants_beyond_the_preview_cap(task_db
     assert len([job_id for job_id in jobs if job_id in child_ids]) == 501
 
 
-@pytest.mark.parametrize("persist_gate", [False, True])
-async def test_direct_dependent_start_cannot_bypass_chain_gate(task_db, persist_gate):
-    from backend.models.domain import StateConflictError
-
-    factory, _, engine, _ = task_db
-    links = await _seed(task_db, chain=True, gated=True)
-    approvals = DecisionService(factory)
-    execution = _execution_for_behavior(task_db, approvals=approvals)
-    if persist_gate:
-        assert await execution.handle_job_completed("predecessor", resolution="merged") == []
-
-    with pytest.raises(StateConflictError):
-        await execution.start_task_link("project", links[1].id)
-
-    await engine.dispose()
-    tasks, jobs = await _behavior_evidence(task_db)
-    assert tasks[links[1].id].job_id is None
-    assert set(jobs) == {"predecessor"}
-    assert len(await approvals.list_pending("predecessor")) == int(persist_gate)
-
-
 async def test_pending_legacy_root_gate_blocks_direct_start(task_db):
     from backend.models.domain import StateConflictError
 
@@ -813,25 +719,6 @@ async def test_pending_legacy_root_gate_blocks_direct_start(task_db):
     assert tasks[root.id].job_id is None
     assert set(jobs) == {"legacy-owner"}
     assert len(await approvals.list_pending()) == 1
-
-
-async def test_gated_chain_root_remains_manually_startable_once(task_db):
-    from backend.models.domain import StateConflictError
-
-    factory, _, engine, _ = task_db
-    root = (await _seed(task_db, gated=True))[0]
-    approvals = DecisionService(factory)
-    execution = _execution_for_behavior(task_db, approvals=approvals)
-
-    attached, job = await execution.start_task_link("project", root.id)
-    with pytest.raises(StateConflictError):
-        await execution.start_task_link("project", root.id)
-
-    await engine.dispose()
-    tasks, jobs = await _behavior_evidence(task_db)
-    assert attached.job_id == job.id == tasks[root.id].job_id
-    assert set(jobs) == {job.id}
-    assert await approvals.list_pending() == []
 
 
 async def test_preflight_has_no_durable_claim_and_competing_direct_start_is_excluded(task_db):
@@ -924,122 +811,6 @@ async def test_failed_attachment_rolls_back_both_job_and_claim(task_db, monkeypa
     assert jobs == {}
 
 
-async def test_gated_completion_is_durable_idempotent_and_requires_actual_approval(task_db):
-    from backend.models.domain import DecisionResolution
-    from backend.services.task_execution_service import parse_spawn_action
-
-    factory, _, engine, _ = task_db
-    links = await _seed(task_db, chain=True, gated=True)
-    approvals = DecisionService(factory)
-    execution = _execution_for_behavior(task_db, approvals=approvals)
-
-    assert await execution.handle_job_completed("predecessor", resolution="merged") == []
-    assert await execution.handle_job_completed("predecessor", resolution="merged") == []
-    assert await execution.spawn_approved_task_link(links[1].id, parent_job_id="predecessor") is None
-    pending = await approvals.list_pending("predecessor")
-    assert len(pending) == 1
-    assert pending[0].requires_explicit_approval is True
-    assert parse_spawn_action(pending[0].proposed_action) == {
-        "schemaVersion": 1,
-        "kind": "spawn_task",
-        "taskLinkId": links[1].id,
-        "predecessorJobId": "predecessor",
-        "sessionCount": 1,
-    }
-    tasks, jobs = await _behavior_evidence(task_db)
-    assert tasks[links[1].id].state == TaskLinkState.ready
-    assert tasks[links[1].id].job_id is None
-    assert set(jobs) == {"predecessor"}
-    await approvals.resolve(pending[0].id, DecisionResolution.approved)
-    created = await execution.spawn_approved_task_link(links[1].id, parent_job_id="predecessor")
-    assert created is not None
-    assert await execution.spawn_approved_task_link(links[1].id, parent_job_id="predecessor") is None
-    assert await execution.spawn_approved_task_link("unknown-task", parent_job_id="predecessor") is None
-
-    await engine.dispose()
-    tasks, jobs = await _behavior_evidence(task_db)
-    assert tasks[links[1].id].job_id == created.id
-    assert len(jobs) == 2
-    decisions = await approvals.list_for_job("predecessor")
-    assert len(decisions) == 1
-    assert decisions[0].resolution == DecisionResolution.approved
-
-
-async def test_gate_follows_persisted_chain_root_without_gating_unrelated_chain(task_db):
-    from backend.models.domain import DecisionResolution
-    from backend.services.task_execution_service import parse_spawn_action
-
-    factory, _, engine, _ = task_db
-    links = await _behavior_graph(
-        task_db,
-        [("root", []), ("middle", ["root"]), ("leaf", ["middle"]), ("other", []), ("other-next", ["other"])],
-    )
-    await _behavior_job(task_db, "root-job", task_id=links["root"].id)
-    await _behavior_job(task_db, "other-job", task_id=links["other"].id)
-    await _attach_behavior_chat(task_db, links["root"].id)
-    approvals = DecisionService(factory)
-    execution = _execution_for_behavior(task_db, approvals=approvals)
-
-    assert await execution.handle_job_completed("root-job", resolution="merged") == []
-    unrelated = await execution.handle_job_completed("other-job", resolution="merged")
-    assert len(unrelated) == 1
-    pending = await approvals.list_pending()
-    assert len(pending) == 1
-    await approvals.resolve(pending[0].id, DecisionResolution.approved)
-    middle = await execution.spawn_approved_task_link(links["middle"].id, parent_job_id="root-job")
-    assert middle is not None
-    await _change_behavior_job(task_db, middle.id, state="completed", resolution="merged")
-    assert await execution.handle_job_completed(middle.id, resolution="merged") == []
-    leaf_gate = await approvals.list_pending(middle.id)
-    assert len(leaf_gate) == 1
-    assert parse_spawn_action(leaf_gate[0].proposed_action)["taskLinkId"] == links["leaf"].id
-
-    await engine.dispose()
-    tasks, jobs = await _behavior_evidence(task_db)
-    assert tasks[links["leaf"].id].job_id is None
-    assert tasks[links["other-next"].id].job_id == unrelated[0].id
-    assert tasks[links["middle"].id].chain_root_id == tasks[links["root"].id].chain_root_id
-    assert len(jobs) == 4
-
-
-async def test_rejection_survives_replay_but_new_completion_attempt_can_request_again(task_db):
-    from backend.models.domain import DecisionResolution
-    from backend.services.task_execution_service import parse_spawn_action
-
-    factory, _, engine, _ = task_db
-    links = await _seed(task_db, chain=True, gated=True)
-    approvals = DecisionService(factory)
-    execution = _execution_for_behavior(task_db, approvals=approvals)
-    await execution.handle_job_completed("predecessor", resolution="merged")
-    rejected = (await approvals.list_pending("predecessor"))[0]
-    await approvals.resolve(rejected.id, DecisionResolution.rejected)
-
-    assert await execution.handle_job_completed("predecessor", resolution="merged") == []
-    await _execution_for_behavior(task_db, approvals=DecisionService(factory)).recover_on_startup()
-    assert await execution.spawn_approved_task_link(links[1].id, parent_job_id="predecessor") is None
-    assert len(await approvals.list_for_job("predecessor")) == 1
-    assert await approvals.list_pending() == []
-    await _change_behavior_job(
-        task_db,
-        "predecessor",
-        state="completed",
-        resolution="merged",
-        session_count=2,
-    )
-    assert await execution.handle_job_completed("predecessor", resolution="merged") == []
-
-    await engine.dispose()
-    tasks, jobs = await _behavior_evidence(task_db)
-    decisions = await approvals.list_for_job("predecessor")
-    assert len(decisions) == 2
-    assert (await approvals.get(rejected.id)).resolution == DecisionResolution.rejected
-    pending = await approvals.list_pending("predecessor")
-    assert len(pending) == 1
-    assert parse_spawn_action(pending[0].proposed_action)["sessionCount"] == 2
-    assert tasks[links[1].id].job_id is None
-    assert set(jobs) == {"predecessor"}
-
-
 @pytest.mark.parametrize("decision", ["ungated", "approved", "pending", "rejected"])
 @pytest.mark.parametrize("legacy", [False, True])
 async def test_startup_recovers_only_eligible_authorized_successors_without_starting_agents(task_db, decision, legacy):
@@ -1048,7 +819,7 @@ async def test_startup_recovers_only_eligible_authorized_successors_without_star
     from backend.models.domain import DecisionResolution, JobState
 
     factory, _, engine, _ = task_db
-    links = await _seed(task_db, chain=True, gated=decision != "ungated")
+    links = await _seed(task_db, chain=True)
     approvals = DecisionService(factory)
     if decision != "ungated":
         action = (
@@ -1093,24 +864,18 @@ async def test_startup_recovers_only_eligible_authorized_successors_without_star
     git.create_worktree.assert_not_awaited()
 
 
-@pytest.mark.parametrize("gated", [False, True])
-async def test_missing_decision_service_allows_only_ungated_successors(task_db, gated):
+async def test_missing_decision_service_spawns_ungated_successor(task_db):
     _, _, engine, _ = task_db
-    links = await _seed(task_db, chain=True, gated=gated)
+    links = await _seed(task_db, chain=True)
     execution = _execution_for_behavior(task_db)
 
     spawned = await execution.handle_job_completed("predecessor", resolution="merged")
 
     await engine.dispose()
     tasks, jobs = await _behavior_evidence(task_db)
-    if gated:
-        assert spawned == []
-        assert tasks[links[1].id].job_id is None
-        assert set(jobs) == {"predecessor"}
-    else:
-        assert len(spawned) == 1
-        assert tasks[links[1].id].job_id == spawned[0].id
-        assert len(jobs) == 2
+    assert len(spawned) == 1
+    assert tasks[links[1].id].job_id == spawned[0].id
+    assert len(jobs) == 2
 
 
 async def _seed_tracker_output(task_db, *, manual, case):

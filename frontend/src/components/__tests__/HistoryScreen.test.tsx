@@ -1,13 +1,21 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render as rtlRender, screen, waitFor } from "@testing-library/react";
+import type { ReactElement } from "react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import { useStore } from "../../store";
 import type { JobSummary } from "../../store";
 
 vi.mock("../../api/client", () => ({
   fetchJobs: vi.fn(),
+  fetchProjects: vi.fn().mockResolvedValue({ items: [] }),
 }));
+
+function render(ui: ReactElement) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return rtlRender(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
+}
 
 import { fetchJobs } from "../../api/client";
 import { HistoryScreen } from "../HistoryScreen";
@@ -18,7 +26,7 @@ function makeJob(overrides: Partial<JobSummary> = {}): JobSummary {
     repo: "/repos/test",
     prompt: "Original archived task",
     state: "completed",
-    sessionCount: 1,
+    sessionCount: 1, role: "worker", openDecisionCount: 0,
     baseRef: "main",
     worktreePath: null,
     branch: "fix/archived-task",

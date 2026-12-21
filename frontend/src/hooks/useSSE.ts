@@ -59,6 +59,7 @@ const STORE_EVENT_TYPES = [
   "job.resolved",
   "job.archived",
   "job.title_updated",
+  "job.pr_status_changed",
   "recipe.updated",
   "model.downgraded",
   "merge.completed",
@@ -109,13 +110,12 @@ const STORE_EVENT_TYPES = [
   "secondary_session.completed",
   // Context handoff visibility
   "context.handoff",
-  // Orchestration: child jobs, sub-agents, peer notes, chat launches, task links
+  // Orchestration: child jobs, sub-agents, peer notes, task links
   "job.child_created",
   "agent.spawned",
   "agent.completed",
   "agent.failed",
   "peer.message_sent",
-  "chat.job_launched",
   "task_link.updated",
   // Bespoke camelCase snapshot frame (not a SessionEvent)
   "snapshot",

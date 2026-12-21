@@ -870,7 +870,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/jobs/{job_id}/approvals": {
+    "/api/jobs/{job_id}/decisions": {
         parameters: {
             query?: never;
             header?: never;
@@ -878,10 +878,10 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * List Approvals
-         * @description List all approvals for a job.
+         * List Decisions
+         * @description List all decisions for a job.
          */
-        get: operations["list_approvals_api_jobs__job_id__approvals_get"];
+        get: operations["list_decisions_api_jobs__job_id__decisions_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -890,7 +890,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/approvals/{approval_id}/resolve": {
+    "/api/decisions/{decision_id}/resolve": {
         parameters: {
             query?: never;
             header?: never;
@@ -900,7 +900,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Resolve Approval
+         * Resolve Decision
          * @description Approve or reject a pending approval request.
          *
          *     Story 5.4 (AC #1): when an approval created for a gated chain's dependent
@@ -910,14 +910,14 @@ export interface paths {
          *     ``job_id = None``, and a later dependency-satisfying event creates a fresh,
          *     independent approval on its own.
          */
-        post: operations["resolve_approval_api_approvals__approval_id__resolve_post"];
+        post: operations["resolve_decision_api_decisions__decision_id__resolve_post"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/jobs/{job_id}/approvals/trust": {
+    "/api/jobs/{job_id}/decisions/trust": {
         parameters: {
             query?: never;
             header?: never;
@@ -930,7 +930,7 @@ export interface paths {
          * Trust Job
          * @description Trust a job session — auto-approve all current and future permission requests.
          */
-        post: operations["trust_job_api_jobs__job_id__approvals_trust_post"];
+        post: operations["trust_job_api_jobs__job_id__decisions_trust_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -971,6 +971,29 @@ export interface paths {
          * @description Resolve a pending action policy batch for a job.
          */
         post: operations["resolve_batch_api_jobs__job_id__batches_resolve_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/csrf": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Ui Session
+         * @description Issue (or refresh) the human UI session cookie and return its CSRF token.
+         *
+         *     The served SPA also receives these cookies with ``index.html``; this
+         *     endpoint covers dev servers and expired cookies.
+         */
+        get: operations["get_ui_session_api_auth_csrf_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2088,33 +2111,33 @@ export interface paths {
          * Preview Proxy
          * @description Reverse-proxy a request to a local development server.
          */
-        get: operations["preview_proxy_api_preview__port___path__head"];
+        get: operations["preview_proxy_api_preview__port___path__delete"];
         /**
          * Preview Proxy
          * @description Reverse-proxy a request to a local development server.
          */
-        put: operations["preview_proxy_api_preview__port___path__head"];
+        put: operations["preview_proxy_api_preview__port___path__delete"];
         /**
          * Preview Proxy
          * @description Reverse-proxy a request to a local development server.
          */
-        post: operations["preview_proxy_api_preview__port___path__head"];
+        post: operations["preview_proxy_api_preview__port___path__delete"];
         /**
          * Preview Proxy
          * @description Reverse-proxy a request to a local development server.
          */
-        delete: operations["preview_proxy_api_preview__port___path__head"];
+        delete: operations["preview_proxy_api_preview__port___path__delete"];
         options?: never;
         /**
          * Preview Proxy
          * @description Reverse-proxy a request to a local development server.
          */
-        head: operations["preview_proxy_api_preview__port___path__head"];
+        head: operations["preview_proxy_api_preview__port___path__delete"];
         /**
          * Preview Proxy
          * @description Reverse-proxy a request to a local development server.
          */
-        patch: operations["preview_proxy_api_preview__port___path__head"];
+        patch: operations["preview_proxy_api_preview__port___path__delete"];
         trace?: never;
     };
     "/api/jobs/{job_id}/share": {
@@ -2691,210 +2714,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/chats": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List Chats
-         * @description List all chats.
-         */
-        get: operations["list_chats_api_chats_get"];
-        put?: never;
-        /**
-         * Create Chat
-         * @description Start a new Chat. ``project_id`` defaults from caller context and is user-overridable.
-         */
-        post: operations["create_chat_api_chats_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/chats/{chat_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Chat
-         * @description Get a single chat by ID.
-         */
-        get: operations["get_chat_api_chats__chat_id__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/chats/{chat_id}/messages": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List Chat Messages
-         * @description Return the append-only transcript for a Chat.
-         */
-        get: operations["list_chat_messages_api_chats__chat_id__messages_get"];
-        put?: never;
-        /**
-         * Add Chat Message
-         * @description Append a message to a Chat's transcript.
-         */
-        post: operations["add_chat_message_api_chats__chat_id__messages_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/chats/{chat_id}/turns": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Send Chat Turn
-         * @description Persist a user message and return its assistant completion or failure state.
-         */
-        post: operations["send_chat_turn_api_chats__chat_id__turns_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/chats/{chat_id}/launch-job": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Launch Job From Chat
-         * @description Launch a new Job from this Chat, seeded from its transcript (CAP-12/AD-12).
-         *
-         *     Provisions a worktree/branch for the first time at this call — the
-         *     Chat itself remains open and unconsumed, and can launch further,
-         *     independent Jobs later (Story 5.2).
-         */
-        post: operations["launch_job_from_chat_api_chats__chat_id__launch_job_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/chats/{chat_id}/jobs": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List Chat Jobs
-         * @description Jobs launched from this Chat, newest first.
-         */
-        get: operations["list_chat_jobs_api_chats__chat_id__jobs_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/chats/{chat_id}/attach-chain": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Attach Chat To Chain
-         * @description Attach a Chat to a Task Recipe chain via its entry TaskLink (Story 5.3).
-         *
-         *     Settles ``project_id`` from the TaskLink's Project if it was still
-         *     null. A pure linking operation — never touches ``GitService`` or
-         *     creates a Job. Raises 404 (via ``TaskLinkNotFoundError``'s global
-         *     handler) if the TaskLink does not exist.
-         */
-        post: operations["attach_chat_to_chain_api_chats__chat_id__attach_chain_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/chats/{chat_id}/detach-chain": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Detach Chat From Chain
-         * @description Detach a Chat from its Task Recipe chain (Story 5.3).
-         *
-         *     The chain continues to run exactly as before; only the Chat's link to
-         *     it is cleared, and the Chat remains open.
-         */
-        post: operations["detach_chat_from_chain_api_chats__chat_id__detach_chain_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/chats/{chat_id}/chain-status": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Chat Chain Status
-         * @description Read-only narration snapshot of a Chat's attached chain (Story 5.3, AC 2).
-         *
-         *     Purely reflects existing TaskLink/Job state via read-only polling —
-         *     never calls ``GitService`` or any job-creation function. 404s if the
-         *     chat does not exist or has nothing attached.
-         */
-        get: operations["get_chat_chain_status_api_chats__chat_id__chain_status_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/settings/projects": {
         parameters: {
             query?: never;
@@ -2967,6 +2786,26 @@ export interface paths {
         patch: operations["update_project_api_settings_projects__project_id__patch"];
         trace?: never;
     };
+    "/api/task-links": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Open Task Links
+         * @description Planned work not yet started, for one Project or every Project, in one request.
+         */
+        get: operations["list_open_task_links_api_task_links_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/settings/projects/{project_id}/task-links": {
         parameters: {
             query?: never;
@@ -3028,68 +2867,20 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/settings/projects/{project_id}/board": {
+    "/api/settings/projects/{project_id}/coordinator": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** Get Project Board */
-        get: operations["get_project_board_api_settings_projects__project_id__board_get"];
+        get?: never;
         put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/settings/projects/{project_id}/board/columns/{column}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Project Board Column */
-        get: operations["get_project_board_column_api_settings_projects__project_id__board_columns__column__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/settings/projects/{project_id}/board/approvals": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Project Board Approvals */
-        get: operations["get_project_board_approvals_api_settings_projects__project_id__board_approvals_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/settings/projects/{project_id}/board/deliveries": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Project Board Deliveries */
-        get: operations["get_project_board_deliveries_api_settings_projects__project_id__board_deliveries_get"];
-        put?: never;
-        post?: never;
+        /**
+         * Start Project Coordinator
+         * @description Open the project's coordinator, starting one when none is running.
+         */
+        post: operations["start_project_coordinator_api_settings_projects__project_id__coordinator_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3216,7 +3007,61 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/recipes": {
+    "/api/inbox": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Inbox */
+        get: operations["get_inbox_api_inbox_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/execution-profiles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Profiles */
+        get: operations["list_profiles_api_execution_profiles_get"];
+        put?: never;
+        /** Create Profile */
+        post: operations["create_profile_api_execution_profiles_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/execution-profiles/{profile_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Profile */
+        get: operations["get_profile_api_execution_profiles__profile_id__get"];
+        /** Update Profile */
+        put: operations["update_profile_api_execution_profiles__profile_id__put"];
+        post?: never;
+        /** Delete Profile */
+        delete: operations["delete_profile_api_execution_profiles__profile_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workflows": {
         parameters: {
             query?: never;
             header?: never;
@@ -3224,17 +3069,17 @@ export interface paths {
             cookie?: never;
         };
         /** List Recipes */
-        get: operations["list_recipes_api_recipes_get"];
+        get: operations["list_recipes_api_workflows_get"];
         put?: never;
         /** Create Recipe */
-        post: operations["create_recipe_api_recipes_post"];
+        post: operations["create_recipe_api_workflows_post"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/recipes/validate": {
+    "/api/workflows/validate": {
         parameters: {
             query?: never;
             header?: never;
@@ -3244,14 +3089,14 @@ export interface paths {
         get?: never;
         put?: never;
         /** Validate Recipe */
-        post: operations["validate_recipe_api_recipes_validate_post"];
+        post: operations["validate_recipe_api_workflows_validate_post"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/recipes/resolve-default": {
+    "/api/workflows/resolve-default": {
         parameters: {
             query?: never;
             header?: never;
@@ -3261,14 +3106,14 @@ export interface paths {
         get?: never;
         put?: never;
         /** Resolve Default Recipe */
-        post: operations["resolve_default_recipe_api_recipes_resolve_default_post"];
+        post: operations["resolve_default_recipe_api_workflows_resolve_default_post"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/recipes/revisions/{revision_id}": {
+    "/api/workflows/revisions/{revision_id}": {
         parameters: {
             query?: never;
             header?: never;
@@ -3276,7 +3121,7 @@ export interface paths {
             cookie?: never;
         };
         /** Get Recipe Revision */
-        get: operations["get_recipe_revision_api_recipes_revisions__revision_id__get"];
+        get: operations["get_recipe_revision_api_workflows_revisions__revision_id__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3285,7 +3130,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/recipes/revisions/{revision_id}/copy": {
+    "/api/workflows/revisions/{revision_id}/copy": {
         parameters: {
             query?: never;
             header?: never;
@@ -3295,14 +3140,14 @@ export interface paths {
         get?: never;
         put?: never;
         /** Copy Recipe Revision */
-        post: operations["copy_recipe_revision_api_recipes_revisions__revision_id__copy_post"];
+        post: operations["copy_recipe_revision_api_workflows_revisions__revision_id__copy_post"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/recipes/{definition_id}": {
+    "/api/workflows/{definition_id}": {
         parameters: {
             query?: never;
             header?: never;
@@ -3310,9 +3155,9 @@ export interface paths {
             cookie?: never;
         };
         /** Get Recipe */
-        get: operations["get_recipe_api_recipes__definition_id__get"];
+        get: operations["get_recipe_api_workflows__definition_id__get"];
         /** Save Recipe */
-        put: operations["save_recipe_api_recipes__definition_id__put"];
+        put: operations["save_recipe_api_workflows__definition_id__put"];
         post?: never;
         delete?: never;
         options?: never;
@@ -3320,7 +3165,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/recipes/{definition_id}/publish": {
+    "/api/workflows/{definition_id}/publish": {
         parameters: {
             query?: never;
             header?: never;
@@ -3330,14 +3175,14 @@ export interface paths {
         get?: never;
         put?: never;
         /** Publish Recipe */
-        post: operations["publish_recipe_api_recipes__definition_id__publish_post"];
+        post: operations["publish_recipe_api_workflows__definition_id__publish_post"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/recipes/{definition_id}/revisions": {
+    "/api/workflows/{definition_id}/revisions": {
         parameters: {
             query?: never;
             header?: never;
@@ -3345,7 +3190,7 @@ export interface paths {
             cookie?: never;
         };
         /** List Recipe Revisions */
-        get: operations["list_recipe_revisions_api_recipes__definition_id__revisions_get"];
+        get: operations["list_recipe_revisions_api_workflows__definition_id__revisions_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3577,7 +3422,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/jobs/{job_id}/recipe/current": {
+    "/api/jobs/{job_id}/workflow/current": {
         parameters: {
             query?: never;
             header?: never;
@@ -3585,7 +3430,7 @@ export interface paths {
             cookie?: never;
         };
         /** Current Run */
-        get: operations["current_run_api_jobs__job_id__recipe_current_get"];
+        get: operations["current_run_api_jobs__job_id__workflow_current_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3594,7 +3439,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/jobs/{job_id}/recipe/decisions": {
+    "/api/jobs/{job_id}/workflow/decisions": {
         parameters: {
             query?: never;
             header?: never;
@@ -3602,7 +3447,7 @@ export interface paths {
             cookie?: never;
         };
         /** Pending Decisions */
-        get: operations["pending_decisions_api_jobs__job_id__recipe_decisions_get"];
+        get: operations["pending_decisions_api_jobs__job_id__workflow_decisions_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3611,7 +3456,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/jobs/{job_id}/recipe/runs": {
+    "/api/jobs/{job_id}/workflow/runs": {
         parameters: {
             query?: never;
             header?: never;
@@ -3619,7 +3464,7 @@ export interface paths {
             cookie?: never;
         };
         /** Run History */
-        get: operations["run_history_api_jobs__job_id__recipe_runs_get"];
+        get: operations["run_history_api_jobs__job_id__workflow_runs_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3628,7 +3473,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/jobs/{job_id}/recipe/runs/{run_id}": {
+    "/api/jobs/{job_id}/workflow/runs/{run_id}": {
         parameters: {
             query?: never;
             header?: never;
@@ -3636,7 +3481,7 @@ export interface paths {
             cookie?: never;
         };
         /** Get Run */
-        get: operations["get_run_api_jobs__job_id__recipe_runs__run_id__get"];
+        get: operations["get_run_api_jobs__job_id__workflow_runs__run_id__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3645,7 +3490,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/jobs/{job_id}/recipe/runs/{run_id}/steps": {
+    "/api/jobs/{job_id}/workflow/runs/{run_id}/steps": {
         parameters: {
             query?: never;
             header?: never;
@@ -3653,7 +3498,7 @@ export interface paths {
             cookie?: never;
         };
         /** List Steps */
-        get: operations["list_steps_api_jobs__job_id__recipe_runs__run_id__steps_get"];
+        get: operations["list_steps_api_jobs__job_id__workflow_runs__run_id__steps_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3662,7 +3507,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/jobs/{job_id}/recipe/runs/{run_id}/steps/{step_id}": {
+    "/api/jobs/{job_id}/workflow/runs/{run_id}/steps/{step_id}": {
         parameters: {
             query?: never;
             header?: never;
@@ -3670,7 +3515,7 @@ export interface paths {
             cookie?: never;
         };
         /** Inspect Step */
-        get: operations["inspect_step_api_jobs__job_id__recipe_runs__run_id__steps__step_id__get"];
+        get: operations["inspect_step_api_jobs__job_id__workflow_runs__run_id__steps__step_id__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3679,7 +3524,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/jobs/{job_id}/recipe/runs/{run_id}/steps/{step_id}/attempts/{attempt_id}": {
+    "/api/jobs/{job_id}/workflow/runs/{run_id}/steps/{step_id}/attempts/{attempt_id}": {
         parameters: {
             query?: never;
             header?: never;
@@ -3687,7 +3532,7 @@ export interface paths {
             cookie?: never;
         };
         /** Inspect Attempt */
-        get: operations["inspect_attempt_api_jobs__job_id__recipe_runs__run_id__steps__step_id__attempts__attempt_id__get"];
+        get: operations["inspect_attempt_api_jobs__job_id__workflow_runs__run_id__steps__step_id__attempts__attempt_id__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3696,7 +3541,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/jobs/{job_id}/recipe/runs/{run_id}/steps/{step_id}/attempts/{attempt_id}/consumers": {
+    "/api/jobs/{job_id}/workflow/runs/{run_id}/steps/{step_id}/attempts/{attempt_id}/consumers": {
         parameters: {
             query?: never;
             header?: never;
@@ -3704,7 +3549,7 @@ export interface paths {
             cookie?: never;
         };
         /** Consumed Inputs */
-        get: operations["consumed_inputs_api_jobs__job_id__recipe_runs__run_id__steps__step_id__attempts__attempt_id__consumers_get"];
+        get: operations["consumed_inputs_api_jobs__job_id__workflow_runs__run_id__steps__step_id__attempts__attempt_id__consumers_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3713,7 +3558,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/jobs/{job_id}/recipe/runs/{run_id}/steps/{step_id}/attempts/{attempt_id}/control": {
+    "/api/jobs/{job_id}/workflow/runs/{run_id}/steps/{step_id}/attempts/{attempt_id}/control": {
         parameters: {
             query?: never;
             header?: never;
@@ -3721,7 +3566,7 @@ export interface paths {
             cookie?: never;
         };
         /** Attempt Control */
-        get: operations["attempt_control_api_jobs__job_id__recipe_runs__run_id__steps__step_id__attempts__attempt_id__control_get"];
+        get: operations["attempt_control_api_jobs__job_id__workflow_runs__run_id__steps__step_id__attempts__attempt_id__control_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3730,7 +3575,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/jobs/{job_id}/recipe/runs/{run_id}/steps/{step_id}/attempts/{attempt_id}/messages": {
+    "/api/jobs/{job_id}/workflow/runs/{run_id}/steps/{step_id}/attempts/{attempt_id}/messages": {
         parameters: {
             query?: never;
             header?: never;
@@ -3740,14 +3585,14 @@ export interface paths {
         get?: never;
         put?: never;
         /** Message Attempt */
-        post: operations["message_attempt_api_jobs__job_id__recipe_runs__run_id__steps__step_id__attempts__attempt_id__messages_post"];
+        post: operations["message_attempt_api_jobs__job_id__workflow_runs__run_id__steps__step_id__attempts__attempt_id__messages_post"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/jobs/{job_id}/recipe/runs/{run_id}/steps/{step_id}/attempts/{attempt_id}/stop": {
+    "/api/jobs/{job_id}/workflow/runs/{run_id}/steps/{step_id}/attempts/{attempt_id}/stop": {
         parameters: {
             query?: never;
             header?: never;
@@ -3757,14 +3602,14 @@ export interface paths {
         get?: never;
         put?: never;
         /** Stop Attempt */
-        post: operations["stop_attempt_api_jobs__job_id__recipe_runs__run_id__steps__step_id__attempts__attempt_id__stop_post"];
+        post: operations["stop_attempt_api_jobs__job_id__workflow_runs__run_id__steps__step_id__attempts__attempt_id__stop_post"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/jobs/{job_id}/recipe/runs/{run_id}/steps/{step_id}/attempts/{attempt_id}/resume": {
+    "/api/jobs/{job_id}/workflow/runs/{run_id}/steps/{step_id}/attempts/{attempt_id}/resume": {
         parameters: {
             query?: never;
             header?: never;
@@ -3774,14 +3619,14 @@ export interface paths {
         get?: never;
         put?: never;
         /** Resume Attempt */
-        post: operations["resume_attempt_api_jobs__job_id__recipe_runs__run_id__steps__step_id__attempts__attempt_id__resume_post"];
+        post: operations["resume_attempt_api_jobs__job_id__workflow_runs__run_id__steps__step_id__attempts__attempt_id__resume_post"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/jobs/{job_id}/recipe/runs/{run_id}/steps/{step_id}/attempts/{attempt_id}/reconcile": {
+    "/api/jobs/{job_id}/workflow/runs/{run_id}/steps/{step_id}/attempts/{attempt_id}/reconcile": {
         parameters: {
             query?: never;
             header?: never;
@@ -3791,14 +3636,14 @@ export interface paths {
         get?: never;
         put?: never;
         /** Reconcile Attempt */
-        post: operations["reconcile_attempt_api_jobs__job_id__recipe_runs__run_id__steps__step_id__attempts__attempt_id__reconcile_post"];
+        post: operations["reconcile_attempt_api_jobs__job_id__workflow_runs__run_id__steps__step_id__attempts__attempt_id__reconcile_post"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/jobs/{job_id}/recipe/runs/{run_id}/steps/{step_id}/attempts/{attempt_id}/decision": {
+    "/api/jobs/{job_id}/workflow/runs/{run_id}/steps/{step_id}/attempts/{attempt_id}/decision": {
         parameters: {
             query?: never;
             header?: never;
@@ -3808,7 +3653,7 @@ export interface paths {
         get?: never;
         put?: never;
         /** Decide Attempt */
-        post: operations["decide_attempt_api_jobs__job_id__recipe_runs__run_id__steps__step_id__attempts__attempt_id__decision_post"];
+        post: operations["decide_attempt_api_jobs__job_id__workflow_runs__run_id__steps__step_id__attempts__attempt_id__decision_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3964,20 +3809,6 @@ export interface components {
              * @default 30
              */
             periodDays: number;
-        };
-        /**
-         * AddChatMessageRequest
-         * @description Append a message to a Chat's transcript.
-         */
-        AddChatMessageRequest: {
-            /**
-             * Role
-             * @default user
-             * @constant
-             */
-            role: "user";
-            /** Content */
-            content: string;
         };
         /** AgentCompletedPayload */
         AgentCompletedPayload: {
@@ -4172,47 +4003,6 @@ export interface components {
              */
             tools: components["schemas"]["ToolStatsEntry"][];
         };
-        /** ApprovalListResponse */
-        ApprovalListResponse: {
-            /** Items */
-            items: components["schemas"]["ApprovalResponse"][];
-        };
-        /**
-         * ApprovalResolution
-         * @description Outcome of an operator's approval decision.
-         * @enum {string}
-         */
-        ApprovalResolution: "approved" | "rejected";
-        /** ApprovalResponse */
-        ApprovalResponse: {
-            /** Id */
-            id: string;
-            /** Jobid */
-            jobId: string;
-            /** Description */
-            description: string;
-            /** Proposedaction */
-            proposedAction: string | null;
-            /**
-             * Requestedat
-             * Format: date-time
-             */
-            requestedAt: string;
-            /** Resolvedat */
-            resolvedAt: string | null;
-            resolution: components["schemas"]["ApprovalResolution"] | null;
-            /**
-             * Requiresexplicitapproval
-             * @default false
-             */
-            requiresExplicitApproval: boolean;
-            /** Notes */
-            notes?: string | null;
-            /** Spawnerror */
-            spawnError?: string | null;
-            /** Spawnedjobid */
-            spawnedJobId?: string | null;
-        };
         /** ArtifactListResponse */
         ArtifactListResponse: {
             /** Items */
@@ -4253,14 +4043,6 @@ export interface components {
          * @enum {string}
          */
         ArtifactType: "diff_snapshot" | "agent_summary" | "session_snapshot" | "session_log" | "agent_plan" | "telemetry_report" | "approval_history" | "agent_log" | "document" | "custom";
-        /**
-         * AttachChatToChainRequest
-         * @description Attach a Chat to a Task Recipe chain via its entry TaskLink (Story 5.3).
-         */
-        AttachChatToChainRequest: {
-            /** Tasklinkid */
-            taskLinkId: string;
-        };
         /** Body_transcribe_api_voice_transcribe_post */
         Body_transcribe_api_voice_transcribe_post: {
             /** Audio */
@@ -4360,91 +4142,6 @@ export interface components {
                 [key: string]: unknown;
             } | null;
             metadata?: components["schemas"]["EventMetadata"];
-        };
-        /**
-         * ChatChainStatusResponse
-         * @description Read-only narration snapshot of a Chat's attached chain (Story 5.3).
-         */
-        ChatChainStatusResponse: {
-            /** Tasklinkid */
-            taskLinkId: string;
-            /** Storynodeid */
-            storyNodeId: string | null;
-            /** Repopath */
-            repoPath: string;
-            /** Jobid */
-            jobId: string | null;
-            /** Jobstate */
-            jobState: string | null;
-        };
-        /**
-         * ChatJobLaunchedPayload
-         * @description ``chat.job_launched``: published on the launched job's stream.
-         */
-        ChatJobLaunchedPayload: {
-            /** Chatid */
-            chatId: string;
-            /** Jobid */
-            jobId: string;
-        };
-        /** ChatListResponse */
-        ChatListResponse: {
-            /** Items */
-            items: components["schemas"]["ChatResponse"][];
-        };
-        /** ChatMessageResponse */
-        ChatMessageResponse: {
-            /** Id */
-            id: string;
-            /** Chatid */
-            chatId: string;
-            /** Role */
-            role: string;
-            /** Content */
-            content: string;
-            /**
-             * Createdat
-             * Format: date-time
-             */
-            createdAt: string;
-        };
-        /** ChatResponse */
-        ChatResponse: {
-            /** Id */
-            id: string;
-            /** Projectid */
-            projectId: string | null;
-            /** Title */
-            title: string;
-            /**
-             * Createdat
-             * Format: date-time
-             */
-            createdAt: string;
-            /**
-             * Lastmessageat
-             * Format: date-time
-             */
-            lastMessageAt: string;
-            /** Status */
-            status: string;
-            /** Tasklinkid */
-            taskLinkId?: string | null;
-        };
-        /**
-         * ChatTurnResponse
-         * @description One user message plus its assistant completion or explicit failure.
-         */
-        ChatTurnResponse: {
-            userMessage: components["schemas"]["ChatMessageResponse"];
-            assistantMessage?: components["schemas"]["ChatMessageResponse"] | null;
-            /**
-             * State
-             * @enum {string}
-             */
-            state: "assistant" | "error";
-            /** Error */
-            error?: string | null;
         };
         /** CleanupWorktreesResponse */
         CleanupWorktreesResponse: {
@@ -4552,16 +4249,6 @@ export interface components {
              */
             jobs: number;
         };
-        /**
-         * CreateChatRequest
-         * @description Create a new Chat. ``project_id`` is always user-overridable at creation.
-         */
-        CreateChatRequest: {
-            /** Title */
-            title: string;
-            /** Projectid */
-            projectId?: string | null;
-        };
         /** CreateCredentialRequest */
         CreateCredentialRequest: {
             /**
@@ -4579,6 +4266,60 @@ export interface components {
             email?: string | null;
             /** Exportprotocol */
             exportProtocol?: string | null;
+        };
+        /** CreateExecutionProfileRequest */
+        CreateExecutionProfileRequest: {
+            /**
+             * Description
+             * @default
+             */
+            description: string;
+            /**
+             * Role
+             * @default worker
+             * @enum {string}
+             */
+            role: "worker" | "coordinator";
+            /** Agent */
+            agent?: string | null;
+            /** Sdk */
+            sdk?: string | null;
+            /** Model */
+            model?: string | null;
+            /**
+             * Workspacemode
+             * @default worktree
+             * @enum {string}
+             */
+            workspaceMode: "worktree" | "none";
+            /** Capabilities */
+            capabilities?: ("read" | "write" | "shell" | "delegate" | "external_access")[] | null;
+            /** Preset */
+            preset?: ("autonomous" | "supervised" | "locked") | null;
+            /**
+             * Planreview
+             * @default false
+             */
+            planReview: boolean;
+            /** Verify */
+            verify?: boolean | null;
+            /** Selfreview */
+            selfReview?: boolean | null;
+            /** Maxturns */
+            maxTurns?: number | null;
+            /**
+             * Outcome
+             * @default
+             */
+            outcome: string;
+            /**
+             * Recovery
+             * @default resume
+             * @enum {string}
+             */
+            recovery: "resume" | "manual";
+            /** Name */
+            name: string;
         };
         /** CreateJobRequest */
         CreateJobRequest: {
@@ -4622,7 +4363,9 @@ export interface components {
             /** Sessiontoken */
             sessionToken?: string | null;
             mode?: components["schemas"]["JobMode"] | null;
-            recipe?: components["schemas"]["RecipeSelection"] | null;
+            /** Profileid */
+            profileId?: string | null;
+            workflow?: components["schemas"]["RecipeSelection"] | null;
         };
         /** CreateJobResponse */
         CreateJobResponse: {
@@ -4859,6 +4602,90 @@ export interface components {
         CustomMetricsListResponse: {
             /** Metrics */
             metrics: components["schemas"]["CustomMetricWithDataResponse"][];
+        };
+        /**
+         * DecisionCategory
+         * @description Who may answer: authorization needs a proven human session.
+         * @enum {string}
+         */
+        DecisionCategory: "authorization" | "judgment" | "outside";
+        /**
+         * DecisionKind
+         * @enum {string}
+         */
+        DecisionKind: "tool_approval" | "workflow_gate" | "plan_review" | "question";
+        /** DecisionListResponse */
+        DecisionListResponse: {
+            /** Items */
+            items: components["schemas"]["DecisionResponse"][];
+        };
+        /**
+         * DecisionResolution
+         * @description Outcome of an operator's approval decision.
+         * @enum {string}
+         */
+        DecisionResolution: "approved" | "rejected";
+        /** DecisionResponse */
+        DecisionResponse: {
+            /** Id */
+            id: string;
+            /** Jobid */
+            jobId: string;
+            /** Description */
+            description: string;
+            /** Proposedaction */
+            proposedAction: string | null;
+            /**
+             * Requestedat
+             * Format: date-time
+             */
+            requestedAt: string;
+            /** Resolvedat */
+            resolvedAt: string | null;
+            resolution: components["schemas"]["DecisionResolution"] | null;
+            /**
+             * Requiresexplicitapproval
+             * @default false
+             */
+            requiresExplicitApproval: boolean;
+            /** Notes */
+            notes?: string | null;
+            /** @default tool_approval */
+            kind: components["schemas"]["DecisionKind"];
+            /**
+             * Projectid
+             * @default
+             */
+            projectId: string;
+            /** @default authorization */
+            category: components["schemas"]["DecisionCategory"];
+            /** Question */
+            question?: string | null;
+            /** Why */
+            why?: string | null;
+            /** Recommendation */
+            recommendation?: string | null;
+            /** Alternatives */
+            alternatives?: string[];
+            /** Binding */
+            binding?: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Requestedby
+             * @default runtime
+             */
+            requestedBy: string;
+            /** Resolvedby */
+            resolvedBy?: string | null;
+            /** Resolutionchannel */
+            resolutionChannel?: string | null;
+            /** Appliedat */
+            appliedAt?: string | null;
+            /** Spawnerror */
+            spawnError?: string | null;
+            /** Spawnedjobid */
+            spawnedJobId?: string | null;
         };
         /** DiffFileModel */
         DiffFileModel: {
@@ -5103,6 +4930,87 @@ export interface components {
          * @enum {string}
          */
         ExecutionPhase: "environment_setup" | "agent_reasoning" | "verification" | "finalization" | "post_completion";
+        /** ExecutionProfileListResponse */
+        ExecutionProfileListResponse: {
+            /** Items */
+            items: components["schemas"]["ExecutionProfileResponse"][];
+        };
+        /** ExecutionProfileResponse */
+        ExecutionProfileResponse: {
+            /**
+             * Description
+             * @default
+             */
+            description: string;
+            /**
+             * Role
+             * @default worker
+             * @enum {string}
+             */
+            role: "worker" | "coordinator";
+            /** Agent */
+            agent?: string | null;
+            /** Sdk */
+            sdk?: string | null;
+            /** Model */
+            model?: string | null;
+            /**
+             * Workspacemode
+             * @default worktree
+             * @enum {string}
+             */
+            workspaceMode: "worktree" | "none";
+            /** Capabilities */
+            capabilities?: ("read" | "write" | "shell" | "delegate" | "external_access")[] | null;
+            /** Preset */
+            preset?: ("autonomous" | "supervised" | "locked") | null;
+            /**
+             * Planreview
+             * @default false
+             */
+            planReview: boolean;
+            /** Verify */
+            verify?: boolean | null;
+            /** Selfreview */
+            selfReview?: boolean | null;
+            /** Maxturns */
+            maxTurns?: number | null;
+            /**
+             * Outcome
+             * @default
+             */
+            outcome: string;
+            /**
+             * Recovery
+             * @default resume
+             * @enum {string}
+             */
+            recovery: "resume" | "manual";
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Builtin */
+            builtin: boolean;
+            /** Isdefault */
+            isDefault: boolean;
+            /** Available */
+            available: boolean;
+            /** Unavailablereason */
+            unavailableReason?: string | null;
+            /** Latestrevisionid */
+            latestRevisionId: string;
+            /**
+             * Createdat
+             * Format: date-time
+             */
+            createdAt: string;
+            /**
+             * Updatedat
+             * Format: date-time
+             */
+            updatedAt: string;
+        };
         /** ExecutiveSummaryResponse */
         ExecutiveSummaryResponse: {
             /** Buildingusd */
@@ -5153,8 +5061,8 @@ export interface components {
             decision: "allow" | "deny";
             /** Reason */
             reason: string;
-            /** Approvalid */
-            approvalId?: string | null;
+            /** Decisionid */
+            decisionId?: string | null;
         };
         /**
          * ExternalGatePhase
@@ -5496,6 +5404,63 @@ export interface components {
              */
             hunkKey: string;
         };
+        /** InboxItem */
+        InboxItem: {
+            /** Id */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "decision" | "failed" | "interrupted" | "pr_attention" | "checks_failed" | "review_finding" | "tracker_delivery";
+            /** Decisionkind */
+            decisionKind?: string | null;
+            /** Category */
+            category?: string | null;
+            /** Decisionid */
+            decisionId?: string | null;
+            /** Jobid */
+            jobId?: string | null;
+            /** Jobtitle */
+            jobTitle?: string | null;
+            /** Projectid */
+            projectId?: string | null;
+            /** Projectname */
+            projectName?: string | null;
+            /** Title */
+            title: string;
+            /** Detail */
+            detail?: string | null;
+            /** Recommendation */
+            recommendation?: string | null;
+            /**
+             * Alternatives
+             * @default []
+             */
+            alternatives: string[];
+            /** Prurl */
+            prUrl?: string | null;
+            /**
+             * Resumable
+             * @default false
+             */
+            resumable: boolean;
+            /**
+             * Fromcoordinator
+             * @default false
+             */
+            fromCoordinator: boolean;
+            /**
+             * Createdat
+             * Format: date-time
+             */
+            createdAt: string;
+        };
+        /** InboxResponse */
+        InboxResponse: {
+            /** Items */
+            items: components["schemas"]["InboxItem"][];
+        };
         /** IntegrationDependencyReadiness */
         IntegrationDependencyReadiness: {
             /** Ready */
@@ -5738,8 +5703,6 @@ export interface components {
             state: string;
             /** Parentjobid */
             parentJobId: string | null;
-            /** Chatid */
-            chatId: string | null;
             /** Depth */
             depth: number;
             /** Childcount */
@@ -5805,7 +5768,7 @@ export interface components {
         };
         /** JobPendingDecision */
         JobPendingDecision: {
-            approval: components["schemas"]["ApprovalResponse"];
+            approval: components["schemas"]["DecisionResponse"];
             /** Reciperunid */
             recipeRunId: string | null;
             /** Stepinstanceid */
@@ -5897,8 +5860,6 @@ export interface components {
             enablePlanTracking?: boolean | null;
             /** Parentjobid */
             parentJobId?: string | null;
-            /** Chatid */
-            chatId?: string | null;
             /**
              * Source
              * @default managed
@@ -5932,6 +5893,30 @@ export interface components {
             inputTokens?: number | null;
             /** Outputtokens */
             outputTokens?: number | null;
+            /**
+             * Role
+             * @default worker
+             */
+            role: string;
+            /** Agent */
+            agent?: string | null;
+            /** Profileid */
+            profileId?: string | null;
+            /** Profilerevisionid */
+            profileRevisionId?: string | null;
+            /** Prstate */
+            prState?: string | null;
+            /** Prchecks */
+            prChecks?: string | null;
+            /** Prreviewdecision */
+            prReviewDecision?: string | null;
+            /** Profilename */
+            profileName?: string | null;
+            /**
+             * Opendecisioncount
+             * @default 0
+             */
+            openDecisionCount: number;
         };
         /**
          * JobSnapshotResponse
@@ -5946,7 +5931,7 @@ export interface components {
             /** Diff */
             diff: components["schemas"]["DiffFileModel"][];
             /** Approvals */
-            approvals: components["schemas"]["ApprovalResponse"][];
+            approvals: components["schemas"]["DecisionResponse"][];
             /** Timeline */
             timeline: components["schemas"]["ProgressHeadlinePayload"][];
             /**
@@ -6217,22 +6202,6 @@ export interface components {
             sidecarSessions: components["schemas"]["SidecarSessionSummary"][];
         };
         JsonValue: unknown;
-        /**
-         * LaunchJobFromChatRequest
-         * @description Launch a Job from a Chat, seeded from its transcript (CAP-12/AD-12, Story 5.2).
-         */
-        LaunchJobFromChatRequest: {
-            /** Repo */
-            repo: string;
-            /** Baseref */
-            baseRef?: string | null;
-            /** Branch */
-            branch?: string | null;
-            /** Model */
-            model?: string | null;
-            /** Sdk */
-            sdk?: string | null;
-        };
         /**
          * LogLevel
          * @enum {string}
@@ -6797,7 +6766,6 @@ export interface components {
             agentCompleted?: components["schemas"]["AgentCompletedPayload"] | null;
             agentFailed?: components["schemas"]["AgentFailedPayload"] | null;
             peerMessageSent?: components["schemas"]["PeerMessageSentPayload"] | null;
-            chatJobLaunched?: components["schemas"]["ChatJobLaunchedPayload"] | null;
             taskLinkUpdated?: components["schemas"]["TaskLinkUpdatedPayload"] | null;
         };
         /**
@@ -7114,77 +7082,6 @@ export interface components {
              */
             replacesCount: number;
         };
-        /** ProjectApprovalPage */
-        ProjectApprovalPage: {
-            /** Items */
-            items: components["schemas"]["ApprovalResponse"][];
-            /** Nextcursor */
-            nextCursor: string | null;
-        };
-        /** ProjectBoardItem */
-        ProjectBoardItem: {
-            /** Id */
-            id: string;
-            /**
-             * Column
-             * @enum {string}
-             */
-            column: "ready_blocked" | "in_progress" | "needs_decision" | "failed";
-            job: components["schemas"]["JobResponse"] | null;
-            /** Tasks */
-            tasks: components["schemas"]["ProjectTaskSummary"][];
-            /** Taskcount */
-            taskCount: number;
-            /** Pendingapprovalcount */
-            pendingApprovalCount: number;
-            /** Deliveryattentioncount */
-            deliveryAttentionCount: number;
-            recipe: components["schemas"]["ProjectRecipeSummary"] | null;
-            /** Hasfailure */
-            hasFailure: boolean;
-        };
-        /** ProjectBoardPage */
-        ProjectBoardPage: {
-            /** Items */
-            items: components["schemas"]["ProjectBoardItem"][];
-            /** Nextcursor */
-            nextCursor: string | null;
-        };
-        /** ProjectBoardResponse */
-        ProjectBoardResponse: {
-            project: components["schemas"]["ProjectResponse"];
-            totals: components["schemas"]["ProjectBoardTotals"];
-            /** Columns */
-            columns: {
-                [key: string]: components["schemas"]["ProjectBoardPage"];
-            };
-        };
-        /** ProjectBoardTotals */
-        ProjectBoardTotals: {
-            /** Taskcount */
-            taskCount: number;
-            /** Linkedjobcount */
-            linkedJobCount: number;
-            /** Standalonejobcount */
-            standaloneJobCount: number;
-            /** Pendingapprovalcount */
-            pendingApprovalCount: number;
-            /** Reviewjobcount */
-            reviewJobCount: number;
-            /** Deliveryattentioncount */
-            deliveryAttentionCount: number;
-            /** Workcounts */
-            workCounts: {
-                [key: string]: number;
-            };
-        };
-        /** ProjectDeliveryPage */
-        ProjectDeliveryPage: {
-            /** Items */
-            items: components["schemas"]["TrackerOperationResponse"][];
-            /** Nextcursor */
-            nextCursor: string | null;
-        };
         /** ProjectListResponse */
         ProjectListResponse: {
             /** Items */
@@ -7194,34 +7091,6 @@ export interface components {
         ProjectListSummaryResponse: {
             /** Items */
             items: components["schemas"]["ProjectSummaryResponse"][];
-        };
-        /** ProjectRecipeStep */
-        ProjectRecipeStep: {
-            /** Id */
-            id: string;
-            /** Title */
-            title: string;
-            /** State */
-            state: string;
-            /** Reason */
-            reason: string | null;
-        };
-        /** ProjectRecipeSummary */
-        ProjectRecipeSummary: {
-            /** Runid */
-            runId: string;
-            /** Revision */
-            revision: number;
-            /** Name */
-            name: string;
-            /** State */
-            state: string;
-            /** Reason */
-            reason: string | null;
-            /** Steps */
-            steps: components["schemas"]["ProjectRecipeStep"][];
-            /** Remainingstepcount */
-            remainingStepCount: number;
         };
         /**
          * ProjectResponse
@@ -7273,19 +7142,6 @@ export interface components {
             failedCount: number;
             /** Lastactivityat */
             lastActivityAt?: string | null;
-        };
-        /** ProjectTaskSummary */
-        ProjectTaskSummary: {
-            /** Id */
-            id: string;
-            /** Repopath */
-            repoPath: string;
-            /** Storynodeid */
-            storyNodeId: string | null;
-            /** Trackerticketref */
-            trackerTicketRef: string | null;
-            /** State */
-            state: string;
         };
         /** ProviderGuidanceResponse */
         ProviderGuidanceResponse: {
@@ -7678,8 +7534,8 @@ export interface components {
         RecipeGateBinding: {
             /** Attemptid */
             attemptId: string;
-            /** Approvalid */
-            approvalId: string;
+            /** Decisionid */
+            decisionId: string;
             /** Inputchecksum */
             inputChecksum: string;
             /** Proposedaction */
@@ -7698,8 +7554,8 @@ export interface components {
         RecipeGateDecisionRequest: {
             /** Expectedversion */
             expectedVersion: number;
-            /** Approvalid */
-            approvalId: string;
+            /** Decisionid */
+            decisionId: string;
             /** Inputchecksum */
             inputChecksum: string;
             /**
@@ -7731,8 +7587,8 @@ export interface components {
              * @enum {string}
              */
             kind: "human";
-            /** Approvalid */
-            approvalId: string | null;
+            /** Decisionid */
+            decisionId: string | null;
             /** Decision */
             decision: string | null;
             /** Inputchecksum */
@@ -8113,8 +7969,6 @@ export interface components {
             enablePlanTracking?: boolean | null;
             /** Parentjobid */
             parentJobId?: string | null;
-            /** Chatid */
-            chatId?: string | null;
             /**
              * Source
              * @default managed
@@ -8148,6 +8002,30 @@ export interface components {
             inputTokens?: number | null;
             /** Outputtokens */
             outputTokens?: number | null;
+            /**
+             * Role
+             * @default worker
+             */
+            role: string;
+            /** Agent */
+            agent?: string | null;
+            /** Profileid */
+            profileId?: string | null;
+            /** Profilerevisionid */
+            profileRevisionId?: string | null;
+            /** Prstate */
+            prState?: string | null;
+            /** Prchecks */
+            prChecks?: string | null;
+            /** Prreviewdecision */
+            prReviewDecision?: string | null;
+            /** Profilename */
+            profileName?: string | null;
+            /**
+             * Opendecisioncount
+             * @default 0
+             */
+            openDecisionCount: number;
             recipeRun: components["schemas"]["RecipeRunResponse"];
         };
         /** RecipeRetryPolicy */
@@ -8643,12 +8521,6 @@ export interface components {
          * @enum {string}
          */
         ResolutionAction: "merge" | "smart_merge" | "create_pr" | "discard" | "agent_merge";
-        /** ResolveApprovalRequest */
-        ResolveApprovalRequest: {
-            resolution: components["schemas"]["ApprovalResolution"];
-            /** Notes */
-            notes?: string | null;
-        };
         /**
          * ResolveBatchRequest
          * @description Resolve a pending action policy batch.
@@ -8667,6 +8539,12 @@ export interface components {
         ResolveBatchResponse: {
             /** Resolved */
             resolved: boolean;
+        };
+        /** ResolveDecisionRequest */
+        ResolveDecisionRequest: {
+            resolution: components["schemas"]["DecisionResolution"];
+            /** Notes */
+            notes?: string | null;
         };
         /** ResolveDefaultRecipeRequest */
         ResolveDefaultRecipeRequest: {
@@ -8727,7 +8605,7 @@ export interface components {
             expectedRunId?: string | null;
             /** Startrequestkey */
             startRequestKey?: string | null;
-            recipe?: components["schemas"]["RecipeSelection"] | null;
+            workflow?: components["schemas"]["RecipeSelection"] | null;
         };
         /** RetryCostResponse */
         RetryCostResponse: {
@@ -9440,6 +9318,23 @@ export interface components {
              * @default true
              */
             enabled: boolean;
+        };
+        /** StartCoordinatorRequest */
+        StartCoordinatorRequest: {
+            /** Prompt */
+            prompt?: string | null;
+            /**
+             * Profileid
+             * @default foreman
+             */
+            profileId: string;
+        };
+        /** StartCoordinatorResponse */
+        StartCoordinatorResponse: {
+            /** Jobid */
+            jobId: string;
+            /** Existing */
+            existing: boolean;
         };
         /**
          * StepDiffPayload
@@ -10267,8 +10162,8 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /** TrackerApprovalSnapshot */
-        TrackerApprovalSnapshot: {
+        /** TrackerDecisionSnapshot */
+        TrackerDecisionSnapshot: {
             /** Id */
             id: string;
             /** Jobid */
@@ -10361,11 +10256,11 @@ export interface components {
             value: string;
             /** Normalizedvalue */
             normalizedValue: string | null;
-            /** Approvalid */
-            approvalId?: string | null;
-            /** Approvalref */
-            approvalRef?: string | null;
-            approvalSnapshot?: components["schemas"]["TrackerApprovalSnapshot"] | null;
+            /** Decisionid */
+            decisionId?: string | null;
+            /** Decisionref */
+            decisionRef?: string | null;
+            decisionSnapshot?: components["schemas"]["TrackerDecisionSnapshot"] | null;
             state: components["schemas"]["TrackerOperationState"];
             /** Claimtoken */
             claimToken?: string | null;
@@ -10815,6 +10710,14 @@ export interface components {
             /** Replacesturnid */
             replacesTurnId?: string | null;
         };
+        /**
+         * UiSessionResponse
+         * @description CSRF token paired with the human UI session cookie.
+         */
+        UiSessionResponse: {
+            /** Csrftoken */
+            csrfToken: string;
+        };
         /** UnsubscribeRequest */
         UnsubscribeRequest: {
             /** Endpoint */
@@ -10826,6 +10729,60 @@ export interface components {
             preset?: string | null;
             /** Batchwindowseconds */
             batchWindowSeconds?: number | null;
+        };
+        /** UpdateExecutionProfileRequest */
+        UpdateExecutionProfileRequest: {
+            /**
+             * Description
+             * @default
+             */
+            description: string;
+            /**
+             * Role
+             * @default worker
+             * @enum {string}
+             */
+            role: "worker" | "coordinator";
+            /** Agent */
+            agent?: string | null;
+            /** Sdk */
+            sdk?: string | null;
+            /** Model */
+            model?: string | null;
+            /**
+             * Workspacemode
+             * @default worktree
+             * @enum {string}
+             */
+            workspaceMode: "worktree" | "none";
+            /** Capabilities */
+            capabilities?: ("read" | "write" | "shell" | "delegate" | "external_access")[] | null;
+            /** Preset */
+            preset?: ("autonomous" | "supervised" | "locked") | null;
+            /**
+             * Planreview
+             * @default false
+             */
+            planReview: boolean;
+            /** Verify */
+            verify?: boolean | null;
+            /** Selfreview */
+            selfReview?: boolean | null;
+            /** Maxturns */
+            maxTurns?: number | null;
+            /**
+             * Outcome
+             * @default
+             */
+            outcome: string;
+            /**
+             * Recovery
+             * @default resume
+             * @enum {string}
+             */
+            recovery: "resume" | "manual";
+            /** Name */
+            name?: string | null;
         };
         /** UpdateJiraCredentialRequest */
         UpdateJiraCredentialRequest: {
@@ -12445,7 +12402,7 @@ export interface operations {
             };
         };
     };
-    list_approvals_api_jobs__job_id__approvals_get: {
+    list_decisions_api_jobs__job_id__decisions_get: {
         parameters: {
             query?: never;
             header?: never;
@@ -12462,7 +12419,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ApprovalListResponse"];
+                    "application/json": components["schemas"]["DecisionListResponse"];
                 };
             };
             /** @description Validation Error */
@@ -12476,18 +12433,18 @@ export interface operations {
             };
         };
     };
-    resolve_approval_api_approvals__approval_id__resolve_post: {
+    resolve_decision_api_decisions__decision_id__resolve_post: {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                approval_id: string;
+                decision_id: string;
             };
             cookie?: never;
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ResolveApprovalRequest"];
+                "application/json": components["schemas"]["ResolveDecisionRequest"];
             };
         };
         responses: {
@@ -12497,7 +12454,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ApprovalResponse"];
+                    "application/json": components["schemas"]["DecisionResponse"];
                 };
             };
             /** @description Validation Error */
@@ -12511,7 +12468,7 @@ export interface operations {
             };
         };
     };
-    trust_job_api_jobs__job_id__approvals_trust_post: {
+    trust_job_api_jobs__job_id__decisions_trust_post: {
         parameters: {
             query?: never;
             header?: never;
@@ -12608,6 +12565,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_ui_session_api_auth_csrf_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UiSessionResponse"];
                 };
             };
         };
@@ -14314,7 +14291,7 @@ export interface operations {
             };
         };
     };
-    preview_proxy_api_preview__port___path__head: {
+    preview_proxy_api_preview__port___path__delete: {
         parameters: {
             query?: never;
             header?: never;
@@ -14344,7 +14321,7 @@ export interface operations {
             };
         };
     };
-    preview_proxy_api_preview__port___path__head: {
+    preview_proxy_api_preview__port___path__delete: {
         parameters: {
             query?: never;
             header?: never;
@@ -14374,7 +14351,7 @@ export interface operations {
             };
         };
     };
-    preview_proxy_api_preview__port___path__head: {
+    preview_proxy_api_preview__port___path__delete: {
         parameters: {
             query?: never;
             header?: never;
@@ -14404,7 +14381,7 @@ export interface operations {
             };
         };
     };
-    preview_proxy_api_preview__port___path__head: {
+    preview_proxy_api_preview__port___path__delete: {
         parameters: {
             query?: never;
             header?: never;
@@ -14434,7 +14411,7 @@ export interface operations {
             };
         };
     };
-    preview_proxy_api_preview__port___path__head: {
+    preview_proxy_api_preview__port___path__delete: {
         parameters: {
             query?: never;
             header?: never;
@@ -14464,7 +14441,7 @@ export interface operations {
             };
         };
     };
-    preview_proxy_api_preview__port___path__head: {
+    preview_proxy_api_preview__port___path__delete: {
         parameters: {
             query?: never;
             header?: never;
@@ -15623,365 +15600,6 @@ export interface operations {
             };
         };
     };
-    list_chats_api_chats_get: {
-        parameters: {
-            query?: {
-                project_id?: string | null;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ChatListResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    create_chat_api_chats_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CreateChatRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ChatResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_chat_api_chats__chat_id__get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                chat_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ChatResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    list_chat_messages_api_chats__chat_id__messages_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                chat_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ChatMessageResponse"][];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    add_chat_message_api_chats__chat_id__messages_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                chat_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AddChatMessageRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ChatMessageResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    send_chat_turn_api_chats__chat_id__turns_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                chat_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AddChatMessageRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ChatTurnResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    launch_job_from_chat_api_chats__chat_id__launch_job_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                chat_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["LaunchJobFromChatRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CreateJobResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    list_chat_jobs_api_chats__chat_id__jobs_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                chat_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["JobResponse"][];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    attach_chat_to_chain_api_chats__chat_id__attach_chain_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                chat_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AttachChatToChainRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ChatResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    detach_chat_from_chain_api_chats__chat_id__detach_chain_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                chat_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ChatResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_chat_chain_status_api_chats__chat_id__chain_status_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                chat_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ChatChainStatusResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     list_projects_api_settings_projects_get: {
         parameters: {
             query?: never;
@@ -16108,6 +15726,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProjectResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_open_task_links_api_task_links_get: {
+        parameters: {
+            query?: {
+                projectId?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskLinkListResponse"];
                 };
             };
             /** @description Validation Error */
@@ -16251,7 +15900,7 @@ export interface operations {
             };
         };
     };
-    get_project_board_api_settings_projects__project_id__board_get: {
+    start_project_coordinator_api_settings_projects__project_id__coordinator_post: {
         parameters: {
             query?: never;
             header?: never;
@@ -16260,7 +15909,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StartCoordinatorRequest"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -16268,110 +15921,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ProjectBoardResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_project_board_column_api_settings_projects__project_id__board_columns__column__get: {
-        parameters: {
-            query?: {
-                after?: string;
-                limit?: number;
-            };
-            header?: never;
-            path: {
-                project_id: string;
-                column: "ready_blocked" | "in_progress" | "needs_decision" | "failed";
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ProjectBoardPage"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_project_board_approvals_api_settings_projects__project_id__board_approvals_get: {
-        parameters: {
-            query?: {
-                after?: string;
-                limit?: number;
-            };
-            header?: never;
-            path: {
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ProjectApprovalPage"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_project_board_deliveries_api_settings_projects__project_id__board_deliveries_get: {
-        parameters: {
-            query?: {
-                after?: string;
-                limit?: number;
-            };
-            header?: never;
-            path: {
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ProjectDeliveryPage"];
+                    "application/json": components["schemas"]["StartCoordinatorResponse"];
                 };
             };
             /** @description Validation Error */
@@ -16651,7 +16201,186 @@ export interface operations {
             };
         };
     };
-    list_recipes_api_recipes_get: {
+    get_inbox_api_inbox_get: {
+        parameters: {
+            query?: {
+                projectId?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InboxResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_profiles_api_execution_profiles_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExecutionProfileListResponse"];
+                };
+            };
+        };
+    };
+    create_profile_api_execution_profiles_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateExecutionProfileRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExecutionProfileResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_profile_api_execution_profiles__profile_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                profile_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExecutionProfileResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_profile_api_execution_profiles__profile_id__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                profile_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateExecutionProfileRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExecutionProfileResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_profile_api_execution_profiles__profile_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                profile_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_recipes_api_workflows_get: {
         parameters: {
             query?: {
                 after?: number;
@@ -16684,7 +16413,7 @@ export interface operations {
             };
         };
     };
-    create_recipe_api_recipes_post: {
+    create_recipe_api_workflows_post: {
         parameters: {
             query?: never;
             header?: never;
@@ -16717,7 +16446,7 @@ export interface operations {
             };
         };
     };
-    validate_recipe_api_recipes_validate_post: {
+    validate_recipe_api_workflows_validate_post: {
         parameters: {
             query?: never;
             header?: never;
@@ -16750,7 +16479,7 @@ export interface operations {
             };
         };
     };
-    resolve_default_recipe_api_recipes_resolve_default_post: {
+    resolve_default_recipe_api_workflows_resolve_default_post: {
         parameters: {
             query?: never;
             header?: never;
@@ -16783,7 +16512,7 @@ export interface operations {
             };
         };
     };
-    get_recipe_revision_api_recipes_revisions__revision_id__get: {
+    get_recipe_revision_api_workflows_revisions__revision_id__get: {
         parameters: {
             query?: never;
             header?: never;
@@ -16814,7 +16543,7 @@ export interface operations {
             };
         };
     };
-    copy_recipe_revision_api_recipes_revisions__revision_id__copy_post: {
+    copy_recipe_revision_api_workflows_revisions__revision_id__copy_post: {
         parameters: {
             query?: never;
             header?: never;
@@ -16849,7 +16578,7 @@ export interface operations {
             };
         };
     };
-    get_recipe_api_recipes__definition_id__get: {
+    get_recipe_api_workflows__definition_id__get: {
         parameters: {
             query?: never;
             header?: never;
@@ -16880,7 +16609,7 @@ export interface operations {
             };
         };
     };
-    save_recipe_api_recipes__definition_id__put: {
+    save_recipe_api_workflows__definition_id__put: {
         parameters: {
             query?: never;
             header?: never;
@@ -16915,7 +16644,7 @@ export interface operations {
             };
         };
     };
-    publish_recipe_api_recipes__definition_id__publish_post: {
+    publish_recipe_api_workflows__definition_id__publish_post: {
         parameters: {
             query?: never;
             header?: never;
@@ -16950,7 +16679,7 @@ export interface operations {
             };
         };
     };
-    list_recipe_revisions_api_recipes__definition_id__revisions_get: {
+    list_recipe_revisions_api_workflows__definition_id__revisions_get: {
         parameters: {
             query?: {
                 after?: number;
@@ -17516,7 +17245,7 @@ export interface operations {
             };
         };
     };
-    current_run_api_jobs__job_id__recipe_current_get: {
+    current_run_api_jobs__job_id__workflow_current_get: {
         parameters: {
             query?: never;
             header?: never;
@@ -17547,7 +17276,7 @@ export interface operations {
             };
         };
     };
-    pending_decisions_api_jobs__job_id__recipe_decisions_get: {
+    pending_decisions_api_jobs__job_id__workflow_decisions_get: {
         parameters: {
             query?: {
                 after?: string;
@@ -17581,7 +17310,7 @@ export interface operations {
             };
         };
     };
-    run_history_api_jobs__job_id__recipe_runs_get: {
+    run_history_api_jobs__job_id__workflow_runs_get: {
         parameters: {
             query?: {
                 after?: number;
@@ -17616,7 +17345,7 @@ export interface operations {
             };
         };
     };
-    get_run_api_jobs__job_id__recipe_runs__run_id__get: {
+    get_run_api_jobs__job_id__workflow_runs__run_id__get: {
         parameters: {
             query?: never;
             header?: never;
@@ -17648,7 +17377,7 @@ export interface operations {
             };
         };
     };
-    list_steps_api_jobs__job_id__recipe_runs__run_id__steps_get: {
+    list_steps_api_jobs__job_id__workflow_runs__run_id__steps_get: {
         parameters: {
             query?: {
                 after?: string;
@@ -17683,7 +17412,7 @@ export interface operations {
             };
         };
     };
-    inspect_step_api_jobs__job_id__recipe_runs__run_id__steps__step_id__get: {
+    inspect_step_api_jobs__job_id__workflow_runs__run_id__steps__step_id__get: {
         parameters: {
             query?: never;
             header?: never;
@@ -17716,7 +17445,7 @@ export interface operations {
             };
         };
     };
-    inspect_attempt_api_jobs__job_id__recipe_runs__run_id__steps__step_id__attempts__attempt_id__get: {
+    inspect_attempt_api_jobs__job_id__workflow_runs__run_id__steps__step_id__attempts__attempt_id__get: {
         parameters: {
             query?: never;
             header?: never;
@@ -17750,7 +17479,7 @@ export interface operations {
             };
         };
     };
-    consumed_inputs_api_jobs__job_id__recipe_runs__run_id__steps__step_id__attempts__attempt_id__consumers_get: {
+    consumed_inputs_api_jobs__job_id__workflow_runs__run_id__steps__step_id__attempts__attempt_id__consumers_get: {
         parameters: {
             query?: {
                 after?: string;
@@ -17787,7 +17516,7 @@ export interface operations {
             };
         };
     };
-    attempt_control_api_jobs__job_id__recipe_runs__run_id__steps__step_id__attempts__attempt_id__control_get: {
+    attempt_control_api_jobs__job_id__workflow_runs__run_id__steps__step_id__attempts__attempt_id__control_get: {
         parameters: {
             query?: never;
             header?: never;
@@ -17821,7 +17550,7 @@ export interface operations {
             };
         };
     };
-    message_attempt_api_jobs__job_id__recipe_runs__run_id__steps__step_id__attempts__attempt_id__messages_post: {
+    message_attempt_api_jobs__job_id__workflow_runs__run_id__steps__step_id__attempts__attempt_id__messages_post: {
         parameters: {
             query?: never;
             header?: never;
@@ -17868,7 +17597,7 @@ export interface operations {
             };
         };
     };
-    stop_attempt_api_jobs__job_id__recipe_runs__run_id__steps__step_id__attempts__attempt_id__stop_post: {
+    stop_attempt_api_jobs__job_id__workflow_runs__run_id__steps__step_id__attempts__attempt_id__stop_post: {
         parameters: {
             query?: never;
             header?: never;
@@ -17906,7 +17635,7 @@ export interface operations {
             };
         };
     };
-    resume_attempt_api_jobs__job_id__recipe_runs__run_id__steps__step_id__attempts__attempt_id__resume_post: {
+    resume_attempt_api_jobs__job_id__workflow_runs__run_id__steps__step_id__attempts__attempt_id__resume_post: {
         parameters: {
             query?: never;
             header?: never;
@@ -17944,7 +17673,7 @@ export interface operations {
             };
         };
     };
-    reconcile_attempt_api_jobs__job_id__recipe_runs__run_id__steps__step_id__attempts__attempt_id__reconcile_post: {
+    reconcile_attempt_api_jobs__job_id__workflow_runs__run_id__steps__step_id__attempts__attempt_id__reconcile_post: {
         parameters: {
             query?: never;
             header?: never;
@@ -17982,7 +17711,7 @@ export interface operations {
             };
         };
     };
-    decide_attempt_api_jobs__job_id__recipe_runs__run_id__steps__step_id__attempts__attempt_id__decision_post: {
+    decide_attempt_api_jobs__job_id__workflow_runs__run_id__steps__step_id__attempts__attempt_id__decision_post: {
         parameters: {
             query?: never;
             header?: never;

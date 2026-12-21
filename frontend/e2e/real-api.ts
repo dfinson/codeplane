@@ -221,10 +221,10 @@ export async function launchChatJob(chatId: string, repo: string): Promise<RealJ
 
 /** Create and publish a recipe or block definition; returns the published revision id. */
 export async function publishRecipe(definition: Record<string, unknown>): Promise<string> {
-  const draft = await api<{ id: string; version: number }>("POST", "/recipes", definition, 201);
+  const draft = await api<{ id: string; version: number }>("POST", "/workflows", definition, 201);
   const revision = await api<{ id: string }>(
     "POST",
-    `/recipes/${encodeURIComponent(draft.id)}/publish`,
+    `/workflows/${encodeURIComponent(draft.id)}/publish`,
     { expectedVersion: draft.version },
     201,
   );
@@ -244,11 +244,11 @@ export interface RecipeStepInstance {
 
 export async function getRecipeSteps(jobId: string): Promise<RecipeStepInstance[]> {
   const job = encodeURIComponent(jobId);
-  const runs = await api<{ items: { id: string }[] }>("GET", `/jobs/${job}/recipe/runs`);
+  const runs = await api<{ items: { id: string }[] }>("GET", `/jobs/${job}/workflow/runs`);
   if (runs.items.length === 0) return [];
   const steps = await api<{ items: RecipeStepInstance[] }>(
     "GET",
-    `/jobs/${job}/recipe/runs/${encodeURIComponent(runs.items[0].id)}/steps`,
+    `/jobs/${job}/workflow/runs/${encodeURIComponent(runs.items[0].id)}/steps`,
   );
   return steps.items;
 }

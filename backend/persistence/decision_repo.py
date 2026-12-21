@@ -117,6 +117,17 @@ class DecisionRepository(BaseRepository):
         result = await self._session.execute(stmt)
         return [self._to_domain(row) for row in result.scalars().all()]
 
+    async def open_counts(self, job_ids: list[str]) -> dict[str, int]:
+        """Unresolved decision counts for the given jobs; jobs with none are omitted."""
+        if not job_ids:
+            return {}
+        rows = await self._session.execute(
+            select(DecisionRow.job_id, func.count())
+            .where(DecisionRow.job_id.in_(set(job_ids)), DecisionRow.resolution.is_(None))
+            .group_by(DecisionRow.job_id)
+        )
+        return dict(rows.tuples().all())
+
     async def has_blocking_approvals(self, job_id: str, *, attempt_id: str | None = None) -> bool:
         """Exclude only positively attributed sibling gates; unknown scope blocks."""
         pending = await self.list_pending(job_id)

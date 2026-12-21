@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react";
-import { useParams } from "react-router-dom";
 import { DollarSign, BarChart3 } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -25,9 +24,9 @@ function CostCell({ usd, usage, perCount }: { usd: number | null | undefined; us
   return label ?? <span title={NO_USD_TITLE}>{UNKNOWN_USD}</span>;
 }
 
-export function RepoCost() {
-  const { repoPath } = useParams<{ repoPath: string }>();
-  const decoded = repoPath ?? "";
+/** Cost summary, model comparison and yield for one repository, used by scoped analytics. */
+export function RepoCost({ repo, title = "Cost analytics" }: { repo: string; title?: string }) {
+  const decoded = repo;
 
   const [loading, setLoading] = useState(true);
   const [period, setPeriod] = useState(30);
@@ -59,9 +58,9 @@ export function RepoCost() {
   }, [decoded, period]);
 
   return (
-    <div className="max-w-4xl space-y-5">
+    <section className="max-w-4xl space-y-5" aria-label={title}>
       <div className="flex items-center justify-between gap-3">
-        <h2 className="text-sm font-semibold text-muted-foreground">Cost analytics</h2>
+        <h2 className="text-sm font-semibold text-muted-foreground truncate">{title}</h2>
         <select
           value={period}
           onChange={(e) => setPeriod(Number(e.target.value))}
@@ -174,6 +173,6 @@ export function RepoCost() {
           )}
         </div>
       )}
-    </div>
+    </section>
   );
 }

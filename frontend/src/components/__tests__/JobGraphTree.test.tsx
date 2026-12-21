@@ -8,7 +8,7 @@ import type { JobGraphNode, JobGraphResponse } from "../../api/types";
 vi.mock("../../api/client", () => ({ fetchJobGraph: vi.fn() }));
 
 const node = (id: string, parentJobId: string | null, extra: Partial<JobGraphNode> = {}): JobGraphNode => ({
-  id, title: `Task ${id}`, state: "running", parentJobId, chatId: null, depth: 0, childCount: 0, ...extra,
+  id, title: `Task ${id}`, state: "running", parentJobId, depth: 0, childCount: 0, ...extra,
 });
 
 const renderTree = (jobId = "b", refreshKey?: unknown) =>
@@ -49,16 +49,6 @@ describe("JobGraphTree", () => {
       "Task b sent 2 peer notes to Task c",
       "Task c waits on Task b",
     ]);
-  });
-
-  it("links a job's source chat only where it differs from its parent's", async () => {
-    vi.mocked(fetchJobGraph).mockResolvedValue({
-      rootJobId: "a", depthCap: 5, edges: [],
-      nodes: [node("a", null, { chatId: "chat-1" }), node("b", "a", { chatId: "chat-1" }), node("c", "a", { chatId: "chat-2" })],
-    });
-    renderTree();
-    const chats = await screen.findAllByRole("link", { name: "Source chat" });
-    expect(chats.map((link) => link.getAttribute("href"))).toEqual(["/chats/chat-1", "/chats/chat-2"]);
   });
 
   it("says so when the job stands alone", async () => {

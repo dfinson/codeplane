@@ -26,8 +26,8 @@ from backend.services.recipe.control import RecipeControlService
 from backend.services.recipe.inspection import RecipeInspectionService
 
 router = APIRouter(
-    prefix="/jobs/{job_id}/recipe",
-    tags=["recipes"],
+    prefix="/jobs/{job_id}/workflow",
+    tags=["workflows"],
     route_class=DishkaRoute,
 )
 

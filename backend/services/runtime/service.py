@@ -824,6 +824,8 @@ class RuntimeService:
                 job,
                 self._config,
             )
+            if recipe_run is None and job.profile_revision_id is not None:
+                session_config = await self._apply_pinned_profile(job, session_config)
             if override_prompt is not None:
                 session_config = dataclass_replace(session_config, prompt=override_prompt)
             if resume_sdk_session_id is not None:
@@ -2621,6 +2623,26 @@ class RuntimeService:
         if recovery:
             return await self._execution_contracts.recover(job_id, admission_id, required_policy=required_policy)
         return await self._execution_contracts.fresh(job_id, admission_id, required_policy=required_policy)
+
+    async def _apply_pinned_profile(self, job: Job, session_config: SessionConfig) -> SessionConfig:
+        """Run the session under the profile revision the job pinned at launch."""
+        from backend.persistence.execution_profile_repo import ExecutionProfileRepository
+        from backend.services.profiles.profile_service import ExecutionProfileService
+
+        assert job.profile_revision_id is not None
+        async with self._session_factory() as session:
+            spec = await ExecutionProfileService(ExecutionProfileRepository(session), self._config).pinned(
+                job.profile_revision_id
+            )
+        if spec is None:
+            raise StateConflictError(f"Job {job.id} pins a missing execution profile revision")
+        return dataclass_replace(
+            session_config,
+            agent=job.agent,
+            execution_capabilities=(
+                frozenset(spec.capabilities) if spec.capabilities is not None else session_config.execution_capabilities
+            ),
+        )
 
     async def _prepare_legacy_execution_contract(
         self, job_id: str, *, required_policy: str | None = None

@@ -26,7 +26,7 @@ export function RecipeGateDecision({ jobId, runId, step, inspection }: {
       const values: unknown = JSON.parse(outputs);
       if (!values || typeof values !== "object" || Array.isArray(values)) throw new Error("Decision outputs must be a JSON object.");
       const body: RecipeGateDecisionRequest = {
-        expectedVersion: step.version, approvalId: gate.binding.approvalId, inputChecksum: gate.binding.inputChecksum,
+        expectedVersion: step.version, decisionId: gate.binding.decisionId, inputChecksum: gate.binding.inputChecksum,
         decision, outputs: values as RecipeGateDecisionRequest["outputs"], notes: notes || null,
       };
       const receipt = await decideRecipeAttempt(jobId, runId, step.id, inspection.attempt.id, body);
@@ -45,7 +45,7 @@ export function RecipeGateDecision({ jobId, runId, step, inspection }: {
     <h4 className="font-medium">Decision authority: operator</h4>
     <p className="text-sm">{gate.binding.proposedAction}</p>
     <pre className="whitespace-pre-wrap break-words text-xs">{JSON.stringify(gate.binding.nextSteps, null, 2)}</pre>
-    <p className="break-all text-xs text-muted-foreground">Proposal inputs {gate.binding.inputChecksum} / approval {gate.binding.approvalId}</p>
+    <p className="break-all text-xs text-muted-foreground">Proposal inputs {gate.binding.inputChecksum} / decision {gate.binding.decisionId}</p>
     <p className="text-xs">Required output names and types: {Object.entries(step.definition.outputs ?? {}).map(([name, output]) => `${name}: ${output.type}`).join(", ") || "none"}</p>
     <label className="block text-xs">Decision outputs (JSON)<textarea aria-label="Decision outputs" value={outputs} disabled={busy} onChange={(event) => setOutputs(event.target.value)} className="mt-1 w-full rounded-md border bg-background p-2" /></label>
     <label className="block text-xs">Decision notes<textarea aria-label="Decision notes" value={notes} disabled={busy} onChange={(event) => setNotes(event.target.value)} className="mt-1 w-full rounded-md border bg-background p-2" /></label>

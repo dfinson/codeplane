@@ -7,6 +7,7 @@ detection so MergeService doesn't hard-code any single provider.
 from __future__ import annotations
 
 import asyncio
+import json
 import re
 import shutil
 import subprocess  # noqa: S404
@@ -44,6 +45,31 @@ class PlatformStatus:
     authenticated: bool
     user: str | None = None
     error: str | None = None
+
+
+@dataclass(frozen=True)
+class PRStatus:
+    """Live state of a pull request: ``state`` is OPEN, CLOSED or MERGED."""
+
+    state: str
+    checks: str | None  # success, failure, pending, or None when the PR has no checks
+    review_decision: str | None  # APPROVED, CHANGES_REQUESTED, REVIEW_REQUIRED or None
+
+
+_FAILED_CHECKS = {"FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE"}
+_PASSED_CHECKS = {"SUCCESS", "NEUTRAL", "SKIPPED"}
+
+
+def summarize_checks(rollup: list[dict[str, object]]) -> str | None:
+    """Collapse GitHub's statusCheckRollup into one verdict."""
+    if not rollup:
+        return None
+    outcomes = [str(item.get("conclusion") or item.get("state") or "").upper() for item in rollup]
+    if any(outcome in _FAILED_CHECKS for outcome in outcomes):
+        return "failure"
+    if all(outcome in _PASSED_CHECKS for outcome in outcomes):
+        return "success"
+    return "pending"
 
 
 @runtime_checkable
@@ -186,6 +212,33 @@ class GitHubAdapter:
         except Exception as exc:
             log.warning("github_pr_error", exc_info=True)
             return PRResult(error=str(exc))
+
+    async def pr_status(self, url: str) -> PRStatus | None:
+        """Read a PR's state, checks and review decision; None when gh cannot answer."""
+        if shutil.which("gh") is None or not url.startswith("https://"):
+            return None
+        try:
+            rc, stdout, stderr = await _run_cli(
+                ["gh", "pr", "view", url, "--json", "state,reviewDecision,statusCheckRollup"],
+                cwd=tempfile.gettempdir(),
+                timeout=30,
+            )
+        except Exception:
+            log.warning("github_pr_status_error", url=url, exc_info=True)
+            return None
+        if rc != 0:
+            log.info("github_pr_status_failed", url=url, returncode=rc, stderr=stderr)
+            return None
+        try:
+            data = json.loads(stdout)
+        except ValueError:
+            log.info("github_pr_status_unparseable", url=url)
+            return None
+        return PRStatus(
+            state=str(data.get("state") or "OPEN"),
+            checks=summarize_checks(data.get("statusCheckRollup") or []),
+            review_decision=data.get("reviewDecision") or None,
+        )
 
 
 # ---------------------------------------------------------------------------

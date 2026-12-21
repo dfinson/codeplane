@@ -1,11 +1,13 @@
 import { memo } from "react";
-import { useNavigate } from "react-router-dom";
-import { GitBranch, AlertTriangle, XCircle, ArrowDownCircle, FolderGit2, CheckCircle2, Coins } from "lucide-react";
-import type { JobSummary } from "../store";
+import { GitBranch, AlertTriangle, XCircle, ArrowDownCircle, FolderGit2, CheckCircle2, Coins, ShieldQuestion, GitPullRequest, Layers } from "lucide-react";
+import { useStore, type JobSummary } from "../store";
 import { StateBadge, stateLabel } from "./StateBadge";
 import { SdkBadge } from "./SdkBadge";
 import { Tooltip } from "./ui/tooltip";
 import { jobCostWithTokens } from "../lib/jobCost";
+import { useOpenJob } from "../hooks/useOpenJob";
+import { useScope } from "../hooks/useScope";
+import { useProjects } from "../hooks/useProjects";
 
 function elapsed(createdAt: string): string {
   const ms = Date.now() - new Date(createdAt).getTime();
@@ -51,8 +53,44 @@ function ResolutionBadge({ resolution }: { resolution: string }) {
   );
 }
 
+/** PR number plus its check or review state, beside the elapsed time so the title keeps its width. */
+function PrBadge({ job }: { job: JobSummary }) {
+  if (!job.prState || !job.prUrl) return null;
+  const number = job.prUrl.match(/\/pull\/(\d+)/)?.[1];
+  const failing = job.prChecks === "failing";
+  const changes = job.prReviewDecision === "changes_requested";
+  const tone = failing
+    ? "bg-red-500/15 text-red-500 border-red-500/30"
+    : changes ? "bg-amber-500/15 text-amber-600 border-amber-500/30"
+    : job.prState === "merged" ? "bg-green-500/15 text-green-600 border-green-500/30"
+    : "bg-blue-500/15 text-blue-500 border-blue-500/30";
+  const detail = job.prState === "merged" ? "merged"
+    : job.prState === "closed" ? "closed"
+    : failing ? "checks failing"
+    : changes ? "changes requested"
+    : job.prChecks === "passing" ? "checks pass"
+    : job.prChecks === "pending" ? "checks running" : null;
+  return (
+    <Tooltip content={`Pull request${number ? ` #${number}` : ""}${detail ? `, ${detail}` : ""}`}>
+      <span className={`inline-flex items-center gap-0.5 rounded-full border px-1.5 py-0.5 text-xs font-medium ${tone}`}>
+        <GitPullRequest size={10} />{number ? `#${number}` : "PR"}{detail ? ` ${detail}` : ""}
+      </span>
+    </Tooltip>
+  );
+}
+
 export const JobCard = memo(function JobCard({ job }: { job: JobSummary }) {
-  const navigate = useNavigate();
+  const openJob = useOpenJob();
+  const scope = useScope();
+  const { data: projects } = useProjects();
+  const projectName = !scope.projectId && job.projectId ? projects?.find((p) => p.id === job.projectId)?.name : undefined;
+  const pendingDecision = useStore((state) => {
+    if (!job.openDecisionCount) return undefined;
+    for (const approval of Object.values(state.approvals)) {
+      if (approval.jobId === job.id && !approval.resolvedAt) return approval.description;
+    }
+    return undefined;
+  });
   const repoPath = job.repo ?? "";
   const repoName = repoPath.split("/").pop() || repoPath;
   const previewHeadline = job.progressHeadline ?? null;
@@ -63,7 +101,7 @@ export const JobCard = memo(function JobCard({ job }: { job: JobSummary }) {
   return (
     <button
       className="w-full shrink-0 text-left rounded-lg border border-border bg-background p-3 cursor-pointer transition-colors hover:border-primary/60 hover:bg-accent overflow-hidden"
-      onClick={() => navigate(`/jobs/${job.id}`)}
+      onClick={() => openJob(job.id)}
       aria-label={`Job: ${job.title || job.id}, ${stateLabel(job.state)}`}
     >
       <div className="flex justify-between items-start gap-2 mb-1.5">
@@ -78,8 +116,11 @@ export const JobCard = memo(function JobCard({ job }: { job: JobSummary }) {
         </div>
       </div>
 
-      <div className="flex items-center gap-1 mb-1">
+      <div className="flex items-center gap-1 mb-1 min-w-0">
         <FolderGit2 size={11} className="text-muted-foreground/60 shrink-0" />
+        {projectName && (
+          <span className="shrink-0 rounded border border-border bg-muted/50 px-1 text-[0.6875rem] text-foreground/80">{projectName}</span>
+        )}
         <span className="text-xs text-muted-foreground/80 font-mono truncate" title={repoPath || undefined}>{repoName}</span>
       </div>
 
@@ -91,6 +132,11 @@ export const JobCard = memo(function JobCard({ job }: { job: JobSummary }) {
           </span>
         </div>
         <SdkBadge sdk={job.sdk} size="sm" />
+        {job.profileName && job.profileName !== "Direct" && (
+          <span className="inline-flex items-center gap-0.5 rounded-full border border-sky-500/30 bg-sky-500/10 px-1.5 py-0.5 text-[0.6875rem] font-medium text-sky-400">
+            <Layers size={9} />{job.profileName}
+          </span>
+        )}
       </div>
 
       {previewHeadline ? (
@@ -103,6 +149,16 @@ export const JobCard = memo(function JobCard({ job }: { job: JobSummary }) {
           )}
         </div>
       ) : null}
+
+      {(job.openDecisionCount ?? 0) > 0 && (
+        <div className="flex items-start gap-1.5 text-xs text-amber-500 mb-2 rounded bg-amber-500/10 border border-amber-500/30 px-2 py-1.5">
+          <ShieldQuestion size={12} className="shrink-0 mt-0.5" />
+          <span className="line-clamp-2">
+            <span className="font-medium">Needs your decision{(job.openDecisionCount ?? 0) > 1 ? ` (${job.openDecisionCount})` : ""}:</span>{" "}
+            {pendingDecision ?? "open the session to answer"}
+          </span>
+        </div>
+      )}
 
       {/* Model downgrade warning */}
       {job.modelDowngraded && (
@@ -143,8 +199,8 @@ export const JobCard = memo(function JobCard({ job }: { job: JobSummary }) {
         </div>
       )}
 
-      <div className="flex items-center justify-between text-xs text-muted-foreground">
-        <span>{elapsed(job.createdAt)}</span>
+      <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+        <span className="flex items-center gap-1.5 min-w-0">{elapsed(job.createdAt)}<PrBadge job={job} /></span>
         {costLabel && (
           <span className="inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 bg-emerald-500/15 text-emerald-400 font-medium">
             <Coins size={10} />

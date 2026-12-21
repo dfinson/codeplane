@@ -19,7 +19,7 @@ vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 const job: Job = {
   id: "job-1", repo: "/repo", prompt: "Fix bug", state: "running",
-  sdk: "copilot", source: "managed", sessionCount: 1, mode: "standard",
+  sdk: "copilot", source: "managed", sessionCount: 1, role: "worker", openDecisionCount: 0, mode: "standard",
   observationOnly: false,
   baseRef: "main", branch: "fix/bug", worktreePath: "/worktree",
   createdAt: "2026-01-01", updatedAt: "2026-01-01", completedAt: null,
@@ -63,9 +63,9 @@ describe("SessionIdentityPanel", () => {
     vi.mocked(fetchJobGraph).mockResolvedValue({
       rootJobId: "parent", depthCap: 5, edges: [],
       nodes: [
-        { id: "parent", title: "Original task", state: "completed", parentJobId: null, chatId: null, depth: 0, childCount: 1 },
-        { id: "job-1", title: "Fix bug", state: "running", parentJobId: "parent", chatId: null, depth: 1, childCount: 1 },
-        { id: "child", title: "Follow-up task", state: "queued", parentJobId: "job-1", chatId: null, depth: 2, childCount: 0 },
+        { id: "parent", title: "Original task", state: "completed", parentJobId: null, depth: 0, childCount: 1 },
+        { id: "job-1", title: "Fix bug", state: "running", parentJobId: "parent", depth: 1, childCount: 1 },
+        { id: "child", title: "Follow-up task", state: "queued", parentJobId: "job-1", depth: 2, childCount: 0 },
       ],
     });
   });

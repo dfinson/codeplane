@@ -49,20 +49,20 @@ def definition():
 
 async def test_draft_validate_publish_copy_never_launches(client, session_factory, mock_runtime_service):
     body = definition()
-    created = await client.post("/api/recipes", json=body)
+    created = await client.post("/api/workflows", json=body)
     assert created.status_code == 201, created.text
     recipe_id = created.json()["id"]
-    validation = await client.post("/api/recipes/validate", json=body)
+    validation = await client.post("/api/workflows/validate", json=body)
     assert validation.status_code == 200 and validation.json() == {"valid": True, "issues": []}
-    published = await client.post(f"/api/recipes/{recipe_id}/publish", json={"expectedVersion": 1})
+    published = await client.post(f"/api/workflows/{recipe_id}/publish", json={"expectedVersion": 1})
     assert published.status_code == 201, published.text
     revision = published.json()
     assert revision["definition"]["steps"][1]["runner"]["kind"] == "command"
-    fetched = await client.get(f"/api/recipes/revisions/{revision['id']}")
+    fetched = await client.get(f"/api/workflows/revisions/{revision['id']}")
     assert fetched.json() == revision
-    copied = await client.post(f"/api/recipes/revisions/{revision['id']}/copy", json={"name": "Independent copy"})
+    copied = await client.post(f"/api/workflows/revisions/{revision['id']}/copy", json={"name": "Independent copy"})
     assert copied.status_code == 201 and copied.json()["id"] != recipe_id
-    assert (await client.get(f"/api/recipes/{copied.json()['id']}/revisions")).json()["items"] == []
+    assert (await client.get(f"/api/workflows/{copied.json()['id']}/revisions")).json()["items"] == []
     mock_runtime_service.start_or_enqueue.assert_not_awaited()
     async with session_factory() as session:
         assert await session.scalar(select(func.count()).select_from(JobRow)) == 0
@@ -72,49 +72,49 @@ async def test_draft_validate_publish_copy_never_launches(client, session_factor
 async def test_invalid_graph_and_stale_version_return_actionable_errors(client):
     body = definition()
     body["steps"][1]["inputs"]["brief"]["binding"]["output"] = "missing"
-    created = await client.post("/api/recipes", json=body)
+    created = await client.post("/api/workflows", json=body)
     recipe_id = created.json()["id"]
-    published = await client.post(f"/api/recipes/{recipe_id}/publish", json={"expectedVersion": 1})
+    published = await client.post(f"/api/workflows/{recipe_id}/publish", json={"expectedVersion": 1})
     assert published.status_code == 422
     assert any(issue["code"] == "unknown_output" for issue in published.json()["detail"]["issues"])
-    saved = await client.put(f"/api/recipes/{recipe_id}", json={"expectedVersion": 1, "definition": definition()})
+    saved = await client.put(f"/api/workflows/{recipe_id}", json={"expectedVersion": 1, "definition": definition()})
     assert saved.status_code == 200 and saved.json()["version"] == 2
-    stale = await client.post(f"/api/recipes/{recipe_id}/publish", json={"expectedVersion": 1})
+    stale = await client.post(f"/api/workflows/{recipe_id}/publish", json={"expectedVersion": 1})
     assert stale.status_code == 409
-    missing = await client.get("/api/recipes/revisions/not-present")
+    missing = await client.get("/api/workflows/revisions/not-present")
     assert missing.status_code == 404
 
 
 async def test_list_queries_are_bounded_and_responses_keep_frozen_highwater(client):
     for index in range(3):
-        await client.post("/api/recipes", json={"name": f"Draft {index}"})
-    first = await client.get("/api/recipes", params={"limit": 1})
+        await client.post("/api/workflows", json={"name": f"Draft {index}"})
+    first = await client.get("/api/workflows", params={"limit": 1})
     assert first.status_code == 200
     page = first.json()
-    await client.post("/api/recipes", json={"name": "Later"})
+    await client.post("/api/workflows", json={"name": "Later"})
     second = await client.get(
-        "/api/recipes", params={"after": page["nextCursor"], "highWater": page["highWater"], "limit": 100}
+        "/api/workflows", params={"after": page["nextCursor"], "highWater": page["highWater"], "limit": 100}
     )
     assert [row["definition"]["name"] for row in page["items"] + second.json()["items"]] == [
         "Draft 0",
         "Draft 1",
         "Draft 2",
     ]
-    assert (await client.get("/api/recipes", params={"limit": 101})).status_code == 422
+    assert (await client.get("/api/workflows", params={"limit": 101})).status_code == 422
 
 
 async def test_default_recipe_resolution_is_published_idempotent_and_never_launches(
     client, session_factory, mock_runtime_service
 ):
-    first = await client.post("/api/recipes/resolve-default", json={"planFirst": False})
-    again = await client.post("/api/recipes/resolve-default", json={"planFirst": False})
-    planned = await client.post("/api/recipes/resolve-default", json={"planFirst": True})
+    first = await client.post("/api/workflows/resolve-default", json={"planFirst": False})
+    again = await client.post("/api/workflows/resolve-default", json={"planFirst": False})
+    planned = await client.post("/api/workflows/resolve-default", json={"planFirst": True})
     assert first.status_code == again.status_code == planned.status_code == 200
     assert again.json() == first.json()
     assert planned.json()["id"] != first.json()["id"]
     assert any(step["runner"]["kind"] == "human" for step in planned.json()["definition"]["steps"])
     revision = first.json()
-    assert (await client.get(f"/api/recipes/revisions/{revision['id']}")).json() == revision
+    assert (await client.get(f"/api/workflows/revisions/{revision['id']}")).json() == revision
     context = revision["definition"]["steps"][0]
     assert context["capabilities"] == ["read"]
     assert context["instructions"] == (
@@ -157,7 +157,7 @@ async def test_inspection_reads_exact_historical_attempt_without_dispatch(
         await repo.finish_attempt(attempt.id, agent_result(), {"result": "Original evidence"})
         await repo.resolve_run(run.id, "succeeded")
         await session.commit()
-    base = f"/api/jobs/{run.job_id}/recipe"
+    base = f"/api/jobs/{run.job_id}/workflow"
     old_detail = await client.get(f"{base}/runs/{run.id}/steps/{first.id}/attempts/{attempt.id}")
     assert old_detail.status_code == 200, old_detail.text
     history = (await client.get(f"{base}/runs", params={"limit": 1})).json()
@@ -196,13 +196,13 @@ async def test_recipe_inspection_rejects_cross_job_run_step_and_attempt_identity
         second_step = (await repo.list_steps(second.id))[0]
         first_attempt = await ready_attempt(session, first, first_step.step_path)
         second_attempt = await ready_attempt(session, second, second_step.step_path)
-    root = f"/api/jobs/{first.job_id}/recipe"
+    root = f"/api/jobs/{first.job_id}/workflow"
     for path in (
         f"{root}/runs/{second.id}",
         f"{root}/runs/{first.id}/steps/{second_step.id}",
         f"{root}/runs/{first.id}/steps/{first_step.id}/attempts/{second_attempt.id}",
         f"{root}/runs/{second.id}/steps/{second_step.id}/attempts/{first_attempt.id}",
-        "/api/jobs/missing/recipe/current",
+        "/api/jobs/missing/workflow/current",
     ):
         response = await client.get(path)
         assert response.status_code == 404, response.text
@@ -225,7 +225,7 @@ async def test_recipe_step_pages_bound_results_without_loading_attempt_evidence(
         ),
         job_id="inspect-pages",
     )
-    root = f"/api/jobs/{run.job_id}/recipe/runs/{run.id}/steps"
+    root = f"/api/jobs/{run.job_id}/workflow/runs/{run.id}/steps"
     first = (await client.get(root, params={"limit": 1})).json()
     second = (await client.get(root, params={"limit": 100, "after": first["nextCursor"]})).json()
     assert [step["stepPath"] for step in first["items"] + second["items"]] == ["alpha", "beta", "gamma"]
@@ -244,7 +244,7 @@ async def test_step_inspection_links_pinned_dependencies_and_consumers_without_i
         repository = RecipeRunRepository(session)
         producer = await repository.get_step_by_path(run.id, "context")
         consumer = await repository.get_step_by_path(run.id, "check")
-    root = f"/api/jobs/{run.job_id}/recipe/runs/{run.id}/steps"
+    root = f"/api/jobs/{run.job_id}/workflow/runs/{run.id}/steps"
     waiting = (await client.get(f"{root}/{consumer.id}")).json()
     assert waiting["attempts"] == []
     assert waiting["predecessors"][0]["stepId"] == producer.id
@@ -300,8 +300,8 @@ async def test_job_creation_pins_selected_revision_and_request_before_background
             }
         ],
     }
-    draft = (await client.post("/api/recipes", json=body)).json()
-    publication = await client.post(f"/api/recipes/{draft['id']}/publish", json={"expectedVersion": 1})
+    draft = (await client.post("/api/workflows", json=body)).json()
+    publication = await client.post(f"/api/workflows/{draft['id']}/publish", json={"expectedVersion": 1})
     assert publication.status_code == 201, publication.text
     revision = publication.json()
     response = await client.post(
@@ -313,7 +313,7 @@ async def test_job_creation_pins_selected_revision_and_request_before_background
             "title": "Pinned launch",
             "branch": "recipe-launch",
             "worktreeName": "recipe-launch",
-            "recipe": {"revisionId": revision["id"]},
+            "workflow": {"revisionId": revision["id"]},
         },
     )
     assert response.status_code == 201, response.text
@@ -325,7 +325,7 @@ async def test_job_creation_pins_selected_revision_and_request_before_background
         assert run.snapshot.definition.steps[0].instructions == "Original pinned instructions"
         assert await session.scalar(select(func.count()).select_from(RecipeRunRow)) == 1
     body["steps"][0]["instructions"] = "Later draft edit must not affect the run"
-    saved = await client.put(f"/api/recipes/{draft['id']}", json={"expectedVersion": 2, "definition": body})
+    saved = await client.put(f"/api/workflows/{draft['id']}", json={"expectedVersion": 2, "definition": body})
     assert saved.status_code == 200, saved.text
     async with session_factory() as session:
         assert (await RecipeRunRepository(session).get_for_job(job_id)).snapshot.definition.steps[0].instructions == (
@@ -352,8 +352,8 @@ async def test_invalid_recipe_launch_inputs_leave_no_job_or_run(client, session_
             }
         ],
     }
-    draft = (await client.post("/api/recipes", json=body)).json()
-    publication = await client.post(f"/api/recipes/{draft['id']}/publish", json={"expectedVersion": 1})
+    draft = (await client.post("/api/workflows", json=body)).json()
+    publication = await client.post(f"/api/workflows/{draft['id']}/publish", json={"expectedVersion": 1})
     assert publication.status_code == 201, publication.text
     revision = publication.json()
     response = await client.post(
@@ -361,7 +361,7 @@ async def test_invalid_recipe_launch_inputs_leave_no_job_or_run(client, session_
         json={
             "repo": "/test/repo",
             "prompt": "Must not start",
-            "recipe": {"revisionId": revision["id"], "parameters": {"count": True}},
+            "workflow": {"revisionId": revision["id"], "parameters": {"count": True}},
         },
     )
     assert response.status_code == 422, response.text
@@ -385,8 +385,8 @@ async def test_recipe_naming_failure_keeps_explicit_recipe_ownership_without_sta
     async with session_factory() as session:
         await ProjectRepository(session).create("project", "Recipe project", ["/test/repo"])
         await session.commit()
-    draft = (await client.post("/api/recipes", json=definition())).json()
-    publication = await client.post(f"/api/recipes/{draft['id']}/publish", json={"expectedVersion": 1})
+    draft = (await client.post("/api/workflows", json=definition())).json()
+    publication = await client.post(f"/api/workflows/{draft['id']}/publish", json={"expectedVersion": 1})
     assert publication.status_code == 201, publication.text
     ownership = []
     persist = JobService.persist_prepared_job
@@ -403,7 +403,7 @@ async def test_recipe_naming_failure_keeps_explicit_recipe_ownership_without_sta
             "repo": "/test/repo",
             "projectId": "project",
             "prompt": "Retain recipe ownership",
-            "recipe": {"revisionId": publication.json()["id"]},
+            "workflow": {"revisionId": publication.json()["id"]},
         },
     )
     assert response.status_code == 201, response.text
@@ -485,7 +485,7 @@ async def test_attempt_message_api_uses_only_exact_live_execution(
     mock_runtime_service._require_attempt_job = actual._require_attempt_job
     mock_runtime_service.dispatch_current_execution = actual.dispatch_current_execution
     actual._resume_orphaned = AsyncMock()
-    root = f"/api/jobs/{run.job_id}/recipe/runs/{run.id}/steps/{attempt.step_instance_id}/attempts/{attempt.id}"
+    root = f"/api/jobs/{run.job_id}/workflow/runs/{run.id}/steps/{attempt.step_instance_id}/attempts/{attempt.id}"
     preview = await client.get(f"{root}/control")
     assert preview.status_code == 200 and preview.json()["canMessage"]
     assert preview.json()["executionToken"] == live.execution_token
