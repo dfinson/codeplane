@@ -221,7 +221,7 @@ def _access_only_process_fixture():
             assert rh._helper_access_token is None
             assert rh._helper_session is None
             if sys.platform == "win32":
-                kwargs["creationflags"] = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+                kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
             write_json_atomic(Path(config["home"]) / "replacement-channel.json", {"stdin": "DEVNULL", "scrubbed": True})
             child = real_popen([args[0], __file__, "server", config_path, "new"], **kwargs)
             write_json_atomic(
@@ -327,7 +327,7 @@ class TestAccessOnlyRestart:
         identities = []
         processes: list[subprocess.Popen[bytes]] = []
         isolation = (
-            {"creationflags": subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP}
+            {"creationflags": subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP}
             if sys.platform == "win32"
             else {"start_new_session": True}
         )

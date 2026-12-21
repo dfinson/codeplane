@@ -220,8 +220,11 @@ def spawn_detached_helper(
     therefore a new process group), so it survives both the invoking
     shell/tool exiting and the CodePlane process-group being torn down.
 
-    Windows: ``DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP`` detaches from
-    the parent's console and process group for the same survival property.
+    Windows: ``CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP`` gives the helper
+    its own hidden console and process group for the same survival property.
+    ``DETACHED_PROCESS`` is avoided because a console-less venv launcher makes
+    Windows open a visible console for the interpreter it starts, and any
+    console child the helper spawns would get one too.
 
     stdin is DEVNULL normally, or a private pipe for Access-only handoff. stdout/stderr are
     bound to the single already-open log handle the parent computed once
@@ -240,9 +243,9 @@ def spawn_detached_helper(
         popen_kwargs["bufsize"] = 0
 
     if sys.platform == "win32":
-        detached_process = getattr(subprocess, "DETACHED_PROCESS", 0)
+        create_no_window = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         create_new_process_group = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-        popen_kwargs["creationflags"] = detached_process | create_new_process_group
+        popen_kwargs["creationflags"] = create_no_window | create_new_process_group
     else:
         popen_kwargs["start_new_session"] = True
 

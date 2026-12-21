@@ -152,7 +152,7 @@ class TestSpawnDetachedHelper:
 
         assert pid == 555
         _, kwargs = mock_popen.call_args
-        expected_flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+        expected_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
         assert kwargs["creationflags"] == expected_flags
         assert "start_new_session" not in kwargs
 
@@ -161,7 +161,7 @@ class TestSpawnDetachedHelperNativeSurvival:
     """Story 1.7 AC6: native process-level proof that a process spawned via
     ``spawn_detached_helper`` survives its *immediate spawning process*
     exiting -- the same OS-level detachment property (POSIX new
-    session/process group, Windows ``DETACHED_PROCESS``) that lets the real
+    session/process group, Windows own hidden console and process group) that lets the real
     helper survive the initiator (``tools/dev_restart.py``) and the listener
     process group being torn down (AD-1). The test never asserts on process
     *names* (Dev Notes: "Tests must target exact process identity, not
