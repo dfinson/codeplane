@@ -13,7 +13,7 @@ from backend.persistence.event_repo import EventRepository
 from backend.persistence.execution_admission_repo import ExecutionAdmissionRepository
 from backend.persistence.execution_contract_repo import ExecutionContractRepository, _identity
 from backend.services.runtime.execution_contracts import ExecutionContracts
-from backend.tests.unit.test_approval_service import session_factory as session_factory
+from backend.tests.unit.test_decision_service import session_factory as session_factory
 
 
 def _contract(name):

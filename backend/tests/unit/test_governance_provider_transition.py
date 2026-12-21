@@ -11,7 +11,7 @@ from backend.models.domain import StateConflictError
 from backend.models.execution_contracts import ImplementationPin
 from backend.services.action_policy.production import StandaloneGovernance
 from backend.tests.governance_db import application_db
-from backend.tests.unit.test_approval_service import session_factory as session_factory
+from backend.tests.unit.test_decision_service import session_factory as session_factory
 from backend.tests.unit.test_standalone_root import recovery_runtime as recovery_runtime
 
 

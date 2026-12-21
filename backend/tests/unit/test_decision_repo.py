@@ -1,4 +1,4 @@
-"""Tests for ApprovalRepository — CRUD with DB."""
+"""Tests for DecisionRepository — CRUD with DB."""
 
 from __future__ import annotations
 
@@ -10,9 +10,9 @@ from sqlalchemy import event as sa_event
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from backend.models.db import JobRow, ProjectRow
-from backend.models.domain import Approval
-from backend.persistence.approval_repo import ApprovalRepository
+from backend.models.domain import Decision
 from backend.persistence.database import _set_sqlite_pragmas
+from backend.persistence.decision_repo import DecisionRepository
 from backend.tests.schema import create_schema
 
 if TYPE_CHECKING:
@@ -56,9 +56,9 @@ async def session() -> AsyncGenerator[AsyncSession, None]:
     await engine.dispose()
 
 
-def _make_approval(approval_id: str = "approval-1", job_id: str = "job-1") -> Approval:
-    return Approval(
-        id=approval_id,
+def _make_approval(decision_id: str = "approval-1", job_id: str = "job-1") -> Decision:
+    return Decision(
+        id=decision_id,
         job_id=job_id,
         description="Deploy to production?",
         proposed_action="restart service",
@@ -66,10 +66,10 @@ def _make_approval(approval_id: str = "approval-1", job_id: str = "job-1") -> Ap
     )
 
 
-class TestApprovalRepo:
+class TestDecisionRepo:
     @pytest.mark.asyncio
     async def test_create_and_get(self, session: AsyncSession) -> None:
-        repo = ApprovalRepository(session)
+        repo = DecisionRepository(session)
         approval = _make_approval()
         await repo.create(approval)
         await session.flush()
@@ -80,12 +80,12 @@ class TestApprovalRepo:
 
     @pytest.mark.asyncio
     async def test_get_returns_none_for_missing(self, session: AsyncSession) -> None:
-        repo = ApprovalRepository(session)
+        repo = DecisionRepository(session)
         assert await repo.get("nonexistent") is None
 
     @pytest.mark.asyncio
     async def test_list_for_job(self, session: AsyncSession) -> None:
-        repo = ApprovalRepository(session)
+        repo = DecisionRepository(session)
         await repo.create(_make_approval("a-1"))
         await repo.create(_make_approval("a-2"))
         await session.flush()
@@ -95,10 +95,10 @@ class TestApprovalRepo:
 
     @pytest.mark.asyncio
     async def test_list_pending(self, session: AsyncSession) -> None:
-        repo = ApprovalRepository(session)
+        repo = DecisionRepository(session)
         await repo.create(_make_approval("a-pending"))
         a_resolved = _make_approval("a-resolved")
-        a_resolved = Approval(**{**a_resolved.__dict__, "resolution": "approved", "resolved_at": datetime.now(UTC)})
+        a_resolved = Decision(**{**a_resolved.__dict__, "resolution": "approved", "resolved_at": datetime.now(UTC)})
         await repo.create(a_resolved)
         await session.flush()
 
@@ -108,31 +108,31 @@ class TestApprovalRepo:
 
     @pytest.mark.asyncio
     async def test_resolve_atomically(self, session: AsyncSession) -> None:
-        repo = ApprovalRepository(session)
+        repo = DecisionRepository(session)
         await repo.create(_make_approval("a-to-resolve"))
         await session.flush()
 
         now = datetime.now(UTC)
-        result = await repo.resolve("a-to-resolve", "approved", now)
+        result = await repo.resolve("a-to-resolve", "approved", now, resolved_by="user:operator")
         assert result is not None
         assert result.resolution == "approved"
         assert result.resolved_at is not None
 
     @pytest.mark.asyncio
     async def test_resolve_already_resolved_returns_none(self, session: AsyncSession) -> None:
-        repo = ApprovalRepository(session)
+        repo = DecisionRepository(session)
         await repo.create(_make_approval("a-double"))
         await session.flush()
 
         now = datetime.now(UTC)
-        first = await repo.resolve("a-double", "approved", now)
+        first = await repo.resolve("a-double", "approved", now, resolved_by="user:operator")
         assert first is not None
-        second = await repo.resolve("a-double", "rejected", now)
+        second = await repo.resolve("a-double", "rejected", now, resolved_by="user:operator")
         assert second is None
 
     @pytest.mark.asyncio
     async def test_resolve_nonexistent_returns_none(self, session: AsyncSession) -> None:
-        repo = ApprovalRepository(session)
+        repo = DecisionRepository(session)
         now = datetime.now(UTC)
-        result = await repo.resolve("nonexistent", "approved", now)
+        result = await repo.resolve("nonexistent", "approved", now, resolved_by="user:operator")
         assert result is None

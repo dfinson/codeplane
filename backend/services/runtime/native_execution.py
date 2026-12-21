@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any
 import structlog
 
 from backend.config import resolve_protected_paths
-from backend.models.domain import ApprovalAlreadyResolvedError, ApprovalResolution, JobState, StateConflictError
+from backend.models.domain import DecisionAlreadyResolvedError, DecisionResolution, JobState, StateConflictError
 from backend.persistence.database import serialized_write
 from backend.persistence.execution_contract_repo import ExecutionContractRepository
 from backend.persistence.job_repo import JobRepository
@@ -301,7 +301,7 @@ class NativeExecutions:
                 host._recipe_runner_slots.release()
 
     async def _retire_approvals(self, execution: NativeExecution) -> None:
-        approvals = self.host._approval_service
+        approvals = self.host._decision_service
         if approvals is None:
             return
         async with self.host._execution_control.hold(execution.identity.job_id):
@@ -319,10 +319,13 @@ class NativeExecutions:
                     continue
                 try:
                     await approvals.resolve(
-                        approval.id, ApprovalResolution.rejected, "The exact native execution is no longer live"
+                        approval.id,
+                        DecisionResolution.rejected,
+                        "The exact native execution is no longer live",
+                        resolved_by="runtime",
                     )
-                except ApprovalAlreadyResolvedError:
-                    log.info("native_approval_already_resolved", approval_id=approval.id)
+                except DecisionAlreadyResolvedError:
+                    log.info("native_approval_already_resolved", decision_id=approval.id)
 
     async def cancel_job(self, job_id: str) -> bool:
         executions = self.for_job(job_id)
@@ -403,7 +406,7 @@ class NativeExecutions:
         if (
             pin is None
             or host._execution_contracts is None
-            or host._approval_service is None
+            or host._decision_service is None
             or not isinstance(router, StandalonePolicyRouter)
             or router.pin != pin
             or pin.contract.policy.id != POLICY_VERSION
@@ -593,7 +596,7 @@ class NativeExecutions:
             async with host._execution_control.hold(job_id):
                 if not await current():
                     raise StateConflictError("Native ownership changed before admission")
-                if await host._approval_service.has_blocking_approvals(job_id, attempt_id=attempt_id):
+                if await host._decision_service.has_blocking_approvals(job_id, attempt_id=attempt_id):
                     raise StateConflictError("Native invocation is blocked by a pending approval")
                 installation = require_installation(family)
                 source = installation.observation_source()

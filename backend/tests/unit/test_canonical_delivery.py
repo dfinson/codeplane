@@ -9,7 +9,7 @@ from backend.services.copilot_adapter import CopilotAdapter
 from backend.services.events.event_bus import EventBus
 from backend.services.events.event_processor import EventProcessor
 from backend.services.events.sse_manager import SSEConnection, SSEManager
-from backend.tests.unit.test_approval_service import session_factory as session_factory
+from backend.tests.unit.test_decision_service import session_factory as session_factory
 
 
 async def test_managed_recipe_event_keeps_identity_through_processor_sqlite_and_sse(session_factory) -> None:

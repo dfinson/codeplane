@@ -16,10 +16,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.models.api_schemas import (
     CreateManualTaskLinkRequest,
     CreateProjectRequest,
-    ProjectApprovalPage,
     ProjectBoardColumn,
     ProjectBoardPage,
     ProjectBoardResponse,
+    ProjectDecisionPage,
     ProjectDeliveryPage,
     ProjectListResponse,
     ProjectListSummaryResponse,
@@ -226,14 +226,14 @@ async def get_project_board_column(
     return await service.page(project_id, column, after=after, limit=limit)
 
 
-@router.get("/settings/projects/{project_id}/board/approvals", response_model=ProjectApprovalPage)
-async def get_project_board_approvals(
+@router.get("/settings/projects/{project_id}/board/decisions", response_model=ProjectDecisionPage)
+async def get_project_board_decisions(
     project_id: str,
     service: FromDishka[ProjectBoardService],
     after: str = Query("", max_length=512),
     limit: int = Query(30, ge=1, le=100),
-) -> ProjectApprovalPage:
-    return await service.approvals(project_id, after=after, limit=limit)
+) -> ProjectDecisionPage:
+    return await service.decisions(project_id, after=after, limit=limit)
 
 
 @router.get("/settings/projects/{project_id}/board/deliveries", response_model=ProjectDeliveryPage)

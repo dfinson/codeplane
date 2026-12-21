@@ -8,21 +8,21 @@ from typing import TYPE_CHECKING
 from sqlalchemy import case, exists, func, literal, or_, select, union_all
 
 from backend.models.api_schemas import (
-    ApprovalResponse,
+    DecisionResponse,
     JobResponse,
-    ProjectApprovalPage,
     ProjectBoardColumn,
     ProjectBoardItem,
     ProjectBoardPage,
     ProjectBoardTotals,
+    ProjectDecisionPage,
     ProjectDeliveryPage,
     ProjectRecipeStep,
     ProjectRecipeSummary,
     ProjectTaskSummary,
 )
-from backend.models.db import ApprovalRow, JobRow, RecipeRunRow, RecipeStepInstanceRow, TaskLinkRow, TrackerOperationRow
+from backend.models.db import DecisionRow, JobRow, RecipeRunRow, RecipeStepInstanceRow, TaskLinkRow, TrackerOperationRow
 from backend.models.domain import StateConflictError
-from backend.persistence.approval_repo import ApprovalRepository
+from backend.persistence.decision_repo import DecisionRepository
 from backend.persistence.job_repo import JobRepository
 from backend.persistence.repository import BaseRepository
 from backend.persistence.tracker_operation_repo import TrackerOperationRepository
@@ -47,8 +47,8 @@ class ProjectBoardRepository(BaseRepository):
     @staticmethod
     def _work(project_id: str) -> Subquery:
         pending = (
-            select(func.count(ApprovalRow.id))
-            .where(ApprovalRow.job_id == JobRow.id, ApprovalRow.resolution.is_(None))
+            select(func.count(DecisionRow.id))
+            .where(DecisionRow.job_id == JobRow.id, DecisionRow.resolution.is_(None))
             .scalar_subquery()
         )
         task_count = (
@@ -141,9 +141,9 @@ class ProjectBoardRepository(BaseRepository):
         )
         job_count = await self._session.scalar(select(func.count(JobRow.id)).where(JobRow.project_id == project_id))
         pending_count = await self._session.scalar(
-            select(func.count(ApprovalRow.id))
-            .join(JobRow, JobRow.id == ApprovalRow.job_id)
-            .where(JobRow.project_id == project_id, ApprovalRow.resolution.is_(None))
+            select(func.count(DecisionRow.id))
+            .join(JobRow, JobRow.id == DecisionRow.job_id)
+            .where(JobRow.project_id == project_id, DecisionRow.resolution.is_(None))
         )
         review_count = await self._session.scalar(
             select(func.count(JobRow.id)).where(
@@ -291,21 +291,21 @@ class ProjectBoardRepository(BaseRepository):
             )
         return ProjectBoardPage(items=items, next_cursor=rows[limit - 1]["key"] if len(rows) > limit else None)
 
-    async def approvals(self, project_id: str, *, after: str = "", limit: int = 30) -> ProjectApprovalPage:
+    async def decisions(self, project_id: str, *, after: str = "", limit: int = 30) -> ProjectDecisionPage:
         if not 1 <= limit <= 100:
-            raise StateConflictError("Invalid Project approval page.")
+            raise StateConflictError("Invalid Project decision page.")
         rows = list(
             await self._session.scalars(
-                select(ApprovalRow)
-                .join(JobRow, JobRow.id == ApprovalRow.job_id)
-                .where(JobRow.project_id == project_id, ApprovalRow.resolution.is_(None), ApprovalRow.id > after)
-                .order_by(ApprovalRow.id)
+                select(DecisionRow)
+                .join(JobRow, JobRow.id == DecisionRow.job_id)
+                .where(DecisionRow.project_id == project_id, DecisionRow.resolution.is_(None), DecisionRow.id > after)
+                .order_by(DecisionRow.id)
                 .limit(limit + 1)
             )
         )
-        return ProjectApprovalPage(
+        return ProjectDecisionPage(
             items=[
-                ApprovalResponse.model_validate(ApprovalRepository._to_domain(row), from_attributes=True)
+                DecisionResponse.from_domain(DecisionRepository._to_domain(row))
                 for row in rows[:limit]
             ],
             next_cursor=rows[limit - 1].id if len(rows) > limit else None,

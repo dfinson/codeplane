@@ -42,7 +42,7 @@ from backend.models.api_schemas import (
 )
 from backend.models.domain import JobState, Resolution
 from backend.models.events import TRANSCRIPT_KINDS, EventKind
-from backend.persistence.approval_repo import ApprovalRepository
+from backend.persistence.decision_repo import DecisionRepository
 from backend.persistence.event_repo import EventRepository
 from backend.persistence.story_version_repo import StoryVersionRepository
 from backend.persistence.telemetry_spans_repo import TelemetrySpansRepository
@@ -423,7 +423,7 @@ async def get_job_snapshot(
     svc: FromDishka[JobService],
     session: FromDishka[AsyncSession],
     diff_service: FromDishka[DiffService],
-    approval_repo: FromDishka[ApprovalRepository],
+    decision_repo: FromDishka[DecisionRepository],
     session_factory: FromDishka[async_sessionmaker[AsyncSession]],
 ) -> JobSnapshotResponse:
     """Full state hydration for a single job.
@@ -447,7 +447,7 @@ async def get_job_snapshot(
         progress_preview=progress_preview,
         svc=svc,
         diff_service=diff_service,
-        approval_repo=approval_repo,
+        decision_repo=decision_repo,
         resolve_display=resolve_tool_display,
         resolve_display_full=resolve_tool_display_full,
         job_to_response=lambda j, pp: job_to_response(

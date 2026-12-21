@@ -373,7 +373,7 @@ def test_approval_recovery_and_mcp_cancellation(real_runtime):
     current = [item for item in pending if item["resolution"] is None]
     assert current and all(item["requiresExplicitApproval"] for item in current)
     for item in current:
-        runtime.request("POST", f"/api/approvals/{item['id']}/resolve", json={"resolution": "approved"})
+        runtime.request("POST", f"/api/decisions/{item['id']}/resolve", json={"resolution": "approved"})
     runtime.wait_state(job_id, {"review"})
     restored = runtime.request("GET", f"/api/jobs/{job_id}/snapshot")
     approvals = runtime.request("GET", f"/api/jobs/{job_id}/approvals")["items"]
@@ -390,7 +390,7 @@ def test_approval_recovery_and_mcp_cancellation(real_runtime):
     approval = next(
         item for item in runtime.request("GET", f"/api/jobs/{denied}/approvals")["items"] if item["resolution"] is None
     )
-    runtime.request("POST", f"/api/approvals/{approval['id']}/resolve", json={"resolution": "rejected"})
+    runtime.request("POST", f"/api/decisions/{approval['id']}/resolve", json={"resolution": "rejected"})
     runtime.wait_state(denied, {"failed"})
 
     created = runtime.mcp(

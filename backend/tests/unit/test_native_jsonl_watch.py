@@ -21,7 +21,7 @@ from backend.services.events.event_processor import EventProcessor
 from backend.services.events.tool_pairing import ToolPairing
 from backend.services.ingest._base import TraceForgeIngestBase
 from backend.services.ingest.jsonl_source import MAX_RECORD_BYTES, NativeJsonlSource
-from backend.tests.unit.test_approval_service import session_factory as session_factory
+from backend.tests.unit.test_decision_service import session_factory as session_factory
 
 
 @pytest.fixture(autouse=True)

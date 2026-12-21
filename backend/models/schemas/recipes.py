@@ -337,7 +337,7 @@ class RecipeAgentResult(RecipeModel):
 
 class RecipeHumanResult(RecipeModel):
     kind: Literal["human"] = "human"
-    approval_id: str | None
+    decision_id: str | None
     decision: str | None
     input_checksum: str
 
@@ -354,7 +354,7 @@ class RecipeGateProposal(RecipeModel):
 
 class RecipeGateBinding(RecipeModel):
     attempt_id: str
-    approval_id: str
+    decision_id: str
     input_checksum: str
     proposed_action: str
     next_steps: dict[str, list[str]]
@@ -580,7 +580,7 @@ class RecipeReconcileRequest(RecipeModel):
 
 class RecipeGateDecisionRequest(RecipeModel):
     expected_version: int = Field(ge=1)
-    approval_id: str = Field(min_length=1, max_length=128)
+    decision_id: str = Field(min_length=1, max_length=128)
     input_checksum: str = Field(pattern=r"^[a-f0-9]{64}$")
     decision: Literal["approved", "rejected"]
     outputs: dict[str, JsonValue] = Field(default_factory=dict, max_length=64)

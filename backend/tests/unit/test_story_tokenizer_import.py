@@ -21,7 +21,7 @@ from fastapi import FastAPI
 from sqlalchemy import update
 
 from backend.models.db import JobRow, TrailNodeRow
-from backend.tests.unit.test_approval_service import session_factory as session_factory
+from backend.tests.unit.test_decision_service import session_factory as session_factory
 
 
 def _assert_worker_exited(pid: int) -> None:

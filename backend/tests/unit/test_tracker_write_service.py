@@ -14,7 +14,7 @@ import pytest
 from backend.models.db import CredentialRow, JobRow, ProjectRow, TrackerLinkRow
 from backend.models.domain import StateConflictError
 from backend.persistence import database
-from backend.services.job.approval_service import ApprovalService
+from backend.services.job.decision_service import DecisionService
 from backend.services.tracker_adapter import TrackerAdapterError
 from backend.services.tracker_write_service import (
     TrackerWriteAction,
@@ -87,23 +87,23 @@ async def session_factory(tmp_path, monkeypatch) -> AsyncGenerator[async_session
 
 
 @pytest.fixture
-def approval_service(session_factory: async_sessionmaker[AsyncSession]) -> ApprovalService:
-    return ApprovalService(session_factory)
+def decision_service(session_factory: async_sessionmaker[AsyncSession]) -> DecisionService:
+    return DecisionService(session_factory)
 
 
 @pytest.fixture
-async def tracker_write_service(approval_service: ApprovalService, session_factory):
-    service = TrackerWriteService(approval_service, session_factory=session_factory)
+async def tracker_write_service(decision_service: DecisionService, session_factory):
+    service = TrackerWriteService(decision_service, session_factory=session_factory)
     try:
         yield service
     finally:
         await service.close()
 
 
-async def _pending_approval(approval_service: ApprovalService):
+async def _pending_approval(decision_service: DecisionService):
     async with asyncio.timeout(3):
         while True:
-            pending = await approval_service.list_pending("job-1")
+            pending = await decision_service.list_pending("job-1")
             if pending:
                 return pending[0]
             await asyncio.sleep(0.01)
@@ -122,7 +122,7 @@ async def _execution(service, request, dispatch, **kwargs):
 
 @pytest.mark.asyncio
 async def test_rejected_write_uses_existing_approval_and_is_never_dispatched(
-    approval_service: ApprovalService,
+    decision_service: DecisionService,
     tracker_write_service: TrackerWriteService,
 ) -> None:
     request = TrackerWriteRequest(
@@ -134,7 +134,7 @@ async def test_rejected_write_uses_existing_approval_and_is_never_dispatched(
     dispatch = AsyncMock(return_value=None)
 
     async with _execution(tracker_write_service, request, dispatch) as execution:
-        approval = await _pending_approval(approval_service)
+        approval = await _pending_approval(decision_service)
 
         assert approval.requires_explicit_approval is True
         assert approval.description == "Comment on tracker ticket acme/shop#42?"
@@ -159,20 +159,20 @@ async def test_rejected_write_uses_existing_approval_and_is_never_dispatched(
         }
         assert operation.state == "awaiting_approval"
 
-        await approval_service.resolve(approval.id, "rejected")
+        await decision_service.resolve(approval.id, "rejected")
         outcome = await asyncio.wait_for(execution, 3)
 
     assert outcome.state == TrackerWriteState.rejected
     persisted = await tracker_write_service.get_operation(outcome.operation_id)
     assert persisted.state == "rejected"
-    assert persisted.approval_ref == approval.id
-    assert persisted.approval_snapshot.resolution == "rejected"
+    assert persisted.decision_ref == approval.id
+    assert persisted.decision_snapshot.resolution == "rejected"
     dispatch.assert_not_awaited()
 
 
 @pytest.mark.asyncio
 async def test_approved_write_is_dispatched_once(
-    approval_service: ApprovalService,
+    decision_service: DecisionService,
     tracker_write_service: TrackerWriteService,
 ) -> None:
     request = TrackerWriteRequest(
@@ -184,8 +184,8 @@ async def test_approved_write_is_dispatched_once(
     dispatch = AsyncMock(return_value={"http_status": 200, "id": "42"})
 
     async with _execution(tracker_write_service, request, dispatch) as execution:
-        approval = await _pending_approval(approval_service)
-        await approval_service.resolve(approval.id, "approved")
+        approval = await _pending_approval(decision_service)
+        await decision_service.resolve(approval.id, "approved")
         outcome = await asyncio.wait_for(execution, 3)
 
     assert outcome.state == TrackerWriteState.applied
@@ -195,7 +195,7 @@ async def test_approved_write_is_dispatched_once(
     assert persisted.state == "applied"
     assert persisted.provider_receipt.id == "42"
     assert persisted.provider_receipt.http_status == 200
-    assert persisted.approval_snapshot.resolution == "approved"
+    assert persisted.decision_snapshot.resolution == "approved"
     assert persisted.dispatch_started_at is not None
     assert persisted.completed_at is not None
     dispatch.assert_awaited_once_with(request)
@@ -203,7 +203,7 @@ async def test_approved_write_is_dispatched_once(
 
 @pytest.mark.asyncio
 async def test_blanket_job_trust_cannot_auto_approve_tracker_write(
-    approval_service: ApprovalService,
+    decision_service: DecisionService,
     tracker_write_service: TrackerWriteService,
 ) -> None:
     request = TrackerWriteRequest(
@@ -215,20 +215,20 @@ async def test_blanket_job_trust_cannot_auto_approve_tracker_write(
     dispatch = AsyncMock(return_value=None)
 
     async with _execution(tracker_write_service, request, dispatch) as execution:
-        approval = await _pending_approval(approval_service)
+        approval = await _pending_approval(decision_service)
 
-        assert await approval_service.trust_job("job-1") == 0
+        assert await decision_service.trust_job("job-1") == 0
         assert not execution.done()
-        assert (await approval_service.get(approval.id)).resolution is None
+        assert (await decision_service.get(approval.id)).resolution is None
 
-        await approval_service.resolve(approval.id, "rejected")
+        await decision_service.resolve(approval.id, "rejected")
         assert (await asyncio.wait_for(execution, 3)).state == TrackerWriteState.rejected
     dispatch.assert_not_awaited()
 
 
 @pytest.mark.asyncio
 async def test_provider_failure_is_reported_as_failed(
-    approval_service: ApprovalService,
+    decision_service: DecisionService,
     tracker_write_service: TrackerWriteService,
 ) -> None:
     request = TrackerWriteRequest(
@@ -240,8 +240,8 @@ async def test_provider_failure_is_reported_as_failed(
     dispatch = AsyncMock(side_effect=TrackerAdapterError("provider refused", code="provider_rejected"))
 
     async with _execution(tracker_write_service, request, dispatch) as execution:
-        approval = await _pending_approval(approval_service)
-        await approval_service.resolve(approval.id, "approved")
+        approval = await _pending_approval(decision_service)
+        await decision_service.resolve(approval.id, "approved")
         outcome = await asyncio.wait_for(execution, 3)
 
     assert outcome.state == TrackerWriteState.failed
@@ -255,14 +255,14 @@ async def test_provider_failure_is_reported_as_failed(
 
 
 async def test_untyped_postdispatch_failure_is_persisted_as_uncertain(
-    approval_service: ApprovalService,
+    decision_service: DecisionService,
     tracker_write_service: TrackerWriteService,
 ) -> None:
     request = TrackerWriteRequest("link-1", "acme/shop#42", TrackerWriteAction.comment, "  Exact body.\n")
     dispatch = AsyncMock(side_effect=RuntimeError("provider outcome unknown"))
     async with _execution(tracker_write_service, request, dispatch) as execution:
-        approval = await _pending_approval(approval_service)
-        await approval_service.resolve(approval.id, "approved")
+        approval = await _pending_approval(decision_service)
+        await decision_service.resolve(approval.id, "approved")
         outcome = await asyncio.wait_for(execution, 3)
     assert outcome.state == TrackerWriteState.uncertain
     assert not outcome.applied
@@ -275,7 +275,7 @@ async def test_untyped_postdispatch_failure_is_persisted_as_uncertain(
 
 
 async def test_repeated_caller_identity_reuses_operation_and_approval(
-    approval_service: ApprovalService,
+    decision_service: DecisionService,
     tracker_write_service: TrackerWriteService,
 ) -> None:
     request = TrackerWriteRequest("link-1", "acme/shop#42", TrackerWriteAction.comment, "Same request")
@@ -286,8 +286,8 @@ async def test_repeated_caller_identity_reuses_operation_and_approval(
         dispatch,
         source_key="mcp:job-1:request-1",
     ) as execution:
-        approval = await _pending_approval(approval_service)
-        await approval_service.resolve(approval.id, "approved")
+        approval = await _pending_approval(decision_service)
+        await decision_service.resolve(approval.id, "approved")
         original = await asyncio.wait_for(execution, 3)
     replay = await tracker_write_service.execute(
         "job-1",
@@ -297,7 +297,7 @@ async def test_repeated_caller_identity_reuses_operation_and_approval(
     )
     assert replay.operation_id == original.operation_id
     assert replay.applied
-    assert len(await approval_service.list_for_job("job-1")) == 1
+    assert len(await decision_service.list_for_job("job-1")) == 1
     assert len(await tracker_write_service.list_operations("proj-1", job_ref="job-1")) == 1
     with pytest.raises(StateConflictError, match="another request"):
         await tracker_write_service.execute(
@@ -309,11 +309,11 @@ async def test_repeated_caller_identity_reuses_operation_and_approval(
     dispatch.assert_awaited_once_with(request)
 
 
-async def test_unconfigured_service_cannot_dispatch_ephemerally(approval_service: ApprovalService) -> None:
-    service = TrackerWriteService(approval_service)
+async def test_unconfigured_service_cannot_dispatch_ephemerally(decision_service: DecisionService) -> None:
+    service = TrackerWriteService(decision_service)
     request = TrackerWriteRequest("link-1", "acme/shop#42", TrackerWriteAction.comment, "No outbox")
     dispatch = AsyncMock()
     with pytest.raises(RuntimeError, match="session factory"):
         await service.execute("job-1", request, dispatch)
     dispatch.assert_not_awaited()
-    assert await approval_service.list_for_job("job-1") == []
+    assert await decision_service.list_for_job("job-1") == []

@@ -27,10 +27,10 @@ if TYPE_CHECKING:
 from backend import __version__
 from backend.api import (
     analytics,
-    approvals,
     artifacts,
     chats,
     credentials,
+    decisions,
     events,
     external_gate,
     health,
@@ -55,15 +55,16 @@ from backend.api import (
     terminal,
     tracker_links,
     trail,
+    ui_session,
     utility_sessions,
     voice,
     workspace,
 )
 from backend.lifespan import lifespan
 from backend.models.domain import (
-    ApprovalAlreadyResolvedError,
-    ApprovalNotFoundError,
     CodePlaneError,
+    DecisionAlreadyResolvedError,
+    DecisionNotFoundError,
     InvalidStateTransitionError,
     JobNotFoundError,
     ProjectNotFoundError,
@@ -142,7 +143,7 @@ def _configure_middleware(
             allow_origins=origins,
             allow_credentials=True,
             allow_methods=["GET", "POST", "PUT", "DELETE", "PATCH"],
-            allow_headers=["Content-Type", "Authorization", "Last-Event-ID"],
+            allow_headers=["Content-Type", "Authorization", "Last-Event-ID", "X-CSRF-Token"],
         )
 
     # --- Security headers middleware ---
@@ -219,7 +220,8 @@ def _register_routes(app: FastAPI) -> None:
     app.include_router(job_telemetry.router, prefix="/api")
     app.include_router(utility_sessions.router, prefix="/api")
     app.include_router(events.router, prefix="/api")
-    app.include_router(approvals.router, prefix="/api")
+    app.include_router(decisions.router, prefix="/api")
+    app.include_router(ui_session.router, prefix="/api")
     app.include_router(hooks.router, prefix="/api")
     app.include_router(artifacts.router, prefix="/api")
     app.include_router(workspace.router, prefix="/api")
@@ -289,12 +291,12 @@ def _register_domain_exception_handlers(app: FastAPI) -> None:
     async def _repo_already_assigned(request: Request, exc: RepoAlreadyAssignedError) -> JSONResponse:
         return JSONResponse(status_code=409, content={"detail": str(exc)})
 
-    @app.exception_handler(ApprovalNotFoundError)
-    async def _approval_not_found(request: Request, exc: ApprovalNotFoundError) -> JSONResponse:
+    @app.exception_handler(DecisionNotFoundError)
+    async def _decision_not_found(request: Request, exc: DecisionNotFoundError) -> JSONResponse:
         return JSONResponse(status_code=404, content={"detail": str(exc)})
 
-    @app.exception_handler(ApprovalAlreadyResolvedError)
-    async def _approval_already_resolved(request: Request, exc: ApprovalAlreadyResolvedError) -> JSONResponse:
+    @app.exception_handler(DecisionAlreadyResolvedError)
+    async def _decision_already_resolved(request: Request, exc: DecisionAlreadyResolvedError) -> JSONResponse:
         return JSONResponse(status_code=409, content={"detail": str(exc)})
 
     @app.exception_handler(SDKModelMismatchError)
@@ -327,6 +329,9 @@ def _mount_spa_fallback(app: FastAPI) -> None:
 
     from starlette.responses import FileResponse
 
+    from backend.services.auth.middleware import _is_https_request
+    from backend.services.auth.principals import issue_ui_session
+
     _index_html = str(_FRONTEND_DIR / "index.html")
     _no_cache_headers = {
         "Cache-Control": "no-store, no-cache, must-revalidate",
@@ -346,7 +351,9 @@ def _mount_spa_fallback(app: FastAPI) -> None:
             candidate = _FRONTEND_DIR / path.lstrip("/")
             if candidate.is_file():
                 return FileResponse(str(candidate))
-            return FileResponse(_index_html, headers=_no_cache_headers)
+            index = FileResponse(_index_html, headers=_no_cache_headers)
+            issue_ui_session(request, index, secure=_is_https_request(request))
+            return index
         return JSONResponse({"detail": "Not found"}, status_code=404)
 
     app.mount("/assets", StaticFiles(directory=str(_FRONTEND_DIR / "assets")), name="static-assets")

@@ -13,7 +13,7 @@ from backend.models.usage import UsageAmount
 from backend.persistence.event_repo import EventRepository
 from backend.persistence.telemetry_analytics_repo import TelemetryAnalyticsRepository
 from backend.persistence.telemetry_summary_repo import TelemetrySummaryRepository
-from backend.tests.unit.test_approval_service import session_factory as session_factory
+from backend.tests.unit.test_decision_service import session_factory as session_factory
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable

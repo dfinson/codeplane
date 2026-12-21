@@ -24,7 +24,7 @@ from backend.services.events.export_binding import ExportBinding, ExportDestinat
 from backend.services.events.export_pipeline import MetadataExportPipeline
 from backend.services.events.export_status import ExportDropReason
 from backend.services.events.optional_export import OptionalExportOwner
-from backend.tests.unit.test_approval_service import session_factory as session_factory
+from backend.tests.unit.test_decision_service import session_factory as session_factory
 
 ExportTraceServiceRequest = import_module(
     "opentelemetry.proto.collector.trace.v1.trace_service_pb2"

@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from backend.models.domain import ApprovalResolution
+from backend.models.domain import DecisionResolution
 from backend.models.events import EventKind, SessionEvent
 from backend.models.execution_contracts import ExecutionContract, ImplementationPin
 from backend.persistence.execution_contract_repo import ExecutionContractRepository
@@ -18,10 +18,10 @@ from backend.services.action_policy.authority import PolicyAuthority
 from backend.services.action_policy.classifier import Action, ActionKind, Preset, RepoPolicy
 from backend.services.adapters.contracts import ExecutionIdentity
 from backend.services.events.event_bus import EventBus
-from backend.services.job.approval_service import ApprovalService
+from backend.services.job.decision_service import DecisionService
 from backend.services.runtime.execution_contracts import ExecutionContracts
 from backend.tests.governance_db import application_db
-from backend.tests.unit.test_approval_service import session_factory as session_factory
+from backend.tests.unit.test_decision_service import session_factory as session_factory
 
 
 async def _services(tmp_path, session_factory):
@@ -45,7 +45,7 @@ async def _services(tmp_path, session_factory):
     await ledger.initialize()
     audit = GovernanceAudit(tmp_path / "audit", ledger)
     await audit.initialize()
-    approvals, events = ApprovalService(session_factory), EventBus()
+    approvals, events = DecisionService(session_factory), EventBus()
     provider = SimpleNamespace(complete=AsyncMock())
     assessments = AssessmentService()
     authority = PolicyAuthority(
@@ -85,9 +85,9 @@ async def test_known_read_records_real_agt_decision_before_permission_release(tm
 @pytest.mark.parametrize(
     "resolution,current,allowed",
     [
-        (ApprovalResolution.approved, True, True),
-        (ApprovalResolution.rejected, True, False),
-        (ApprovalResolution.approved, False, False),
+        (DecisionResolution.approved, True, True),
+        (DecisionResolution.rejected, True, False),
+        (DecisionResolution.approved, False, False),
     ],
 )
 @pytest.mark.parametrize("command", ["git reset --hard HEAD", "env LANG=C git -C . merge topic"])
@@ -240,7 +240,7 @@ async def test_soft_ceiling_uses_monitor_but_does_not_create_monitor_grants(tmp_
         if verdict == "escalate":
             await asyncio.wait_for(requested.wait(), 2)
             (approval,) = await approvals.list_pending("job-1")
-            await approvals.resolve(approval.id, ApprovalResolution.rejected)
+            await approvals.resolve(approval.id, DecisionResolution.rejected)
         result = await asyncio.wait_for(pending, 2)
         assert result.proceed is (verdict == "approve")
         assert result.decision.reason_code == "cp_usd_ceiling"
@@ -351,7 +351,7 @@ async def test_grants_and_monitor_cannot_bypass_individual_or_locked_routes(tmp_
         assert approval.requires_explicit_approval
         await approvals.trust_job("job-1")
         assert not pending.done()
-        await approvals.resolve(approval.id, ApprovalResolution.rejected)
+        await approvals.resolve(approval.id, DecisionResolution.rejected)
         assert not (await asyncio.wait_for(pending, 2)).proceed
         monitor.assert_not_awaited()
     finally:
@@ -475,7 +475,7 @@ async def test_unused_grant_expiry_does_not_invalidate_indefinite_explicit_appro
         await asyncio.wait_for(requested.wait(), 2)
         clock[0] += timedelta(days=2)
         (approval,) = await approvals.list_pending("job-1")
-        await approvals.resolve(approval.id, ApprovalResolution.approved)
+        await approvals.resolve(approval.id, DecisionResolution.approved)
         result = await asyncio.wait_for(task, 2)
         assert result.proceed and result.consumed_grants == ()
         assert await authority.commit_authorization(result, is_current=AsyncMock(return_value=True))

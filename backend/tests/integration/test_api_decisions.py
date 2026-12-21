@@ -1,9 +1,9 @@
 """Integration tests for the approvals and messages API endpoints.
 
 Exercises:
-  GET  /api/jobs/{job_id}/approvals
-  POST /api/approvals/{approval_id}/resolve
-  POST /api/jobs/{job_id}/approvals/trust
+  GET  /api/jobs/{job_id}/decisions
+  POST /api/decisions/{decision_id}/resolve
+  POST /api/jobs/{job_id}/decisions/trust
   POST /api/jobs/{job_id}/messages
 """
 
@@ -26,7 +26,7 @@ if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
     from backend.models.domain import Job
-    from backend.services.job.approval_service import ApprovalService
+    from backend.services.job.decision_service import DecisionService
 
     from .conftest import SeedJobFn
 
@@ -40,7 +40,7 @@ class TestRuntimeContract:
     async def test_native_message_uses_source_aware_runtime_command(self):
         from unittest.mock import AsyncMock
 
-        from backend.api.approvals import send_message
+        from backend.api.decisions import send_message
         from backend.models.api_schemas import SendMessageRequest
         from backend.tests.unit.conftest import make_job
 
@@ -55,12 +55,12 @@ class TestRuntimeContract:
 
 
 class TestListApprovals:
-    """GET /api/jobs/{job_id}/approvals"""
+    """GET /api/jobs/{job_id}/decisions"""
 
     @pytest.mark.asyncio
     async def test_empty_when_no_approvals_exist(self, client: AsyncClient, seed_job: SeedJobFn) -> None:
         job_id = await seed_job()
-        resp = await client.get(f"/api/jobs/{job_id}/approvals")
+        resp = await client.get(f"/api/jobs/{job_id}/decisions")
         assert resp.status_code == 200
         assert resp.json() == {"items": []}
 
@@ -69,13 +69,13 @@ class TestListApprovals:
         self,
         client: AsyncClient,
         seed_job: SeedJobFn,
-        approval_service: ApprovalService,
+        decision_service: DecisionService,
     ) -> None:
         job_id = await seed_job()
-        a1 = await approval_service.create_request(job_id, "Deploy to prod?")
-        a2 = await approval_service.create_request(job_id, "Scale workers?")
+        a1 = await decision_service.create_request(job_id, "Deploy to prod?")
+        a2 = await decision_service.create_request(job_id, "Scale workers?")
 
-        resp = await client.get(f"/api/jobs/{job_id}/approvals")
+        resp = await client.get(f"/api/jobs/{job_id}/decisions")
         assert resp.status_code == 200
         data = resp.json()["items"]
         assert len(data) == 2
@@ -87,12 +87,12 @@ class TestListApprovals:
         self,
         client: AsyncClient,
         seed_job: SeedJobFn,
-        approval_service: ApprovalService,
+        decision_service: DecisionService,
     ) -> None:
         job_id = await seed_job()
-        await approval_service.create_request(job_id, "Check permissions?")
+        await decision_service.create_request(job_id, "Check permissions?")
 
-        resp = await client.get(f"/api/jobs/{job_id}/approvals")
+        resp = await client.get(f"/api/jobs/{job_id}/decisions")
         item = resp.json()["items"][0]
         assert item["jobId"] == job_id
         assert item["description"] == "Check permissions?"
@@ -106,14 +106,14 @@ class TestListApprovals:
         self,
         client: AsyncClient,
         seed_job: SeedJobFn,
-        approval_service: ApprovalService,
+        decision_service: DecisionService,
     ) -> None:
         job_a = await seed_job()
         job_b = await seed_job()
-        await approval_service.create_request(job_a, "Job A approval")
-        await approval_service.create_request(job_b, "Job B approval")
+        await decision_service.create_request(job_a, "Job A approval")
+        await decision_service.create_request(job_b, "Job B approval")
 
-        resp = await client.get(f"/api/jobs/{job_a}/approvals")
+        resp = await client.get(f"/api/jobs/{job_a}/decisions")
         data = resp.json()["items"]
         assert len(data) == 1
         assert data[0]["description"] == "Job A approval"
@@ -125,20 +125,20 @@ class TestListApprovals:
 
 
 class TestResolveApproval:
-    """POST /api/approvals/{approval_id}/resolve"""
+    """POST /api/decisions/{decision_id}/resolve"""
 
     @pytest.mark.asyncio
     async def test_approve(
         self,
         client: AsyncClient,
         seed_job: SeedJobFn,
-        approval_service: ApprovalService,
+        decision_service: DecisionService,
     ) -> None:
         job_id = await seed_job()
-        approval = await approval_service.create_request(job_id, "Proceed?")
+        approval = await decision_service.create_request(job_id, "Proceed?")
 
         resp = await client.post(
-            f"/api/approvals/{approval.id}/resolve",
+            f"/api/decisions/{approval.id}/resolve",
             json={"resolution": "approved"},
         )
         assert resp.status_code == 200
@@ -151,13 +151,13 @@ class TestResolveApproval:
         self,
         client: AsyncClient,
         seed_job: SeedJobFn,
-        approval_service: ApprovalService,
+        decision_service: DecisionService,
     ) -> None:
         job_id = await seed_job()
-        approval = await approval_service.create_request(job_id, "Proceed?")
+        approval = await decision_service.create_request(job_id, "Proceed?")
 
         resp = await client.post(
-            f"/api/approvals/{approval.id}/resolve",
+            f"/api/decisions/{approval.id}/resolve",
             json={"resolution": "rejected"},
         )
         assert resp.status_code == 200
@@ -168,14 +168,14 @@ class TestResolveApproval:
         self,
         client: AsyncClient,
         seed_job: SeedJobFn,
-        approval_service: ApprovalService,
+        decision_service: DecisionService,
     ) -> None:
         job_id = await seed_job()
-        approval = await approval_service.create_request(job_id, "Proceed?")
-        await approval_service.resolve(approval.id, "approved")
+        approval = await decision_service.create_request(job_id, "Proceed?")
+        await decision_service.resolve(approval.id, "approved")
 
         resp = await client.post(
-            f"/api/approvals/{approval.id}/resolve",
+            f"/api/decisions/{approval.id}/resolve",
             json={"resolution": "rejected"},
         )
         assert resp.status_code == 409
@@ -183,7 +183,7 @@ class TestResolveApproval:
     @pytest.mark.asyncio
     async def test_nonexistent_approval_returns_404(self, client: AsyncClient) -> None:
         resp = await client.post(
-            "/api/approvals/does-not-exist/resolve",
+            "/api/decisions/does-not-exist/resolve",
             json={"resolution": "approved"},
         )
         assert resp.status_code == 404
@@ -193,13 +193,13 @@ class TestResolveApproval:
         self,
         client: AsyncClient,
         seed_job: SeedJobFn,
-        approval_service: ApprovalService,
+        decision_service: DecisionService,
     ) -> None:
         job_id = await seed_job()
-        approval = await approval_service.create_request(job_id, "Proceed?")
+        approval = await decision_service.create_request(job_id, "Proceed?")
 
         resp = await client.post(
-            f"/api/approvals/{approval.id}/resolve",
+            f"/api/decisions/{approval.id}/resolve",
             json={"resolution": "maybe"},
         )
         assert resp.status_code == 422
@@ -209,7 +209,7 @@ class TestResolveApproval:
         self,
         client: AsyncClient,
         session_factory: async_sessionmaker[AsyncSession],
-        approval_service: ApprovalService,
+        decision_service: DecisionService,
         mock_runtime_service: AsyncMock,
         tmp_path: object,
         monkeypatch: pytest.MonkeyPatch,
@@ -265,7 +265,7 @@ class TestResolveApproval:
             await session.commit()
             dependent_link = created[0]
 
-        approval = await approval_service.create_request(
+        approval = await decision_service.create_request(
             job_id, "Ready to spawn", proposed_action=f"spawn_task:{dependent_link.id}"
         )
 
@@ -282,7 +282,7 @@ class TestResolveApproval:
         mock_runtime_service.setup_and_start.side_effect = observe_persisted_spawn
 
         resp = await client.post(
-            f"/api/approvals/{approval.id}/resolve",
+            f"/api/decisions/{approval.id}/resolve",
             json={"resolution": "approved"},
         )
         assert resp.status_code == 200
@@ -300,7 +300,7 @@ class TestResolveApproval:
     async def test_spawn_failure_returns_recorded_approval_with_spawn_error(
         self,
         client: AsyncClient,
-        approval_service: ApprovalService,
+        decision_service: DecisionService,
         mock_runtime_service: AsyncMock,
         seed_job: SeedJobFn,
         monkeypatch: pytest.MonkeyPatch,
@@ -312,9 +312,9 @@ class TestResolveApproval:
 
         monkeypatch.setattr(RecipeService, "spawn_approved_task_link", boom)
         job_id = await seed_job()
-        approval = await approval_service.create_request(job_id, "Ready to spawn", proposed_action="spawn_task:tl-x")
+        approval = await decision_service.create_request(job_id, "Ready to spawn", proposed_action="spawn_task:tl-x")
 
-        resp = await client.post(f"/api/approvals/{approval.id}/resolve", json={"resolution": "approved"})
+        resp = await client.post(f"/api/decisions/{approval.id}/resolve", json={"resolution": "approved"})
 
         assert resp.status_code == 200
         body = resp.json()
@@ -322,14 +322,14 @@ class TestResolveApproval:
         assert "worktree busy" in body["spawnError"]
         assert body["spawnedJobId"] is None
         mock_runtime_service.setup_and_start.assert_not_awaited()
-        assert (await approval_service.get(approval.id)).resolution == "approved"
+        assert (await decision_service.get(approval.id)).resolution == "approved"
 
     @pytest.mark.asyncio
     async def test_rejecting_gated_spawn_task_link_never_spawns(
         self,
         client: AsyncClient,
         session_factory: async_sessionmaker[AsyncSession],
-        approval_service: ApprovalService,
+        decision_service: DecisionService,
         mock_runtime_service: AsyncMock,
         seed_job: SeedJobFn,
         tmp_path: object,
@@ -360,12 +360,12 @@ class TestResolveApproval:
             await session.commit()
             dependent_link = created[0]
 
-        approval = await approval_service.create_request(
+        approval = await decision_service.create_request(
             job_id, "Ready to spawn", proposed_action=f"spawn_task:{dependent_link.id}"
         )
 
         resp = await client.post(
-            f"/api/approvals/{approval.id}/resolve",
+            f"/api/decisions/{approval.id}/resolve",
             json={"resolution": "rejected"},
         )
         assert resp.status_code == 200
@@ -384,27 +384,27 @@ class TestResolveApproval:
 
 
 class TestTrustJob:
-    """POST /api/jobs/{job_id}/approvals/trust"""
+    """POST /api/jobs/{job_id}/decisions/trust"""
 
     @pytest.mark.asyncio
     async def test_resolves_all_pending_approvals(
         self,
         client: AsyncClient,
         seed_job: SeedJobFn,
-        approval_service: ApprovalService,
+        decision_service: DecisionService,
     ) -> None:
         job_id = await seed_job()
-        await approval_service.create_request(job_id, "First?")
-        await approval_service.create_request(job_id, "Second?")
+        await decision_service.create_request(job_id, "First?")
+        await decision_service.create_request(job_id, "Second?")
 
-        resp = await client.post(f"/api/jobs/{job_id}/approvals/trust")
+        resp = await client.post(f"/api/jobs/{job_id}/decisions/trust")
         assert resp.status_code == 200
         assert resp.json()["resolved"] == 2
 
     @pytest.mark.asyncio
     async def test_returns_zero_when_no_pending(self, client: AsyncClient, seed_job: SeedJobFn) -> None:
         job_id = await seed_job()
-        resp = await client.post(f"/api/jobs/{job_id}/approvals/trust")
+        resp = await client.post(f"/api/jobs/{job_id}/decisions/trust")
         assert resp.status_code == 200
         assert resp.json()["resolved"] == 0
 
@@ -413,13 +413,13 @@ class TestTrustJob:
         self,
         client: AsyncClient,
         seed_job: SeedJobFn,
-        approval_service: ApprovalService,
+        decision_service: DecisionService,
     ) -> None:
         job_id = await seed_job()
-        approval = await approval_service.create_request(job_id, "Already handled")
-        await approval_service.resolve(approval.id, "rejected")
+        approval = await decision_service.create_request(job_id, "Already handled")
+        await decision_service.resolve(approval.id, "rejected")
 
-        resp = await client.post(f"/api/jobs/{job_id}/approvals/trust")
+        resp = await client.post(f"/api/jobs/{job_id}/decisions/trust")
         assert resp.status_code == 200
         assert resp.json()["resolved"] == 0
 

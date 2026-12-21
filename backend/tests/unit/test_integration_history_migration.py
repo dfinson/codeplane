@@ -6,7 +6,7 @@ from sqlalchemy import create_engine, inspect
 from sqlalchemy.exc import IntegrityError
 
 from alembic import command
-from backend.models.db import ApprovalRow, ProjectRow
+from backend.models.db import DecisionRow, ProjectRow
 
 
 def test_0077_retains_job_approval_and_recipe_history_and_only_relaxes_observations(tmp_path) -> None:
@@ -34,7 +34,7 @@ def test_0077_retains_job_approval_and_recipe_history_and_only_relaxes_observati
                 (now, now),
             )
             connection.execute(
-                ApprovalRow.__table__.insert().values(
+                DecisionRow.__table__.insert().values(
                     id="approval",
                     job_id="job",
                     description="Retain pending approval",

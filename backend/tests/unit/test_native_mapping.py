@@ -11,7 +11,7 @@ import pytest
 
 from backend.persistence.event_repo import EventRepository
 from backend.services.ingest.mapping import NativeMappingDecoder, resolve_mapping_path
-from backend.tests.unit.test_approval_service import session_factory as session_factory
+from backend.tests.unit.test_decision_service import session_factory as session_factory
 
 ANCHOR = datetime(2026, 1, 2, tzinfo=UTC)
 

@@ -11,7 +11,7 @@ from backend.models.session_event import EventMetadata, SessionEvent
 if TYPE_CHECKING:
     from backend.models.api_schemas import ExecutionPhase
     from backend.models.domain import (
-        ApprovalResolution,
+        DecisionResolution,
         GitMergeOutcome,
         JobState,
         Resolution,
@@ -276,7 +276,7 @@ class ApprovalRequestedPayloadDict(_BasePayload, total=False):
 
 class ApprovalResolvedPayloadDict(_BasePayload, total=False):
     approval_id: str
-    resolution: ApprovalResolution
+    resolution: DecisionResolution
     timestamp: str
 
 

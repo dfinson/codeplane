@@ -179,8 +179,8 @@ class RuntimeTelemetry:
         from backend.persistence.database import serialized_write
 
         async with serialized_write(self._session_factory) as session:
-            from backend.persistence.approval_repo import ApprovalRepository
             from backend.persistence.artifact_repo import ArtifactRepository
+            from backend.persistence.decision_repo import DecisionRepository
             from backend.persistence.event_repo import EventRepository
             from backend.persistence.telemetry_summary_repo import TelemetrySummaryRepository
             from backend.services.artifacts.artifact_service import ArtifactService
@@ -202,7 +202,7 @@ class RuntimeTelemetry:
             if latest_steps:
                 await artifact_svc.store_agent_plan(job_id, list(latest_steps.values()), slug=slug)
 
-            approvals = await ApprovalRepository(session).list_for_job(job_id)
+            approvals = await DecisionRepository(session).list_for_job(job_id)
             if approvals:
                 approval_dicts = [
                     {

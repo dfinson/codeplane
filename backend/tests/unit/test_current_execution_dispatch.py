@@ -11,9 +11,9 @@ import pytest
 from backend.config import CPLConfig
 from backend.services.completers import copilot_steer
 from backend.services.events.event_bus import EventBus
-from backend.services.job.approval_service import ApprovalService
+from backend.services.job.decision_service import DecisionService
 from backend.services.runtime import RuntimeService
-from backend.tests.unit.test_approval_service import session_factory as _source_factory
+from backend.tests.unit.test_decision_service import session_factory as _source_factory
 from backend.tests.unit.test_ingest_sources import _OTHER_TASK_ID
 from backend.tests.unit.test_ingest_sources import native_control_stack as native_control_stack
 
@@ -21,13 +21,13 @@ session_factory = _source_factory
 
 
 def _live_runtime(session_factory):
-    approvals = ApprovalService(session_factory)
+    approvals = DecisionService(session_factory)
     runtime = RuntimeService(
         session_factory=session_factory,
         event_bus=EventBus(),
         adapter_registry=MagicMock(),
         config=CPLConfig(),
-        approval_service=approvals,
+        decision_service=approvals,
     )
     handle = SimpleNamespace(session_id="sdk-fixture", send_message=AsyncMock(), resume_tools=MagicMock())
     runtime._agent_sessions["job-1"] = handle

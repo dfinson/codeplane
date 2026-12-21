@@ -33,7 +33,7 @@ class TrackerProviderReceipt(CamelModel):
     http_status: int | None = None
 
 
-class TrackerApprovalSnapshot(CamelModel):
+class TrackerDecisionSnapshot(CamelModel):
     id: str
     job_id: str
     description: str
@@ -72,9 +72,9 @@ class TrackerOperationResponse(CamelModel):
     target_kind: TrackerTargetKind
     value: str
     normalized_value: str | None
-    approval_id: str | None = None
-    approval_ref: str | None = None
-    approval_snapshot: TrackerApprovalSnapshot | None = None
+    decision_id: str | None = None
+    decision_ref: str | None = None
+    decision_snapshot: TrackerDecisionSnapshot | None = None
     state: TrackerOperationState
     claim_token: str | None = None
     claim_expires_at: datetime | None = None

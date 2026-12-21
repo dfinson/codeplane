@@ -12,14 +12,14 @@ if TYPE_CHECKING:
 
 import structlog
 
-from backend.models.api_schemas import ApprovalResponse, SnapshotPayload
+from backend.models.api_schemas import DecisionResponse, SnapshotPayload
 from backend.models.events import TRANSCRIPT_KINDS, EventKind, SessionEvent
 from backend.services.events.observation import allows_observation_notification
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-    from backend.persistence.approval_repo import ApprovalRepository
+    from backend.persistence.decision_repo import DecisionRepository
     from backend.persistence.event_repo import EventRepository
     from backend.persistence.job_repo import JobRepository
 
@@ -254,27 +254,15 @@ class SSEManager:
 
     @staticmethod
     async def _fetch_pending_approvals(
-        approval_repo: ApprovalRepository | None,
+        decision_repo: DecisionRepository | None,
         job_id: str | None,
-    ) -> list[ApprovalResponse]:
+    ) -> list[DecisionResponse]:
         """Fetch pending approvals from the database for snapshot payloads."""
-        if approval_repo is None:
+        if decision_repo is None:
             return []
 
-        pending = await approval_repo.list_pending(job_id=job_id)
-        return [
-            ApprovalResponse(
-                id=a.id,
-                job_id=a.job_id,
-                description=a.description,
-                proposed_action=a.proposed_action,
-                requested_at=a.requested_at,
-                resolved_at=a.resolved_at,
-                resolution=a.resolution,
-                requires_explicit_approval=a.requires_explicit_approval,
-            )
-            for a in pending
-        ]
+        pending = await decision_repo.list_pending(job_id=job_id)
+        return [DecisionResponse.from_domain(a) for a in pending]
 
     async def replay_events(
         self,
@@ -282,7 +270,7 @@ class SSEManager:
         event_repo: EventRepository,
         job_repo: JobRepository,
         last_event_id: int,
-        approval_repo: ApprovalRepository | None = None,
+        decision_repo: DecisionRepository | None = None,
         session: AsyncSession | None = None,
     ) -> None:
         """Replay missed events to a reconnecting client.
@@ -338,7 +326,7 @@ class SSEManager:
             ]
             snapshot = SnapshotPayload(
                 jobs=job_responses,
-                pending_approvals=await self._fetch_pending_approvals(approval_repo, conn.job_id),
+                pending_approvals=await self._fetch_pending_approvals(decision_repo, conn.job_id),
             )
             self.send_snapshot(conn, snapshot)
 
@@ -369,20 +357,20 @@ class SSEManager:
         persistence imports inside the service layer so route modules
         never need to import repository classes directly.
         """
-        from backend.persistence.approval_repo import ApprovalRepository
+        from backend.persistence.decision_repo import DecisionRepository
         from backend.persistence.event_repo import EventRepository
         from backend.persistence.job_repo import JobRepository
 
         async with session_factory() as session:
             event_repo = EventRepository(session)
             job_repo = JobRepository(session)
-            approval_repo = ApprovalRepository(session)
+            decision_repo = DecisionRepository(session)
             await self.replay_events(
                 conn,
                 event_repo,
                 job_repo,
                 last_event_id,
-                approval_repo=approval_repo,
+                decision_repo=decision_repo,
                 session=session,
             )
 

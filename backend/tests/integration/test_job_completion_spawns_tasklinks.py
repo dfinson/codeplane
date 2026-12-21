@@ -94,7 +94,7 @@ async def test_recovery_emission_reaches_telemetry_with_ingestion_bound(session_
     runtime.recover_on_startup = AsyncMock(side_effect=resume_sdk_work)
     services = SimpleNamespace(
         runtime_service=runtime,
-        approval_service=SimpleNamespace(
+        decision_service=SimpleNamespace(
             recover_pending_approvals=AsyncMock(side_effect=lambda: order.append("approvals")),
         ),
         task_execution_service=SimpleNamespace(
@@ -203,12 +203,12 @@ class TestJobCompletionSpawnsTaskLinks:
         whole Project's chains into gated mode — the dependent's spawn is
         deferred behind a codeplane_approval instead of firing immediately."""
         from backend.persistence.chat_repo import ChatRepository
-        from backend.services.job.approval_service import ApprovalService
+        from backend.services.job.decision_service import DecisionService
 
         repo_path = str(Path(str(tmp_path)).resolve())
         config = CPLConfig(repos=[repo_path])
 
-        approval_service = ApprovalService(session_factory=session_factory)
+        decision_service = DecisionService(session_factory=session_factory)
 
         async with session_factory() as session:
             project = await ProjectRepository(session).create("proj-gated", "Test Gated Project", [repo_path])
@@ -261,7 +261,7 @@ class TestJobCompletionSpawnsTaskLinks:
             session_factory,
             config,
             git_service=mock_git_service,
-            approval_service=approval_service,
+            decision_service=decision_service,
         )
 
         async def _spawn_dependent_task_links(event: object) -> None:
@@ -292,7 +292,7 @@ class TestJobCompletionSpawnsTaskLinks:
         mock_runtime_service.setup_and_start.assert_not_awaited()
 
         # Instead, a pending approval was created for the deferred spawn.
-        pending = await approval_service.list_pending()
+        pending = await decision_service.list_pending()
         assert len(pending) == 1
         from backend.services.task_execution_service import parse_spawn_action
 

@@ -62,11 +62,33 @@ class Resolution(StrEnum):
     conflict = "conflict"
 
 
-class ApprovalResolution(StrEnum):
+class DecisionResolution(StrEnum):
     """Outcome of an operator's approval decision."""
 
     approved = "approved"
     rejected = "rejected"
+
+
+class DecisionKind(StrEnum):
+    tool_approval = "tool_approval"
+    workflow_gate = "workflow_gate"
+    plan_review = "plan_review"
+    question = "question"
+
+
+class DecisionCategory(StrEnum):
+    """Who may answer: authorization needs a proven human session."""
+
+    authorization = "authorization"
+    judgment = "judgment"
+    outside = "outside"
+
+
+class ResolutionChannel(StrEnum):
+    web = "web"
+    mobile = "mobile"
+    mcp_operator = "mcp-operator"
+    policy = "policy"
 
 
 class GitMergeOutcome(StrEnum):
@@ -153,12 +175,16 @@ class RepoNotAllowedError(CodePlaneError):
     """Raised when a repo path is not in the allowlist."""
 
 
-class ApprovalNotFoundError(CodePlaneError):
+class DecisionNotFoundError(CodePlaneError):
     """Raised when an approval request is not found."""
 
 
-class ApprovalAlreadyResolvedError(CodePlaneError):
+class DecisionAlreadyResolvedError(CodePlaneError):
     """Raised when attempting to resolve an already-resolved approval."""
+
+
+class DecisionNotResolvedError(CodePlaneError):
+    """Raised when acknowledging a decision that has no answer yet."""
 
 
 class SDKModelMismatchError(CodePlaneError):
@@ -975,7 +1001,7 @@ class Job:
 
 
 @dataclass
-class Approval:
+class Decision:
     """Domain representation of an approval request."""
 
     id: str
@@ -984,13 +1010,25 @@ class Approval:
     proposed_action: str | None
     requested_at: datetime
     resolved_at: datetime | None = None
-    resolution: ApprovalResolution | None = None
+    resolution: DecisionResolution | None = None
     # When True this approval was triggered by a hard-blocked operation (e.g.
     # git reset --hard) and MUST NOT be auto-resolved by a blanket trust grant.
     # The operator must explicitly click Approve for each occurrence.
     requires_explicit_approval: bool = False
     # Operator notes attached when resolving (e.g. rejection feedback for plan mode)
     notes: str | None = None
+    kind: DecisionKind = field(default_factory=lambda: DecisionKind.tool_approval)
+    project_id: str = ""
+    category: DecisionCategory = field(default_factory=lambda: DecisionCategory.authorization)
+    question: str | None = None
+    why: str | None = None
+    recommendation: str | None = None
+    alternatives: list[str] = field(default_factory=list)
+    binding: dict[str, Any] | None = None
+    requested_by: str = "runtime"
+    resolved_by: str | None = None
+    resolution_channel: str | None = None
+    applied_at: datetime | None = None
 
 
 @dataclass

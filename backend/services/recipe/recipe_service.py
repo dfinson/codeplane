@@ -20,7 +20,7 @@ if TYPE_CHECKING:
     from backend.persistence.job_repo import JobRepository
     from backend.persistence.task_link_repo import TaskLinkRepository
     from backend.persistence.tracker_link_repo import TrackerLinkRepository
-    from backend.services.job.approval_service import ApprovalService
+    from backend.services.job.decision_service import DecisionService
     from backend.services.job.job_service import JobService
     from backend.services.project.project_service import ProjectService
     from backend.services.task_execution_service import TaskExecutionService
@@ -40,7 +40,7 @@ class RecipeService:
         job_service: JobService | None = None,
         job_repo: JobRepository | None = None,
         chat_repo: ChatRepository | None = None,
-        approval_service: ApprovalService | None = None,
+        decision_service: DecisionService | None = None,
         tracker_link_repo: TrackerLinkRepository | None = None,
         tracker_write_service: TrackerWriteService | None = None,
         execution_service: TaskExecutionService | None = None,
@@ -50,7 +50,7 @@ class RecipeService:
         self._job_service = job_service
         self._job_repo = job_repo
         self._chat_repo = chat_repo
-        self._approval_service = approval_service
+        self._decision_service = decision_service
         self._tracker_link_repo = tracker_link_repo
         self._tracker_write_service = tracker_write_service
         self._execution = execution_service

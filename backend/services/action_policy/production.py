@@ -388,7 +388,7 @@ class StandaloneGovernance:
         from backend.services.completers.lightweight_completer import LightweightCompleter
 
         host = self._host
-        if host._execution_contracts is None or host._approval_service is None or host._git_service is None:
+        if host._execution_contracts is None or host._decision_service is None or host._git_service is None:
             raise RuntimeError("Standalone Job policy requires its catalogue, durable approvals and Git service")
         if self.audit_error is not None or self.accounting_error is not None:
             raise StateConflictError(f"Governance requires reconciliation: {self.audit_error or self.accounting_error}")
@@ -452,7 +452,7 @@ class StandaloneGovernance:
             authority=PolicyAuthority(
                 contracts=host._execution_contracts,
                 ledger=self._ledger,
-                approvals=host._approval_service,
+                approvals=host._decision_service,
                 events=host._event_bus,
                 assessments=self._assessments,
                 policy=self._policy,

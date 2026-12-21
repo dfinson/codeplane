@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 import pytest
 from sqlalchemy import update
 
-from backend.models.db import ApprovalRow, JobRow, TaskLinkRow
+from backend.models.db import DecisionRow, JobRow, TaskLinkRow
 from backend.tests.schema import create_schema
 
 
@@ -100,7 +100,7 @@ async def test_archived_completed_jobs_keep_their_actual_pending_approvals(clien
         await session.flush()
         session.add_all(
             [
-                ApprovalRow(
+                DecisionRow(
                     id=f"approval-{number}",
                     job_id="archived",
                     description=f"Decision {number}",
@@ -167,7 +167,7 @@ async def test_inspecting_task_retains_full_prompt_and_never_creates_work(
     assert response.json()["dependencies"] == []
     async with session_factory() as session:
         assert await session.scalar(select(func.count(JobRow.id))) == 0
-        assert await session.scalar(select(func.count(ApprovalRow.id))) == 0
+        assert await session.scalar(select(func.count(DecisionRow.id))) == 0
     mock_runtime_service.setup_and_start.assert_not_awaited()
 
 

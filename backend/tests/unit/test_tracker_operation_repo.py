@@ -9,10 +9,10 @@ from typing import TYPE_CHECKING
 import pytest
 from sqlalchemy import delete, text, update
 
-from backend.models.db import ApprovalRow, CredentialRow, JobRow, ProjectRow, TaskLinkRow, TrackerLinkRow
+from backend.models.db import CredentialRow, DecisionRow, JobRow, ProjectRow, TaskLinkRow, TrackerLinkRow
 from backend.models.domain import StateConflictError
 from backend.models.schemas.tracker_operations import (
-    TrackerApprovalSnapshot,
+    TrackerDecisionSnapshot,
     TrackerOperationResponse,
     TrackerOperationState,
     TrackerProviderReceipt,
@@ -107,7 +107,7 @@ async def session_factory(tmp_path: Path) -> AsyncGenerator[async_sessionmaker[A
             )
         )
         session.add(
-            ApprovalRow(
+            DecisionRow(
                 id="approval-1",
                 job_id="job-1",
                 description="Post reviewed result",
@@ -155,8 +155,8 @@ def _intent(**updates: object) -> TrackerOperationResponse:
     return TrackerOperationResponse.model_validate({**values, **updates})
 
 
-def _snapshot() -> TrackerApprovalSnapshot:
-    return TrackerApprovalSnapshot(
+def _snapshot() -> TrackerDecisionSnapshot:
+    return TrackerDecisionSnapshot(
         id="approval-1",
         job_id="job-1",
         description="Post reviewed result",
@@ -213,9 +213,9 @@ async def test_dispatch_cas_rejects_wrong_version_and_second_attempt(session_fac
         operation = await repo.create(
             _intent(
                 state="approved",
-                approval_id="approval-1",
-                approval_ref="approval-1",
-                approval_snapshot=_snapshot(),
+                decision_id="approval-1",
+                decision_ref="approval-1",
+                decision_snapshot=_snapshot(),
             )
         )
         touched = await repo.compare_and_set(operation, now=_NOW, changes={})
@@ -293,9 +293,9 @@ async def test_expired_claim_cannot_bind_or_release_successor_claim(session_fact
         )
         assert second is not None
         binding = {
-            "approval_id": "approval-1",
-            "approval_ref": "approval-1",
-            "approval_snapshot": _snapshot(),
+            "decision_id": "approval-1",
+            "decision_ref": "approval-1",
+            "decision_snapshot": _snapshot(),
             "claim_token": None,
             "claim_expires_at": None,
         }
@@ -331,20 +331,20 @@ async def test_expired_claim_cannot_bind_or_release_successor_claim(session_fact
         )
         assert bound is not None
         with pytest.raises(StateConflictError, match="cannot be replaced"):
-            await repo.compare_and_set(bound, now=_NOW, changes={"approval_ref": "another-approval"})
+            await repo.compare_and_set(bound, now=_NOW, changes={"decision_ref": "another-approval"})
         await session.commit()
     async with session_factory() as session:
         persisted = await TrackerOperationRepository(session).get(original.id)
     assert persisted is not None
-    assert persisted.approval_ref == "approval-1"
-    assert persisted.approval_snapshot == _snapshot()
+    assert persisted.decision_ref == "approval-1"
+    assert persisted.decision_snapshot == _snapshot()
     assert persisted.claim_token is None
 
 
 @pytest.mark.parametrize(
     "parent, field",
     [
-        (ApprovalRow, "approval_id"),
+        (DecisionRow, "decision_id"),
         (TaskLinkRow, "task_link_id"),
         (TrackerLinkRow, "tracker_link_id"),
         (JobRow, "job_id"),
@@ -363,9 +363,9 @@ async def test_parent_deletion_nulls_live_reference_but_retains_evidence(session
         original = await TrackerOperationRepository(session).create(
             _intent(
                 state="applied",
-                approval_id="approval-1",
-                approval_ref="approval-1",
-                approval_snapshot=_snapshot(),
+                decision_id="approval-1",
+                decision_ref="approval-1",
+                decision_snapshot=_snapshot(),
                 provider_receipt=receipt,
                 reconciliation=reconciliation,
                 dispatch_started_at=_NOW,
@@ -376,7 +376,7 @@ async def test_parent_deletion_nulls_live_reference_but_retains_evidence(session
     async with session_factory() as session:
         # These pre-existing parent FKs are restrictive, unlike the new outbox correlations.
         if parent in {JobRow, ProjectRow}:
-            await session.execute(delete(ApprovalRow).where(ApprovalRow.id == "approval-1"))
+            await session.execute(delete(DecisionRow).where(DecisionRow.id == "approval-1"))
             await session.execute(update(TaskLinkRow).where(TaskLinkRow.id == "task-1").values(job_id=None))
         if parent is ProjectRow:
             await session.execute(delete(TaskLinkRow).where(TaskLinkRow.id == "task-1"))
@@ -395,8 +395,8 @@ async def test_parent_deletion_nulls_live_reference_but_retains_evidence(session
         "task-1",
         "link-1",
     )
-    assert persisted.approval_ref == "approval-1"
-    assert persisted.approval_snapshot == _snapshot()
+    assert persisted.decision_ref == "approval-1"
+    assert persisted.decision_snapshot == _snapshot()
     assert persisted.provider_receipt == receipt
     assert persisted.reconciliation == reconciliation
     assert persisted.value == original.value

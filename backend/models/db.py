@@ -19,6 +19,7 @@ from sqlalchemy import (
     UniqueConstraint,
     text,
 )
+from sqlalchemy import event, text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 # All DateTime columns use timezone=True so timestamps are stored
@@ -237,7 +238,7 @@ class RecipeGateBindingRow(Base):
     attempt_id: Mapped[str] = mapped_column(
         String, ForeignKey("recipe_attempts.id", ondelete="CASCADE"), primary_key=True
     )
-    approval_id: Mapped[str] = mapped_column(String, ForeignKey("approvals.id"), nullable=False, unique=True)
+    decision_id: Mapped[str] = mapped_column(String, ForeignKey("decisions.id"), nullable=False, unique=True)
     input_checksum: Mapped[str] = mapped_column(String(64), nullable=False)
     proposed_action: Mapped[str] = mapped_column(Text, nullable=False)
     next_steps_json: Mapped[str] = mapped_column(Text, nullable=False)
@@ -490,8 +491,8 @@ class EventRow(Base):
     __table_args__ = (Index("idx_events_job_id", "job_id"),)
 
 
-class ApprovalRow(Base):
-    __tablename__ = "approvals"
+class DecisionRow(Base):
+    __tablename__ = "decisions"
 
     id: Mapped[str] = mapped_column(String, primary_key=True)
     job_id: Mapped[str] = mapped_column(String, ForeignKey("jobs.id"), nullable=False, index=True)
@@ -511,6 +512,37 @@ class ApprovalRow(Base):
     reversible: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     contained: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     checkpoint_ref: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    kind: Mapped[str] = mapped_column(String, nullable=False, server_default="tool_approval")
+    project_id: Mapped[str] = mapped_column(String, nullable=False, index=True)
+    category: Mapped[str] = mapped_column(String, nullable=False, server_default="authorization")
+    question: Mapped[str | None] = mapped_column(Text, nullable=True)
+    why: Mapped[str | None] = mapped_column(Text, nullable=True)
+    recommendation: Mapped[str | None] = mapped_column(Text, nullable=True)
+    alternatives: Mapped[str] = mapped_column(Text, nullable=False, server_default="[]")  # JSON list
+    binding: Mapped[str | None] = mapped_column(Text, nullable=True)  # JSON object
+    requested_by: Mapped[str] = mapped_column(String, nullable=False)
+    resolved_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    resolution_channel: Mapped[str | None] = mapped_column(String, nullable=True)
+    applied_at: Mapped[datetime | None] = mapped_column(TZDateTime, nullable=True)
+
+    __table_args__ = (
+        Index("idx_decisions_job_resolved", "job_id", "resolved_at"),
+        CheckConstraint(
+            "kind IN ('tool_approval', 'workflow_gate', 'plan_review', 'question')", name="ck_decisions_kind"
+        ),
+        CheckConstraint("category IN ('authorization', 'judgment', 'outside')", name="ck_decisions_category"),
+    )
+
+
+@event.listens_for(DecisionRow, "before_insert")
+def _derive_decision_owner(mapper, connection, target: DecisionRow) -> None:  # noqa: ANN001
+    """A decision always belongs to its job's project; derive it when the caller omits it."""
+    if target.project_id is None:
+        target.project_id = connection.execute(
+            text("SELECT project_id FROM jobs WHERE id = :id"), {"id": target.job_id}
+        ).scalar()
+    if target.requested_by is None:
+        target.requested_by = "runtime"
 
 
 class ArtifactRow(Base):
@@ -1183,11 +1215,11 @@ class TrackerOperationRow(Base):
     target_kind: Mapped[str] = mapped_column(String, nullable=False)
     value: Mapped[str] = mapped_column(Text, nullable=False)
     normalized_value: Mapped[str | None] = mapped_column(Text, nullable=True)
-    approval_id: Mapped[str | None] = mapped_column(
-        String, ForeignKey("approvals.id", ondelete="SET NULL"), nullable=True, unique=True, index=True
+    decision_id: Mapped[str | None] = mapped_column(
+        String, ForeignKey("decisions.id", ondelete="SET NULL"), nullable=True, unique=True, index=True
     )
-    approval_ref: Mapped[str | None] = mapped_column(String, nullable=True)
-    approval_snapshot: Mapped[str | None] = mapped_column(Text, nullable=True)
+    decision_ref: Mapped[str | None] = mapped_column(String, nullable=True)
+    decision_snapshot: Mapped[str | None] = mapped_column(Text, nullable=True)
     state: Mapped[str] = mapped_column(String, nullable=False)
     claim_token: Mapped[str | None] = mapped_column(String, nullable=True)
     claim_expires_at: Mapped[datetime | None] = mapped_column(TZDateTime, nullable=True)

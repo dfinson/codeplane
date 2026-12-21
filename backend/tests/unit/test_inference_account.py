@@ -237,7 +237,7 @@ async def test_production_assessment_and_monitor_use_bound_account_and_recheck_d
         _config=config,
         _event_bus=EventBus(),
         _execution_contracts=MagicMock(),
-        _approval_service=MagicMock(),
+        _decision_service=MagicMock(),
         _git_service=MagicMock(),
         _policy_batchers={},
         _get_job=AsyncMock(return_value=job),

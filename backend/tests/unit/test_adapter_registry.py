@@ -19,7 +19,7 @@ from backend.models.domain import (
 )
 from backend.services.adapters.adapter_registry import AdapterRegistry
 from backend.services.adapters.agent_adapter import AgentAdapterInterface, CompletionResult, UtilityCompletionError
-from backend.tests.unit.test_approval_service import session_factory as session_factory
+from backend.tests.unit.test_decision_service import session_factory as session_factory
 
 # ---------------------------------------------------------------------------
 # AdapterRegistry tests
@@ -256,7 +256,7 @@ class TestAdapterRegistry:
         from backend.services.action_policy.assessment import ActionBinding
         from backend.services.action_policy.production import StandaloneGovernance
         from backend.services.events.event_bus import EventBus
-        from backend.services.job.approval_service import ApprovalService
+        from backend.services.job.decision_service import DecisionService
         from backend.services.runtime import RuntimeService
         from backend.tests.governance_db import application_db
         from backend.tests.unit.test_assessment_service import FIELDS, _completion
@@ -280,7 +280,7 @@ class TestAdapterRegistry:
             event_bus=EventBus(),
             adapter_registry=registry,
             config=config,
-            approval_service=ApprovalService(session_factory),
+            decision_service=DecisionService(session_factory),
             git_service=MagicMock(),
         )
         application_db(tmp_path, "job-1", state="running")
@@ -494,7 +494,7 @@ class TestAdapterRegistry:
         with patch("backend.services.claude_adapter.ClaudeAdapter") as mock_claude:
             mock_claude.return_value = MagicMock()
             registry = AdapterRegistry(
-                approval_service=approval,
+                decision_service=approval,
                 event_bus=bus,
                 session_factory=sf,
                 config=CPLConfig(runtime=RuntimeConfig(copilot_only=False)),
@@ -502,7 +502,7 @@ class TestAdapterRegistry:
             registry.get_adapter(AgentSDK.claude)
 
             mock_claude.assert_called_once_with(
-                approval_service=approval,
+                decision_service=approval,
                 event_bus=bus,
                 session_factory=sf,
             )

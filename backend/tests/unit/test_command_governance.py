@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from backend.models.domain import ApprovalResolution, StateConflictError
+from backend.models.domain import DecisionResolution, StateConflictError
 from backend.models.events import EventKind
 from backend.models.schemas.recipes import (
     RecipeCommandRunner,
@@ -17,7 +17,7 @@ from backend.models.schemas.recipes import (
 from backend.persistence.recipe_run_repo import RecipeRunRepository
 from backend.services.action_policy.production import StandaloneGovernance
 from backend.services.adapters.agent_adapter import CompletionResult
-from backend.services.job.approval_service import ApprovalService
+from backend.services.job.decision_service import DecisionService
 from backend.services.recipe.command_runner import CommandStepRunner
 from backend.services.recipe.executor import OwnedRecipeStep, RecipeExecutor
 from backend.tests.governance_db import application_db
@@ -64,8 +64,8 @@ async def _production(sessions, tmp_path, monkeypatch, argv):
             workspace=RecipeResolvedWorkspace(path=workspace, code_ref=code, policy=instance.definition.workspace),
         )
         await session.commit()
-    approvals = ApprovalService(sessions)
-    host._approval_service = approvals
+    approvals = DecisionService(sessions)
+    host._decision_service = approvals
     (tmp_path / "governance").mkdir(exist_ok=True)
     application_db(tmp_path / "governance", run.job_id, state="running")
     root = StandaloneGovernance(host, tmp_path / "governance")
@@ -171,7 +171,7 @@ async def test_direct_git_argv_hard_gate_precedes_an_sdk_labeled_model_answer(
         assert approval.requires_explicit_approval
         assert json.loads(approval.proposed_action)["reason_code"] == "hard_gate"
         provider.complete.assert_not_awaited()
-        await approvals.resolve(approval.id, ApprovalResolution.rejected)
+        await approvals.resolve(approval.id, DecisionResolution.rejected)
         with pytest.raises(StateConflictError, match="not authorized"):
             await pending
         assert (await root._ledger.job_totals(run.job_id)).executed_calls == 0
@@ -195,7 +195,7 @@ async def test_executed_command_result_accrues_once_from_durable_replay(sessions
 
     async def approve(event):
         if event.kind == EventKind.approval_requested:
-            await approvals.resolve(event.payload["approval_id"], ApprovalResolution.approved)
+            await approvals.resolve(event.payload["approval_id"], DecisionResolution.approved)
 
     host._event_bus.subscribe(approve)
     try:
@@ -240,7 +240,7 @@ async def test_nonstarted_or_unknown_command_is_not_counted_as_executed(sessions
 
     async def approve(event):
         if event.kind == EventKind.approval_requested:
-            await approvals.resolve(event.payload["approval_id"], ApprovalResolution.approved)
+            await approvals.resolve(event.payload["approval_id"], DecisionResolution.approved)
 
     host._event_bus.subscribe(approve)
     task = asyncio.current_task()

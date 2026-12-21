@@ -153,9 +153,9 @@ class TestTrackerOperations:
         dispatch = AsyncMock(side_effect=httpx.ReadTimeout("Lost response"))
         monkeypatch.setattr("backend.services.tracker_resolution.dispatch_tracker_write", dispatch)
         service, operation = await self._operation(client, app, session_factory)
-        pending = await self._wait(service, operation.id, lambda item: item.approval_id is not None)
+        pending = await self._wait(service, operation.id, lambda item: item.decision_id is not None)
         approved = await client.post(
-            f"/api/approvals/{pending.approval_id}/resolve",
+            f"/api/decisions/{pending.decision_id}/resolve",
             json={"resolution": "approved"},
         )
         assert approved.status_code == 200
@@ -192,20 +192,20 @@ class TestTrackerOperations:
         assert retry.status_code == repeated.status_code == 201
         assert retry.json()["id"] == repeated.json()["id"] != operation.id
         assert retry.json()["retryOfId"] == operation.id
-        new_pending = await self._wait(service, retry.json()["id"], lambda item: item.approval_id is not None)
-        assert new_pending.approval_id != pending.approval_id
+        new_pending = await self._wait(service, retry.json()["id"], lambda item: item.decision_id is not None)
+        assert new_pending.decision_id != pending.decision_id
         assert new_pending.state == "awaiting_approval"
         dispatch.assert_awaited_once()
 
     async def test_deleted_parent_keeps_readable_history_and_refuses_retry(self, client, app, session_factory):
         from sqlalchemy import delete
 
-        from backend.models.db import ApprovalRow, JobRow, ProjectRow
+        from backend.models.db import DecisionRow, JobRow, ProjectRow
 
         service, operation = await self._operation(client, app, session_factory)
-        await self._wait(service, operation.id, lambda item: item.approval_id is not None)
+        await self._wait(service, operation.id, lambda item: item.decision_id is not None)
         async with session_factory() as session:
-            await session.execute(delete(ApprovalRow).where(ApprovalRow.job_id == "operation-job"))
+            await session.execute(delete(DecisionRow).where(DecisionRow.job_id == "operation-job"))
             await session.execute(delete(JobRow).where(JobRow.id == "operation-job"))
             await session.execute(delete(ProjectRow).where(ProjectRow.id == "proj-1"))
             await session.commit()
@@ -216,7 +216,7 @@ class TestTrackerOperations:
         assert detail.status_code == 200
         assert detail.json()["jobId"] is None and detail.json()["projectId"] is None
         assert detail.json()["jobRef"] == "operation-job" and detail.json()["projectRef"] == "proj-1"
-        assert detail.json()["approvalSnapshot"]["id"] == failed.approval_ref
+        assert detail.json()["approvalSnapshot"]["id"] == failed.decision_ref
         retry = await client.post(
             endpoint + "/retry",
             json={"expectedVersion": failed.version, "requestId": "missing-owner"},
@@ -224,7 +224,7 @@ class TestTrackerOperations:
         assert retry.status_code == 409
         assert len((await client.get("/api/projects/proj-1/tracker-links/operations")).json()["items"]) == 1
 
-    def _mcp_tracker(self, session_factory, approval_service, service):
+    def _mcp_tracker(self, session_factory, decision_service, service):
         from unittest.mock import AsyncMock
 
         from backend.mcp.server import create_mcp_server
@@ -232,7 +232,7 @@ class TestTrackerOperations:
         server = create_mcp_server(
             session_factory=session_factory,
             runtime_service=AsyncMock(),
-            approval_service=approval_service,
+            decision_service=decision_service,
             merge_service=AsyncMock(),
             tracker_write_service=service,
         )
@@ -243,7 +243,7 @@ class TestTrackerOperations:
         client,
         app,
         session_factory,
-        approval_service,
+        decision_service,
         monkeypatch,
     ):
         import asyncio
@@ -267,7 +267,7 @@ class TestTrackerOperations:
                 prompt_override="Originating task",
             )
             await TaskLinkRepository(session).set_job_id(task.id, "operation-job")
-        tool = self._mcp_tracker(session_factory, approval_service, service)
+        tool = self._mcp_tracker(session_factory, decision_service, service)
         caller = asyncio.create_task(
             tool(
                 action="comment",
@@ -284,14 +284,14 @@ class TestTrackerOperations:
                     for item in await service.list_operations("proj-1")
                     if item.source_key == "mcp:operation-job:origin-required"
                 ]
-                if matches and matches[0].approval_id is not None:
+                if matches and matches[0].decision_id is not None:
                     operation = matches[0]
                     break
                 await asyncio.sleep(0.01)
             assert operation is not None
             async with serialized_write(session_factory) as session:
                 await session.execute(delete(TaskLinkRow).where(TaskLinkRow.id == task.id))
-            await approval_service.resolve(operation.approval_id, "approved")
+            await decision_service.resolve(operation.decision_id, "approved")
             outcome = await asyncio.wait_for(caller, 3)
             assert outcome["state"] == "failed"
             persisted = await service.get_operation(operation.id)
@@ -308,20 +308,20 @@ class TestTrackerOperations:
         client,
         app,
         session_factory,
-        approval_service,
+        decision_service,
     ):
         from sqlalchemy import delete
 
-        from backend.models.db import ApprovalRow, JobRow
+        from backend.models.db import DecisionRow, JobRow
         from backend.persistence.database import serialized_write
 
         service, operation = await self._operation(client, app, session_factory)
-        await self._wait(service, operation.id, lambda item: item.approval_id is not None)
+        await self._wait(service, operation.id, lambda item: item.decision_id is not None)
         async with serialized_write(session_factory) as session:
-            await session.execute(delete(ApprovalRow).where(ApprovalRow.job_id == "operation-job"))
+            await session.execute(delete(DecisionRow).where(DecisionRow.job_id == "operation-job"))
             await session.execute(delete(JobRow).where(JobRow.id == "operation-job"))
         await self._wait(service, operation.id, lambda item: item.state == "failed")
-        tool = self._mcp_tracker(session_factory, approval_service, service)
+        tool = self._mcp_tracker(session_factory, decision_service, service)
         listed = await tool(action="list", job_id="operation-job")
         assert "items" in listed, listed
         assert len(listed["items"]) == 1

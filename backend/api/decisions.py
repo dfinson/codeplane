@@ -1,4 +1,4 @@
-"""Approval resolution and operator message endpoints."""
+"""Decision resolution and operator message endpoints."""
 
 from __future__ import annotations
 
@@ -6,21 +6,23 @@ from typing import TYPE_CHECKING
 
 import structlog
 from dishka.integrations.fastapi import DishkaRoute, FromDishka
-from fastapi import APIRouter, BackgroundTasks, HTTPException
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.models.api_schemas import (
-    ApprovalListResponse,
-    ApprovalResponse,
-    ResolveApprovalRequest,
+    DecisionListResponse,
+    DecisionResponse,
     ResolveBatchRequest,
     ResolveBatchResponse,
+    ResolveDecisionRequest,
     SendMessageRequest,
     SendMessageResponse,
     TrustJobResponse,
 )
+from backend.models.domain import DecisionCategory
+from backend.services.auth.principals import has_human_session, human_principal
 from backend.services.events.ingest_service import IngestService
-from backend.services.job.approval_service import ApprovalService
+from backend.services.job.decision_service import DecisionService
 from backend.services.job.job_service import JobService
 from backend.services.recipe.recipe_service import RecipeService
 from backend.services.runtime import RuntimeService
@@ -28,47 +30,38 @@ from backend.services.task_execution_service import parse_spawn_action
 from backend.services.tracker_write_service import TrackerWriteService
 
 if TYPE_CHECKING:
-    from backend.models.domain import Approval
+    from backend.models.domain import Decision
 
-router = APIRouter(tags=["approvals"], route_class=DishkaRoute)
+router = APIRouter(tags=["decisions"], route_class=DishkaRoute)
 log = structlog.get_logger()
 
 
-def _to_response(approval: Approval) -> ApprovalResponse:
-    return ApprovalResponse(
-        id=approval.id,
-        job_id=approval.job_id,
-        description=approval.description,
-        proposed_action=approval.proposed_action,
-        requested_at=approval.requested_at,
-        resolved_at=approval.resolved_at,
-        resolution=approval.resolution,
-        requires_explicit_approval=approval.requires_explicit_approval,
-        notes=approval.notes,
-    )
+def _to_response(approval: Decision) -> DecisionResponse:
+    return DecisionResponse.from_domain(approval)
 
 
-@router.get("/jobs/{job_id}/approvals", response_model=ApprovalListResponse)
-async def list_approvals(
+@router.get("/jobs/{job_id}/decisions", response_model=DecisionListResponse)
+async def list_decisions(
     job_id: str,
-    approval_service: FromDishka[ApprovalService],
-) -> ApprovalListResponse:
-    """List all approvals for a job."""
-    approvals = await approval_service.list_for_job(job_id)
-    return ApprovalListResponse(items=[_to_response(a) for a in approvals])
+    decision_service: FromDishka[DecisionService],
+) -> DecisionListResponse:
+    """List all decisions for a job."""
+    decisions = await decision_service.list_for_job(job_id)
+    return DecisionListResponse(items=[_to_response(d) for d in decisions])
 
 
-@router.post("/approvals/{approval_id}/resolve", response_model=ApprovalResponse)
-async def resolve_approval(
-    approval_id: str,
-    body: ResolveApprovalRequest,
+@router.post("/decisions/{decision_id}/resolve", response_model=DecisionResponse)
+async def resolve_decision(
+    decision_id: str,
+    body: ResolveDecisionRequest,
+    request: Request,
     background_tasks: BackgroundTasks,
-    approval_service: FromDishka[ApprovalService],
+    decision_service: FromDishka[DecisionService],
     recipe_service: FromDishka[RecipeService],
     runtime_service: FromDishka[RuntimeService],
     session: FromDishka[AsyncSession],
     tracker_write_service: FromDishka[TrackerWriteService],
-) -> ApprovalResponse:
+) -> DecisionResponse:
     """Approve or reject a pending approval request.
 
     Story 5.4 (AC #1): when an approval created for a gated chain's dependent
@@ -78,7 +71,16 @@ async def resolve_approval(
     ``job_id = None``, and a later dependency-satisfying event creates a fresh,
     independent approval on its own.
     """
-    approval = await approval_service.resolve(approval_id, body.resolution, notes=body.notes)
+    existing = await decision_service.get(decision_id)
+    if existing is not None and existing.category == DecisionCategory.authorization and not has_human_session(request):
+        raise HTTPException(status_code=403, detail="Authorization decisions require a human UI session")
+    approval = await decision_service.resolve(
+        decision_id,
+        body.resolution,
+        notes=body.notes,
+        resolved_by=human_principal(request),
+        channel="web",
+    )
 
     tracker_write_service.notify_approval_resolved(approval)
     response = _to_response(approval)
@@ -91,7 +93,7 @@ async def resolve_approval(
             if job is not None:
                 await session.commit()
         except Exception as exc:
-            log.exception("approval_task_spawn_failed", approval_id=approval.id)
+            log.exception("approval_task_spawn_failed", decision_id=approval.id)
             await session.rollback()
             response.spawn_error = f"Approval recorded but task spawn failed: {exc}"
             return response
@@ -102,14 +104,17 @@ async def resolve_approval(
     return response
 
 
-@router.post("/jobs/{job_id}/approvals/trust", response_model=TrustJobResponse)
+@router.post("/jobs/{job_id}/decisions/trust", response_model=TrustJobResponse)
 async def trust_job(
     job_id: str,
-    approval_service: FromDishka[ApprovalService],
+    request: Request,
+    decision_service: FromDishka[DecisionService],
     runtime_service: FromDishka[RuntimeService],
 ) -> TrustJobResponse:
     """Trust a job session — auto-approve all current and future permission requests."""
-    count = await approval_service.trust_job(job_id)
+    if not has_human_session(request):
+        raise HTTPException(status_code=403, detail="Trusting a session requires a human UI session")
+    count = await decision_service.trust_job(job_id)
     await runtime_service.trust_job_policy(job_id)
     return TrustJobResponse(resolved=count)
 
@@ -150,9 +155,12 @@ async def send_message(
 async def resolve_batch(
     job_id: str,
     body: ResolveBatchRequest,
+    request: Request,
     runtime_service: FromDishka[RuntimeService],
 ) -> ResolveBatchResponse:
     """Resolve a pending action policy batch for a job."""
+    if not has_human_session(request):
+        raise HTTPException(status_code=403, detail="Resolving approvals requires a human UI session")
     resolved = await runtime_service.resolve_policy_batch(
         job_id=job_id,
         batch_id=body.batch_id,

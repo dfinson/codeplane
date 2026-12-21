@@ -17,7 +17,7 @@ from backend.persistence.job_repo import JobRepository
 from backend.persistence.project_repo import ProjectRepository
 from backend.services.events.event_bus import EventBus
 from backend.services.git.git_service import GitService
-from backend.services.job.approval_service import ApprovalService
+from backend.services.job.decision_service import DecisionService
 from backend.services.job.job_service import JobService
 from backend.tests.schema import create_schema
 
@@ -75,7 +75,7 @@ class TestApprovalFlowIntegration:
     @pytest.mark.asyncio
     async def test_create_wait_resolve_cycle(self, session_factory: async_sessionmaker[AsyncSession]) -> None:
         """Full approval lifecycle: create → wait → resolve."""
-        svc = ApprovalService(session_factory)
+        svc = DecisionService(session_factory)
 
         # Create approval
         approval = await svc.create_request("job-1", "Deploy?")
@@ -96,7 +96,7 @@ class TestApprovalFlowIntegration:
     @pytest.mark.asyncio
     async def test_cleanup_unblocks_waiting_code(self, session_factory: async_sessionmaker[AsyncSession]) -> None:
         """Cleanup rejects execution requests durably before releasing waiters."""
-        svc = ApprovalService(session_factory)
+        svc = DecisionService(session_factory)
         approval = await svc.create_request("job-1", "Check?")
 
         task = asyncio.create_task(svc.wait_for_resolution(approval.id))
@@ -112,7 +112,7 @@ class TestApprovalFlowIntegration:
 
     @pytest.mark.asyncio
     async def test_multiple_approvals_per_job(self, session_factory: async_sessionmaker[AsyncSession]) -> None:
-        svc = ApprovalService(session_factory)
+        svc = DecisionService(session_factory)
         a1 = await svc.create_request("job-1", "First check?")
         a2 = await svc.create_request("job-1", "Second check?")
 

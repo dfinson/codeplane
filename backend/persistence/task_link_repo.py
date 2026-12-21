@@ -8,8 +8,8 @@ from datetime import UTC, datetime
 
 from sqlalchemy import delete, literal, select, update
 
-from backend.models.db import ApprovalRow, JobRow, TaskLinkDependencyRow, TaskLinkRow
-from backend.models.domain import ApprovalResolution, TaskLink, TaskLinkState
+from backend.models.db import DecisionRow, JobRow, TaskLinkDependencyRow, TaskLinkRow
+from backend.models.domain import DecisionResolution, TaskLink, TaskLinkState
 from backend.persistence.repository import BaseRepository
 
 TASK_LINK_OUTPUT_ROUTES = frozenset({"tracker_write"})
@@ -294,14 +294,14 @@ class TaskLinkRepository(BaseRepository):
     async def list_approved_legacy_starts(self) -> list[tuple[TaskLink, str]]:
         """Find retained legacy start associations even when the owner Job has no task."""
         result = await self._session.execute(
-            select(TaskLinkRow, ApprovalRow.job_id)
-            .join(ApprovalRow, ApprovalRow.proposed_action == literal("spawn_task:") + TaskLinkRow.id)
+            select(TaskLinkRow, DecisionRow.job_id)
+            .join(DecisionRow, DecisionRow.proposed_action == literal("spawn_task:") + TaskLinkRow.id)
             .join(
                 JobRow,
-                (JobRow.id == ApprovalRow.job_id) & (JobRow.project_id == TaskLinkRow.project_id),
+                (JobRow.id == DecisionRow.job_id) & (JobRow.project_id == TaskLinkRow.project_id),
             )
-            .where(TaskLinkRow.job_id.is_(None), ApprovalRow.resolution == ApprovalResolution.approved)
-            .order_by(ApprovalRow.requested_at, ApprovalRow.id)
+            .where(TaskLinkRow.job_id.is_(None), DecisionRow.resolution == DecisionResolution.approved)
+            .order_by(DecisionRow.requested_at, DecisionRow.id)
         )
         pairs = list(result.all())
         links = await self._hydrate([row for row, _ in pairs])

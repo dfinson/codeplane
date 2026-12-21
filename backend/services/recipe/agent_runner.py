@@ -256,17 +256,17 @@ class AgentStepRunner:
                             raise StateConflictError("Agent event does not belong to the admitted execution scope.")
                         await processor.process_event(run.job_id, event)
                         if event.kind == EventKind.approval_requested:
-                            approval_id = event.payload.get("approval_id")
-                            approvals = self._host._approval_service
-                            if not isinstance(approval_id, str) or approvals is None:
+                            decision_id = event.payload.get("approval_id")
+                            approvals = self._host._decision_service
+                            if not isinstance(decision_id, str) or approvals is None:
                                 raise StateConflictError("The SDK permission request has no canonical approval.")
-                            resolution = await approvals.wait_for_resolution(approval_id)
+                            resolution = await approvals.wait_for_resolution(decision_id)
                             await self._host._event_bus.publish(
                                 new_event(
                                     run.job_id,
                                     EventKind.approval_resolved,
-                                    {"approval_id": approval_id, "resolution": resolution.value},
-                                    event_id=f"recipe-agent-permission-{approval_id}",
+                                    {"approval_id": decision_id, "resolution": resolution.value},
+                                    event_id=f"recipe-agent-permission-{decision_id}",
                                     metadata=event.metadata.model_copy(
                                         update={
                                             "source_framework": "codeplane.recipe",

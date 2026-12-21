@@ -41,7 +41,7 @@ from backend.services.events.ingest_service import IngestService
 from backend.services.events.sse_manager import SSEManager
 from backend.services.git.git_service import GitService
 from backend.services.ingest.body_limit import ObservationBodyLimit
-from backend.services.job.approval_service import ApprovalService
+from backend.services.job.decision_service import DecisionService
 from backend.services.merge_service import MergeService
 from backend.services.runtime import RuntimeService
 from backend.services.sharing.share_service import ShareService
@@ -93,10 +93,10 @@ def sse_manager() -> SSEManager:
 
 
 @pytest.fixture
-def approval_service(
+def decision_service(
     session_factory: async_sessionmaker[AsyncSession],
-) -> ApprovalService:
-    return ApprovalService(session_factory=session_factory)
+) -> DecisionService:
+    return DecisionService(session_factory=session_factory)
 
 
 # ---------------------------------------------------------------------------
@@ -196,10 +196,10 @@ def api_routes() -> list[BaseRoute]:
     time), so each test's fresh ``FastAPI`` instance can reuse them.
     """
     from backend.api import (
-        approvals,
         artifacts,
         chats,
         credentials,
+        decisions,
         events,
         health,
         integrations,
@@ -216,6 +216,7 @@ def api_routes() -> list[BaseRoute]:
         share,
         terminal,
         tracker_links,
+        ui_session,
         voice,
         workspace,
     )
@@ -229,7 +230,8 @@ def api_routes() -> list[BaseRoute]:
         job_artifacts,
         job_telemetry,
         events,
-        approvals,
+        decisions,
+        ui_session,
         artifacts,
         workspace,
         voice,
@@ -256,7 +258,7 @@ async def app(
     session_factory: async_sessionmaker[AsyncSession],
     event_bus: EventBus,
     sse_manager: SSEManager,
-    approval_service: ApprovalService,
+    decision_service: DecisionService,
     mock_runtime_service: AsyncMock,
     mock_merge_service: AsyncMock,
     mock_git_service: AsyncMock,
@@ -277,7 +279,7 @@ async def app(
 
     config = _test_config()
     tracker_write_service = TrackerWriteService(
-        approval_service,
+        decision_service,
         session_factory=session_factory,
         event_bus=event_bus,
     )
@@ -285,7 +287,7 @@ async def app(
         session_factory,
         config,
         git_service=mock_git_service,
-        approval_service=approval_service,
+        decision_service=decision_service,
         tracker_write_service=tracker_write_service,
     )
     monkeypatch.setattr(
@@ -302,7 +304,7 @@ async def app(
             async_sessionmaker: session_factory,
             EventBus: event_bus,
             SSEManager: sse_manager,
-            ApprovalService: approval_service,
+            DecisionService: decision_service,
             RuntimeService: mock_runtime_service,
             ShareService: ShareService(session_factory),
             MergeService: mock_merge_service,
@@ -338,6 +340,18 @@ async def app(
 
 @pytest.fixture
 async def client(app: FastAPI) -> AsyncGenerator[AsyncClient, None]:
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as ac:
+        # The default client is the operator using the served UI: it holds the
+        # human session cookie and sends the CSRF header like the SPA does.
+        csrf = (await ac.get("/api/auth/csrf")).json()["csrfToken"]
+        ac.headers["X-CSRF-Token"] = csrf
+        yield ac
+
+
+@pytest.fixture
+async def anonymous_client(app: FastAPI) -> AsyncGenerator[AsyncClient, None]:
+    """A localhost caller without a human UI session (scripts, agent tools)."""
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as ac:
         yield ac

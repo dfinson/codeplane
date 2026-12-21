@@ -514,3 +514,7 @@ def _reset_for_testing() -> None:
     _password_hash = None
     _password_salt = None
     _logo_b64 = None
+
+    from backend.services.auth import principals
+
+    principals._reset_for_testing()

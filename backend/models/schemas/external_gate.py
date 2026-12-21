@@ -65,7 +65,7 @@ class ExternalGateDecision(CamelModel):
     phase: ExternalGatePhase
     decision: Literal["allow", "deny"] = "deny"
     reason: str
-    approval_id: str | None = None
+    decision_id: str | None = None
 
 
 class ExternalGateReport(CamelModel):

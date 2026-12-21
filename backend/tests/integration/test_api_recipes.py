@@ -444,7 +444,7 @@ async def test_explicit_resume_response_retains_the_exact_run_receipt(client, se
 
 @pytest.mark.parametrize("case", ["accepted", "pending", "replaced", "uncertain", "failed"])
 async def test_attempt_message_api_uses_only_exact_live_execution(
-    client, session_factory, mock_runtime_service, approval_service, case
+    client, session_factory, mock_runtime_service, decision_service, case
 ):
     from backend.models.schemas.recipes import RecipeAttemptExecution
     from backend.persistence.event_repo import EventRepository
@@ -462,7 +462,7 @@ async def test_attempt_message_api_uses_only_exact_live_execution(
         event_bus=EventBus(),
         adapter_registry=registry,
         config=CPLConfig(),
-        approval_service=approval_service,
+        decision_service=decision_service,
     )
     live = await actual.register_attempt_execution(run.job_id, attempt.id, adapter, "actual-session")
     async with session_factory() as session:
@@ -491,7 +491,7 @@ async def test_attempt_message_api_uses_only_exact_live_execution(
     assert preview.json()["executionToken"] == live.execution_token
     approval = None
     if case == "pending":
-        approval = await approval_service.create_request(
+        approval = await decision_service.create_request(
             run.job_id, "Current hard gate", requires_explicit_approval=True
         )
     elif case == "replaced":
@@ -515,7 +515,7 @@ async def test_attempt_message_api_uses_only_exact_live_execution(
     else:
         adapter.send_message.assert_awaited_once_with("actual-session", "Only this exact attempt")
     if approval:
-        assert (await approval_service.get(approval.id)).resolution is None
+        assert (await decision_service.get(approval.id)).resolution is None
     if case == "accepted":
         receipt_id = response.json()["messageEventId"]
         async with session_factory() as session:
@@ -534,7 +534,7 @@ async def test_legacy_messages_cannot_start_or_unpause_a_recipe_primary(
     client,
     session_factory,
     mock_runtime_service,
-    approval_service,
+    decision_service,
     mock_merge_service,
     channel,
     case,
@@ -570,7 +570,7 @@ async def test_legacy_messages_cannot_start_or_unpause_a_recipe_primary(
         server = create_mcp_server(
             session_factory=session_factory,
             runtime_service=actual,
-            approval_service=approval_service,
+            decision_service=decision_service,
             merge_service=mock_merge_service,
         )
         result = await server._tool_manager._tools["codeplane_job"].fn(

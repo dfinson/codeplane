@@ -12,7 +12,7 @@ from alembic.config import Config
 from sqlalchemy import MetaData, Table, create_engine, delete, func, select
 
 from alembic import command
-from backend.models.db import ApprovalRow, RecipeRunRow
+from backend.models.db import DecisionRow, RecipeRunRow
 from backend.models.domain import StateConflictError
 from backend.models.schemas.recipes import RecipeCodeReference, RecipeDefinition, RecipeParameter
 from backend.persistence.database import serialized_write
@@ -67,7 +67,7 @@ async def test_new_run_preserves_job_revision_and_does_not_copy_attempts_or_rece
         assert children and all(child.id != original_attempt.step_instance_id for child in children)
         assert all([not await repo.list_attempts(child.id) for child in children])
         assert (await repo.get(previous.id)).resolved_at == previous.resolved_at
-        assert await session.scalar(select(func.count()).select_from(ApprovalRow)) == 0
+        assert await session.scalar(select(func.count()).select_from(DecisionRow)) == 0
 
 
 async def test_concurrent_double_resume_reuses_one_admitted_run(sessions):

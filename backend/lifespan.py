@@ -38,7 +38,7 @@ from backend.services.completers.voice_service import VoiceService
 from backend.services.events.event_bus import EventBus
 from backend.services.events.sse_manager import SSEManager
 from backend.services.git.git_service import GitService
-from backend.services.job.approval_service import ApprovalService
+from backend.services.job.decision_service import DecisionService
 from backend.services.job.retention_service import RetentionService
 from backend.services.merge_service import MergeService
 from backend.services.runtime import RuntimeService
@@ -386,7 +386,7 @@ _DEAD_LETTER_MAX_RETRIES = 10
 
 @dataclass(frozen=True)
 class _CoreServices:
-    approval_service: ApprovalService
+    decision_service: DecisionService
     adapter_registry: AdapterRegistry
     platform_registry: PlatformRegistry
     merge_service: MergeService
@@ -411,7 +411,7 @@ def _schedule_execution_recovery(
     services.runtime_service.set_ingest_service(ingest_service)
 
     async def recover() -> None:
-        await services.approval_service.recover_pending_approvals()
+        await services.decision_service.recover_pending_approvals()
         await services.task_execution_service.recover_on_startup()
         await services.tracker_write_service.recover_on_startup()
         await services.runtime_service.recover_on_startup()
@@ -565,9 +565,9 @@ async def _wire_core_services(
     config: CPLConfig,
 ) -> _CoreServices:
     """Instantiate and wire together the core application services."""
-    approval_service = ApprovalService(session_factory=session_factory)
+    decision_service = DecisionService(session_factory=session_factory)
     adapter_registry = AdapterRegistry(
-        approval_service=approval_service,
+        decision_service=decision_service,
         event_bus=event_bus,
         session_factory=session_factory,
         config=config,
@@ -640,7 +640,7 @@ async def _wire_core_services(
         event_bus=event_bus,
         adapter_registry=adapter_registry,
         config=config,
-        approval_service=approval_service,
+        decision_service=decision_service,
         diff_service=diff_service,
         git_service=git_service,
         merge_service=merge_service,
@@ -652,7 +652,7 @@ async def _wire_core_services(
     )
 
     tracker_write_service = TrackerWriteService(
-        approval_service,
+        decision_service,
         session_factory=session_factory,
         event_bus=event_bus,
     )
@@ -660,7 +660,7 @@ async def _wire_core_services(
         session_factory,
         config,
         git_service=git_service,
-        approval_service=approval_service,
+        decision_service=decision_service,
         tracker_write_service=tracker_write_service,
         event_bus=event_bus,
     )
@@ -685,7 +685,7 @@ async def _wire_core_services(
     # would be published before the trail node builder is listening.
 
     return _CoreServices(
-        approval_service=approval_service,
+        decision_service=decision_service,
         adapter_registry=adapter_registry,
         platform_registry=platform_registry,
         merge_service=merge_service,
@@ -789,7 +789,7 @@ async def _init_optional_services(
     mcp_server = create_mcp_server(
         session_factory=session_factory,
         runtime_service=services.runtime_service,
-        approval_service=services.approval_service,
+        decision_service=services.decision_service,
         merge_service=services.merge_service,
         sidecar_sessions=services.sidecar_sessions,
         task_execution_service=services.task_execution_service,
@@ -1213,7 +1213,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             async_sessionmaker: session_factory,
             EventBus: event_bus,
             SSEManager: sse_manager,
-            ApprovalService: services.approval_service,
+            DecisionService: services.decision_service,
             RuntimeService: services.runtime_service,
             MergeService: services.merge_service,
             PlatformRegistry: services.platform_registry,

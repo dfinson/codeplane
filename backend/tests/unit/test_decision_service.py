@@ -1,4 +1,4 @@
-"""Tests for ApprovalService — create, resolve, wait, cleanup."""
+"""Tests for DecisionService — create, resolve, wait, cleanup."""
 
 from __future__ import annotations
 
@@ -12,9 +12,9 @@ from sqlalchemy import event as sa_event
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from backend.models.db import JobRow, ProjectRow
-from backend.models.domain import ApprovalAlreadyResolvedError, ApprovalNotFoundError
+from backend.models.domain import DecisionAlreadyResolvedError, DecisionNotFoundError
 from backend.persistence.database import _set_sqlite_pragmas
-from backend.services.job.approval_service import ApprovalService
+from backend.services.job.decision_service import DecisionService
 from backend.tests.schema import create_schema
 
 if TYPE_CHECKING:
@@ -67,13 +67,13 @@ async def session_factory() -> AsyncGenerator[async_sessionmaker[AsyncSession], 
 
 
 @pytest.fixture
-def svc(session_factory: async_sessionmaker[AsyncSession]) -> ApprovalService:
-    return ApprovalService(session_factory)
+def svc(session_factory: async_sessionmaker[AsyncSession]) -> DecisionService:
+    return DecisionService(session_factory)
 
 
 class TestCreateRequest:
     @pytest.mark.asyncio
-    async def test_creates_approval(self, svc: ApprovalService) -> None:
+    async def test_creates_approval(self, svc: DecisionService) -> None:
         approval = await svc.create_request("job-1", "Deploy changes?")
         assert approval.id
         assert approval.job_id == "job-1"
@@ -82,12 +82,12 @@ class TestCreateRequest:
         assert approval.resolved_at is None
 
     @pytest.mark.asyncio
-    async def test_creates_with_proposed_action(self, svc: ApprovalService) -> None:
+    async def test_creates_with_proposed_action(self, svc: DecisionService) -> None:
         approval = await svc.create_request("job-1", "OK?", proposed_action="restart")
         assert approval.proposed_action == "restart"
 
     @pytest.mark.asyncio
-    async def test_creates_pending_future(self, svc: ApprovalService) -> None:
+    async def test_creates_pending_future(self, svc: DecisionService) -> None:
         approval = await svc.create_request("job-1", "Check?")
         assert approval.id in svc._pending_futures
         assert not svc._pending_futures[approval.id].done()
@@ -98,7 +98,7 @@ class TestRuntimeContract:
         approval = await svc.create_request("job-1", "Fixture approval")
         await svc.resolve(approval.id, "approved")
         result = None
-        with contextlib.suppress(ApprovalNotFoundError):
+        with contextlib.suppress(DecisionNotFoundError):
             result = await svc.wait_for_resolution(approval.id)
         assert result == "approved"
 
@@ -112,14 +112,14 @@ class TestRuntimeContract:
 
 class TestResolve:
     @pytest.mark.asyncio
-    async def test_resolve_approval(self, svc: ApprovalService) -> None:
+    async def test_resolve_approval(self, svc: DecisionService) -> None:
         approval = await svc.create_request("job-1", "OK?")
         resolved = await svc.resolve(approval.id, "approved")
         assert resolved.resolution == "approved"
         assert resolved.resolved_at is not None
 
     @pytest.mark.asyncio
-    async def test_resolve_unblocks_future(self, svc: ApprovalService) -> None:
+    async def test_resolve_unblocks_future(self, svc: DecisionService) -> None:
         approval = await svc.create_request("job-1", "OK?")
         future = svc._pending_futures[approval.id]
         await svc.resolve(approval.id, "rejected")
@@ -127,21 +127,21 @@ class TestResolve:
         assert future.result() == "rejected"
 
     @pytest.mark.asyncio
-    async def test_resolve_not_found_raises(self, svc: ApprovalService) -> None:
-        with pytest.raises(ApprovalNotFoundError):
+    async def test_resolve_not_found_raises(self, svc: DecisionService) -> None:
+        with pytest.raises(DecisionNotFoundError):
             await svc.resolve("nonexistent", "approved")
 
     @pytest.mark.asyncio
-    async def test_double_resolve_raises(self, svc: ApprovalService) -> None:
+    async def test_double_resolve_raises(self, svc: DecisionService) -> None:
         approval = await svc.create_request("job-1", "OK?")
         await svc.resolve(approval.id, "approved")
-        with pytest.raises(ApprovalAlreadyResolvedError):
+        with pytest.raises(DecisionAlreadyResolvedError):
             await svc.resolve(approval.id, "rejected")
 
 
 class TestWaitForResolution:
     @pytest.mark.asyncio
-    async def test_wait_returns_resolution(self, svc: ApprovalService) -> None:
+    async def test_wait_returns_resolution(self, svc: DecisionService) -> None:
         approval = await svc.create_request("job-1", "Check?")
 
         async def resolve_later() -> None:
@@ -154,14 +154,14 @@ class TestWaitForResolution:
         await task
 
     @pytest.mark.asyncio
-    async def test_wait_no_pending_future_raises(self, svc: ApprovalService) -> None:
-        with pytest.raises(ApprovalNotFoundError):
+    async def test_wait_no_pending_future_raises(self, svc: DecisionService) -> None:
+        with pytest.raises(DecisionNotFoundError):
             await svc.wait_for_resolution("no-such-id")
 
 
 class TestListForJob:
     @pytest.mark.asyncio
-    async def test_list_for_job_returns_approvals(self, svc: ApprovalService) -> None:
+    async def test_list_for_job_returns_approvals(self, svc: DecisionService) -> None:
         await svc.create_request("job-1", "First?")
         await svc.create_request("job-1", "Second?")
         await svc.create_request("job-2", "Other?")
@@ -170,7 +170,7 @@ class TestListForJob:
         assert all(a.job_id == "job-1" for a in result)
 
     @pytest.mark.asyncio
-    async def test_list_pending(self, svc: ApprovalService) -> None:
+    async def test_list_pending(self, svc: DecisionService) -> None:
         a1 = await svc.create_request("job-1", "Pending?")
         a2 = await svc.create_request("job-1", "Also pending?")
         await svc.resolve(a1.id, "approved")
@@ -181,7 +181,7 @@ class TestListForJob:
 
 class TestCleanupJob:
     @pytest.mark.asyncio
-    async def test_cleanup_cancels_futures(self, svc: ApprovalService) -> None:
+    async def test_cleanup_cancels_futures(self, svc: DecisionService) -> None:
         a1 = await svc.create_request("job-1", "Check 1?")
         a2 = await svc.create_request("job-1", "Check 2?")
         a3 = await svc.create_request("job-2", "Other?")
@@ -193,7 +193,7 @@ class TestCleanupJob:
         assert not svc._pending_futures[a3.id].done()
 
     @pytest.mark.asyncio
-    async def test_cleanup_removes_explicit_approval_ids(self, svc: ApprovalService) -> None:
+    async def test_cleanup_removes_explicit_approval_ids(self, svc: DecisionService) -> None:
         a1 = await svc.create_request("job-1", "git reset --hard?", requires_explicit_approval=True)
         assert a1.id in svc._explicit_approval_ids
         await svc.cleanup_job("job-1")
@@ -202,7 +202,7 @@ class TestCleanupJob:
 
 class TestTrustJob:
     @pytest.mark.asyncio
-    async def test_trust_job_resolves_normal_approvals(self, svc: ApprovalService) -> None:
+    async def test_trust_job_resolves_normal_approvals(self, svc: DecisionService) -> None:
         a1 = await svc.create_request("job-1", "Normal action?")
         resolved = await svc.trust_job("job-1")
         assert resolved == 1
@@ -210,7 +210,7 @@ class TestTrustJob:
         assert future is None  # resolved and removed
 
     @pytest.mark.asyncio
-    async def test_trust_job_skips_explicit_approvals(self, svc: ApprovalService) -> None:
+    async def test_trust_job_skips_explicit_approvals(self, svc: DecisionService) -> None:
         """git reset --hard (requires_explicit_approval=True) must NOT be auto-resolved by trust."""
         a_normal = await svc.create_request("job-1", "Normal action?")
         a_explicit = await svc.create_request("job-1", "git reset --hard HEAD", requires_explicit_approval=True)
@@ -223,17 +223,17 @@ class TestTrustJob:
         assert not svc._pending_futures[a_explicit.id].done()
 
     @pytest.mark.asyncio
-    async def test_trust_job_marks_job_as_trusted(self, svc: ApprovalService) -> None:
+    async def test_trust_job_marks_job_as_trusted(self, svc: DecisionService) -> None:
         await svc.trust_job("job-1")
         assert svc.is_trusted("job-1")
 
     @pytest.mark.asyncio
-    async def test_explicit_approval_stored_on_domain_object(self, svc: ApprovalService) -> None:
+    async def test_explicit_approval_stored_on_domain_object(self, svc: DecisionService) -> None:
         a = await svc.create_request("job-1", "Hard reset", requires_explicit_approval=True)
         assert a.requires_explicit_approval is True
 
     @pytest.mark.asyncio
-    async def test_normal_approval_not_explicit(self, svc: ApprovalService) -> None:
+    async def test_normal_approval_not_explicit(self, svc: DecisionService) -> None:
         a = await svc.create_request("job-1", "Regular action?")
         assert a.requires_explicit_approval is False
 
@@ -242,7 +242,7 @@ class TestConcurrentApprovals:
     """Verify the asyncio.Lock prevents race conditions under concurrent access."""
 
     @pytest.mark.asyncio
-    async def test_concurrent_create_and_resolve(self, svc: ApprovalService) -> None:
+    async def test_concurrent_create_and_resolve(self, svc: DecisionService) -> None:
         """Create and immediately resolve approvals concurrently."""
         a1 = await svc.create_request("job-1", "Action 1")
         a2 = await svc.create_request("job-1", "Action 2")
@@ -256,7 +256,7 @@ class TestConcurrentApprovals:
         assert len(svc._pending_futures) == 0
 
     @pytest.mark.asyncio
-    async def test_concurrent_create_and_cleanup(self, svc: ApprovalService) -> None:
+    async def test_concurrent_create_and_cleanup(self, svc: DecisionService) -> None:
         """Create approvals while cleanup runs concurrently."""
         _a1 = await svc.create_request("job-1", "Action 1")
 
@@ -276,7 +276,7 @@ class TestConcurrentApprovals:
             assert aid in svc._pending_futures
 
     @pytest.mark.asyncio
-    async def test_concurrent_trust_and_create(self, svc: ApprovalService) -> None:
+    async def test_concurrent_trust_and_create(self, svc: DecisionService) -> None:
         """Trust a job while new approvals are being created."""
         await svc.create_request("job-1", "Existing action")
 

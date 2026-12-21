@@ -30,9 +30,11 @@ from backend.config import build_session_config
 from backend.models.api_schemas import ExecutionPhase
 from backend.models.domain import (
     TERMINAL_STATES,
-    ApprovalResolution,
     CurrentExecutionContext,
     CurrentExecutionDispatchResult,
+    DecisionCategory,
+    DecisionKind,
+    DecisionResolution,
     GitMergeOutcome,
     Job,
     JobMode,
@@ -221,7 +223,7 @@ if TYPE_CHECKING:
     from backend.services.completers.summarization_service import SummarizationService
     from backend.services.events.event_bus import EventBus
     from backend.services.git.git_service import GitService
-    from backend.services.job.approval_service import ApprovalService
+    from backend.services.job.decision_service import DecisionService
     from backend.services.merge_service import MergeService
     from backend.services.sidecar.session import SidecarSessionManager
 
@@ -307,7 +309,7 @@ class RuntimeService:
         event_bus: EventBus,
         adapter_registry: AdapterRegistry,
         config: CPLConfig,
-        approval_service: ApprovalService | None = None,
+        decision_service: DecisionService | None = None,
         diff_service: DiffService | None = None,
         git_service: GitService | None = None,
         merge_service: MergeService | None = None,
@@ -323,8 +325,8 @@ class RuntimeService:
         self._event_bus = event_bus
         self._adapter_registry = adapter_registry
         self._config = config
-        self._approval_service = approval_service
-        self._execution_control = approval_service.execution_control if approval_service else ExecutionControl()
+        self._decision_service = decision_service
+        self._execution_control = decision_service.execution_control if decision_service else ExecutionControl()
         self._execution_epoch = uuid.uuid4().hex
         self._attempt_bindings = AttemptBindings(self._execution_epoch)
         self._native_executions = NativeExecutions(self)
@@ -933,8 +935,8 @@ class RuntimeService:
             self._recipe_contract_pins.pop(job.id, None)
             self._agent_sessions.pop(job.id, None)
             self._starting_tasks.pop(job.id, None)
-            if self._approval_service is not None:
-                await self._approval_service.cleanup_job(job.id, preserve_pending=self._shutting_down)
+            if self._decision_service is not None:
+                await self._decision_service.cleanup_job(job.id, preserve_pending=self._shutting_down)
             if self._sidecar_sessions is not None:
                 self._sidecar_sessions.close_job(job.id)
             raise
@@ -1539,8 +1541,8 @@ class RuntimeService:
                 self._sidecar_sessions.close_job(job_id)
             except (OSError, RuntimeError):
                 log.warning("sidecar_session_close_failed", job_id=job_id, exc_info=True)
-        if self._approval_service is not None:
-            await self._approval_service.cleanup_job(job_id, preserve_pending=self._shutting_down)
+        if self._decision_service is not None:
+            await self._decision_service.cleanup_job(job_id, preserve_pending=self._shutting_down)
         if self._diff_service is not None:
             self._diff_service.cleanup(job_id)
         await self._dequeue_next()
@@ -1599,12 +1601,12 @@ class RuntimeService:
         job_id: str,
         domain_event: SessionEvent,
         rejection_message: str,
-    ) -> ApprovalResolution:
+    ) -> DecisionResolution:
         """Handle an approval_requested event: transition state, wait for operator, return resolution."""
         import time
 
-        if self._approval_service is None:
-            raise ServiceInitError("approval_service must be set before handling approvals")
+        if self._decision_service is None:
+            raise ServiceInitError("decision_service must be set before handling approvals")
 
         self._waiting_for_approval.add(job_id)
         async with self._session_factory() as sess:
@@ -1614,8 +1616,8 @@ class RuntimeService:
 
         await self._event_bus.publish(domain_event)
 
-        approval_id = str(domain_event.payload.get("approval_id", ""))
-        resolution = await self._approval_service.wait_for_resolution(approval_id)
+        decision_id = str(domain_event.payload.get("approval_id", ""))
+        resolution = await self._decision_service.wait_for_resolution(decision_id)
 
         await self._event_bus.publish(
             new_event(
@@ -1623,14 +1625,14 @@ class RuntimeService:
                 timestamp=datetime.now(UTC),
                 kind=EventKind.approval_resolved,
                 payload={
-                    "approval_id": approval_id,
+                    "approval_id": decision_id,
                     "resolution": resolution,
                     "timestamp": datetime.now(UTC).isoformat(),
                 },
             )
         )
 
-        if resolution == ApprovalResolution.rejected:
+        if resolution == DecisionResolution.rejected:
             # Leave job in waiting_for_approval — the caller will fail it
             # via _fail_job which handles the waiting_for_approval → failed
             # transition.  Do NOT transition to running first.
@@ -1898,9 +1900,9 @@ class RuntimeService:
 
         # Handle approval requests (managed sessions only — external/imported
         # sessions handle their own approvals and just publish for UI visibility).
-        if kind == EventKind.approval_requested and self._approval_service is not None and agent_session is not None:
+        if kind == EventKind.approval_requested and self._decision_service is not None and agent_session is not None:
             resolution = await self._handle_approval_request(job_id, session_event, rejection_message)
-            if resolution == ApprovalResolution.rejected:
+            if resolution == DecisionResolution.rejected:
                 return EventAction.abort, rejection_message
             return EventAction.skip, None
 
@@ -2332,7 +2334,7 @@ class RuntimeService:
             raise AttemptBindingConflictError("Attempt admission requires a live running Job")
         if self._active_gates.get(job_id) or job_id in self._waiting_for_approval:
             raise AttemptBindingConflictError("Job execution is gated")
-        if self._approval_service is not None and await self._approval_service.has_blocking_approvals(
+        if self._decision_service is not None and await self._decision_service.has_blocking_approvals(
             job_id,
             attempt_id=attempt_id,
         ):
@@ -2828,7 +2830,7 @@ class RuntimeService:
                 reason = "no_live_execution"
             elif token != expected_execution:
                 reason = "stale_execution"
-            elif self._approval_service is not None and await self._approval_service.has_blocking_approvals(
+            elif self._decision_service is not None and await self._decision_service.has_blocking_approvals(
                 job_id,
                 attempt_id=attempt_id,
             ):
@@ -3302,7 +3304,7 @@ class RuntimeService:
                 ):
                     return False
         else:
-            from backend.persistence.approval_repo import ApprovalRepository
+            from backend.persistence.decision_repo import DecisionRepository
 
             async with self._session_factory() as session:
                 job = await JobRepository(session).get(job_id)
@@ -3312,7 +3314,7 @@ class RuntimeService:
                     or job.observation_only
                     or job.state != JobState.running
                     or self._shutting_down
-                    or await ApprovalRepository(session).has_blocking_approvals(job_id)
+                    or await DecisionRepository(session).has_blocking_approvals(job_id)
                 ):
                     return False
         return self.peer_execution_is_current(job_id, target)
@@ -3821,8 +3823,8 @@ class RuntimeService:
         await self.external_gates.reconcile_stale()
         # Restore in-memory futures for approvals that survived the restart
         # so that recovered jobs in waiting_for_approval can be unblocked.
-        if self._approval_service is not None:
-            await self._approval_service.recover_pending_approvals()
+        if self._decision_service is not None:
+            await self._decision_service.recover_pending_approvals()
         if self._standalone_governance is not None and await self._standalone_governance.admissions_paused():
             log.info("governance_recovery_quiesced")
             return
@@ -3868,8 +3870,8 @@ class RuntimeService:
 
                     await recover_interrupted_verification(self, job.id)
                     IntegrationPolicy(self._config).require_enabled(job.sdk)
-                    if self._approval_service is not None:
-                        await self._approval_service.retire_execution_requests(
+                    if self._decision_service is not None:
+                        await self._decision_service.retire_execution_requests(
                             job.id, "Superseded by execution recovery after server restart"
                         )
                     await self._recover_active_job(job.id)
@@ -3977,16 +3979,19 @@ class RuntimeService:
         curated_context = config.memory_context or ""
 
         # Raise synthetic approval gate for operator review
-        if self._approval_service is None:
-            raise ServiceInitError("approval_service required for plan mode")
+        if self._decision_service is None:
+            raise ServiceInitError("decision_service required for plan mode")
 
-        approval = await self._approval_service.create_request(
+        approval = await self._decision_service.create_request(
             job_id=job_id,
             description=(
                 f"Agent proposed a {len(plan_steps)}-step plan. Review and approve to proceed with implementation."
             ),
             proposed_action="execute_plan",
             requires_explicit_approval=True,
+            kind=DecisionKind.plan_review,
+            category=DecisionCategory.judgment,
+            question="Approve this plan before implementation starts?",
         )
 
         # Transition to waiting_for_approval and publish event
@@ -4012,9 +4017,9 @@ class RuntimeService:
         )
 
         # Await operator decision
-        resolution = await self._approval_service.wait_for_resolution(approval.id)
+        resolution = await self._decision_service.wait_for_resolution(approval.id)
         # Fetch the full approval to read operator notes (if any)
-        resolved_approval = await self._approval_service.get(approval.id)
+        resolved_approval = await self._decision_service.get(approval.id)
         operator_notes = (resolved_approval.notes if resolved_approval else None) or ""
 
         await self._event_bus.publish(
@@ -4035,7 +4040,7 @@ class RuntimeService:
         # -- Rejection → re-plan loop (iterative, not recursive) ----------
         max_replan_iterations = 5
         replan_count = 0
-        while resolution == ApprovalResolution.rejected:
+        while resolution == DecisionResolution.rejected:
             replan_count += 1
             if replan_count > max_replan_iterations:
                 log.warning("plan_mode.max_replans_exceeded", job_id=job_id, count=replan_count)
@@ -4086,11 +4091,14 @@ class RuntimeService:
                 config = replan_config
 
                 # Raise a new approval gate for the revised plan
-                approval = await self._approval_service.create_request(
+                approval = await self._decision_service.create_request(
                     job_id=job_id,
                     description=f"Agent revised the plan ({len(plan_steps)} steps). Review and approve to proceed.",
                     proposed_action="execute_plan",
                     requires_explicit_approval=True,
+                    kind=DecisionKind.plan_review,
+                    category=DecisionCategory.judgment,
+                    question="Approve the revised plan before implementation starts?",
                 )
 
                 self._waiting_for_approval.add(job_id)
@@ -4114,8 +4122,8 @@ class RuntimeService:
                     )
                 )
 
-                resolution = await self._approval_service.wait_for_resolution(approval.id)
-                resolved_approval = await self._approval_service.get(approval.id)
+                resolution = await self._decision_service.wait_for_resolution(approval.id)
+                resolved_approval = await self._decision_service.get(approval.id)
                 operator_notes = (resolved_approval.notes if resolved_approval else None) or ""
 
                 await self._event_bus.publish(

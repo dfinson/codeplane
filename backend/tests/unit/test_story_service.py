@@ -226,7 +226,7 @@ def _make_session_mock(
             row = MagicMock()
             row.mappings.return_value.first.return_value = None
             return row
-        if "approvals" in sql:
+        if "FROM decisions" in sql:
             row = MagicMock()
             row.mappings.return_value = []
             return row

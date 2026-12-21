@@ -8,10 +8,10 @@ from typing import TYPE_CHECKING, Any, cast
 from sqlalchemy import or_, select, update
 from sqlalchemy.dialects.sqlite import insert
 
-from backend.models.db import ApprovalRow, JobRow, TrackerOperationRow
-from backend.models.domain import Approval, CodePlaneError, StateConflictError
+from backend.models.db import DecisionRow, JobRow, TrackerOperationRow
+from backend.models.domain import CodePlaneError, Decision, StateConflictError
 from backend.models.schemas.tracker_operations import TrackerOperationResponse
-from backend.persistence.approval_repo import ApprovalRepository
+from backend.persistence.decision_repo import DecisionRepository
 from backend.persistence.repository import BaseRepository
 
 if TYPE_CHECKING:
@@ -19,13 +19,13 @@ if TYPE_CHECKING:
 
     from sqlalchemy.engine import CursorResult
 
-_JSON_FIELDS = ("approval_snapshot", "provider_receipt", "reconciliation")
+_JSON_FIELDS = ("decision_snapshot", "provider_receipt", "reconciliation")
 _MUTABLE_FIELDS = frozenset(
     {
         "state",
-        "approval_id",
-        "approval_ref",
-        "approval_snapshot",
+        "decision_id",
+        "decision_ref",
+        "decision_snapshot",
         "claim_token",
         "claim_expires_at",
         "provider_receipt",
@@ -142,9 +142,9 @@ class TrackerOperationRepository(BaseRepository):
         )
         return [self._response(row) for row in await self._session.scalars(statement)]
 
-    async def list_approvals(self) -> list[Approval]:
-        rows = await self._session.scalars(select(ApprovalRow).order_by(ApprovalRow.requested_at, ApprovalRow.id))
-        return [ApprovalRepository._to_domain(row) for row in rows]
+    async def list_approvals(self) -> list[Decision]:
+        rows = await self._session.scalars(select(DecisionRow).order_by(DecisionRow.requested_at, DecisionRow.id))
+        return [DecisionRepository._to_domain(row) for row in rows]
 
     async def live_job_id(self, operation: TrackerOperationResponse) -> str:
         if operation.job_id is None:
@@ -166,7 +166,7 @@ class TrackerOperationRepository(BaseRepository):
                 TrackerOperationRow.id == operation_id,
                 TrackerOperationRow.version == expected_version,
                 TrackerOperationRow.state == "awaiting_approval",
-                TrackerOperationRow.approval_ref.is_(None),
+                TrackerOperationRow.decision_ref.is_(None),
                 or_(TrackerOperationRow.claim_token.is_(None), TrackerOperationRow.claim_expires_at <= now),
             )
             .values(
@@ -202,14 +202,14 @@ class TrackerOperationRepository(BaseRepository):
         new_state = changes.get("state", operation.state)
         if new_state != operation.state and new_state not in _TRANSITIONS.get(operation.state, set()):
             raise StateConflictError("Invalid tracker operation transition")
-        if operation.approval_ref is not None and (
-            ("approval_ref" in changes and changes["approval_ref"] != operation.approval_ref)
-            or ("approval_id" in changes and changes["approval_id"] != operation.approval_id)
+        if operation.decision_ref is not None and (
+            ("decision_ref" in changes and changes["decision_ref"] != operation.decision_ref)
+            or ("decision_id" in changes and changes["decision_id"] != operation.decision_id)
         ):
             raise StateConflictError("The canonical tracker approval cannot be replaced")
         if (
-            operation.approval_ref is None
-            and changes.get("approval_ref") is not None
+            operation.decision_ref is None
+            and changes.get("decision_ref") is not None
             and (claim_token is None or operation.state != "awaiting_approval")
         ):
             raise StateConflictError("Canonical approval binding requires the current provisioning claim")

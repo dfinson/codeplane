@@ -12,7 +12,7 @@ from sqlalchemy import event, func, select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from backend.models.db import JobRow, ProjectRow, RecipeAttemptRow, RecipeWorkspaceLeaseRow
-from backend.models.domain import ApprovalResolution, StateConflictError
+from backend.models.domain import DecisionResolution, StateConflictError
 from backend.models.schemas.recipes import (
     RecipeAgentResult,
     RecipeAgentRunner,
@@ -43,7 +43,7 @@ from backend.models.schemas.recipes import (
 from backend.persistence.database import _set_sqlite_pragmas
 from backend.persistence.recipe_repo import RecipeRepository
 from backend.persistence.recipe_run_repo import RecipeRunRepository
-from backend.services.job.approval_service import ApprovalService
+from backend.services.job.decision_service import DecisionService
 from backend.services.project.repo_membership import normalize_repo_path
 from backend.services.recipe.definition_service import RecipeDefinitionService
 from backend.services.recipe.executor import RecipeExecutor
@@ -400,11 +400,11 @@ async def test_canceled_uncertainty_without_a_writer_lease_still_blocks_a_succes
 
 async def test_gate_recovery_does_not_resurrect_a_concurrently_resolved_request(sessions, monkeypatch):
     await create_run(sessions, RecipeDefinition(name="Gate owner", entry_steps=["work"], steps=[agent("work")]))
-    original = ApprovalService(sessions)
+    original = DecisionService(sessions)
     approval = await original.create_request("job", "Pending decision", requires_explicit_approval=True)
     stale = await original.list_pending("job")
-    await original.resolve(approval.id, ApprovalResolution.approved)
-    recovered = ApprovalService(sessions)
+    await original.resolve(approval.id, DecisionResolution.approved)
+    recovered = DecisionService(sessions)
     make_repo = recovered._make_repo
 
     def stale_pending(session):
@@ -416,7 +416,7 @@ async def test_gate_recovery_does_not_resurrect_a_concurrently_resolved_request(
 
     monkeypatch.setattr(recovered, "_make_repo", stale_pending)
     assert await recovered.recover_pending_approvals(job_id="job") == 0
-    assert await recovered.wait_for_resolution(approval.id) == ApprovalResolution.approved
+    assert await recovered.wait_for_resolution(approval.id) == DecisionResolution.approved
 
 
 @pytest.mark.parametrize("safe", [False, True])
@@ -674,7 +674,7 @@ async def test_human_output_is_typed_handoff_and_requires_the_exact_approval(ses
     run = await create_run(sessions, definition)
     async with sessions() as session:
         attempt = await ready_attempt(session, run, "decision")
-    approvals = ApprovalService(session_factory=sessions)
+    approvals = DecisionService(session_factory=sessions)
     proposal = RecipeGateProposal(
         recipe_run_id=run.id,
         step_instance_id=attempt.step_instance_id,
@@ -692,7 +692,7 @@ async def test_human_output_is_typed_handoff_and_requires_the_exact_approval(ses
     result = RecipeAttemptResult(
         outcome="approved",
         evidence=RecipeHumanResult(
-            approval_id=approval.id, decision="approved", input_checksum=proposal.input_checksum
+            decision_id=approval.id, decision="approved", input_checksum=proposal.input_checksum
         ),
         reason=None,
         completed_at=datetime.now(UTC),
@@ -716,7 +716,7 @@ async def test_human_output_is_typed_handoff_and_requires_the_exact_approval(ses
             await repo.finish_attempt(attempt.id, result, {"result": "approved"})
     await approvals.cleanup_job("job")
     assert (await approvals.get(approval.id)).resolution is None
-    await approvals.resolve(approval.id, ApprovalResolution.approved)
+    await approvals.resolve(approval.id, DecisionResolution.approved)
     async with sessions() as session:
         repo = RecipeRunRepository(session)
         wrong = result.model_copy(deep=True)

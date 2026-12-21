@@ -10,15 +10,16 @@ from pydantic import ValidationError
 from sqlalchemy import func, select, update
 
 from backend.models.db import (
-    ApprovalRow,
+    DecisionRow,
     EventRow,
+    JobRow,
     RecipeAttemptExecutionRow,
     RecipeAttemptRow,
     RecipeGateBindingRow,
     RecipeRunRow,
     RecipeStepInstanceRow,
 )
-from backend.models.domain import Approval, ApprovalResolution
+from backend.models.domain import Decision, DecisionCategory, DecisionKind, DecisionResolution
 from backend.models.events import EventKind
 from backend.models.session_event import EventMetadata
 from backend.persistence.repository import BaseRepository
@@ -31,26 +32,43 @@ if TYPE_CHECKING:
 log = structlog.get_logger()
 
 
-class ApprovalRepository(BaseRepository):
+class DecisionRepository(BaseRepository):
     """Database access for approval request records."""
 
     @staticmethod
-    def _to_domain(row: ApprovalRow) -> Approval:
-        return Approval(
+    def _to_domain(row: DecisionRow) -> Decision:
+        return Decision(
             id=row.id,
             job_id=row.job_id,
             description=row.description,
             proposed_action=row.proposed_action,
             requested_at=row.requested_at,
             resolved_at=row.resolved_at,
-            resolution=ApprovalResolution(row.resolution) if row.resolution else None,
+            resolution=DecisionResolution(row.resolution) if row.resolution else None,
             requires_explicit_approval=row.requires_explicit_approval or False,
             notes=row.notes,
+            kind=DecisionKind(row.kind),
+            project_id=row.project_id,
+            category=DecisionCategory(row.category),
+            question=row.question,
+            why=row.why,
+            recommendation=row.recommendation,
+            alternatives=list(json.loads(row.alternatives or "[]")),
+            binding=json.loads(row.binding) if row.binding else None,
+            requested_by=row.requested_by,
+            resolved_by=row.resolved_by,
+            resolution_channel=row.resolution_channel,
+            applied_at=row.applied_at,
         )
 
-    async def create(self, approval: Approval) -> Approval:
-        """Insert an approval request record."""
-        row = ApprovalRow(
+    async def create(self, approval: Decision) -> Decision:
+        """Insert a decision record; project_id defaults to the owning job's project."""
+        if not approval.project_id:
+            project_id = await self._session.scalar(select(JobRow.project_id).where(JobRow.id == approval.job_id))
+            if project_id is None:
+                raise ValueError(f"Cannot create a decision for unknown job {approval.job_id}")
+            approval.project_id = project_id
+        row = DecisionRow(
             id=approval.id,
             job_id=approval.job_id,
             description=approval.description,
@@ -59,30 +77,43 @@ class ApprovalRepository(BaseRepository):
             resolved_at=approval.resolved_at,
             resolution=approval.resolution,
             requires_explicit_approval=approval.requires_explicit_approval,
+            notes=approval.notes,
+            kind=approval.kind.value,
+            project_id=approval.project_id,
+            category=approval.category.value,
+            question=approval.question,
+            why=approval.why,
+            recommendation=approval.recommendation,
+            alternatives=json.dumps(approval.alternatives),
+            binding=json.dumps(approval.binding, sort_keys=True) if approval.binding is not None else None,
+            requested_by=approval.requested_by,
+            resolved_by=approval.resolved_by,
+            resolution_channel=approval.resolution_channel,
+            applied_at=approval.applied_at,
         )
         self._session.add(row)
         await self._session.flush()
         return approval
 
-    async def get(self, approval_id: str) -> Approval | None:
+    async def get(self, decision_id: str) -> Decision | None:
         """Get a single approval by ID."""
-        stmt = select(ApprovalRow).where(ApprovalRow.id == approval_id)
+        stmt = select(DecisionRow).where(DecisionRow.id == decision_id)
         result = await self._session.execute(stmt)
         row = result.scalar_one_or_none()
         return self._to_domain(row) if row else None
 
-    async def list_for_job(self, job_id: str) -> list[Approval]:
+    async def list_for_job(self, job_id: str) -> list[Decision]:
         """List all approvals for a given job, ordered by requested_at."""
-        stmt = select(ApprovalRow).where(ApprovalRow.job_id == job_id).order_by(ApprovalRow.requested_at)
+        stmt = select(DecisionRow).where(DecisionRow.job_id == job_id).order_by(DecisionRow.requested_at)
         result = await self._session.execute(stmt)
         return [self._to_domain(row) for row in result.scalars().all()]
 
-    async def list_pending(self, job_id: str | None = None) -> list[Approval]:
+    async def list_pending(self, job_id: str | None = None) -> list[Decision]:
         """List unresolved approvals, optionally filtered by job_id."""
-        stmt = select(ApprovalRow).where(ApprovalRow.resolution.is_(None))
+        stmt = select(DecisionRow).where(DecisionRow.resolution.is_(None))
         if job_id is not None:
-            stmt = stmt.where(ApprovalRow.job_id == job_id)
-        stmt = stmt.order_by(ApprovalRow.requested_at)
+            stmt = stmt.where(DecisionRow.job_id == job_id)
+        stmt = stmt.order_by(DecisionRow.requested_at)
         result = await self._session.execute(stmt)
         return [self._to_domain(row) for row in result.scalars().all()]
 
@@ -114,19 +145,19 @@ class ApprovalRepository(BaseRepository):
         return False
 
     async def pending_decisions(self, job_id: str, *, after: str = "", limit: int = 20) -> JobPendingDecisionPage:
-        from backend.models.api_schemas import ApprovalResponse, JobPendingDecision, JobPendingDecisionPage
+        from backend.models.api_schemas import DecisionResponse, JobPendingDecision, JobPendingDecisionPage
 
         if not 1 <= limit <= 100:
             raise ValueError("Pending decision page size must be between 1 and 100.")
         rows = list(
             await self._session.scalars(
-                select(ApprovalRow)
+                select(DecisionRow)
                 .where(
-                    ApprovalRow.job_id == job_id,
-                    ApprovalRow.resolution.is_(None),
-                    ApprovalRow.id > after,
+                    DecisionRow.job_id == job_id,
+                    DecisionRow.resolution.is_(None),
+                    DecisionRow.id > after,
                 )
-                .order_by(ApprovalRow.id)
+                .order_by(DecisionRow.id)
                 .limit(limit + 1)
             )
         )
@@ -146,7 +177,7 @@ class ApprovalRepository(BaseRepository):
             human_gate = (
                 await self._session.scalar(
                     select(RecipeGateBindingRow.attempt_id).where(
-                        RecipeGateBindingRow.approval_id == row.id,
+                        RecipeGateBindingRow.decision_id == row.id,
                     )
                 )
                 if attempt_id is not None
@@ -154,7 +185,7 @@ class ApprovalRepository(BaseRepository):
             )
             items.append(
                 JobPendingDecision(
-                    approval=ApprovalResponse.model_validate(approval, from_attributes=True),
+                    approval=DecisionResponse.model_validate(approval, from_attributes=True),
                     recipe_run_id=step.run_id if step else None,
                     step_instance_id=step.id if step else None,
                     attempt_id=attempt_id,
@@ -166,9 +197,9 @@ class ApprovalRepository(BaseRepository):
             next_cursor=rows[limit - 1].id if len(rows) > limit else None,
         )
 
-    async def _attempt_owner(self, approval: Approval) -> str | None:
+    async def _attempt_owner(self, approval: Decision) -> str | None:
         gate = await self._session.scalar(
-            select(RecipeGateBindingRow).where(RecipeGateBindingRow.approval_id == approval.id)
+            select(RecipeGateBindingRow).where(RecipeGateBindingRow.decision_id == approval.id)
         )
         if gate is not None:
             owner = await self._session.scalar(
@@ -183,7 +214,7 @@ class ApprovalRepository(BaseRepository):
                 )
             )
             if owner is None:
-                log.warning("approval_gate_scope_conflict", approval_id=approval.id, job_id=approval.job_id)
+                log.warning("approval_gate_scope_conflict", decision_id=approval.id, job_id=approval.job_id)
             return owner
         # Tool arguments in proposed_action are not authority to declare scope.
         # Older SDK requests obtain scope only from their persisted app event.
@@ -199,12 +230,12 @@ class ApprovalRepository(BaseRepository):
         events = result.scalars().all()
         if len(events) != 1:
             if events:
-                log.warning("approval_event_scope_ambiguous", approval_id=approval.id, job_id=approval.job_id)
+                log.warning("approval_event_scope_ambiguous", decision_id=approval.id, job_id=approval.job_id)
             return None
         try:
             metadata = EventMetadata.model_validate_json(events[0].event_metadata or "{}")
         except ValidationError:
-            log.warning("approval_event_scope_invalid", approval_id=approval.id, job_id=approval.job_id)
+            log.warning("approval_event_scope_invalid", decision_id=approval.id, job_id=approval.job_id)
             return None
         if (
             metadata.integration_binding_id is not None
@@ -231,7 +262,7 @@ class ApprovalRepository(BaseRepository):
             )
         )
         if attempt is None:
-            log.warning("approval_event_owner_conflict", approval_id=approval.id, job_id=approval.job_id)
+            log.warning("approval_event_owner_conflict", decision_id=approval.id, job_id=approval.job_id)
             return None
         if metadata.source_framework == "codeplane.recipe":
             return attempt.id if json.loads(attempt.runner_json).get("kind") == "command" else None
@@ -254,21 +285,29 @@ class ApprovalRepository(BaseRepository):
 
     async def resolve(
         self,
-        approval_id: str,
-        resolution: ApprovalResolution,
+        decision_id: str,
+        resolution: DecisionResolution,
         resolved_at: datetime,
         notes: str | None = None,
-    ) -> Approval | None:
+        *,
+        resolved_by: str,
+        resolution_channel: str | None = None,
+    ) -> Decision | None:
         """Mark an approval as resolved atomically. Returns updated approval or None.
 
         Uses UPDATE ... WHERE resolution IS NULL to prevent double-resolve race.
         Returns None if the row doesn't exist or was already resolved.
         """
-        values: dict[str, object] = {"resolution": resolution, "resolved_at": resolved_at}
+        values: dict[str, object] = {
+            "resolution": resolution,
+            "resolved_at": resolved_at,
+            "resolved_by": resolved_by,
+            "resolution_channel": resolution_channel,
+        }
         if notes is not None:
             values["notes"] = notes
         stmt = (
-            update(ApprovalRow).where(ApprovalRow.id == approval_id, ApprovalRow.resolution.is_(None)).values(**values)
+            update(DecisionRow).where(DecisionRow.id == decision_id, DecisionRow.resolution.is_(None)).values(**values)
         )
         result = await self._session.execute(stmt)
         # CursorResult.rowcount is always present for DML but missing from the generic Result type stub
@@ -276,7 +315,32 @@ class ApprovalRepository(BaseRepository):
             return None
         await self._session.flush()
         # Re-fetch the updated row
-        fetch_stmt = select(ApprovalRow).where(ApprovalRow.id == approval_id)
+        fetch_stmt = select(DecisionRow).where(DecisionRow.id == decision_id)
         fetch_result = await self._session.execute(fetch_stmt)
         row = fetch_result.scalar_one_or_none()
+        return self._to_domain(row) if row else None
+
+    async def mark_applied(self, decision_id: str, applied_at: datetime) -> Decision | None:
+        """Record that the requester acknowledged the answer; idempotent once set."""
+        await self._session.execute(
+            update(DecisionRow)
+            .where(
+                DecisionRow.id == decision_id,
+                DecisionRow.resolution.is_not(None),
+                DecisionRow.applied_at.is_(None),
+            )
+            .values(applied_at=applied_at)
+        )
+        await self._session.flush()
+        return await self.get(decision_id)
+
+    async def find_open(self, job_id: str, kind: str, binding: str | None) -> Decision | None:
+        """Return the open decision for the same job, kind and binding, if any."""
+        stmt = select(DecisionRow).where(
+            DecisionRow.job_id == job_id,
+            DecisionRow.kind == kind,
+            DecisionRow.resolution.is_(None),
+            DecisionRow.binding.is_(None) if binding is None else DecisionRow.binding == binding,
+        )
+        row = (await self._session.execute(stmt.limit(1))).scalar_one_or_none()
         return self._to_domain(row) if row else None

@@ -126,7 +126,7 @@ def mcp_server(mock_session_factory, mock_runtime, mock_approval, mock_merge_ser
     return create_mcp_server(
         session_factory=mock_session_factory,
         runtime_service=mock_runtime,
-        approval_service=mock_approval,
+        decision_service=mock_approval,
         merge_service=mock_merge_service,
     )
 
@@ -642,7 +642,7 @@ class TestApprovalTool:
         mock_approval.resolve = AsyncMock(return_value=resolved)
 
         result = await _tool(mcp_server, "codeplane_approval")(
-            action="resolve", approval_id="apr-1", resolution="approved"
+            action="resolve", decision_id="apr-1", resolution="approved"
         )
         assert result["resolution"] == "approved"
 
@@ -652,20 +652,20 @@ class TestApprovalTool:
         mock_approval.resolve = AsyncMock(return_value=resolved)
 
         result = await _tool(mcp_server, "codeplane_approval")(
-            action="resolve", approval_id="apr-1", resolution="rejected"
+            action="resolve", decision_id="apr-1", resolution="rejected"
         )
         assert result["resolution"] == "rejected"
 
     @pytest.mark.asyncio
     async def test_resolve_invalid_resolution(self, mcp_server) -> None:
         result = await _tool(mcp_server, "codeplane_approval")(
-            action="resolve", approval_id="apr-1", resolution="maybe"
+            action="resolve", decision_id="apr-1", resolution="maybe"
         )
         assert "error" in result
 
     @pytest.mark.asyncio
     async def test_resolve_missing_params(self, mcp_server) -> None:
-        result = await _tool(mcp_server, "codeplane_approval")(action="resolve", approval_id=None, resolution=None)
+        result = await _tool(mcp_server, "codeplane_approval")(action="resolve", decision_id=None, resolution=None)
         assert "error" in result
 
     @pytest.mark.asyncio
@@ -677,7 +677,7 @@ class TestApprovalTool:
         server = create_mcp_server(
             session_factory=mock_session_factory,
             runtime_service=mock_runtime,
-            approval_service=mock_approval,
+            decision_service=mock_approval,
             merge_service=mock_merge_service,
             task_execution_service=execution,
         )
@@ -686,7 +686,7 @@ class TestApprovalTool:
         )
         mock_approval.resolve = AsyncMock(return_value=resolved)
 
-        result = await _tool(server, "codeplane_approval")(action="resolve", approval_id="apr-1", resolution="approved")
+        result = await _tool(server, "codeplane_approval")(action="resolve", decision_id="apr-1", resolution="approved")
 
         assert "error" not in result
         assert result["id"] == "apr-1"
@@ -810,7 +810,7 @@ class TestSettingsTool:
         server = create_mcp_server(
             session_factory=mock_session_factory,
             runtime_service=mock_runtime,
-            approval_service=mock_approval,
+            decision_service=mock_approval,
             merge_service=mock_merge_service,
             config=shared_config,
         )

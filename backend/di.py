@@ -16,9 +16,9 @@ from dishka import Provider, Scope, from_context, provide
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from backend.config import CPLConfig
-from backend.persistence.approval_repo import ApprovalRepository
 from backend.persistence.chat_repo import ChatRepository
 from backend.persistence.cost_attribution_repo import CostAttributionRepository
+from backend.persistence.decision_repo import DecisionRepository
 from backend.persistence.event_repo import EventRepository
 from backend.persistence.file_access_repo import FileAccessRepository
 from backend.persistence.integration_repo import IntegrationRepository
@@ -55,7 +55,7 @@ from backend.services.ingest.claude_source import ClaudeSessionStateWatcher
 from backend.services.ingest.history_registration import HistoryRegistration
 from backend.services.ingest.mapping_registry import MappingRegistry
 from backend.services.ingest.record_service import ObservationRecords
-from backend.services.job.approval_service import ApprovalService
+from backend.services.job.decision_service import DecisionService
 from backend.services.job.job_service import JobService
 from backend.services.merge_service import MergeService
 from backend.services.project.board_service import ProjectBoardService
@@ -104,7 +104,7 @@ class AppProvider(Provider):
     session_factory = from_context(provides=async_sessionmaker)
     event_bus = from_context(provides=EventBus)
     sse_manager = from_context(provides=SSEManager)
-    approval_service = from_context(provides=ApprovalService)
+    decision_service = from_context(provides=DecisionService)
     runtime_service = from_context(provides=RuntimeService)
     merge_service = from_context(provides=MergeService)
     platform_registry = from_context(provides=PlatformRegistry)
@@ -263,7 +263,7 @@ class RequestProvider(Provider):
 
     @provide
     def recipe_inspection_service(
-        self, runs: RecipeRunRepository, jobs: JobRepository, approvals: ApprovalRepository
+        self, runs: RecipeRunRepository, jobs: JobRepository, approvals: DecisionRepository
     ) -> RecipeInspectionService:
         return RecipeInspectionService(runs, jobs, approvals)
 
@@ -330,8 +330,8 @@ class RequestProvider(Provider):
         return ArtifactService.from_session(session)
 
     @provide
-    def approval_repo(self, session: AsyncSession) -> ApprovalRepository:
-        return ApprovalRepository(session)
+    def decision_repo(self, session: AsyncSession) -> DecisionRepository:
+        return DecisionRepository(session)
 
     @provide
     def cost_attribution_repo(self, session: AsyncSession) -> CostAttributionRepository:
@@ -404,7 +404,7 @@ class RequestProvider(Provider):
         job_service: JobService,
         job_repo: JobRepository,
         chat_repo: ChatRepository,
-        approval_service: ApprovalService,
+        decision_service: DecisionService,
         tracker_link_repo: TrackerLinkRepository,
         execution_service: TaskExecutionService,
     ) -> RecipeService:
@@ -414,7 +414,7 @@ class RequestProvider(Provider):
             job_service=job_service,
             job_repo=job_repo,
             chat_repo=chat_repo,
-            approval_service=approval_service,
+            decision_service=decision_service,
             tracker_link_repo=tracker_link_repo,
             execution_service=execution_service,
         )

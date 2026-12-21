@@ -29,7 +29,7 @@ def _make_mock_services() -> dict[type, object]:
     from backend.services.completers.voice_service import VoiceService
     from backend.services.events.event_bus import EventBus
     from backend.services.events.sse_manager import SSEManager
-    from backend.services.job.approval_service import ApprovalService
+    from backend.services.job.decision_service import DecisionService
     from backend.services.merge_service import MergeService
     from backend.services.runtime import RuntimeService
     from backend.services.sidecar.session import SidecarSessionManager
@@ -37,7 +37,7 @@ def _make_mock_services() -> dict[type, object]:
     return {
         EventBus: EventBus(),
         SSEManager: SSEManager(),
-        ApprovalService: AsyncMock(spec=ApprovalService),
+        DecisionService: AsyncMock(spec=DecisionService),
         RuntimeService: AsyncMock(spec=RuntimeService),
         MergeService: AsyncMock(spec=MergeService),
         PlatformRegistry: Mock(spec=PlatformRegistry),

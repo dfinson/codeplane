@@ -11,7 +11,7 @@ from backend.persistence.project_repo import ProjectRepository
 from backend.services.events.event_bus import EventBus
 from backend.services.ingest.history_registration import HistoryRegistration
 from backend.services.runtime import RuntimeService
-from backend.tests.unit.test_approval_service import session_factory as session_factory
+from backend.tests.unit.test_decision_service import session_factory as session_factory
 
 
 async def test_history_registration_is_idempotent_workspace_free_and_non_executable(session_factory) -> None:

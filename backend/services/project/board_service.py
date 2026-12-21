@@ -10,9 +10,9 @@ from backend.persistence.project_board_repo import BOARD_COLUMNS
 
 if TYPE_CHECKING:
     from backend.models.api_schemas import (
-        ProjectApprovalPage,
         ProjectBoardColumn,
         ProjectBoardPage,
+        ProjectDecisionPage,
         ProjectDeliveryPage,
     )
     from backend.models.domain import Project
@@ -45,9 +45,9 @@ class ProjectBoardService:
             await self._project(project_id)
             return await self._board.page(project_id, column, after=after, limit=limit)
 
-    async def approvals(self, project_id: str, *, after: str, limit: int) -> ProjectApprovalPage:
+    async def decisions(self, project_id: str, *, after: str, limit: int) -> ProjectDecisionPage:
         await self._project(project_id)
-        return await self._board.approvals(project_id, after=after, limit=limit)
+        return await self._board.decisions(project_id, after=after, limit=limit)
 
     async def deliveries(self, project_id: str, *, after: str, limit: int) -> ProjectDeliveryPage:
         await self._project(project_id)

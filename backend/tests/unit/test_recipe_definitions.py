@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
 from alembic import command
 from backend.config import CPLConfig
-from backend.models.db import ApprovalRow, Base, JobRow, RecipeRevisionRow, RecipeRunRow
+from backend.models.db import Base, DecisionRow, JobRow, RecipeRevisionRow, RecipeRunRow
 from backend.models.domain import StateConflictError
 from backend.models.schemas.recipes import (
     RecipeAgentRunner,
@@ -554,7 +554,7 @@ def test_migration_matches_recipe_models_and_preserves_legacy_rows(tmp_path: Pat
             )
             assert compare_metadata(context, Base.metadata) == []
             assert connection.scalar(select(JobRow.prompt).where(JobRow.id == "legacy")) == "Existing job"
-            assert connection.scalar(select(ApprovalRow.resolution).where(ApprovalRow.id == "approval")) is None
+            assert connection.scalar(select(DecisionRow.resolution).where(DecisionRow.id == "approval")) is None
             assert connection.scalar(select(func.count()).select_from(RecipeRunRow)) == 0
             assert connection.exec_driver_sql("PRAGMA foreign_key_check").all() == []
         command.downgrade(config, "0075")

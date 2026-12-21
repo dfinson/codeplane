@@ -29,7 +29,7 @@ from backend.services.ingest.history_registration import HistoryRegistration
 from backend.services.ingest.mapping import PARSER_REVISION
 from backend.services.ingest.mapping_registry import MappingRegistry
 from backend.services.ingest.record_service import ObservationRecords
-from backend.tests.unit.test_approval_service import session_factory as session_factory
+from backend.tests.unit.test_decision_service import session_factory as session_factory
 from backend.tests.unit.test_mapping_registry import _DEFINITION, _write
 from backend.tests.unit.test_mapping_registry import mapping_home as mapping_home
 

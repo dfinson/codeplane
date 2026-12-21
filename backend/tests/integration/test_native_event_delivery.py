@@ -17,7 +17,7 @@ from backend.services.events.sse_manager import SSEConnection, SSEManager
 from backend.services.events.tool_pairing import ToolPairing
 from backend.services.ingest._base import TraceForgeIngestBase, _NativeIdentity
 from backend.tests.schema import create_schema
-from backend.tests.unit.test_approval_service import session_factory as _source_factory
+from backend.tests.unit.test_decision_service import session_factory as _source_factory
 from backend.tests.unit.test_ingest_sources import _LOCAL_ID, _TASK_ID, _write_native_metadata
 
 native_factory = _source_factory

@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from backend.models.domain import Approval, ApprovalResolution
+from backend.models.domain import Decision, DecisionResolution
 from backend.models.events import EventKind
 from backend.models.session_event import EventMetadata, ToolMotivation
 from backend.services.artifacts.snapshot_helpers import (
@@ -23,13 +23,13 @@ from backend.services.artifacts.snapshot_helpers import (
 )
 
 
-@pytest.mark.parametrize("resolution", [None, ApprovalResolution.approved, ApprovalResolution.rejected])
+@pytest.mark.parametrize("resolution", [None, DecisionResolution.approved, DecisionResolution.rejected])
 @pytest.mark.parametrize("explicit", [True, False])
 async def test_snapshot_preserves_explicit_approval_marker_and_notes(
-    resolution: ApprovalResolution | None, explicit: bool
+    resolution: DecisionResolution | None, explicit: bool
 ) -> None:
     now = datetime.now(UTC)
-    approval = Approval(
+    approval = Decision(
         id="hard-gate",
         job_id="job-1",
         description="Fixture hard gate",

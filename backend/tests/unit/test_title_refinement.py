@@ -20,7 +20,7 @@ from backend.services.copilot_adapter import CopilotAdapter
 from backend.services.events.activity_projection import ActivityProjection
 from backend.services.events.event_bus import EventBus
 from backend.services.events.title_refinement import TitleRefinement, _Request, _Title
-from backend.tests.unit.test_approval_service import session_factory as session_factory
+from backend.tests.unit.test_decision_service import session_factory as session_factory
 from backend.tests.unit.test_execution_contracts import _contract
 from backend.tests.unit.test_inference_account import accounts as accounts
 

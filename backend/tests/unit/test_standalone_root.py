@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from backend.config import CPLConfig
-from backend.models.domain import ApprovalResolution, JobState, SessionConfig
+from backend.models.domain import DecisionResolution, JobState, SessionConfig
 from backend.models.events import EventKind
 from backend.persistence.event_repo import EventRepository
 from backend.services.action_policy.assessment import DECISION_SECONDS
@@ -18,9 +18,9 @@ from backend.services.adapters.capability_guard import invocation_permission_req
 from backend.services.auth.permission_policy import PermissionRequest
 from backend.services.events.event_bus import EventBus
 from backend.services.git.git_service import GitService
-from backend.services.job.approval_service import ApprovalService
+from backend.services.job.decision_service import DecisionService
 from backend.services.runtime import RuntimeService
-from backend.tests.unit.test_approval_service import approval_database
+from backend.tests.unit.test_decision_service import approval_database
 
 
 @pytest.fixture
@@ -30,19 +30,19 @@ async def session_factory(tmp_path):
         yield factory
 
 
-@pytest.mark.parametrize("resolution", [ApprovalResolution.approved, ApprovalResolution.rejected, None, "shutdown"])
+@pytest.mark.parametrize("resolution", [DecisionResolution.approved, DecisionResolution.rejected, None, "shutdown"])
 async def test_managed_policy_gate_uses_runtime_approval_state_and_exact_adapter_queue(
     session_factory, tmp_path, resolution
 ):
     events = EventBus()
-    approvals = ApprovalService(session_factory)
-    registry = AdapterRegistry(approval_service=approvals, event_bus=events, session_factory=session_factory)
+    approvals = DecisionService(session_factory)
+    registry = AdapterRegistry(decision_service=approvals, event_bus=events, session_factory=session_factory)
     host = RuntimeService(
         session_factory=session_factory,
         event_bus=events,
         adapter_registry=registry,
         config=CPLConfig(),
-        approval_service=approvals,
+        decision_service=approvals,
         git_service=MagicMock(),
     )
     root = StandaloneGovernance(host, tmp_path)
@@ -102,19 +102,19 @@ async def test_managed_policy_gate_uses_runtime_approval_state_and_exact_adapter
             pending.cancel()
             await asyncio.gather(pending, return_exceptions=True)
             assert pending.cancelled()
-            assert await asyncio.wait_for(handler, 1) == ApprovalResolution.rejected
+            assert await asyncio.wait_for(handler, 1) == DecisionResolution.rejected
             retired = await approvals.get(approval.id)
-            assert retired is not None and retired.resolution == ApprovalResolution.rejected
+            assert retired is not None and retired.resolution == DecisionResolution.rejected
         else:
             await approvals.resolve(approval.id, resolution)
             assert await asyncio.wait_for(handler, 1) == resolution
             expected = (
-                PermissionDecision.allow if resolution == ApprovalResolution.approved else PermissionDecision.deny
+                PermissionDecision.allow if resolution == DecisionResolution.approved else PermissionDecision.deny
             )
             assert await asyncio.wait_for(pending, 1) == expected
         if resolution != "shutdown":
             assert not await approvals.list_pending("job-1")
-            if resolution == ApprovalResolution.approved:
+            if resolution == DecisionResolution.approved:
                 assert "job-1" not in host._waiting_for_approval
             else:
                 assert "job-1" in host._waiting_for_approval
@@ -139,14 +139,14 @@ async def test_real_root_catalogue_pin_policy_and_audit_reach_the_adapter_bounda
     session_factory, tmp_path, tool_name, arguments
 ):
     events = EventBus()
-    approvals = ApprovalService(session_factory)
-    registry = AdapterRegistry(approval_service=approvals, event_bus=events, session_factory=session_factory)
+    approvals = DecisionService(session_factory)
+    registry = AdapterRegistry(decision_service=approvals, event_bus=events, session_factory=session_factory)
     host = RuntimeService(
         session_factory=session_factory,
         event_bus=events,
         adapter_registry=registry,
         config=CPLConfig(),
-        approval_service=approvals,
+        decision_service=approvals,
         git_service=MagicMock(),
     )
     root = StandaloneGovernance(host, tmp_path)
@@ -205,14 +205,14 @@ async def recovery_runtime(session_factory, tmp_path):
         "test: retain bytes\n\nCo-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>", cwd=workspace
     )
     events = EventBus()
-    approvals = ApprovalService(session_factory)
-    registry = AdapterRegistry(approval_service=approvals, event_bus=events, session_factory=session_factory)
+    approvals = DecisionService(session_factory)
+    registry = AdapterRegistry(decision_service=approvals, event_bus=events, session_factory=session_factory)
     host = RuntimeService(
         session_factory=session_factory,
         event_bus=events,
         adapter_registry=registry,
         config=CPLConfig(),
-        approval_service=approvals,
+        decision_service=approvals,
         git_service=git,
     )
     root = StandaloneGovernance(host, tmp_path)
@@ -336,7 +336,7 @@ async def test_routine_batch_preserves_runtime_waiting_state_and_durable_resolut
 
             entered, release = pause_grant_write(monkeypatch, root._ledger)
         assert await host.resolve_policy_batch("job-1", batch.id, "approved")
-        assert await asyncio.wait_for(handler, 2) == ApprovalResolution.approved
+        assert await asyncio.wait_for(handler, 2) == DecisionResolution.approved
         if cancel_issuance:
             await asyncio.wait_for(entered.wait(), 2)
             pending.cancel()
@@ -627,7 +627,7 @@ async def test_real_native_write_requires_bound_current_bytes_not_a_model_git_cl
             (approval,) = await approvals.list_pending("job-1")
             assert approval.requires_explicit_approval
             assert json.loads(approval.proposed_action)["reason_code"] == "incomplete_evidence"
-            await approvals.resolve(approval.id, ApprovalResolution.rejected)
+            await approvals.resolve(approval.id, DecisionResolution.rejected)
         decision = await asyncio.wait_for(pending, DECISION_SECONDS + 1)
         assert decision == (
             PermissionDecision.allow
@@ -689,7 +689,7 @@ async def test_human_approval_cannot_consume_a_changed_recovery_witness(recovery
                 cwd=workspace,
                 allow_empty=True,
             )
-        await approvals.resolve(approval.id, ApprovalResolution.approved)
+        await approvals.resolve(approval.id, DecisionResolution.approved)
         assert await asyncio.wait_for(pending, 3) == PermissionDecision.deny
         recorded = await root._ledger.authorized_tool(
             "job-1",
@@ -705,14 +705,14 @@ async def test_human_approval_cannot_consume_a_changed_recovery_witness(recovery
 
 async def test_root_cancellation_during_human_wait_cannot_release_an_old_permission(session_factory, tmp_path):
     events = EventBus()
-    approvals = ApprovalService(session_factory)
-    registry = AdapterRegistry(approval_service=approvals, event_bus=events, session_factory=session_factory)
+    approvals = DecisionService(session_factory)
+    registry = AdapterRegistry(decision_service=approvals, event_bus=events, session_factory=session_factory)
     host = RuntimeService(
         session_factory=session_factory,
         event_bus=events,
         adapter_registry=registry,
         config=CPLConfig(),
-        approval_service=approvals,
+        decision_service=approvals,
         git_service=MagicMock(),
     )
     root = StandaloneGovernance(host, tmp_path)
@@ -758,9 +758,9 @@ async def test_root_cancellation_during_human_wait_cannot_release_an_old_permiss
         assert approval.requires_explicit_approval
         adapter.pause_tools("session")
         adapter.resume_tools("session")
-        from backend.models.domain import ApprovalResolution
+        from backend.models.domain import DecisionResolution
 
-        await approvals.resolve(approval.id, ApprovalResolution.approved)
+        await approvals.resolve(approval.id, DecisionResolution.approved)
         assert await asyncio.wait_for(pending, timeout=3) == PermissionDecision.deny
     finally:
         if pending is not None:

@@ -14,7 +14,7 @@ from backend.models.schemas.recipes import RecipeDefinition
 from backend.persistence.job_repo import JobRepository
 from backend.services.copilot_adapter import CopilotAdapter
 from backend.services.events.event_bus import EventBus
-from backend.services.job.approval_service import ApprovalService
+from backend.services.job.decision_service import DecisionService
 from backend.services.runtime import RuntimeService
 from backend.services.runtime.service import AgentSession
 from backend.services.session_coordination import SessionCoordination
@@ -41,7 +41,7 @@ async def peers(sessions):
         event_bus=EventBus(),
         adapter_registry=registry,
         config=CPLConfig(),
-        approval_service=ApprovalService(sessions),
+        decision_service=DecisionService(sessions),
     )
     tasks = [asyncio.create_task(asyncio.Event().wait()) for _ in range(3)]
     runtime._tasks[run.job_id] = tasks[0]
@@ -149,7 +149,7 @@ async def test_selected_attempt_changed_during_validation_is_rejected_without_re
             runtime._attempt_bindings.unregister(run.job_id, target.attempt_id, target.token)
             runtime._attempt_bindings.register(run.job_id, target.attempt_id, adapter, target.session_id, "copilot")
         else:
-            await runtime._approval_service.create_request(run.job_id, "Pending unscoped approval")
+            await runtime._decision_service.create_request(run.job_id, "Pending unscoped approval")
     finally:
         release.set()
         result = await sending
@@ -312,7 +312,7 @@ async def test_stalled_peer_enqueue_expires_and_releases_both_execution_fences(r
     sending = asyncio.create_task(service.send(source_job, message, origin="agent", sender_execution=source))
     await asyncio.wait_for(enqueued.wait(), 5)
     approval_tasks = [
-        asyncio.create_task(runtime._approval_service.create_request(job_id, "After stalled enqueue"))
+        asyncio.create_task(runtime._decision_service.create_request(job_id, "After stalled enqueue"))
         for job_id in sorted({source_job, target_job})
     ]
     try:
@@ -320,7 +320,7 @@ async def test_stalled_peer_enqueue_expires_and_releases_both_execution_fences(r
         assert receipt.status == "unknown"
         await asyncio.wait_for(asyncio.gather(*approval_tasks), 5)
         for job_id in {source_job, target_job}:
-            assert await runtime._approval_service.list_pending(job_id)
+            assert await runtime._decision_service.list_pending(job_id)
         assert await service.send(source_job, message, origin="agent", sender_execution=source) == receipt
         native.send.assert_awaited_once()
     finally:
@@ -334,7 +334,7 @@ async def test_stalled_peer_enqueue_expires_and_releases_both_execution_fences(r
 async def test_persisted_approval_blocks_peer_before_runtime_consumes_event(routed_peers, role):
     source_job, target_job, runtime, adapter, source, target, service = routed_peers
     blocked_job, blocked = (source_job, source) if role == "sender" else (target_job, target)
-    await runtime._approval_service.create_request(blocked_job, "Not yet consumed by runtime")
+    await runtime._decision_service.create_request(blocked_job, "Not yet consumed by runtime")
     assert blocked_job not in runtime._waiting_for_approval
     assert not blocked.tools_paused
     assert not await runtime.peer_execution_is_eligible(blocked_job, blocked)
@@ -381,7 +381,7 @@ async def test_approval_creation_waits_for_final_peer_admission_and_enqueue(rout
         allowed = await eligible(job_id, execution)
         if validated.is_set() and execution is blocked and approval_task is None:
             approval_task = asyncio.create_task(
-                runtime._approval_service.create_request(blocked_job, "Concurrent approval")
+                runtime._decision_service.create_request(blocked_job, "Concurrent approval")
             )
             await asyncio.wait_for(approval_attempted.wait(), 5)
         return allowed
@@ -389,7 +389,7 @@ async def test_approval_creation_waits_for_final_peer_admission_and_enqueue(rout
     async def enqueue(*args, **kwargs):
         assert approval_attempted.is_set()
         assert not approval_admitted.is_set(), "Approval creation must stay fenced until SDK enqueue returns"
-        assert not await runtime._approval_service.list_pending(blocked_job)
+        assert not await runtime._decision_service.list_pending(blocked_job)
 
     monkeypatch.setattr(adapter, "_validate_session_account", validate_account)
     monkeypatch.setattr(runtime, "peer_execution_is_eligible", check)
@@ -410,7 +410,7 @@ async def test_approval_creation_waits_for_final_peer_admission_and_enqueue(rout
         assert approval_task is not None
         await asyncio.wait_for(approval_task, 5)
         assert approval_admitted.is_set()
-        assert len(await runtime._approval_service.list_pending(blocked_job)) == 1
+        assert len(await runtime._decision_service.list_pending(blocked_job)) == 1
     finally:
         if approval_task is not None:
             approval_task.cancel()

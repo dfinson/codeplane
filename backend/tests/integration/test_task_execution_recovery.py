@@ -26,7 +26,7 @@ from backend.persistence.task_link_repo import TaskLinkRepository
 from backend.services.adapters.adapter_registry import AdapterRegistry
 from backend.services.events.event_bus import EventBus
 from backend.services.git.git_service import GitService
-from backend.services.job.approval_service import ApprovalService
+from backend.services.job.decision_service import DecisionService
 from backend.services.job.job_service import JobService
 from backend.services.project.project_service import ProjectService
 from backend.services.recipe.recipe_service import RecipeService
@@ -63,7 +63,7 @@ def _coordinator(factory, config, git, approvals):
     if importlib.util.find_spec(module_name) is None:
         return None
     module = importlib.import_module(module_name)
-    return module.TaskExecutionService(factory, config, git_service=git, approval_service=approvals)
+    return module.TaskExecutionService(factory, config, git_service=git, decision_service=approvals)
 
 
 def _recipe(session, config, git, approvals):
@@ -73,7 +73,7 @@ def _recipe(session, config, git, approvals):
         job_service=JobService.from_session(session, config, git_service=git),
         job_repo=JobRepository(session),
         chat_repo=ChatRepository(session),
-        approval_service=approvals,
+        decision_service=approvals,
     )
 
 
@@ -129,7 +129,7 @@ async def _seed(task_db, *, chain=False, gated=False):
         return links
 
 
-class _Approvals(ApprovalService):
+class _Approvals(DecisionService):
     def __init__(self, factory):
         super().__init__(factory)
         self.entered = asyncio.Event()
@@ -155,7 +155,7 @@ async def _startup(task_db, execution, approvals):
         EventBus(),
         AdapterRegistry(),
         config,
-        approval_service=approvals,
+        decision_service=approvals,
         git_service=_git(),
     )
     await runtime.recover_on_startup()
@@ -211,7 +211,7 @@ async def test_cancelled_root_claim_is_retryable(task_db):
     root = (await _seed(task_db))[0]
     entered = asyncio.Event()
     git = _git()
-    approvals = ApprovalService(factory)
+    approvals = DecisionService(factory)
     execution = _coordinator(factory, config, git, approvals)
 
     async def pause(_):
@@ -265,7 +265,7 @@ asyncio.run(crash())
     )
     assert result.returncode == 23, result.stderr
     await engine.dispose()
-    approvals = ApprovalService(factory)
+    approvals = DecisionService(factory)
     execution = _coordinator(factory, config, _git(), approvals)
     await _startup(task_db, execution, approvals)
     async with factory() as session:
@@ -278,7 +278,7 @@ async def test_completion_cannot_overwrite_a_live_start_claim(task_db):
     links = await _seed(task_db, chain=True)
     entered, release = asyncio.Event(), asyncio.Event()
     git = _git()
-    approvals = ApprovalService(factory)
+    approvals = DecisionService(factory)
     execution = _coordinator(factory, config, git, approvals)
 
     async def pause(_):
@@ -327,7 +327,7 @@ def _execution_for_behavior(task_db, *, git=None, approvals=None, tracker=None):
         factory,
         config,
         git_service=git if git is not None else _git(),
-        approval_service=approvals,
+        decision_service=approvals,
         tracker_write_service=tracker,
     )
 
@@ -442,7 +442,7 @@ async def test_dependency_completion_requires_persisted_success(task_db, state, 
     factory, _, engine, _ = task_db
     links = await _seed(task_db, chain=True)
     await _change_behavior_job(task_db, "predecessor", state=state, resolution=resolution)
-    execution = _execution_for_behavior(task_db, approvals=ApprovalService(factory))
+    execution = _execution_for_behavior(task_db, approvals=DecisionService(factory))
 
     spawned = await execution.handle_job_completed(
         "predecessor",
@@ -467,7 +467,7 @@ async def test_unlinked_completed_job_does_not_create_task_jobs(task_db):
     factory, _, engine, _ = task_db
     links = await _behavior_graph(task_db, [("root", []), ("next", ["root"])])
     await _behavior_job(task_db, "unrelated")
-    execution = _execution_for_behavior(task_db, approvals=ApprovalService(factory))
+    execution = _execution_for_behavior(task_db, approvals=DecisionService(factory))
 
     assert await execution.handle_job_completed("unrelated", resolution="merged") == []
 
@@ -482,7 +482,7 @@ async def test_failure_projects_task_without_satisfying_dependents(task_db, term
     factory, _, engine, _ = task_db
     links = await _seed(task_db, chain=True)
     await _change_behavior_job(task_db, "predecessor", state=terminal, resolution=None)
-    execution = _execution_for_behavior(task_db, approvals=ApprovalService(factory))
+    execution = _execution_for_behavior(task_db, approvals=DecisionService(factory))
 
     await execution.handle_job_failed("predecessor")
     listed = await execution.list_task_links("project")
@@ -500,7 +500,7 @@ async def test_join_waits_for_every_dependency_and_replay_is_idempotent(task_db)
     links = await _behavior_graph(task_db, [("left", []), ("right", []), ("join", ["left", "right"])])
     await _behavior_job(task_db, "left-job", task_id=links["left"].id)
     await _behavior_job(task_db, "right-job", task_id=links["right"].id, state="review", resolution=None)
-    execution = _execution_for_behavior(task_db, approvals=ApprovalService(factory))
+    execution = _execution_for_behavior(task_db, approvals=DecisionService(factory))
 
     assert await execution.handle_job_completed("left-job", resolution="merged") == []
     tasks, jobs = await _behavior_evidence(task_db)
@@ -523,7 +523,7 @@ async def test_concurrent_completion_notifications_attach_one_job(task_db):
     factory, _, engine, _ = task_db
     links = await _seed(task_db, chain=True)
     git = _git()
-    execution = _execution_for_behavior(task_db, git=git, approvals=ApprovalService(factory))
+    execution = _execution_for_behavior(task_db, git=git, approvals=DecisionService(factory))
 
     results = await asyncio.gather(
         execution.handle_job_completed("predecessor", resolution="merged"),
@@ -566,7 +566,7 @@ async def test_manual_successor_uses_exact_prompt_override(task_db):
         row.chain_root_id = root.id
         row.state = TaskLinkState.waiting
         await session.commit()
-    execution = _execution_for_behavior(task_db, approvals=ApprovalService(factory))
+    execution = _execution_for_behavior(task_db, approvals=DecisionService(factory))
 
     spawned = await execution.handle_job_completed("parent-job", resolution="merged")
 
@@ -589,7 +589,7 @@ async def test_invalid_successor_does_not_block_valid_sibling(task_db):
         row = await session.get(TaskLinkRow, links["invalid"].id)
         row.repo_path = str(path / "not-a-project-member")
         await session.commit()
-    execution = _execution_for_behavior(task_db, approvals=ApprovalService(factory))
+    execution = _execution_for_behavior(task_db, approvals=DecisionService(factory))
 
     spawned = await execution.handle_job_completed("parent-job", resolution="merged")
 
@@ -775,7 +775,7 @@ async def test_direct_dependent_start_cannot_bypass_chain_gate(task_db, persist_
 
     factory, _, engine, _ = task_db
     links = await _seed(task_db, chain=True, gated=True)
-    approvals = ApprovalService(factory)
+    approvals = DecisionService(factory)
     execution = _execution_for_behavior(task_db, approvals=approvals)
     if persist_gate:
         assert await execution.handle_job_completed("predecessor", resolution="merged") == []
@@ -796,7 +796,7 @@ async def test_pending_legacy_root_gate_blocks_direct_start(task_db):
     factory, _, engine, _ = task_db
     root = (await _seed(task_db))[0]
     await _behavior_job(task_db, "legacy-owner")
-    approvals = ApprovalService(factory)
+    approvals = DecisionService(factory)
     await approvals.create_request(
         "legacy-owner",
         "Legacy root gate",
@@ -820,7 +820,7 @@ async def test_gated_chain_root_remains_manually_startable_once(task_db):
 
     factory, _, engine, _ = task_db
     root = (await _seed(task_db, gated=True))[0]
-    approvals = ApprovalService(factory)
+    approvals = DecisionService(factory)
     execution = _execution_for_behavior(task_db, approvals=approvals)
 
     attached, job = await execution.start_task_link("project", root.id)
@@ -848,7 +848,7 @@ async def test_preflight_has_no_durable_claim_and_competing_direct_start_is_excl
         return "main"
 
     git.get_default_branch.side_effect = paused_default_branch
-    execution = _execution_for_behavior(task_db, git=git, approvals=ApprovalService(factory))
+    execution = _execution_for_behavior(task_db, git=git, approvals=DecisionService(factory))
     first = asyncio.create_task(execution.start_task_link("project", root.id))
     second = None
     try:
@@ -883,7 +883,7 @@ async def test_failed_preflight_leaves_root_retryable_without_orphan_job(task_db
     root = (await _seed(task_db))[0]
     git = _git()
     git.get_default_branch.side_effect = RuntimeError("controlled preflight failure")
-    execution = _execution_for_behavior(task_db, git=git, approvals=ApprovalService(factory))
+    execution = _execution_for_behavior(task_db, git=git, approvals=DecisionService(factory))
 
     with pytest.raises(RuntimeError, match="controlled preflight failure"):
         await execution.start_task_link("project", root.id)
@@ -912,7 +912,7 @@ async def test_failed_attachment_rolls_back_both_job_and_claim(task_db, monkeypa
         raise RuntimeError("controlled failure before attachment commit")
 
     monkeypatch.setattr(TaskLinkRepository, "attach_claimed_job", fail_after_attachment)
-    execution = _execution_for_behavior(task_db, approvals=ApprovalService(factory))
+    execution = _execution_for_behavior(task_db, approvals=DecisionService(factory))
 
     with pytest.raises(RuntimeError, match="controlled failure before attachment commit"):
         await execution.start_task_link("project", root.id)
@@ -925,12 +925,12 @@ async def test_failed_attachment_rolls_back_both_job_and_claim(task_db, monkeypa
 
 
 async def test_gated_completion_is_durable_idempotent_and_requires_actual_approval(task_db):
-    from backend.models.domain import ApprovalResolution
+    from backend.models.domain import DecisionResolution
     from backend.services.task_execution_service import parse_spawn_action
 
     factory, _, engine, _ = task_db
     links = await _seed(task_db, chain=True, gated=True)
-    approvals = ApprovalService(factory)
+    approvals = DecisionService(factory)
     execution = _execution_for_behavior(task_db, approvals=approvals)
 
     assert await execution.handle_job_completed("predecessor", resolution="merged") == []
@@ -950,7 +950,7 @@ async def test_gated_completion_is_durable_idempotent_and_requires_actual_approv
     assert tasks[links[1].id].state == TaskLinkState.ready
     assert tasks[links[1].id].job_id is None
     assert set(jobs) == {"predecessor"}
-    await approvals.resolve(pending[0].id, ApprovalResolution.approved)
+    await approvals.resolve(pending[0].id, DecisionResolution.approved)
     created = await execution.spawn_approved_task_link(links[1].id, parent_job_id="predecessor")
     assert created is not None
     assert await execution.spawn_approved_task_link(links[1].id, parent_job_id="predecessor") is None
@@ -962,11 +962,11 @@ async def test_gated_completion_is_durable_idempotent_and_requires_actual_approv
     assert len(jobs) == 2
     decisions = await approvals.list_for_job("predecessor")
     assert len(decisions) == 1
-    assert decisions[0].resolution == ApprovalResolution.approved
+    assert decisions[0].resolution == DecisionResolution.approved
 
 
 async def test_gate_follows_persisted_chain_root_without_gating_unrelated_chain(task_db):
-    from backend.models.domain import ApprovalResolution
+    from backend.models.domain import DecisionResolution
     from backend.services.task_execution_service import parse_spawn_action
 
     factory, _, engine, _ = task_db
@@ -977,7 +977,7 @@ async def test_gate_follows_persisted_chain_root_without_gating_unrelated_chain(
     await _behavior_job(task_db, "root-job", task_id=links["root"].id)
     await _behavior_job(task_db, "other-job", task_id=links["other"].id)
     await _attach_behavior_chat(task_db, links["root"].id)
-    approvals = ApprovalService(factory)
+    approvals = DecisionService(factory)
     execution = _execution_for_behavior(task_db, approvals=approvals)
 
     assert await execution.handle_job_completed("root-job", resolution="merged") == []
@@ -985,7 +985,7 @@ async def test_gate_follows_persisted_chain_root_without_gating_unrelated_chain(
     assert len(unrelated) == 1
     pending = await approvals.list_pending()
     assert len(pending) == 1
-    await approvals.resolve(pending[0].id, ApprovalResolution.approved)
+    await approvals.resolve(pending[0].id, DecisionResolution.approved)
     middle = await execution.spawn_approved_task_link(links["middle"].id, parent_job_id="root-job")
     assert middle is not None
     await _change_behavior_job(task_db, middle.id, state="completed", resolution="merged")
@@ -1003,19 +1003,19 @@ async def test_gate_follows_persisted_chain_root_without_gating_unrelated_chain(
 
 
 async def test_rejection_survives_replay_but_new_completion_attempt_can_request_again(task_db):
-    from backend.models.domain import ApprovalResolution
+    from backend.models.domain import DecisionResolution
     from backend.services.task_execution_service import parse_spawn_action
 
     factory, _, engine, _ = task_db
     links = await _seed(task_db, chain=True, gated=True)
-    approvals = ApprovalService(factory)
+    approvals = DecisionService(factory)
     execution = _execution_for_behavior(task_db, approvals=approvals)
     await execution.handle_job_completed("predecessor", resolution="merged")
     rejected = (await approvals.list_pending("predecessor"))[0]
-    await approvals.resolve(rejected.id, ApprovalResolution.rejected)
+    await approvals.resolve(rejected.id, DecisionResolution.rejected)
 
     assert await execution.handle_job_completed("predecessor", resolution="merged") == []
-    await _execution_for_behavior(task_db, approvals=ApprovalService(factory)).recover_on_startup()
+    await _execution_for_behavior(task_db, approvals=DecisionService(factory)).recover_on_startup()
     assert await execution.spawn_approved_task_link(links[1].id, parent_job_id="predecessor") is None
     assert len(await approvals.list_for_job("predecessor")) == 1
     assert await approvals.list_pending() == []
@@ -1032,7 +1032,7 @@ async def test_rejection_survives_replay_but_new_completion_attempt_can_request_
     tasks, jobs = await _behavior_evidence(task_db)
     decisions = await approvals.list_for_job("predecessor")
     assert len(decisions) == 2
-    assert (await approvals.get(rejected.id)).resolution == ApprovalResolution.rejected
+    assert (await approvals.get(rejected.id)).resolution == DecisionResolution.rejected
     pending = await approvals.list_pending("predecessor")
     assert len(pending) == 1
     assert parse_spawn_action(pending[0].proposed_action)["sessionCount"] == 2
@@ -1045,11 +1045,11 @@ async def test_rejection_survives_replay_but_new_completion_attempt_can_request_
 async def test_startup_recovers_only_eligible_authorized_successors_without_starting_agents(task_db, decision, legacy):
     import json
 
-    from backend.models.domain import ApprovalResolution, JobState
+    from backend.models.domain import DecisionResolution, JobState
 
     factory, _, engine, _ = task_db
     links = await _seed(task_db, chain=True, gated=decision != "ungated")
-    approvals = ApprovalService(factory)
+    approvals = DecisionService(factory)
     if decision != "ungated":
         action = (
             f"spawn_task:{links[1].id}"
@@ -1071,9 +1071,9 @@ async def test_startup_recovers_only_eligible_authorized_successors_without_star
             requires_explicit_approval=True,
         )
         if decision != "pending":
-            await approvals.resolve(approval.id, ApprovalResolution(decision))
+            await approvals.resolve(approval.id, DecisionResolution(decision))
     git = _git()
-    recovered = _execution_for_behavior(task_db, git=git, approvals=ApprovalService(factory))
+    recovered = _execution_for_behavior(task_db, git=git, approvals=DecisionService(factory))
 
     await recovered.recover_on_startup()
     await recovered.recover_on_startup()
@@ -1094,7 +1094,7 @@ async def test_startup_recovers_only_eligible_authorized_successors_without_star
 
 
 @pytest.mark.parametrize("gated", [False, True])
-async def test_missing_approval_service_allows_only_ungated_successors(task_db, gated):
+async def test_missing_decision_service_allows_only_ungated_successors(task_db, gated):
     _, _, engine, _ = task_db
     links = await _seed(task_db, chain=True, gated=gated)
     execution = _execution_for_behavior(task_db)
@@ -1194,7 +1194,7 @@ async def test_tracker_output_uses_explicit_target_and_persists_one_intent_per_a
 
     factory, _, engine, path = task_db
     task = await _seed_tracker_output(task_db, manual=manual, case=case)
-    approvals = ApprovalService(factory)
+    approvals = DecisionService(factory)
     tracker = TrackerWriteService(approvals, session_factory=factory)
     wake_snapshots = []
 
@@ -1283,7 +1283,7 @@ async def test_startup_does_not_backfill_tracker_intent_for_old_completion(task_
         row = await session.get(TaskLinkRow, root.id)
         row.output_routes = json.dumps(["tracker_write"])
         await session.commit()
-    approvals = ApprovalService(factory)
+    approvals = DecisionService(factory)
     tracker = TrackerWriteService(approvals, session_factory=factory)
     wake = MagicMock()
     monkeypatch.setattr(tracker, "wake", wake)
@@ -1304,18 +1304,18 @@ async def test_startup_does_not_backfill_tracker_intent_for_old_completion(task_
 
 @pytest.mark.parametrize("continuation", ["approved-call", "startup"])
 async def test_approved_legacy_root_without_linked_parent_recovers_exact_association_once(task_db, continuation):
-    from backend.models.domain import ApprovalResolution, JobState
+    from backend.models.domain import DecisionResolution, JobState
 
     factory, _, engine, _ = task_db
     root = (await _seed(task_db))[0]
     await _behavior_job(task_db, "legacy-root-owner")
-    approvals = ApprovalService(factory)
+    approvals = DecisionService(factory)
     action = f"spawn_task:{root.id}"
     approval = await approvals.create_request("legacy-root-owner", "Retained legacy root start", action)
-    await approvals.resolve(approval.id, ApprovalResolution.approved)
+    await approvals.resolve(approval.id, DecisionResolution.approved)
     await engine.dispose()
     git = _git()
-    execution = _execution_for_behavior(task_db, git=git, approvals=ApprovalService(factory))
+    execution = _execution_for_behavior(task_db, git=git, approvals=DecisionService(factory))
 
     if continuation == "approved-call":
         results = await asyncio.gather(
@@ -1339,7 +1339,7 @@ async def test_approved_legacy_root_without_linked_parent_recovers_exact_associa
         assert await TaskLinkRepository(session).get_by_job_id("legacy-root-owner") is None
     retained = await approvals.get(approval.id)
     assert retained.proposed_action == action
-    assert retained.resolution == ApprovalResolution.approved
+    assert retained.resolution == DecisionResolution.approved
     assert len(await approvals.list_for_job("legacy-root-owner")) == 1
     git.get_default_branch.assert_awaited_once()
     git.create_worktree.assert_not_awaited()
@@ -1350,7 +1350,7 @@ async def test_approved_legacy_root_without_linked_parent_recovers_exact_associa
 async def test_legacy_root_requires_matching_scoped_persisted_approval(task_db, continuation, case):
     import json
 
-    from backend.models.domain import ApprovalResolution
+    from backend.models.domain import DecisionResolution
 
     factory, _, engine, _ = task_db
     root = (await _seed(task_db))[0]
@@ -1372,16 +1372,16 @@ async def test_legacy_root_requires_matching_scoped_persisted_approval(task_db, 
                 "sessionCount": 1,
             }
         )
-    approvals = ApprovalService(factory)
+    approvals = DecisionService(factory)
     approval = await approvals.create_request("legacy-root-owner", "Legacy boundary check", action)
     if case != "pending":
         await approvals.resolve(
             approval.id,
-            ApprovalResolution.rejected if case == "rejected" else ApprovalResolution.approved,
+            DecisionResolution.rejected if case == "rejected" else DecisionResolution.approved,
         )
     await engine.dispose()
     git = _git()
-    execution = _execution_for_behavior(task_db, git=git, approvals=ApprovalService(factory))
+    execution = _execution_for_behavior(task_db, git=git, approvals=DecisionService(factory))
 
     if continuation == "approved-call":
         assert await execution.spawn_approved_task_link(root.id, parent_job_id="legacy-root-owner") is None
@@ -1400,15 +1400,15 @@ async def test_legacy_root_requires_matching_scoped_persisted_approval(task_db, 
 
 
 async def test_legacy_root_cannot_borrow_approval_from_another_same_project_job(task_db):
-    from backend.models.domain import ApprovalResolution
+    from backend.models.domain import DecisionResolution
 
     factory, _, engine, _ = task_db
     root = (await _seed(task_db))[0]
     await _behavior_job(task_db, "actual-owner")
     await _behavior_job(task_db, "other-owner")
-    approvals = ApprovalService(factory)
+    approvals = DecisionService(factory)
     approval = await approvals.create_request("actual-owner", "Exact owner association", f"spawn_task:{root.id}")
-    await approvals.resolve(approval.id, ApprovalResolution.approved)
+    await approvals.resolve(approval.id, DecisionResolution.approved)
     execution = _execution_for_behavior(task_db, approvals=approvals)
 
     assert await execution.spawn_approved_task_link(root.id, parent_job_id="other-owner") is None
@@ -1443,7 +1443,7 @@ from backend.config import CPLConfig
 from backend.persistence.database import create_engine, create_session_factory
 from backend.persistence.job_repo import JobRepository
 from backend.persistence.task_link_repo import TaskLinkRepository
-from backend.services.job.approval_service import ApprovalService
+from backend.services.job.decision_service import DecisionService
 from backend.services.task_execution_service import TaskExecutionService
 
 assert Path(backend.__file__).resolve().parents[1] == Path.cwd().resolve()
@@ -1498,7 +1498,7 @@ async def main():
 
     execution = TaskExecutionService(
         factory, CPLConfig(repos=[repo_path]),
-        git_service=GitBoundary(), approval_service=ApprovalService(factory),
+        git_service=GitBoundary(), decision_service=DecisionService(factory),
     )
     attached, job = await execution.start_task_link("project", task_id)
     assert phase == "after_commit", "Requested crash boundary was not reached"
@@ -1562,7 +1562,7 @@ async def _assert_unaccepted_process_loss_is_retryable(task_db, phase):
     assert tasks[root.id].job_id is None
     assert jobs == {}
     git = _git()
-    execution = _execution_for_behavior(task_db, git=git, approvals=ApprovalService(factory))
+    execution = _execution_for_behavior(task_db, git=git, approvals=DecisionService(factory))
     await execution.recover_on_startup()
     tasks, jobs = await _behavior_evidence(task_db)
     assert tasks[root.id].state == TaskLinkState.ready
@@ -1605,7 +1605,7 @@ async def test_new_start_process_loss_after_commit_is_recovered_by_runtime_once(
     assert jobs[original_job_id].state == JobState.preparing
 
     git = _git()
-    approvals = ApprovalService(factory)
+    approvals = DecisionService(factory)
     execution = _execution_for_behavior(task_db, git=git, approvals=approvals)
     await execution.recover_on_startup()
     tasks, jobs = await _behavior_evidence(task_db)
@@ -1619,7 +1619,7 @@ async def test_new_start_process_loss_after_commit_is_recovered_by_runtime_once(
         EventBus(),
         AdapterRegistry(),
         config,
-        approval_service=approvals,
+        decision_service=approvals,
         git_service=git,
     )
     setup_finished = asyncio.Event()

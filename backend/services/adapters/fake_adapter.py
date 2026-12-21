@@ -21,7 +21,7 @@ if TYPE_CHECKING:
     from backend.models.domain import SessionConfig
     from backend.models.events import SessionEvent
     from backend.services.events.event_bus import EventBus
-    from backend.services.job.approval_service import ApprovalService
+    from backend.services.job.decision_service import DecisionService
 
 
 class E2EFakeCopilotAdapter(BaseAgentAdapter):
@@ -31,11 +31,11 @@ class E2EFakeCopilotAdapter(BaseAgentAdapter):
 
     def __init__(
         self,
-        approval_service: ApprovalService | None = None,
+        decision_service: DecisionService | None = None,
         event_bus: EventBus | None = None,
         session_factory: async_sessionmaker[AsyncSession] | None = None,
     ) -> None:
-        super().__init__(approval_service=approval_service, event_bus=event_bus, session_factory=session_factory)
+        super().__init__(decision_service=decision_service, event_bus=event_bus, session_factory=session_factory)
         self._session_tasks: dict[str, asyncio.Task[None]] = {}
 
     async def create_session(self, config: SessionConfig) -> str:

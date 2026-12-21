@@ -13,8 +13,8 @@ import json
 from typing import TYPE_CHECKING, Any, cast
 
 from backend.models.api_schemas import (
-    ApprovalResponse,
     ContextHandoffPayload,
+    DecisionResponse,
     DiffFileModel,
     JobSnapshotResponse,
     LogLinePayload,
@@ -34,7 +34,7 @@ from backend.services.steps.tracker import hydrate_plan_steps
 from backend.services.tool_formatters import classify_tool_visibility, format_tool_display, format_tool_display_full
 
 if TYPE_CHECKING:
-    from backend.persistence.approval_repo import ApprovalRepository
+    from backend.persistence.decision_repo import DecisionRepository
     from backend.services.artifacts.diff_service import DiffService
     from backend.services.job.job_service import JobService, ProgressPreview
 
@@ -265,24 +265,11 @@ async def _build_diff(
 
 
 async def _build_approvals(
-    approval_repo: ApprovalRepository,
+    decision_repo: DecisionRepository,
     job_id: str,
-) -> list[ApprovalResponse]:
-    db_approvals = await approval_repo.list_for_job(job_id)
-    return [
-        ApprovalResponse(
-            id=a.id,
-            job_id=a.job_id,
-            description=a.description,
-            proposed_action=a.proposed_action,
-            requested_at=a.requested_at,
-            resolved_at=a.resolved_at,
-            resolution=a.resolution,
-            requires_explicit_approval=a.requires_explicit_approval,
-            notes=a.notes,
-        )
-        for a in db_approvals
-    ]
+) -> list[DecisionResponse]:
+    db_approvals = await decision_repo.list_for_job(job_id)
+    return [DecisionResponse.from_domain(a) for a in db_approvals]
 
 
 def _build_turn_summaries(
@@ -374,7 +361,7 @@ async def assemble_snapshot(
     progress_preview: ProgressPreview | None,
     svc: JobService,
     diff_service: DiffService,
-    approval_repo: ApprovalRepository,
+    decision_repo: DecisionRepository,
     resolve_display: Any,
     resolve_display_full: Any,
     job_to_response: Any,
@@ -428,7 +415,7 @@ async def assemble_snapshot(
 
     diff = await _build_diff(job, svc, diff_service)
 
-    approvals = await _build_approvals(approval_repo, job_id)
+    approvals = await _build_approvals(decision_repo, job_id)
 
     plan_steps = [
         PlanStepPayload(**p)

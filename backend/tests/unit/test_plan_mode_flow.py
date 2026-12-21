@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from backend.config import CPLConfig
 from backend.models.db import JobRow
 from backend.models.domain import (
-    ApprovalResolution,
+    DecisionResolution,
     Job,
     JobMode,
     JobState,
@@ -30,7 +30,7 @@ from backend.persistence.job_repo import JobRepository
 from backend.services.adapters.adapter_registry import AdapterRegistry
 from backend.services.adapters.agent_adapter import AgentAdapterInterface, CompletionResult
 from backend.services.events.event_bus import EventBus
-from backend.services.job.approval_service import ApprovalService
+from backend.services.job.decision_service import DecisionService
 from backend.services.runtime import RuntimeService
 from backend.services.trail import TrailService
 from backend.services.trail.plan_manager import PlanManager
@@ -161,8 +161,8 @@ def adapter() -> PlanProducingAdapter:
 
 
 @pytest.fixture
-def approval_service(session_factory: async_sessionmaker[AsyncSession]) -> ApprovalService:
-    return ApprovalService(session_factory)
+def decision_service(session_factory: async_sessionmaker[AsyncSession]) -> DecisionService:
+    return DecisionService(session_factory)
 
 
 @pytest.fixture
@@ -171,7 +171,7 @@ async def runtime(
     event_bus: EventBus,
     adapter: PlanProducingAdapter,
     config: CPLConfig,
-    approval_service: ApprovalService,
+    decision_service: DecisionService,
 ) -> AsyncGenerator[RuntimeService, None]:
     from unittest.mock import MagicMock
 
@@ -182,7 +182,7 @@ async def runtime(
         event_bus=event_bus,
         adapter_registry=FakeAdapterRegistry(adapter),
         config=config,
-        approval_service=approval_service,
+        decision_service=decision_service,
     )
     service._setup_action_policy = AsyncMock()  # type: ignore[method-assign]
     # Create a minimal TrailService mock that captures plan steps from events
@@ -370,8 +370,8 @@ async def test_plan_mode_approval_transitions_to_implementing(
 
     # Approve the plan
     approval_events = [e for e in events if e.kind == EventKind.approval_requested]
-    approval_id = approval_events[0].payload["approval_id"]
-    await runtime._approval_service.resolve(approval_id, ApprovalResolution.approved)
+    decision_id = approval_events[0].payload["approval_id"]
+    await runtime._decision_service.resolve(decision_id, DecisionResolution.approved)
 
     # Wait for job to reach review (implementation completes → review state)
     await _wait_for_state(session_factory, job.id, JobState.review, timeout=15.0)
@@ -413,8 +413,8 @@ async def test_plan_mode_rejection_triggers_replan(
 
     # Reject the plan
     approval_events = [e for e in events if e.kind == EventKind.approval_requested]
-    approval_id = approval_events[0].payload["approval_id"]
-    await runtime._approval_service.resolve(approval_id, ApprovalResolution.rejected, notes="Needs more detail")
+    decision_id = approval_events[0].payload["approval_id"]
+    await runtime._decision_service.resolve(decision_id, DecisionResolution.rejected, notes="Needs more detail")
 
     # The re-plan session is instant (fake adapter), but its approval is
     # emitted asynchronously, so poll instead of sleeping a fixed amount.
@@ -430,7 +430,7 @@ async def test_plan_mode_rejection_triggers_replan(
 
     # Now approve the second plan
     second_approval_id = approval_events_after[1].payload["approval_id"]
-    await runtime._approval_service.resolve(second_approval_id, ApprovalResolution.approved)
+    await runtime._decision_service.resolve(second_approval_id, DecisionResolution.approved)
     await _wait_for_state(session_factory, job.id, JobState.review, timeout=15.0)
 
 
@@ -459,7 +459,7 @@ async def test_plan_mode_max_rejections_fails_job(
         await _wait_for_state(session_factory, job.id, JobState.waiting_for_approval, timeout=10.0)
         approval_events = [e for e in events if e.kind == EventKind.approval_requested]
         latest_approval_id = approval_events[-1].payload["approval_id"]
-        await runtime._approval_service.resolve(latest_approval_id, ApprovalResolution.rejected)
+        await runtime._decision_service.resolve(latest_approval_id, DecisionResolution.rejected)
 
         # Check if job failed (should happen after 5th rejection)
         await asyncio.sleep(0.2)

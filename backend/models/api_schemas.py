@@ -14,7 +14,9 @@ from typing import TYPE_CHECKING, Any, Literal
 from pydantic import ConfigDict, Field, field_validator, model_validator
 
 from backend.models.domain import (  # noqa: TC001 — Pydantic resolves annotations at runtime
-    ApprovalResolution,
+    DecisionCategory,
+    DecisionKind,
+    DecisionResolution,
     GitMergeOutcome,
     JobMode,
     JobState,
@@ -38,7 +40,7 @@ from backend.models.schemas.tracker_operations import (
     RetryTrackerOperationRequest as RetryTrackerOperationRequest,
 )
 from backend.models.schemas.tracker_operations import (
-    TrackerApprovalSnapshot as TrackerApprovalSnapshot,
+    TrackerDecisionSnapshot as TrackerDecisionSnapshot,
 )
 from backend.models.schemas.tracker_operations import (
     TrackerOperationListResponse as TrackerOperationListResponse,
@@ -62,7 +64,7 @@ from backend.models.session_event import EventMetadata  # noqa: TC001 - Pydantic
 from backend.models.usage import UsageAmount  # noqa: TC001 - Pydantic resolves annotations at runtime.
 
 if TYPE_CHECKING:
-    from backend.models.domain import Job
+    from backend.models.domain import Decision, Job
 
 
 # --- Request Models ---
@@ -144,8 +146,8 @@ class ContinueJobRequest(CamelModel):
         return self
 
 
-class ResolveApprovalRequest(CamelModel):
-    resolution: ApprovalResolution
+class ResolveDecisionRequest(CamelModel):
+    resolution: DecisionResolution
     notes: str | None = Field(None, max_length=10_000)
 
 
@@ -503,21 +505,59 @@ class SessionResumedPayload(CamelModel):
     timestamp: datetime
 
 
-class ApprovalResponse(CamelModel):
+class DecisionResponse(CamelModel):
     id: str
     job_id: str
     description: str
     proposed_action: str | None
     requested_at: datetime
     resolved_at: datetime | None
-    resolution: ApprovalResolution | None
+    resolution: DecisionResolution | None
     # True when this approval was triggered by a hard-blocked operation (e.g.
     # git reset --hard) that cannot be auto-resolved by a trust grant.
     requires_explicit_approval: bool = False
     notes: str | None = None
+    kind: DecisionKind = DecisionKind.tool_approval
+    project_id: str = ""
+    category: DecisionCategory = DecisionCategory.authorization
+    question: str | None = None
+    why: str | None = None
+    recommendation: str | None = None
+    alternatives: list[str] = Field(default_factory=list)
+    binding: dict[str, Any] | None = None
+    requested_by: str = "runtime"
+    resolved_by: str | None = None
+    resolution_channel: str | None = None
+    applied_at: datetime | None = None
     # Set by resolve when an approved gated spawn fails after the decision is persisted.
     spawn_error: str | None = None
     spawned_job_id: str | None = None
+
+    @classmethod
+    def from_domain(cls, decision: Decision) -> DecisionResponse:
+        return cls(
+            id=decision.id,
+            job_id=decision.job_id,
+            description=decision.description,
+            proposed_action=decision.proposed_action,
+            requested_at=decision.requested_at,
+            resolved_at=decision.resolved_at,
+            resolution=decision.resolution,
+            requires_explicit_approval=decision.requires_explicit_approval,
+            notes=decision.notes,
+            kind=decision.kind,
+            project_id=decision.project_id,
+            category=decision.category,
+            question=decision.question,
+            why=decision.why,
+            recommendation=decision.recommendation,
+            alternatives=list(decision.alternatives),
+            binding=decision.binding,
+            requested_by=decision.requested_by,
+            resolved_by=decision.resolved_by,
+            resolution_channel=decision.resolution_channel,
+            applied_at=decision.applied_at,
+        )
 
 
 class ArtifactResponse(CamelModel):
@@ -562,12 +602,12 @@ class TimelineListResponse(CamelModel):
     items: list[ProgressHeadlinePayload]
 
 
-class ApprovalListResponse(CamelModel):
-    items: list[ApprovalResponse]
+class DecisionListResponse(CamelModel):
+    items: list[DecisionResponse]
 
 
 class JobPendingDecision(CamelModel):
-    approval: ApprovalResponse
+    approval: DecisionResponse
     recipe_run_id: str | None
     step_instance_id: str | None
     attempt_id: str | None
@@ -803,8 +843,8 @@ class ProjectBoardResponse(CamelModel):
     columns: dict[ProjectBoardColumn, ProjectBoardPage]
 
 
-class ProjectApprovalPage(CamelModel):
-    items: list[ApprovalResponse]
+class ProjectDecisionPage(CamelModel):
+    items: list[DecisionResponse]
     next_cursor: str | None
 
 
@@ -984,7 +1024,7 @@ class ApprovalRequestedPayload(CamelModel):
 class ApprovalResolvedPayload(CamelModel):
     job_id: str
     approval_id: str
-    resolution: ApprovalResolution
+    resolution: DecisionResolution
     timestamp: datetime
 
 
@@ -1243,7 +1283,7 @@ class OrchestrationEventEntry(CamelModel):
 
 class SnapshotPayload(CamelModel):
     jobs: list[JobResponse]
-    pending_approvals: list[ApprovalResponse]
+    pending_approvals: list[DecisionResponse]
 
 
 class SecondarySessionEntryResponse(CamelModel):
@@ -1295,7 +1335,7 @@ class JobSnapshotResponse(CamelModel):
     logs: list[LogLinePayload]
     transcript: list[TranscriptPayload]
     diff: list[DiffFileModel]
-    approvals: list[ApprovalResponse]
+    approvals: list[DecisionResponse]
     timeline: list[ProgressHeadlinePayload]
     steps: list[PlanStepPayload] = []
     turn_summaries: list[TurnSummaryPayload] = []
@@ -1362,6 +1402,12 @@ class TerminalAskResponse(CamelModel):
 
 
 # --- Typed response models for previously untyped dict endpoints ---
+
+
+class UiSessionResponse(CamelModel):
+    """CSRF token paired with the human UI session cookie."""
+
+    csrf_token: str
 
 
 class TrustJobResponse(CamelModel):

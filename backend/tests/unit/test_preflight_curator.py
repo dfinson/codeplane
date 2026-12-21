@@ -71,7 +71,7 @@ async def scout(
     registry.get_adapter.return_value = adapter
     monkeypatch.setattr(lifespan, "AdapterRegistry", MagicMock(return_value=registry))
     for name in (
-        "ApprovalService",
+        "DecisionService",
         "GitService",
         "DiffService",
         "PlatformRegistry",

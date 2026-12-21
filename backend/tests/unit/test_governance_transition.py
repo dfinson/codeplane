@@ -21,7 +21,7 @@ from backend.persistence.legacy_governance_repo import LEGACY_POLICY, LegacyGove
 from backend.services.action_policy.classifier import Preset
 from backend.tests.governance_db import application_db, insert_jobs
 from backend.tests.legacy_fixtures import seed_legacy_store
-from backend.tests.unit.test_approval_service import session_factory as session_factory
+from backend.tests.unit.test_decision_service import session_factory as session_factory
 
 
 def add_telemetry(path, job_id, session_kind, cost):
@@ -222,7 +222,7 @@ def test_fresh_unimported_source_does_not_require_a_fabricated_import(tmp_path, 
 async def test_actual_authority_abstains_from_unknown_usd_but_retains_execution_completeness(
     tmp_path, session_factory, estimate
 ):
-    from backend.models.domain import ApprovalResolution
+    from backend.models.domain import DecisionResolution
     from backend.models.events import EventKind
     from backend.services.action_policy.agt_policy import PolicyInput
     from backend.services.adapters.contracts import ExecutionIdentity
@@ -245,7 +245,7 @@ async def test_actual_authority_abstains_from_unknown_usd_but_retains_execution_
         async def reject_unexpected_approval(event):
             if event.kind == EventKind.approval_requested:
                 requested.append(event)
-                await approvals.resolve(event.payload["approval_id"], ApprovalResolution.rejected)
+                await approvals.resolve(event.payload["approval_id"], DecisionResolution.rejected)
 
         async def current():
             return True

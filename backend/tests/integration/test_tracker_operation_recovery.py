@@ -16,11 +16,11 @@ from sqlalchemy import inspect
 import backend
 from backend.config import CPLConfig
 from backend.models.db import Base, CredentialRow, JobRow, ProjectRow, TrackerLinkRow
-from backend.models.domain import ApprovalResolution
+from backend.models.domain import DecisionResolution
 from backend.persistence import database
 from backend.services.adapters.adapter_registry import AdapterRegistry
 from backend.services.events.event_bus import EventBus
-from backend.services.job.approval_service import ApprovalService
+from backend.services.job.decision_service import DecisionService
 from backend.services.runtime import RuntimeService
 from backend.services.tracker_write_service import TrackerWriteAction, TrackerWriteRequest, TrackerWriteService
 from backend.tests.schema import create_schema
@@ -86,7 +86,7 @@ async def tracker_db(tmp_path, monkeypatch):
     await engine.dispose()
 
 
-class _Approvals(ApprovalService):
+class _Approvals(DecisionService):
     def __init__(self, factory):
         super().__init__(factory)
         self.created = asyncio.Event()
@@ -128,13 +128,13 @@ async def test_pending_tracker_dispatch_survives_restart(tracker_db, monkeypatch
         await _close(original)
         await _cancel(caller)
     await engine.dispose()
-    recovered_approvals = ApprovalService(factory)
+    recovered_approvals = DecisionService(factory)
     runtime = RuntimeService(
         factory,
         EventBus(),
         AdapterRegistry(),
         config,
-        approval_service=recovered_approvals,
+        decision_service=recovered_approvals,
     )
     await runtime.recover_on_startup()
     recovered = TrackerWriteService(recovered_approvals, session_factory=factory)
@@ -143,7 +143,7 @@ async def test_pending_tracker_dispatch_survives_restart(tracker_db, monkeypatch
         await recovery()
         recovered.wake()
     try:
-        await recovered_approvals.resolve(approval.id, ApprovalResolution.approved)
+        await recovered_approvals.resolve(approval.id, DecisionResolution.approved)
         for _ in range(60):
             if dispatch.await_count:
                 break
@@ -163,7 +163,7 @@ async def test_provider_outcome_is_persisted_not_only_returned(tracker_db, monke
     try:
         await asyncio.wait_for(approvals.created.wait(), 3)
         approval = (await approvals.list_pending("job"))[0]
-        await approvals.resolve(approval.id, ApprovalResolution.approved)
+        await approvals.resolve(approval.id, DecisionResolution.approved)
         outcome = await asyncio.wait_for(caller, 4)
         assert outcome.applied is False
     finally:
@@ -199,7 +199,7 @@ async def test_response_loss_is_not_reported_as_definite_provider_failure(tracke
     try:
         await asyncio.wait_for(approvals.created.wait(), 3)
         approval = (await approvals.list_pending("job"))[0]
-        await approvals.resolve(approval.id, ApprovalResolution.approved)
+        await approvals.resolve(approval.id, DecisionResolution.approved)
         outcome = await asyncio.wait_for(caller, 4)
         assert delivered == ["Task completed."]
         assert outcome.state.value == "uncertain", f"Accepted comment with lost response reported {outcome.state}"
@@ -222,7 +222,7 @@ async def test_approval_commit_binding_gap_reuses_original_request(tracker_db, m
     dispatch = AsyncMock(return_value={"id": "receipt"})
     monkeypatch.setattr("backend.services.tracker_resolution.dispatch_tracker_write", dispatch)
 
-    class InterruptedApproval(ApprovalService):
+    class InterruptedApproval(DecisionService):
         def __init__(self):
             super().__init__(factory)
             self.persisted = asyncio.Event()
@@ -243,15 +243,15 @@ async def test_approval_commit_binding_gap_reuses_original_request(tracker_db, m
     before = await approvals.list_for_job("job")
     assert len(before) == 1
     await engine.dispose()
-    recovered_approvals = ApprovalService(factory)
+    recovered_approvals = DecisionService(factory)
     await recovered_approvals.recover_pending_approvals()
     recovered = TrackerWriteService(recovered_approvals, session_factory=factory)
     try:
         await recovered.recover_on_startup()
         operations = await recovered.list_operations("project")
-        assert len(operations) == 1 and operations[0].approval_ref == before[0].id
+        assert len(operations) == 1 and operations[0].decision_ref == before[0].id
         recovered.wake()
-        await recovered_approvals.resolve(before[0].id, ApprovalResolution.approved)
+        await recovered_approvals.resolve(before[0].id, DecisionResolution.approved)
         applied = await _operation_at(recovered, operations[0].id, lambda item: item.state == "applied")
         assert applied.provider_receipt.id == "receipt"
         assert len(await recovered_approvals.list_for_job("job")) == 1
@@ -268,7 +268,7 @@ async def test_actual_process_loss_after_submission_is_uncertain_not_replayed(tr
 import asyncio, os, sys
 from pathlib import Path
 from backend.persistence.database import create_engine, create_session_factory
-from backend.services.job.approval_service import ApprovalService
+from backend.services.job.decision_service import DecisionService
 from backend.services.tracker_write_service import TrackerWriteService, TrackerWriteRequest, TrackerWriteAction
 import backend.services.tracker_resolution as resolution
 async def accepted(factory, request):
@@ -280,7 +280,7 @@ async def accepted(factory, request):
     os._exit(24)
 async def main():
     sf=create_session_factory(create_engine(Path(sys.argv[1])))
-    approvals=ApprovalService(sf)
+    approvals=DecisionService(sf)
     resolution.dispatch_tracker_write=accepted
     service=TrackerWriteService(approvals, session_factory=sf)
     caller=asyncio.create_task(service.execute('job', TrackerWriteRequest(
@@ -307,7 +307,7 @@ asyncio.run(main())
     await engine.dispose()
     dispatch = AsyncMock()
     monkeypatch.setattr("backend.services.tracker_resolution.dispatch_tracker_write", dispatch)
-    service = TrackerWriteService(ApprovalService(factory), session_factory=factory)
+    service = TrackerWriteService(DecisionService(factory), session_factory=factory)
     try:
         before = (await service.list_operations("project"))[0]
         assert before.state == "dispatching"
@@ -326,7 +326,7 @@ async def test_uncertainty_requires_evidence_then_fresh_approval_for_retry(track
     from backend.models.domain import StateConflictError
 
     factory, _, _ = tracker_db
-    approvals = ApprovalService(factory)
+    approvals = DecisionService(factory)
     writes = []
     calls = 0
 
@@ -342,8 +342,8 @@ async def test_uncertainty_requires_evidence_then_fresh_approval_for_retry(track
     service = TrackerWriteService(approvals, session_factory=factory)
     try:
         original = await service.enqueue("job", _request(), source_key="retry-original")
-        pending = await _operation_at(service, original.id, lambda item: item.approval_id is not None)
-        await approvals.resolve(pending.approval_id, ApprovalResolution.approved)
+        pending = await _operation_at(service, original.id, lambda item: item.decision_id is not None)
+        await approvals.resolve(pending.decision_id, DecisionResolution.approved)
         uncertain = await _operation_at(service, original.id, lambda item: item.state == "uncertain")
         with pytest.raises(StateConflictError):
             await service.retry_operation(
@@ -392,10 +392,10 @@ async def test_uncertainty_requires_evidence_then_fresh_approval_for_retry(track
             request_id="confirmed-retry",
         )
         assert repeated.id == retry.id and retry.id != original.id and retry.retry_of_id == original.id
-        pending_retry = await _operation_at(service, retry.id, lambda item: item.approval_id is not None)
-        assert pending_retry.approval_id != pending.approval_id
+        pending_retry = await _operation_at(service, retry.id, lambda item: item.decision_id is not None)
+        assert pending_retry.decision_id != pending.decision_id
         assert calls == 1
-        await approvals.resolve(pending_retry.approval_id, ApprovalResolution.approved)
+        await approvals.resolve(pending_retry.decision_id, DecisionResolution.approved)
         applied = await _operation_at(service, retry.id, lambda item: item.state == "applied")
         assert applied.provider_receipt.id == "confirmed-comment"
         assert writes == ["Task completed."]
@@ -411,7 +411,7 @@ async def test_missing_live_dependency_cannot_dispatch_from_snapshot(tracker_db,
     from sqlalchemy import delete, select
 
     from backend.lifespan import _init_event_infrastructure
-    from backend.models.db import ApprovalRow, EventRow, TaskLinkRow
+    from backend.models.db import DecisionRow, EventRow, TaskLinkRow
     from backend.persistence.task_link_repo import TaskLinkRepository
     from backend.services.events.sse_manager import SSEConnection
 
@@ -429,7 +429,7 @@ async def test_missing_live_dependency_cannot_dispatch_from_snapshot(tracker_db,
             await TaskLinkRepository(session).set_job_id(task.id, "job")
             await session.commit()
             task_id = task.id
-    approvals = ApprovalService(factory)
+    approvals = DecisionService(factory)
     dispatch = AsyncMock()
     monkeypatch.setattr("backend.services.tracker_resolution.dispatch_tracker_write", dispatch)
     bus, sse, dead_letter = _init_event_infrastructure(factory)
@@ -438,10 +438,10 @@ async def test_missing_live_dependency_cannot_dispatch_from_snapshot(tracker_db,
     service = TrackerWriteService(approvals, session_factory=factory, event_bus=bus)
     try:
         created = await service.enqueue("job", _request(), task_link_id=task_id)
-        pending = await _operation_at(service, created.id, lambda item: item.approval_id is not None)
+        pending = await _operation_at(service, created.id, lambda item: item.decision_id is not None)
         async with database.serialized_write(factory) as session:
             if dependency in {"job", "project", "approval"}:
-                await session.execute(delete(ApprovalRow).where(ApprovalRow.job_id == "job"))
+                await session.execute(delete(DecisionRow).where(DecisionRow.job_id == "job"))
             if dependency in {"job", "project"}:
                 await session.execute(delete(EventRow).where(EventRow.job_id == "job"))
                 await session.execute(delete(JobRow).where(JobRow.id == "job"))
@@ -455,8 +455,8 @@ async def test_missing_live_dependency_cannot_dispatch_from_snapshot(tracker_db,
         failed = await _operation_at(service, created.id, lambda item: item.state == "failed")
         assert failed.error_code == "dependency_deleted"
         assert failed.job_ref == "job" and failed.project_ref == "project"
-        assert failed.approval_ref == pending.approval_id
-        assert failed.approval_snapshot.id == pending.approval_id
+        assert failed.decision_ref == pending.decision_id
+        assert failed.decision_snapshot.id == pending.decision_id
         assert len(await service.list_operations("project", job_ref="job")) == 1
         dispatch.assert_not_awaited()
         if dependency in {"job", "project"}:
@@ -481,7 +481,7 @@ async def test_missing_live_dependency_cannot_dispatch_from_snapshot(tracker_db,
 )
 async def test_legacy_approval_import_preserves_delivery_uncertainty(tracker_db, monkeypatch, decision, expected):
     factory, _, _ = tracker_db
-    approvals = ApprovalService(factory)
+    approvals = DecisionService(factory)
     legacy = await approvals.create_request(
         "job",
         "Legacy comment",
@@ -489,7 +489,7 @@ async def test_legacy_approval_import_preserves_delivery_uncertainty(tracker_db,
         requires_explicit_approval=True,
     )
     if decision is not None:
-        await approvals.resolve(legacy.id, ApprovalResolution(decision))
+        await approvals.resolve(legacy.id, DecisionResolution(decision))
     dispatch = AsyncMock()
     monkeypatch.setattr("backend.services.tracker_resolution.dispatch_tracker_write", dispatch)
     service = TrackerWriteService(approvals, session_factory=factory)
@@ -499,38 +499,38 @@ async def test_legacy_approval_import_preserves_delivery_uncertainty(tracker_db,
         operations = await service.list_operations("project")
         assert len(operations) == 1
         assert operations[0].state == expected
-        assert operations[0].approval_ref == legacy.id
+        assert operations[0].decision_ref == legacy.id
         service.wake()
         await asyncio.sleep(0.1)
         dispatch.assert_not_awaited()
         if decision is None:
-            await approvals.resolve(legacy.id, ApprovalResolution.rejected)
+            await approvals.resolve(legacy.id, DecisionResolution.rejected)
             rejected = await _operation_at(service, operations[0].id, lambda item: item.state == "rejected")
-            assert rejected.approval_snapshot.resolution == "rejected"
+            assert rejected.decision_snapshot.resolution == "rejected"
     finally:
         await service.close()
 
 
 async def test_noncanonical_approved_request_cannot_override_canonical_denial(tracker_db, monkeypatch):
     factory, _, _ = tracker_db
-    approvals = ApprovalService(factory)
+    approvals = DecisionService(factory)
     dispatch = AsyncMock()
     monkeypatch.setattr("backend.services.tracker_resolution.dispatch_tracker_write", dispatch)
     service = TrackerWriteService(approvals, session_factory=factory)
     try:
         operation = await service.enqueue("job", _request(), source_key="canonical")
-        bound = await _operation_at(service, operation.id, lambda item: item.approval_id is not None)
-        canonical = await approvals.get(bound.approval_id)
+        bound = await _operation_at(service, operation.id, lambda item: item.decision_id is not None)
+        canonical = await approvals.get(bound.decision_id)
         extra = await approvals.create_request(
             "job",
             canonical.description,
             proposed_action=canonical.proposed_action,
             requires_explicit_approval=True,
         )
-        await approvals.resolve(extra.id, ApprovalResolution.approved)
-        await approvals.resolve(canonical.id, ApprovalResolution.rejected)
+        await approvals.resolve(extra.id, DecisionResolution.approved)
+        await approvals.resolve(canonical.id, DecisionResolution.rejected)
         denied = await _operation_at(service, operation.id, lambda item: item.state == "rejected")
-        assert denied.approval_ref == canonical.id
+        assert denied.decision_ref == canonical.id
         dispatch.assert_not_awaited()
     finally:
         await service.close()
@@ -585,7 +585,7 @@ async def test_0075_upgrade_preserves_existing_jobs_and_approvals(tmp_path):
                 )
             )
             await session.commit()
-        approval = await ApprovalService(factory).create_request(
+        approval = await DecisionService(factory).create_request(
             "legacy-job",
             "Preserve explicit decision",
             proposed_action="legacy-action",
@@ -597,13 +597,13 @@ async def test_0075_upgrade_preserves_existing_jobs_and_approvals(tmp_path):
                 migration.upgrade()
             inspector = inspect(sync)
             columns = {column["name"]: column for column in inspector.get_columns("tracker_operations")}
-            for name in ("job_id", "project_id", "task_link_id", "tracker_link_id", "approval_id"):
+            for name in ("job_id", "project_id", "task_link_id", "tracker_link_id", "decision_id"):
                 assert columns[name]["nullable"]
             fks = {
                 tuple(fk["constrained_columns"]): fk["options"].get("ondelete")
                 for fk in inspector.get_foreign_keys("tracker_operations")
             }
-            for name in ("job_id", "project_id", "task_link_id", "tracker_link_id", "approval_id"):
+            for name in ("job_id", "project_id", "task_link_id", "tracker_link_id", "decision_id"):
                 assert fks[(name,)] == "SET NULL"
             assert columns["job_ref"]["nullable"] is False
             assert columns["project_ref"]["nullable"] is False
@@ -614,7 +614,7 @@ async def test_0075_upgrade_preserves_existing_jobs_and_approvals(tmp_path):
             job = await session.get(JobRow, "legacy-job")
             assert job is not None and job.prompt == "Preserve" and job.resolution == "merged"
             assert (await session.execute(text("PRAGMA foreign_key_check"))).all() == []
-        preserved = await ApprovalService(factory).get(approval.id)
+        preserved = await DecisionService(factory).get(approval.id)
         assert preserved is not None and preserved.requires_explicit_approval
         assert preserved.proposed_action == "legacy-action"
     finally:
@@ -630,7 +630,7 @@ async def test_competing_workers_fence_stale_approval_creator(tracker_db, monkey
 
     factory, _, _ = tracker_db
 
-    class PausingApprovals(ApprovalService):
+    class PausingApprovals(DecisionService):
         def __init__(self):
             super().__init__(factory)
             self.create_count = 0
@@ -665,17 +665,17 @@ async def test_competing_workers_fence_stale_approval_creator(tracker_db, monkey
                 self.first_returned.set()
             return approval
 
-        async def get(self, approval_id):
-            approval = await super().get(approval_id)
+        async def get(self, decision_id):
+            approval = await super().get(decision_id)
             task = asyncio.current_task()
             # resolve() may read an extra request before rejecting it. Only a
             # canonical read marks the worker's next iteration after retirement.
-            if self.first_returned.is_set() and task is self.first_worker and approval_id == self.canonical_id:
+            if self.first_returned.is_set() and task is self.first_worker and decision_id == self.canonical_id:
                 self.stale_worker_resumed.set()
             if (
                 approval is not None
                 and approval.id == self.canonical_id
-                and approval.resolution == ApprovalResolution.approved
+                and approval.resolution == DecisionResolution.approved
                 and task in self.worker_tasks
             ):
                 self.approved_readers.add(task)
@@ -684,9 +684,9 @@ async def test_competing_workers_fence_stale_approval_creator(tracker_db, monkey
                 await self.release_decisions.wait()
             return approval
 
-        async def resolve(self, approval_id, resolution, notes=None):
-            approval = await super().resolve(approval_id, resolution, notes=notes)
-            self.resolutions.append((approval_id, approval.resolution, notes))
+        async def resolve(self, decision_id, resolution, notes=None):
+            approval = await super().resolve(decision_id, resolution, notes=notes)
+            self.resolutions.append((decision_id, approval.resolution, notes))
             return approval
 
     approvals = PausingApprovals()
@@ -698,10 +698,10 @@ async def test_competing_workers_fence_stale_approval_creator(tracker_db, monkey
         async with factory() as session:
             operation = await TrackerOperationRepository(session).get(request.operation_id)
         assert operation is not None and operation.state == "dispatching"
-        assert operation.approval_ref == approvals.canonical_id
-        decision = await approvals.get(operation.approval_ref)
-        assert decision.resolution == ApprovalResolution.approved
-        deliveries.append((operation.id, operation.approval_ref, request.value))
+        assert operation.decision_ref == approvals.canonical_id
+        decision = await approvals.get(operation.decision_ref)
+        assert decision.resolution == DecisionResolution.approved
+        deliveries.append((operation.id, operation.decision_ref, request.value))
         return {"id": "single-provider-comment", "http_status": 201}
 
     monkeypatch.setattr("backend.services.tracker_resolution.dispatch_tracker_write", provider)
@@ -711,7 +711,7 @@ async def test_competing_workers_fence_stale_approval_creator(tracker_db, monkey
             repo = TrackerOperationRepository(session)
             claimed = await repo.get(operation_id)
             assert claimed is not None and claimed.claim_token is not None
-            assert claimed.approval_ref is None
+            assert claimed.decision_ref is None
             await ProjectRepository(session).create("writer-proof", "Unrelated writer", ["/unrelated-writer"])
             now = datetime.now(UTC)
             expired = await repo.compare_and_set(
@@ -735,14 +735,14 @@ async def test_competing_workers_fence_stale_approval_creator(tracker_db, monkey
 
         duplicate = await second.enqueue("job", _request(), source_key=f"competing-workers:{pause_at}")
         assert duplicate.id == original.id
-        bound = await _operation_at(second, original.id, lambda item: item.approval_ref is not None)
+        bound = await _operation_at(second, original.id, lambda item: item.decision_ref is not None)
         assert not approvals.release_first.is_set()
         assert bound.version == expired.version + 2
         assert bound.claim_token is None
         assert bound.state == "awaiting_approval"
         canonical_creator = 1 if pause_at == "before_commit" else 0
         canonical = approvals.created_requests[canonical_creator]
-        assert bound.approval_ref == canonical.id
+        assert bound.decision_ref == canonical.id
         assert approvals.create_count == (2 if pause_at == "before_commit" else 1)
         assert json.loads(canonical.proposed_action)["operationId"] == original.id
         assert canonical.requires_explicit_approval
@@ -754,13 +754,13 @@ async def test_competing_workers_fence_stale_approval_creator(tracker_db, monkey
         rows = await approvals.list_for_job("job")
         extras = [row for row in rows if row.id != canonical.id]
         assert len(rows) == (2 if pause_at == "before_commit" else 1)
-        assert all(row.resolution == ApprovalResolution.rejected for row in extras)
+        assert all(row.resolution == DecisionResolution.rejected for row in extras)
         assert {
-            approval_id for approval_id, decision, _ in approvals.resolutions if decision == ApprovalResolution.rejected
+            decision_id for decision_id, decision, _ in approvals.resolutions if decision == DecisionResolution.rejected
         } == {row.id for row in extras}
         assert all(f"canonical tracker approval {canonical.id}" in row.notes for row in extras)
         after_stale_creator = await first.get_operation(original.id)
-        assert after_stale_creator.approval_ref == canonical.id
+        assert after_stale_creator.decision_ref == canonical.id
         assert after_stale_creator.version == bound.version
         assert after_stale_creator.state == "awaiting_approval"
         assert deliveries == []
@@ -769,7 +769,7 @@ async def test_competing_workers_fence_stale_approval_creator(tracker_db, monkey
         # Both genuine worker loops read the durable decision before either can attempt the state CAS.
         approvals.worker_tasks = {first._worker, second._worker}
         assert None not in approvals.worker_tasks and len(approvals.worker_tasks) == 2
-        await approvals.resolve(canonical.id, ApprovalResolution.approved)
+        await approvals.resolve(canonical.id, DecisionResolution.approved)
         first.wake()
         second.wake()
         await asyncio.wait_for(approvals.both_read_approval.wait(), 5)
@@ -779,8 +779,8 @@ async def test_competing_workers_fence_stale_approval_creator(tracker_db, monkey
         applied = await _operation_at(first, original.id, lambda item: item.state == "applied")
         assert deliveries == [(original.id, canonical.id, "Task completed.")]
         assert applied.provider_receipt.id == "single-provider-comment"
-        assert applied.approval_snapshot.id == canonical.id
-        assert applied.approval_snapshot.resolution == "approved"
+        assert applied.decision_snapshot.id == canonical.id
+        assert applied.decision_snapshot.resolution == "approved"
         history = await second.list_operations("project")
         assert [operation.id for operation in history] == [original.id]
         assert len(await approvals.list_for_job("job")) == len(rows)

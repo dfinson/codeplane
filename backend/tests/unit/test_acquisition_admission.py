@@ -11,7 +11,7 @@ from backend.services.ingest.acquisition_checkpoint import AcquisitionCheckpoint
 from backend.services.ingest.history_registration import HistoryRegistration
 from backend.services.ingest.mapping import PARSER_REVISION, NativeMappingDecoder
 from backend.services.ingest.record_service import ObservationRecords
-from backend.tests.unit.test_approval_service import session_factory as session_factory
+from backend.tests.unit.test_decision_service import session_factory as session_factory
 
 
 async def test_acquisition_state_and_provenance_commit_with_records_and_exact_retry(session_factory):

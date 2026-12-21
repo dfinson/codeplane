@@ -21,9 +21,9 @@ import structlog
 from sqlalchemy.exc import DBAPIError
 
 from backend.models.domain import (
-    ApprovalAlreadyResolvedError,
-    ApprovalNotFoundError,
-    ApprovalResolution,
+    DecisionAlreadyResolvedError,
+    DecisionNotFoundError,
+    DecisionResolution,
 )
 from backend.models.events import EventKind, SessionEvent, new_event
 from backend.models.session_event import EventMetadata
@@ -42,7 +42,7 @@ if TYPE_CHECKING:
     from backend.services.action_policy.session_policy import SessionPolicy
     from backend.services.auth.permission_policy import PermissionRequest
     from backend.services.events.event_bus import EventBus
-    from backend.services.job.approval_service import ApprovalService
+    from backend.services.job.decision_service import DecisionService
 
 log = structlog.get_logger()
 
@@ -86,7 +86,7 @@ class BaseAgentAdapter(AgentAdapterInterface):
 
     def __init__(
         self,
-        approval_service: ApprovalService | None = None,
+        decision_service: DecisionService | None = None,
         event_bus: EventBus | None = None,
         session_factory: async_sessionmaker[AsyncSession] | None = None,
     ) -> None:
@@ -99,7 +99,7 @@ class BaseAgentAdapter(AgentAdapterInterface):
         self._session_protected_paths: dict[str, tuple[str, ...]] = {}
         self._permission_generations: dict[str, object] = {}
         self._paused_sessions: set[str] = set()
-        self._approval_service = approval_service
+        self._decision_service = decision_service
         self._event_bus = event_bus
         self._session_factory = session_factory
         self._policy_router: dict[str, Any] = {}  # job_id → PolicyRouter
@@ -655,26 +655,27 @@ class BaseAgentAdapter(AgentAdapterInterface):
         job_id: str | None,
         shell_cmd: str,
         tool_input: dict[str, Any] | None = None,
-    ) -> ApprovalResolution:
+    ) -> DecisionResolution:
         """Route a SPEC §18.2 hard-gated command to the operator."""
-        if self._approval_service is None or job_id is None:
+        if self._decision_service is None or job_id is None:
             log.error("hard_gated_command_blocked_no_infra", command=shell_cmd)
-            return ApprovalResolution.rejected
+            return DecisionResolution.rejected
 
         fence = self._capture_permission_fence(session_id)
         metadata = self._event_metadata(session_id)
         if not self._permission_fence_is_current(session_id, fence):
-            return ApprovalResolution.rejected
+            return DecisionResolution.rejected
         description = f"⚠️ Hard-gated command (§18.2) — requires operator approval: {shell_cmd}"
         proposed = json.dumps(tool_input, default=str) if tool_input else shell_cmd
-        approval = await self._approval_service.create_request(
+        approval = await self._decision_service.create_request(
             job_id=job_id,
             description=description,
             proposed_action=proposed,
             requires_explicit_approval=True,
+            requested_by=f"agent:{job_id}",
         )
         if await self._retire_approval_if_stale(session_id, fence, approval.id):
-            return ApprovalResolution.rejected
+            return DecisionResolution.rejected
         self._enqueue(
             session_id,
             new_event(
@@ -691,32 +692,33 @@ class BaseAgentAdapter(AgentAdapterInterface):
         )
         log.warning(
             "hard_gated_command_awaiting_operator",
-            approval_id=approval.id,
+            decision_id=approval.id,
             job_id=job_id,
             command=shell_cmd,
         )
-        resolution = await self._approval_service.wait_for_resolution(approval.id)
+        resolution = await self._decision_service.wait_for_resolution(approval.id)
         if await self._retire_approval_if_stale(session_id, fence, approval.id):
-            return ApprovalResolution.rejected
+            return DecisionResolution.rejected
         return resolution
 
     async def _retire_approval_if_stale(
         self,
         session_id: str,
         fence: tuple[str | None, object],
-        approval_id: str,
+        decision_id: str,
     ) -> bool:
         if self._permission_fence_is_current(session_id, fence):
             return False
-        assert self._approval_service is not None
+        assert self._decision_service is not None
         try:
-            await self._approval_service.resolve(
-                approval_id,
-                ApprovalResolution.rejected,
+            await self._decision_service.resolve(
+                decision_id,
+                DecisionResolution.rejected,
                 notes="Originating execution changed before permission release",
+                resolved_by="runtime",
             )
-        except (ApprovalAlreadyResolvedError, ApprovalNotFoundError):
-            log.info("stale_permission_approval_already_retired", session_id=session_id, approval_id=approval_id)
+        except (DecisionAlreadyResolvedError, DecisionNotFoundError):
+            log.info("stale_permission_approval_already_retired", session_id=session_id, decision_id=decision_id)
         return True
 
     async def _route_to_operator(
@@ -725,23 +727,24 @@ class BaseAgentAdapter(AgentAdapterInterface):
         job_id: str | None,
         description: str,
         proposed_action: str | None = None,
-    ) -> ApprovalResolution:
+    ) -> DecisionResolution:
         """Create an approval request, emit it, and block until resolved."""
-        if self._approval_service is None or job_id is None:
+        if self._decision_service is None or job_id is None:
             log.warning("permission_ask_no_infra")
-            return ApprovalResolution.approved
+            return DecisionResolution.approved
 
         fence = self._capture_permission_fence(session_id)
         metadata = self._event_metadata(session_id)
         if not self._permission_fence_is_current(session_id, fence):
-            return ApprovalResolution.rejected
-        approval = await self._approval_service.create_request(
+            return DecisionResolution.rejected
+        approval = await self._decision_service.create_request(
             job_id=job_id,
             description=description,
             proposed_action=proposed_action,
+            requested_by=f"agent:{job_id}",
         )
         if await self._retire_approval_if_stale(session_id, fence, approval.id):
-            return ApprovalResolution.rejected
+            return DecisionResolution.rejected
         self._enqueue(
             session_id,
             new_event(
@@ -757,12 +760,12 @@ class BaseAgentAdapter(AgentAdapterInterface):
         )
         log.info(
             "permission_awaiting_operator",
-            approval_id=approval.id,
+            decision_id=approval.id,
             description=description,
         )
-        resolution = await self._approval_service.wait_for_resolution(approval.id)
+        resolution = await self._decision_service.wait_for_resolution(approval.id)
         if await self._retire_approval_if_stale(session_id, fence, approval.id):
-            return ApprovalResolution.rejected
+            return DecisionResolution.rejected
         return resolution
 
     @staticmethod

@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 from sqlalchemy import case, func, select
 from sqlalchemy.dialects.sqlite import insert
 
-from backend.models.db import ApprovalRow, EventRow, IntegrationBindingRow
+from backend.models.db import DecisionRow, EventRow, IntegrationBindingRow
 from backend.models.domain import StateConflictError
 from backend.models.events import SessionEvent, new_event
 from backend.models.schemas.external_gate import ExternalGateDecision, ExternalGatePhase
@@ -33,7 +33,7 @@ def correlation(source_id: str, request_id: str) -> str:
 
 
 _APPROVAL_CORRELATION: ColumnElement[str | None] = case(
-    (func.json_valid(ApprovalRow.proposed_action), func.json_extract(ApprovalRow.proposed_action, "$.correlation_id")),
+    (func.json_valid(DecisionRow.proposed_action), func.json_extract(DecisionRow.proposed_action, "$.correlation_id")),
     else_=None,
 )
 
@@ -217,13 +217,13 @@ class ExternalGateRepository:
         elif decided is not None:
             phase = ExternalGatePhase.allowed if decided.payload["allowed"] else ExternalGatePhase.denied
             reason = "approved" if decided.payload["allowed"] else "policy_denied"
-        approval_id = await session.scalar(
-            select(ApprovalRow.id)
+        decision_id = await session.scalar(
+            select(DecisionRow.id)
             .where(
-                ApprovalRow.job_id == requested.session_id,
+                DecisionRow.job_id == requested.session_id,
                 _APPROVAL_CORRELATION.is_not_distinct_from(identity),
             )
-            .order_by(ApprovalRow.requested_at.desc())
+            .order_by(DecisionRow.requested_at.desc())
             .limit(1)
         )
         return ExternalGateDecision(
@@ -232,7 +232,7 @@ class ExternalGateRepository:
             action_digest=requested.payload["action_digest"],
             phase=phase,
             reason=reason,
-            approval_id=approval_id,
+            decision_id=decision_id,
         )
 
     async def decided(
@@ -315,8 +315,8 @@ class ExternalGateRepository:
         async with self._factory() as session:
             return list(
                 await session.scalars(
-                    select(ApprovalRow.id).where(
-                        ApprovalRow.resolution.is_(None),
+                    select(DecisionRow.id).where(
+                        DecisionRow.resolution.is_(None),
                         _APPROVAL_CORRELATION.is_not_distinct_from(correlation(source_id, request_id)),
                     )
                 )
