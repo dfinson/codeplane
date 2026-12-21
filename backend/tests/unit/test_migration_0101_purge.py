@@ -13,11 +13,15 @@ _JOB = {"project_id": "proj-1", "repo": "r", "base_ref": "main"}
 
 
 @pytest.mark.parametrize(
-    ("table", "row"),
+    ("table", "row", "terminal_row"),
     [
-        ("cp_legacy_budget", {"job_id": "job-live"}),
-        ("cp_legacy_grants", {"job_id": "job-live", "ordinal": 1}),
-        ("cp_reason_grants", {"job_id": "job-live", "policy_scope": "p", "reason_code": "c"}),
+        ("cp_legacy_budget", {"job_id": "job-live"}, {"job_id": "job-done"}),
+        ("cp_legacy_grants", {"job_id": "job-live", "ordinal": 1}, {"job_id": "job-done", "ordinal": 1}),
+        (
+            "cp_reason_grants",
+            {"job_id": "job-live", "policy_scope": "p", "reason_code": "c"},
+            {"job_id": "job-done", "policy_scope": "p", "reason_code": "c"},
+        ),
         (
             "cp_legacy_rows",
             {
@@ -25,11 +29,25 @@ _JOB = {"project_id": "proj-1", "repo": "r", "base_ref": "main"}
                 "source_key": '["exec:t1"]',
                 "row_json": json.dumps({"session_id": "job-live"}),
             },
+            {
+                "table_name": "processed_events",
+                "source_key": "k2",
+                "row_json": json.dumps({"session_id": "job-live"}),
+            },
         ),
-        ("cp_executed_tools", {"job_id": "job-live", "epoch": "e", "tool_call_id": "t1"}),
+        (
+            "cp_executed_tools",
+            {"job_id": "job-live", "epoch": "e", "tool_call_id": "t1"},
+            {"job_id": "job-done", "epoch": "e", "tool_call_id": "t1"},
+        ),
+        (
+            "cp_retained_forward",
+            {"receipt_id": "r1", "job_id": "job-live", "source_key": "k1", "status": "prepared"},
+            {"receipt_id": "r2", "job_id": "job-done", "source_key": "k2", "status": "committed"},
+        ),
     ],
 )
-def test_0101_refuses_while_dropped_state_governs_a_runnable_job(tmp_path, table, row):
+def test_0101_refuses_while_dropped_state_governs_a_runnable_job(tmp_path, table, row, terminal_row):
     config = Config()
     config.set_main_option("script_location", "alembic")
     config.set_main_option("sqlalchemy.url", f"sqlite:///{tmp_path / 'migration.db'}")
@@ -42,7 +60,7 @@ def test_0101_refuses_while_dropped_state_governs_a_runnable_job(tmp_path, table
             _insert(conn, "jobs", {**_JOB, "id": "job-live", "state": "review"})
             _insert(conn, "jobs", {**_JOB, "id": "job-done", "state": "failed"})
             _insert(conn, table, row)
-            _insert(conn, table, {**row, "job_id": "job-done"} if "job_id" in row else {**row, "source_key": "k2"})
+            _insert(conn, table, terminal_row)
 
         with pytest.raises(RuntimeError, match=f"{table}:job-live"):
             command.upgrade(config, "0101")

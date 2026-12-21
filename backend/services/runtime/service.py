@@ -978,12 +978,39 @@ class RuntimeService:
         if restored_handoff is not None and self._handoffs.get(job_id) is restored_handoff:
             self._handoffs.pop(job_id, None)
         self._recipe_contract_pins.pop(job_id, None)
+        self._job_contract_pins.pop(job_id, None)
         self._agent_sessions.pop(job_id, None)
         self._starting_tasks.pop(job_id, None)
         if self._decision_service is not None:
             await self._decision_service.cleanup_job(job_id, preserve_pending=preserve_pending)
+        await self._release_job_bindings(job_id, run_postflight=False)
+
+    async def _release_job_bindings(self, job_id: str, *, run_postflight: bool) -> None:
+        """Release the policy routers and sidecars bound to a job; shared by start abort and job cleanup."""
+        router = self._policy_routers.pop(job_id, None)
+        self._repo_policies.pop(job_id, None)
+        if router is not None:
+            router.cleanup_job(job_id)
+        self._policy_batchers.pop(job_id, None)
+        # Adapter-side policy state survives session cleanup, so it must be dropped explicitly.
+        for adapter in self._adapter_registry._adapters.values():
+            if hasattr(adapter, "cleanup_job_policy"):
+                adapter.cleanup_job_policy(job_id)
+        if self._sidecar_dispatcher is not None:
+            if run_postflight:
+                try:
+                    await self._sidecar_dispatcher.run_postflight(job_id)
+                except Exception:
+                    log.warning("sidecar_postflight_failed", job_id=job_id, exc_info=True)
+            try:
+                await self._sidecar_dispatcher.deactivate(job_id)
+            except Exception:
+                log.warning("sidecar_dispatcher_deactivate_failed", job_id=job_id, exc_info=True)
         if self._sidecar_sessions is not None:
-            self._sidecar_sessions.close_job(job_id)
+            try:
+                self._sidecar_sessions.close_job(job_id)
+            except (OSError, RuntimeError):
+                log.warning("sidecar_session_close_failed", job_id=job_id, exc_info=True)
 
     async def _run_job_guarded(
         self,
@@ -1525,35 +1552,12 @@ class RuntimeService:
         self._stall_check_consecutive_failures.pop(job_id, None)
         self._waiting_for_approval.discard(job_id)
         self._session_ids.pop(job_id, None)
-        # Clean up action policy router state
-        router = self._policy_routers.pop(job_id, None)
-        self._repo_policies.pop(job_id, None)
-        if router is not None:
-            router.cleanup_job(job_id)
-        self._policy_batchers.pop(job_id, None)
-        # Clean up adapter-side policy state (survives session cleanup for retries)
-        for adapter in self._adapter_registry._adapters.values():
-            if hasattr(adapter, "cleanup_job_policy"):
-                adapter.cleanup_job_policy(job_id)
         self._echo_suppress.pop(job_id, None)
         self._active_gates.pop(job_id, None)
         self._pending_starts.pop(job_id, None)
         self._queued_override_prompts.pop(job_id, None)
         self._queued_resume_session_ids.pop(job_id, None)
-        if self._sidecar_dispatcher is not None:
-            try:
-                await self._sidecar_dispatcher.run_postflight(job_id)
-            except Exception:
-                log.warning("sidecar_postflight_failed", job_id=job_id, exc_info=True)
-            try:
-                await self._sidecar_dispatcher.deactivate(job_id)
-            except Exception:
-                log.warning("sidecar_dispatcher_deactivate_failed", job_id=job_id, exc_info=True)
-        if self._sidecar_sessions is not None:
-            try:
-                self._sidecar_sessions.close_job(job_id)
-            except (OSError, RuntimeError):
-                log.warning("sidecar_session_close_failed", job_id=job_id, exc_info=True)
+        await self._release_job_bindings(job_id, run_postflight=True)
         if self._decision_service is not None:
             await self._decision_service.cleanup_job(job_id, preserve_pending=self._shutting_down)
         if self._diff_service is not None:

@@ -41,9 +41,10 @@ def _alternatives(raw: str | None) -> list[str]:
 
 class InboxRepository(BaseRepository):
     async def _rows(self, query: Select[Any], source: str) -> list[Any]:
-        rows = list((await self._session.execute(query.limit(_LIMIT))).all())
-        if len(rows) >= _LIMIT:
+        rows = list((await self._session.execute(query.limit(_LIMIT + 1))).all())
+        if len(rows) > _LIMIT:
             log.warning("inbox_source_truncated", source=source, limit=_LIMIT)
+            del rows[_LIMIT:]
         return rows
 
     async def items(self, project_id: str | None) -> list[InboxItem]:

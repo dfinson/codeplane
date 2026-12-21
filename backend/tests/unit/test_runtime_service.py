@@ -2817,3 +2817,30 @@ class TestStallDetectionArbiterReliability:
 
         runtime._handle_stall_interrupt.assert_not_called()
         assert job_id not in runtime._stall_check_consecutive_failures
+
+
+@pytest.mark.asyncio
+async def test_abort_start_releases_policy_and_sidecar_bindings(runtime: RuntimeService) -> None:
+    """A failed start must not leave sidecars or policy routers bound, or a retry reuses dead sidecars."""
+    job_id = "job-abort"
+    router = MagicMock()
+    adapter = MagicMock()
+    runtime._adapter_registry = SimpleNamespace(_adapters={"copilot": adapter})
+    runtime._policy_routers[job_id] = router
+    runtime._repo_policies[job_id] = MagicMock()
+    runtime._policy_batchers[job_id] = MagicMock()
+    runtime._job_contract_pins[job_id] = MagicMock()
+    runtime._sidecar_dispatcher = MagicMock(run_postflight=AsyncMock(), deactivate=AsyncMock())
+    runtime._sidecar_sessions = MagicMock()
+
+    await runtime._abort_start(job_id, None, preserve_pending=True)
+
+    assert job_id not in runtime._policy_routers
+    assert job_id not in runtime._repo_policies
+    assert job_id not in runtime._policy_batchers
+    assert job_id not in runtime._job_contract_pins
+    router.cleanup_job.assert_called_once_with(job_id)
+    adapter.cleanup_job_policy.assert_called_once_with(job_id)
+    runtime._sidecar_dispatcher.deactivate.assert_awaited_once_with(job_id)
+    runtime._sidecar_dispatcher.run_postflight.assert_not_awaited()
+    runtime._sidecar_sessions.close_job.assert_called_once_with(job_id)
