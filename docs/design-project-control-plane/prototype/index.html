@@ -224,7 +224,7 @@ const WORK = [
   {id:"w208", project:"nexus", repo:"nexus-infra", title:"Rotate runner container registry creds", col:"needs", profile:"direct", cost:0.22, age:"5m", decision:"d2"},
   {id:"w209", project:"nexus", repo:"NexusWealth", title:"Investigate flaky e2e login journey", col:"failed", profile:"investigation", cost:1.10, age:"20m", decision:"s1"},
   {id:"w210", project:"cohortex", repo:"cohortex", title:"lane-tools CodePlane backend", col:"planned", profile:"factory", blockedBy:"w201", cost:0, age:"2h"},
-  {id:"w211", project:"cohortex", repo:"cohortex", title:"Review Factory spec-in-session change", col:"needs", profile:"review", cost:0.64, age:"15m", decision:"d3"},
+  {id:"w211", project:"cohortex", repo:"cohortex", title:"Lane-tools CodePlane backend", col:"needs", profile:"factory", cost:0.64, age:"15m", decision:"d3"},
   {id:"w212", project:"cohortex", repo:"cohortex", title:"Foreman recovery from host session list", col:"running", profile:"direct", cost:2.05, age:"25m"},
   {id:"w213", project:"traceforge", repo:"traceforge", title:"Parquet export for trace spans", col:"failed", profile:"direct", cost:0.77, age:"1h", interrupted:true, decision:"s2"},
   {id:"w214", project:"traceforge", repo:"traceforge", title:"Bump OTLP proto to 1.5", col:"done", profile:"direct", pr:"#241", checks:"pass", cost:0.18, age:"2d"},
@@ -234,8 +234,8 @@ const COORD = {id:"w200", project:"codeplane", repo:null, title:"Foreman · Code
 const DECISIONS = [
   {id:"d4", work:"w215", project:"nexus", kind:"workflow_gate", category:"authorization", q:"Deploy build 2026.12.18-3 to staging?", why:"Workflow step 'Deploy' is gated. Smoke tests passed on the candidate.", rec:"Approve", alts:["Approve","Reject"], binding:"run r-88 · step deploy · attempt 1", by:"workflow:r-88", state:"open"},
   {id:"d2", work:"w208", project:"nexus", kind:"tool_approval", category:"authorization", q:"Allow `az acr credential renew` on nexus-infra?", why:"Credential change on shared infrastructure. The Direct profile's permission mode requires approval.", rec:"Approve", alts:["Approve","Reject"], binding:"job w208 · tool call 14", by:"agent:w208", state:"open"},
-  {id:"d1", work:"w202", project:"codeplane", kind:"plan_review", category:"judgment", q:"Approve spec revision r2 for 'TanStack Query bridge for SSE'?", why:"Factory requires your approval of a named spec revision before implementing.", rec:"Approve r2", alts:["Approve r2","Request changes"], binding:"spec revision r2", by:"agent:w202", state:"open", artifact:"spec"},
-  {id:"d3", work:"w211", project:"cohortex", kind:"question", category:"judgment", q:"Spec Master is optional for small changes. Where should the size threshold live?", why:"Two credible options. The choice changes how Factory sizes work.", rec:"In the Factory profile", alts:["In the Factory profile","In the agent instructions","Keep Spec Master mandatory"], binding:"review attempt 1", by:"agent:w211", state:"open"},
+  {id:"d1", work:"w202", project:"codeplane", kind:"plan_review", category:"judgment", q:"Approve spec revision r2 for 'TanStack Query bridge for SSE'?", why:"Factory sized this as Spec because the SSE ordering and cache-key choices interact. Approval binds to this exact revision.", rec:"Approve r2", alts:["Approve r2","Request changes"], binding:"spec revision r2", by:"agent:w202", state:"open", artifact:"spec"},
+  {id:"d3", work:"w211", project:"cohortex", kind:"plan_review", category:"judgment", q:"Approve the brief for 'Lane-tools CodePlane backend'? Fork: when CODEPLANE_URL is set but unreachable, fall back to the local store or stop?", why:"Factory sized this as Brief: one independent fork, everything else settled. Approval binds to the brief text.", rec:"Stop and report", alts:["Stop and report","Fall back to the local store","Request changes"], binding:"brief sha256 9f3c1a7e", by:"agent:w211", state:"open"},
 ];
 const SIGNALS = [
   {id:"s1", work:"w209", project:"nexus", type:"failed", q:"Investigation failed: Playwright browser download timed out", action:"Retry"},
@@ -249,7 +249,7 @@ const EVENTS = {
     {t:"tool", name:"codeplane_session.spawn", detail:"Unify approvals into decisions table · Factory · brief + 3 refs", status:"ok"},
     {t:"tool", name:"codeplane_session.spawn", detail:"TanStack Query bridge for SSE · Factory · brief + 2 refs", status:"ok"},
     {t:"tool", name:"codeplane_session.spawn", detail:"Redirect legacy project routes · Direct · after w202", status:"ok"},
-    {t:"peer", text:"→ w201: the approvals rename must keep ApprovalService aliases for one release."},
+    {t:"peer", text:"→ w201: the approvals rename lands in one change. Update DecisionService call sites in your branch."},
     {t:"agent", text:"w202 is waiting on your spec approval. w203 starts automatically after w202's PR merges. I will not approve or merge anything for you."},
   ],
   default:[
@@ -618,7 +618,7 @@ function startLaunch(){
     events:[{t:"user", text:prompt},{t:"progress", text:`Started with ${profile(prof).name} profile, revision 1${repo?" · "+repo:""}`}]};
   if (prof === "foreman") { item.role = "coordinator"; item.title = `Foreman · ${proj(project).name}`; }
   WORK.unshift(item);
-  if (prof === "factory") { const did = "d"+id; setTimeout(()=>{ DECISIONS.unshift({id:did, work:id, project, kind:"plan_review", category:"judgment", q:`Approve spec revision r1 for '${item.title}'?`, why:"Factory requires your approval of a named spec revision before implementing.", rec:"Approve r1", alts:["Approve r1","Request changes"], binding:"spec revision r1", by:"agent:"+id, state:"open", artifact:"spec"}); item.col="needs"; item.phase=1; item.decision=did; toast("Factory drafted a spec and is asking for review. It is in the Inbox."); render(); }, 2500); }
+  if (prof === "factory") { const did = "d"+id; setTimeout(()=>{ DECISIONS.unshift({id:did, work:id, project, kind:"plan_review", category:"judgment", q:`Approve the brief for '${item.title}'?`, why:"Sizing: Brief, because one choice is still open. Approval binds to this brief text. Say spec or just do it in the session to move the tier.", rec:"Approve brief", alts:["Approve brief","Request changes"], binding:"brief sha256 4b1e09d2", by:"agent:"+id, state:"open"}); item.col="needs"; item.phase=1; item.decision=did; toast("Factory sized this as Brief and is asking you to approve it. It is in the Inbox."); render(); }, 2500); }
   S.launch = {profile:"direct"}; $("sheet").classList.remove("open"); S.inspectTab = "conversation"; S.mobileCol = "running";
   const r = route();
   go(r.scope === "all" ? "all" : project, "work", {inspect:"work:"+id}); toast("Started. The card is in Running.");
