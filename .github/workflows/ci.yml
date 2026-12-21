@@ -34,8 +34,11 @@ jobs:
         with:
           enable-cache: true
 
+      # The hatch build hook runs a full frontend npm build; backend tests do not need it.
       - name: Install dependencies
         run: uv sync --locked
+        env:
+          HATCH_BUILD_NO_HOOKS: "1"
 
       - name: Lint
         run: uv run ruff check backend/
@@ -117,8 +120,11 @@ jobs:
           cache: npm
           cache-dependency-path: frontend/package-lock.json
 
+      # Skip the hatch frontend build hook; the steps below install and build the frontend explicitly.
       - name: Install backend dependencies
         run: uv sync
+        env:
+          HATCH_BUILD_NO_HOOKS: "1"
 
       - name: Install frontend dependencies
         run: cd frontend && npm ci
