@@ -9,6 +9,7 @@ import re
 import shutil
 import signal
 import stat
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -111,7 +112,7 @@ class GitService:
             stdout_bytes, stderr_bytes = await asyncio.shield(communication)
         except asyncio.CancelledError:
             with contextlib.suppress(ProcessLookupError):
-                if os.name == "posix":
+                if sys.platform != "win32":
                     os.killpg(proc.pid, signal.SIGKILL)
                 elif proc.returncode is None:
                     proc.kill()
