@@ -597,13 +597,14 @@ async def test_0075_upgrade_preserves_existing_jobs_and_approvals(tmp_path):
                 migration.upgrade()
             inspector = inspect(sync)
             columns = {column["name"]: column for column in inspector.get_columns("tracker_operations")}
-            for name in ("job_id", "project_id", "task_link_id", "tracker_link_id", "decision_id"):
+            # 0075 predates the 0099 approvals-to-decisions rename.
+            for name in ("job_id", "project_id", "task_link_id", "tracker_link_id", "approval_id"):
                 assert columns[name]["nullable"]
             fks = {
                 tuple(fk["constrained_columns"]): fk["options"].get("ondelete")
                 for fk in inspector.get_foreign_keys("tracker_operations")
             }
-            for name in ("job_id", "project_id", "task_link_id", "tracker_link_id", "decision_id"):
+            for name in ("job_id", "project_id", "task_link_id", "tracker_link_id", "approval_id"):
                 assert fks[(name,)] == "SET NULL"
             assert columns["job_ref"]["nullable"] is False
             assert columns["project_ref"]["nullable"] is False
@@ -684,8 +685,8 @@ async def test_competing_workers_fence_stale_approval_creator(tracker_db, monkey
                 await self.release_decisions.wait()
             return approval
 
-        async def resolve(self, decision_id, resolution, notes=None):
-            approval = await super().resolve(decision_id, resolution, notes=notes)
+        async def resolve(self, decision_id, resolution, notes=None, **attribution):
+            approval = await super().resolve(decision_id, resolution, notes=notes, **attribution)
             self.resolutions.append((decision_id, approval.resolution, notes))
             return approval
 

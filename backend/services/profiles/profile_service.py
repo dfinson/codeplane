@@ -24,6 +24,10 @@ class ProfileNotFoundError(LookupError):
     pass
 
 
+class CoordinatorProfileError(StateConflictError):
+    """A coordinator profile was used to start an ordinary job."""
+
+
 DEFAULT_PROFILE_ID = "direct"
 
 # Built-ins describe policy only. Methodology lives in the named agent
@@ -234,6 +238,16 @@ class ExecutionProfileService:
         if not response.available:
             raise StateConflictError(response.unavailable_reason or f"Profile {stored.name} is unavailable")
         return ResolvedProfile(stored.id, stored.revision_id, stored.name, self._spec(stored))
+
+    async def resolve_for_job(self, profile_id: str | None) -> ResolvedProfile:
+        """Resolve a profile for an ordinary job. Coordinators start from their project instead."""
+        pin = await self.resolve(profile_id)
+        if pin.spec.role == "coordinator":
+            raise CoordinatorProfileError(
+                f"Profile {pin.name!r} is a coordinator. Start it from the project: "
+                "POST /api/settings/projects/{id}/coordinator"
+            )
+        return pin
 
     async def pinned(self, revision_id: str) -> ExecutionProfileSpec | None:
         found = await self._repo.get_revision(revision_id)

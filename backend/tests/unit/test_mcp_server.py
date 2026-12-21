@@ -262,9 +262,14 @@ class TestJobTool:
     @pytest.mark.asyncio
     async def test_create_success(self, mcp_server) -> None:
         job = make_job(id="job-123", repo="/test/repo", state="queued")
+        from backend.models.schemas.profiles import ExecutionProfileSpec
+        from backend.services.profiles.profile_service import ExecutionProfileService, ResolvedProfile
+
+        pin = ResolvedProfile("direct", "direct-r1", "Direct", ExecutionProfileSpec())
         with (
             patch("backend.mcp.server.JobService") as mock_svc_cls,
             patch("backend.mcp.server.GitService"),
+            patch.object(ExecutionProfileService, "resolve_for_job", AsyncMock(return_value=pin)),
         ):
             svc = AsyncMock()
             svc.create_job = AsyncMock(return_value=job)
@@ -274,6 +279,9 @@ class TestJobTool:
             result = await _tool(mcp_server, "codeplane_job")(action="create", repo="/test/repo", prompt="Fix bug")
             assert result["id"] == "job-123"
             assert result["state"] == "queued"
+            created = svc.create_job.await_args.args[0]
+            assert created.profile_id == "direct"
+            assert created.profile_revision_id == "direct-r1"
 
     @pytest.mark.asyncio
     async def test_create_missing_params(self, mcp_server) -> None:

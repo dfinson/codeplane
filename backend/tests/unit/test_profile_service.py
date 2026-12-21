@@ -9,7 +9,6 @@ from sqlalchemy import event as sa_event
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from backend.config import CPLConfig
-from backend.models.db import Base
 from backend.models.domain import JobMode, JobSpec, Preset, StateConflictError
 from backend.models.schemas.profiles import ExecutionProfileSpec
 from backend.persistence.database import _set_sqlite_pragmas
@@ -17,11 +16,13 @@ from backend.persistence.execution_profile_repo import ExecutionProfileRepositor
 from backend.services.profiles import profile_service as svc_module
 from backend.services.profiles.profile_service import (
     BUILTIN_IDS,
+    CoordinatorProfileError,
     ExecutionProfileService,
     ProfileNotFoundError,
     ResolvedProfile,
     apply_profile,
 )
+from backend.tests.schema import create_schema
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
@@ -33,7 +34,7 @@ async def session() -> AsyncGenerator[AsyncSession, None]:
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
     sa_event.listen(engine.sync_engine, "connect", _set_sqlite_pragmas)
     async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
+        await create_schema(conn)
     async with async_sessionmaker(engine, expire_on_commit=False)() as sess:
         yield sess
     await engine.dispose()
@@ -76,6 +77,13 @@ async def test_resolve_defaults_to_direct_and_rejects_unknown(service: Execution
 
     with pytest.raises(ProfileNotFoundError):
         await service.resolve("nope")
+
+
+@pytest.mark.asyncio
+async def test_resolve_for_job_refuses_coordinator_profiles(service: ExecutionProfileService) -> None:
+    with pytest.raises(CoordinatorProfileError):
+        await service.resolve_for_job("foreman")
+    assert (await service.resolve_for_job("factory")).profile_id == "factory"
 
 
 @pytest.mark.asyncio

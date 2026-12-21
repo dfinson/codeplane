@@ -291,15 +291,13 @@ def _register_job_tool(mcp: FastMCP, mcp_state: MCPState) -> None:
                     )
 
                     try:
-                        pin = await ExecutionProfileService(ExecutionProfileRepository(session), config).resolve(
-                            profile_id
-                        )
+                        pin = await ExecutionProfileService(
+                            ExecutionProfileRepository(session), config
+                        ).resolve_for_job(profile_id)
                     except ProfileNotFoundError:
                         return {"error": f"Unknown execution profile {profile_id!r}"}
                     except StateConflictError as exc:
                         return {"error": str(exc)}
-                    if pin.spec.role == "coordinator":
-                        return {"error": "Coordinator profiles cannot be started as jobs"}
                     explicit = {name for name, value in (("model", model), ("sdk", sdk)) if value is not None}
                     job = await svc.create_job(
                         apply_profile(

@@ -33,7 +33,12 @@ from backend.services.completers.naming_service import NamingService
 from backend.services.events.event_bus import EventBus
 from backend.services.events.ingest_service import IngestService
 from backend.services.job.job_service import JobService, ProgressPreview
-from backend.services.profiles.profile_service import ExecutionProfileService, ProfileNotFoundError, apply_profile
+from backend.services.profiles.profile_service import (
+    CoordinatorProfileError,
+    ExecutionProfileService,
+    ProfileNotFoundError,
+    apply_profile,
+)
 from backend.services.runtime import RuntimeService
 from backend.services.tool_formatters import format_tool_display, format_tool_display_full
 
@@ -235,14 +240,11 @@ async def create_job(
     )
     if body.workflow is None:
         try:
-            pin = await profiles.resolve(body.profile_id)
+            pin = await profiles.resolve_for_job(body.profile_id)
         except ProfileNotFoundError as exc:
             raise HTTPException(status_code=422, detail=f"Unknown execution profile {body.profile_id!r}") from exc
-        if pin.spec.role == "coordinator":
-            raise HTTPException(
-                status_code=422,
-                detail="Coordinator profiles start from the project: POST /api/settings/projects/{id}/coordinator",
-            )
+        except CoordinatorProfileError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
         spec = apply_profile(spec, pin, body.model_fields_set)
 
     job = await svc.create_job(spec)
