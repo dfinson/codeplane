@@ -1764,6 +1764,48 @@ class TestRecovery:
         assert "recovers manually" in (row.failure_reason or "")
         assert not [e for e in published if e.kind == EventKind.session_resumed]
 
+    async def test_recover_fails_only_the_job_whose_pinned_profile_is_unreadable(
+        self,
+        runtime: RuntimeService,
+        session_factory: async_sessionmaker[AsyncSession],
+        config: CPLConfig,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        from dataclasses import replace
+
+        from backend.models.schemas.profiles import ExecutionProfileSpec
+        from backend.persistence.execution_profile_repo import ExecutionProfileRepository
+        from backend.persistence.job_repo import JobRepository
+        from backend.services.profiles.profile_service import ExecutionProfileService
+
+        async with session_factory() as session:
+            profile = await ExecutionProfileService(ExecutionProfileRepository(session), config).create(
+                "Drifted", ExecutionProfileSpec()
+            )
+            await session.commit()
+
+        async def drifted(self, revision_id):
+            return ExecutionProfileSpec.model_validate_json('{"recovery": 5}')
+
+        monkeypatch.setattr(ExecutionProfileService, "pinned", drifted)
+        pinned = replace(
+            _make_job(job_id="pinned", repo=config.repos[0], state=JobState.running),
+            profile_id=profile.id,
+            profile_revision_id=profile.latest_revision_id,
+        )
+        plain = _make_job(job_id="plain", repo=config.repos[0], state=JobState.running)
+        await _create_db_job(session_factory, pinned)
+        await _create_db_job(session_factory, plain)
+
+        await runtime.recover_on_startup()
+
+        async with session_factory() as session:
+            repo = JobRepository(session)
+            failed, recovered = await repo.get("pinned"), await repo.get("plain")
+        assert failed is not None and failed.state == JobState.failed
+        assert f"{profile.latest_revision_id} can no longer be read" in (failed.failure_reason or "")
+        assert recovered is not None and recovered.state != JobState.failed
+
     async def test_recover_commits_running_state_before_publishing_resume_event(
         self,
         runtime: RuntimeService,

@@ -281,3 +281,28 @@ async def test_resume_waits_for_a_previous_task_that_is_finishing(runtime, sessi
     assert resumed.session_count == 2
     await asyncio.wait_for(runtime._tasks[job.id], timeout=5)
     runtime._run_job_guarded.assert_awaited_once()
+
+
+@pytest.mark.parametrize(
+    ("error", "terminal_state"),
+    [(StateConflictError("Workspace vanished"), JobState.failed), (RuntimeError("Transient"), JobState.queued)],
+)
+async def test_failed_start_after_sidecars_open_tears_them_down(
+    runtime, session_factory, config, error, terminal_state
+):
+    manager = sidecars(runtime, [])
+    runtime._activate_custom_sidecars.side_effect = error
+    decisions = MagicMock(cleanup_job=AsyncMock())
+    runtime._decision_service = decisions
+    job = _make_job(repo=config.repos[0])
+    await _create_db_job(session_factory, job)
+
+    with pytest.raises(type(error)):
+        await runtime.start_or_enqueue(job)
+
+    manager.open.assert_called()
+    manager.close_job.assert_called_once_with(job.id)
+    decisions.cleanup_job.assert_awaited_once_with(job.id, preserve_pending=not isinstance(error, StateConflictError))
+    assert job.id not in runtime._agent_sessions and not runtime._starting_tasks
+    async with session_factory() as session:
+        assert (await JobRepository(session).get(job.id)).state == terminal_state

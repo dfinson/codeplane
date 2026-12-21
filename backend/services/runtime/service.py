@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import structlog
+from pydantic import ValidationError
 from sqlalchemy.exc import DBAPIError, OperationalError
 
 from backend.config import build_session_config
@@ -937,27 +938,16 @@ class RuntimeService:
                 name=f"job-{job.id}",
             )
         except asyncio.CancelledError:
-            if restored_handoff is not None and self._handoffs.get(job.id) is restored_handoff:
-                self._handoffs.pop(job.id, None)
-            self._recipe_contract_pins.pop(job.id, None)
-            self._agent_sessions.pop(job.id, None)
-            self._starting_tasks.pop(job.id, None)
-            if self._decision_service is not None:
-                await self._decision_service.cleanup_job(job.id, preserve_pending=self._shutting_down)
-            if self._sidecar_sessions is not None:
-                self._sidecar_sessions.close_job(job.id)
+            await self._abort_start(job.id, restored_handoff, preserve_pending=self._shutting_down)
             raise
         except Exception as exc:
             # Task creation failed after the DB CAS set state to running.
             # A state conflict can never succeed on retry, so the Job fails.
             # Any other error reverts to the pre-claim state so the job isn't orphaned.
-            if restored_handoff is not None and self._handoffs.get(job.id) is restored_handoff:
-                self._handoffs.pop(job.id, None)
-            self._agent_sessions.pop(job.id, None)
-            self._recipe_contract_pins.pop(job.id, None)
-            self._starting_tasks.pop(job.id, None)
             log.error("job_start_task_creation_failed", job_id=job.id, exc_info=True)
-            if isinstance(exc, StateConflictError):
+            terminal = isinstance(exc, StateConflictError)
+            await self._abort_start(job.id, restored_handoff, preserve_pending=not terminal or self._shutting_down)
+            if terminal:
                 await self._fail_job(job.id, f"Start failed: {exc}")
                 raise
             async with self._session_factory() as session:
@@ -978,6 +968,24 @@ class RuntimeService:
         # echo of the initial prompt is discarded (shown via the synthetic entry).
         self._echo_suppress.setdefault(job.id, set()).add(session_config.prompt)
         log.info("job_started", job_id=job.id)
+
+    async def _abort_start(
+        self,
+        job_id: str,
+        restored_handoff: PendingHandoff | None,
+        *,
+        preserve_pending: bool,
+    ) -> None:
+        """Undo what a start attempt registered once it will not hand off to ``_run_job_guarded``."""
+        if restored_handoff is not None and self._handoffs.get(job_id) is restored_handoff:
+            self._handoffs.pop(job_id, None)
+        self._recipe_contract_pins.pop(job_id, None)
+        self._agent_sessions.pop(job_id, None)
+        self._starting_tasks.pop(job_id, None)
+        if self._decision_service is not None:
+            await self._decision_service.cleanup_job(job_id, preserve_pending=preserve_pending)
+        if self._sidecar_sessions is not None:
+            self._sidecar_sessions.close_job(job_id)
 
     async def _run_job_guarded(
         self,
@@ -3871,13 +3879,21 @@ class RuntimeService:
             preparing_jobs.extend(preparing)
 
             profiles = ExecutionProfileService(ExecutionProfileRepository(session), self._config)
-            manual_recovery = {
-                job.id
-                for job, _ in orphaned_jobs
-                if job.profile_revision_id
-                and (spec := await profiles.pinned(job.profile_revision_id)) is not None
-                and spec.recovery == "manual"
-            }
+            manual_recovery: set[str] = set()
+            unreadable_profiles: dict[str, str] = {}
+            for job, _ in orphaned_jobs:
+                if not job.profile_revision_id:
+                    continue
+                try:
+                    spec = await profiles.pinned(job.profile_revision_id)
+                except ValidationError as exc:
+                    log.error("recovery_pinned_profile_unreadable", job_id=job.id, error=str(exc))
+                    unreadable_profiles[job.id] = (
+                        f"Its pinned profile revision {job.profile_revision_id} can no longer be read: {exc}"
+                    )
+                    continue
+                if spec is not None and spec.recovery == "manual":
+                    manual_recovery.add(job.id)
 
         for job in preparing_jobs:
             try:
@@ -3897,6 +3913,9 @@ class RuntimeService:
             # and deadlocking against the global write lock.
             for job, state in recoverable:
                 log.debug("recovering_orphaned_job", job_id=job.id, state=state)
+                if job.id in unreadable_profiles:
+                    await self._fail_job(job.id, unreadable_profiles[job.id])
+                    continue
                 if job.id in manual_recovery:
                     log.info("orphaned_job_left_for_manual_resume", job_id=job.id)
                     await self._fail_job(job.id, _MANUAL_RECOVERY_REASON)
