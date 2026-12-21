@@ -9,13 +9,14 @@ import pytest
 from sqlalchemy import event as sa_event
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 
-from backend.models.db import Base, CredentialRow, ProjectRow
+from backend.models.db import CredentialRow, ProjectRow
 from backend.persistence.database import _set_sqlite_pragmas
 from backend.persistence.tracker_link_repo import (
     TrackerLinkCredentialNotFoundError,
     TrackerLinkProjectNotFoundError,
     TrackerLinkRepository,
 )
+from backend.tests.schema import create_schema
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
@@ -26,7 +27,7 @@ async def engine() -> AsyncGenerator[AsyncEngine, None]:
     eng = create_async_engine("sqlite+aiosqlite:///:memory:", echo=False)
     sa_event.listen(eng.sync_engine, "connect", _set_sqlite_pragmas)
     async with eng.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
+        await create_schema(conn)
     yield eng
     await eng.dispose()
 

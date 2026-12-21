@@ -16,6 +16,7 @@ from backend.services.events.event_processor import EventProcessor
 from backend.services.events.sse_manager import SSEConnection, SSEManager
 from backend.services.events.tool_pairing import ToolPairing
 from backend.services.ingest._base import TraceForgeIngestBase, _NativeIdentity
+from backend.tests.schema import create_schema
 from backend.tests.unit.test_approval_service import session_factory as _source_factory
 from backend.tests.unit.test_ingest_sources import _LOCAL_ID, _TASK_ID, _write_native_metadata
 
@@ -27,7 +28,6 @@ async def native_disk_factory(native_factory, tmp_path):
     from sqlalchemy import event as sa_event
     from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-    from backend.models.db import Base
     from backend.persistence.database import _set_sqlite_pragmas
     from backend.persistence.job_repo import JobRepository
     from backend.persistence.project_repo import ProjectRepository
@@ -35,7 +35,7 @@ async def native_disk_factory(native_factory, tmp_path):
     engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'native.db'}")
     sa_event.listen(engine.sync_engine, "connect", _set_sqlite_pragmas)
     async with engine.begin() as connection:
-        await connection.run_sync(Base.metadata.create_all)
+        await create_schema(connection)
     factory = async_sessionmaker(engine, expire_on_commit=False)
     async with native_factory() as source:
         job = await JobRepository(source).get("job-1")

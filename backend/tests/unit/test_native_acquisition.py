@@ -13,7 +13,6 @@ import httpx
 import pytest
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from backend.models.db import Base
 from backend.models.domain import StateConflictError
 from backend.models.schemas.integrations import ObservationRecordBatch
 from backend.persistence.event_repo import EventRepository
@@ -39,6 +38,7 @@ from backend.services.ingest.acquisition_sources import (
 from backend.services.ingest.history_registration import HistoryRegistration
 from backend.services.ingest.mapping import PARSER_REVISION, canonical_record
 from backend.services.ingest.record_service import ObservationRecords
+from backend.tests.schema import create_schema
 from backend.tests.unit.test_approval_service import session_factory as session_factory
 
 
@@ -585,7 +585,7 @@ async def test_long_lived_source_keeps_old_identity_after_disk_restart_and_retry
     engine = create_async_engine(f"sqlite+aiosqlite:///{database}")
     try:
         async with engine.begin() as connection:
-            await connection.run_sync(Base.metadata.create_all)
+            await create_schema(connection)
         factory = async_sessionmaker(engine, expire_on_commit=False)
         async with factory() as session:
             await ProjectRepository(session).create("proj-1", "Long-lived acquisition", [])
@@ -742,7 +742,8 @@ async def test_receipt_identity_lookup_is_scoped_to_the_acquisition_channel(sess
     assert await _history_fingerprint(session_factory, job) == before
 
 
-async def test_sse_idle_timeout_returns_and_commits_complete_prefix(session_factory):
+async def test_sse_idle_timeout_returns_and_commits_complete_prefix(session_factory, monkeypatch):
+    monkeypatch.setattr(acquisition_sources, "SSE_IDLE_TIMEOUT", 0.5)
     channel, job = await _channel(session_factory)
     first, second = _message("first", "First"), _message("second", "Second")
     requests = []

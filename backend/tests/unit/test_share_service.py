@@ -10,9 +10,10 @@ import pytest
 from sqlalchemy import delete, select
 from structlog.testing import capture_logs
 
-from backend.models.db import Base, JobRow, ProjectRow, ShareTokenRow
+from backend.models.db import JobRow, ProjectRow, ShareTokenRow
 from backend.persistence.database import create_engine, create_session_factory, serialized_write
 from backend.services.sharing.share_service import InvalidShareTokenError, ShareService
+from backend.tests.schema import create_schema
 
 
 @pytest.fixture
@@ -20,7 +21,7 @@ async def store(tmp_path):
     engine = create_engine(tmp_path / "sharing.db")
     factory = create_session_factory(engine)
     async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
+        await create_schema(conn)
     now = datetime.now(UTC)
     async with serialized_write(factory) as session:
         session.add(ProjectRow(id="project", name="Test", repo_paths="[]", created_at=now, updated_at=now))

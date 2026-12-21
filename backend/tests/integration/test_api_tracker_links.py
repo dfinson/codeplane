@@ -11,6 +11,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from backend.tests.schema import create_schema
+
 if TYPE_CHECKING:
     from pathlib import Path
     from unittest.mock import AsyncMock
@@ -53,13 +55,12 @@ async def _create_credential(client: AsyncClient) -> str:
 class TestTrackerOperations:
     @pytest.fixture
     async def engine(self, tmp_path, monkeypatch):
-        from backend.models.db import Base
         from backend.persistence import database
 
         monkeypatch.setattr(database, "_write_lock", None)
         engine = database.create_engine(tmp_path / "operation-api.db")
         async with engine.begin() as conn:
-            await conn.run_sync(Base.metadata.create_all)
+            await create_schema(conn)
         yield engine
         await engine.dispose()
 

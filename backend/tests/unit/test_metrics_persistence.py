@@ -13,12 +13,13 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
 
-from backend.models.db import Base, JobRow, ProjectRow
+from backend.models.db import JobRow, ProjectRow
 from backend.models.domain import JobState
 from backend.persistence.database import _set_sqlite_pragmas
 from backend.persistence.telemetry_analytics_repo import TelemetryAnalyticsRepository
 from backend.persistence.telemetry_spans_repo import TelemetrySpansRepository
 from backend.persistence.telemetry_summary_repo import TelemetrySummaryRepository
+from backend.tests.schema import create_schema
 
 
 @pytest.fixture
@@ -26,7 +27,7 @@ async def session() -> AsyncGenerator[AsyncSession, None]:
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
     sa_event.listen(engine.sync_engine, "connect", _set_sqlite_pragmas)
     async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
+        await create_schema(conn)
 
     factory = async_sessionmaker(engine, expire_on_commit=False)
     async with factory() as sess:

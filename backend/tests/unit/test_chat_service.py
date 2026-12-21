@@ -14,6 +14,7 @@ import pytest
 from backend.models.domain import Chat, Project, StateConflictError
 from backend.services.chat import chat_service as chat_service_module
 from backend.services.chat.chat_service import ChatService
+from backend.tests.schema import create_schema
 
 
 def _mock_repo() -> AsyncMock:
@@ -67,7 +68,6 @@ class TestRuntimeContract:
     async def test_provider_error_preserves_committed_user_message(self):
         from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-        from backend.models.db import Base
         from backend.persistence.chat_repo import ChatRepository
         from backend.services.sidecar.session import SidecarSessionManager
 
@@ -77,7 +77,7 @@ class TestRuntimeContract:
         manager = SidecarSessionManager(adapter, model="utility-model")
         try:
             async with engine.begin() as connection:
-                await connection.run_sync(Base.metadata.create_all)
+                await create_schema(connection)
             factory = async_sessionmaker(engine, expire_on_commit=False)
             async with factory() as session:
                 service = ChatService(ChatRepository(session), completer=manager)

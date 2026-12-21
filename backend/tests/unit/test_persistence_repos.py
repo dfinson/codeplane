@@ -17,13 +17,14 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
 
-from backend.models.db import Base, ProjectRow, StepRow
+from backend.models.db import ProjectRow, StepRow
 from backend.persistence.cost_attribution_repo import CostAttributionRepository
 from backend.persistence.database import _set_sqlite_pragmas
 from backend.persistence.file_access_repo import FileAccessRepository
 from backend.persistence.job_repo import JobRepository
 from backend.persistence.observations_repo import ObservationsRepository
 from backend.persistence.step_repo import StepRepository
+from backend.tests.schema import create_schema
 from backend.tests.unit.conftest import make_job
 
 
@@ -33,7 +34,7 @@ async def session() -> AsyncGenerator[AsyncSession, None]:
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
     sa_event.listen(engine.sync_engine, "connect", _set_sqlite_pragmas)
     async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
+        await create_schema(conn)
 
     factory = async_sessionmaker(engine, expire_on_commit=False)
     async with factory() as sess:
@@ -48,7 +49,7 @@ async def session_factory() -> AsyncGenerator[async_sessionmaker[AsyncSession], 
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
     sa_event.listen(engine.sync_engine, "connect", _set_sqlite_pragmas)
     async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
+        await create_schema(conn)
 
     factory = async_sessionmaker(engine, expire_on_commit=False)
     # Seed a job for FK constraints

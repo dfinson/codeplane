@@ -11,7 +11,7 @@ import pytest
 from sqlalchemy import event, func, select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from backend.models.db import Base, JobRow, ProjectRow, RecipeAttemptRow, RecipeWorkspaceLeaseRow
+from backend.models.db import JobRow, ProjectRow, RecipeAttemptRow, RecipeWorkspaceLeaseRow
 from backend.models.domain import ApprovalResolution, StateConflictError
 from backend.models.schemas.recipes import (
     RecipeAgentResult,
@@ -50,6 +50,7 @@ from backend.services.recipe.executor import RecipeExecutor
 from backend.services.recipe.run_service import RecipeRunService, resolve_command_arguments
 from backend.services.recipe.run_state import can_retry, completed_route, completed_run_state, project_cursor
 from backend.services.recipe.validation import content_checksum, validate_definition
+from backend.tests.schema import create_schema
 from backend.tests.unit.test_recipe_definitions import agent, loop_step, map_step, received
 
 if TYPE_CHECKING:
@@ -67,7 +68,7 @@ async def sessions(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AsyncIter
     engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'runs.db'}")
     event.listen(engine.sync_engine, "connect", _set_sqlite_pragmas)
     async with engine.begin() as connection:
-        await connection.run_sync(Base.metadata.create_all)
+        await create_schema(connection)
     yield async_sessionmaker(engine, expire_on_commit=False)
     await engine.dispose()
 

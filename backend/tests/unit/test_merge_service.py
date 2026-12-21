@@ -12,7 +12,6 @@ from sqlalchemy import event as sa_event
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from backend.config import CompletionConfig, CPLConfig
-from backend.models.db import Base
 from backend.models.domain import Job
 from backend.models.events import EventKind, SessionEvent
 from backend.persistence.database import _set_sqlite_pragmas
@@ -20,6 +19,7 @@ from backend.persistence.job_repo import JobRepository
 from backend.services.events.event_bus import EventBus
 from backend.services.git.git_service import GitService
 from backend.services.merge_service import MergeService
+from backend.tests.schema import create_schema
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
@@ -46,7 +46,7 @@ async def engine() -> AsyncGenerator[AsyncEngine, None]:
     eng = create_async_engine("sqlite+aiosqlite:///:memory:")
     sa_event.listen(eng.sync_engine, "connect", _set_sqlite_pragmas)
     async with eng.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
+        await create_schema(conn)
     yield eng
     await eng.dispose()
 

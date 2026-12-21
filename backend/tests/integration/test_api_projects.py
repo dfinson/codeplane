@@ -19,8 +19,9 @@ from typing import TYPE_CHECKING
 import pytest
 from httpx import ASGITransport, AsyncClient
 
-from backend.models.db import Base, JobRow
+from backend.models.db import JobRow
 from backend.persistence.database import create_engine
+from backend.tests.schema import create_schema
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
@@ -95,7 +96,7 @@ class TestProjectCommitBoundary:
     async def engine(self, tmp_path: Path) -> AsyncIterator[AsyncEngine]:
         engine = create_engine(tmp_path / "project-boundary.db")
         async with engine.begin() as connection:
-            await connection.run_sync(Base.metadata.create_all)
+            await create_schema(connection)
         try:
             yield engine
         finally:

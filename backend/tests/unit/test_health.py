@@ -19,7 +19,7 @@ from backend.di import (
     RequestProvider,
     VoiceMaxBytes,
 )
-from backend.models.db import Base
+from backend.tests.schema import create_schema
 
 
 def _make_mock_services() -> dict[type, object]:
@@ -54,7 +54,7 @@ async def app() -> AsyncGenerator[FastAPI, None]:
 
     engine = create_async_engine("sqlite+aiosqlite://", echo=False)
     async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
+        await create_schema(conn)
     session_factory = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
 
     application = FastAPI(title="CodePlane-test")

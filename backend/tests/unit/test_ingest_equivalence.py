@@ -28,13 +28,13 @@ from sqlalchemy import event as sa_event
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from backend.config import CPLConfig
-from backend.models.db import Base
 from backend.models.domain import Job, JobSource, JobState
 from backend.models.events import EventKind, SessionEvent
 from backend.persistence.database import _set_sqlite_pragmas
 from backend.persistence.job_repo import JobRepository
 from backend.services.ingest.claude_source import ClaudeSessionStateWatcher
 from backend.services.ingest.copilot_source import SessionStateWatcher
+from backend.tests.schema import create_schema
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
@@ -48,7 +48,7 @@ async def db_session() -> AsyncGenerator[async_sessionmaker[AsyncSession], None]
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
     sa_event.listen(engine.sync_engine, "connect", _set_sqlite_pragmas)
     async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
+        await create_schema(conn)
     factory = async_sessionmaker(engine, expire_on_commit=False)
     yield factory
     await engine.dispose()

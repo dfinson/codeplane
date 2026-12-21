@@ -8,7 +8,6 @@ from sqlalchemy import event as sa_event
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from alembic import command
-from backend.models.db import Base
 from backend.models.domain import StateConflictError
 from backend.models.schemas.integrations import ObservationRecordBatch
 from backend.persistence.database import _set_sqlite_pragmas
@@ -19,6 +18,7 @@ from backend.persistence.project_repo import ProjectRepository
 from backend.services.events.event_bus import EventBus
 from backend.services.ingest.history_registration import HistoryRegistration
 from backend.services.ingest.record_service import ObservationRecords
+from backend.tests.schema import create_schema
 
 
 async def test_concurrent_channels_cas_one_shared_projection_without_partial_progress(tmp_path, monkeypatch) -> None:
@@ -27,7 +27,7 @@ async def test_concurrent_channels_cas_one_shared_projection_without_partial_pro
     factory = async_sessionmaker(engine, expire_on_commit=False)
     try:
         async with engine.begin() as connection:
-            await connection.run_sync(Base.metadata.create_all)
+            await create_schema(connection)
         async with factory() as session:
             projects = ProjectRepository(session)
             await projects.create("project", "Project", [])

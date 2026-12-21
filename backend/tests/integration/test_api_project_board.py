@@ -6,6 +6,7 @@ import pytest
 from sqlalchemy import update
 
 from backend.models.db import ApprovalRow, JobRow, TaskLinkRow
+from backend.tests.schema import create_schema
 
 
 def job(job_id, project_id, *, state="running", repo="/historical/repo", archived=False):
@@ -172,13 +173,12 @@ async def test_inspecting_task_retains_full_prompt_and_never_creates_work(
 
 @pytest.fixture
 async def board_disk_factory(tmp_path):
-    from backend.models.db import Base
     from backend.persistence.database import create_engine, create_session_factory
     from backend.persistence.project_repo import ProjectRepository
 
     engine = create_engine(tmp_path / "board.db")
     async with engine.begin() as connection:
-        await connection.run_sync(Base.metadata.create_all)
+        await create_schema(connection)
     factory = create_session_factory(engine)
     async with factory() as session:
         await ProjectRepository(session).create("owner", "Board owner", ["/historical/repo"])

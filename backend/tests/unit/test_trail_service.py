@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
-from backend.models.db import Base, JobTelemetrySpanRow, TrailNodeRow
+from backend.models.db import JobTelemetrySpanRow, TrailNodeRow
 from backend.models.events import EventKind, SessionEvent, new_event
 from backend.models.session_event import EventMetadata, ToolMotivation
 from backend.persistence.trail_repo import TrailNodeRepository
@@ -21,6 +21,7 @@ from backend.services.trail.node_builder import (
     classify_step as _classify_step,
 )
 from backend.services.trail.prompts import parse_enrichment_response as _parse_enrichment_response
+from backend.tests.schema import create_schema
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -31,7 +32,7 @@ from backend.services.trail.prompts import parse_enrichment_response as _parse_e
 async def engine():
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
     async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
+        await create_schema(conn)
     yield engine
     await engine.dispose()
 

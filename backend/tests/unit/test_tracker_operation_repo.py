@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 import pytest
 from sqlalchemy import delete, text, update
 
-from backend.models.db import ApprovalRow, Base, CredentialRow, JobRow, ProjectRow, TaskLinkRow, TrackerLinkRow
+from backend.models.db import ApprovalRow, CredentialRow, JobRow, ProjectRow, TaskLinkRow, TrackerLinkRow
 from backend.models.domain import StateConflictError
 from backend.models.schemas.tracker_operations import (
     TrackerApprovalSnapshot,
@@ -20,6 +20,7 @@ from backend.models.schemas.tracker_operations import (
 )
 from backend.persistence.database import create_engine, create_session_factory
 from backend.persistence.tracker_operation_repo import TrackerOperationRepository
+from backend.tests.schema import create_schema
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
@@ -46,7 +47,7 @@ _ACTION = json.dumps(
 async def session_factory(tmp_path: Path) -> AsyncGenerator[async_sessionmaker[AsyncSession], None]:
     engine = create_engine(tmp_path / "tracker-operations.db")
     async with engine.begin() as connection:
-        await connection.run_sync(Base.metadata.create_all)
+        await create_schema(connection)
         assert await connection.scalar(text("PRAGMA foreign_keys")) == 1
         assert await connection.scalar(text("PRAGMA journal_mode")) == "wal"
     factory = create_session_factory(engine)

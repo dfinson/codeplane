@@ -16,7 +16,7 @@ from sqlalchemy import select
 
 import backend
 from backend.config import CPLConfig
-from backend.models.db import Base, JobRow
+from backend.models.db import JobRow
 from backend.models.domain import Chat, TaskLinkState
 from backend.persistence import database
 from backend.persistence.chat_repo import ChatRepository
@@ -31,6 +31,7 @@ from backend.services.job.job_service import JobService
 from backend.services.project.project_service import ProjectService
 from backend.services.recipe.recipe_service import RecipeService
 from backend.services.runtime import RuntimeService
+from backend.tests.schema import create_schema
 
 
 @pytest.fixture
@@ -39,7 +40,7 @@ async def task_db(tmp_path, monkeypatch):
     monkeypatch.setattr(database, "_write_lock", None)
     engine = database.create_engine(tmp_path / "tasks.db")
     async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
+        await create_schema(conn)
     factory = database.create_session_factory(engine)
     config = CPLConfig(repos=[str(tmp_path)])
     async with factory() as session:

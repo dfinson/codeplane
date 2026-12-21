@@ -9,7 +9,6 @@ from sqlalchemy import event
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from backend.config import CPLConfig, RuntimeConfig
-from backend.models.db import Base
 from backend.models.domain import JobState, StateConflictError
 from backend.models.execution_contracts import ExecutionAdmission
 from backend.persistence.database import _set_sqlite_pragmas
@@ -18,6 +17,7 @@ from backend.persistence.execution_contract_repo import ExecutionContractReposit
 from backend.persistence.job_repo import JobRepository
 from backend.services.adapters.completion_context import current_completion_context
 from backend.services.events.event_bus import EventBus
+from backend.tests.schema import create_schema
 from backend.tests.unit.test_execution_contracts import _contract
 from backend.tests.unit.test_runtime_service import (
     FakeAdapterRegistry,
@@ -33,7 +33,7 @@ async def _database(path):
     engine = create_async_engine(f"sqlite+aiosqlite:///{path}")
     event.listen(engine.sync_engine, "connect", _set_sqlite_pragmas)
     async with engine.begin() as connection:
-        await connection.run_sync(Base.metadata.create_all)
+        await create_schema(connection)
     try:
         yield async_sessionmaker(engine, expire_on_commit=False)
     finally:
