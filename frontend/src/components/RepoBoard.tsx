@@ -181,8 +181,11 @@ function ProjectAttention({ projectId, board, version, connection }: { projectId
     }).catch((cause: unknown) => { if (!controller.signal.aborted) setDeliveryError(String(cause)); });
     return () => controller.abort();
   }, [projectId, deliveryAfter, deliveryKey, version, refresh, connection]);
+  // A paged cursor keeps the section (and its reset buttons) visible even when
+  // the later page is empty after items were resolved elsewhere.
   const hasContent = board.totals.pendingApprovalCount > 0 || board.totals.deliveryAttentionCount > 0
-    || !!approvals?.items.length || !!deliveries?.items.length || !!approvalError || !!deliveryError;
+    || !!approvals?.items.length || !!deliveries?.items.length || !!approvalError || !!deliveryError
+    || !!approvalAfter || !!deliveryAfter;
   if (!hasContent) return null;
   return <section className="space-y-3 rounded-lg border border-amber-500/30 bg-card p-4" aria-label="Project attention queue">
     <header className="flex flex-wrap items-center justify-between gap-2">

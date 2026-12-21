@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useNavigate } from "react-router-dom";
 
 vi.mock("../../api/client", () => ({
   attachChatToChain: vi.fn(),
@@ -424,6 +424,44 @@ describe("ProjectChats", () => {
     await waitFor(() => expect(attachChatToChain).toHaveBeenCalledWith("chat-1", "task-1"));
     fireEvent.click(screen.getByRole("button", { name: /Detach chain/i }));
     await waitFor(() => expect(detachChatFromChain).toHaveBeenCalledWith("chat-1"));
+  });
+
+  it("labels repositories with the same folder name by their full path", async () => {
+    vi.mocked(fetchProjects).mockResolvedValue({
+      items: [{ id: "project-1", name: "Payments", repoPaths: ["/team-a/payments", "/team-b/payments", "/repo/ledger"] }],
+    } as any);
+    renderChats();
+
+    const select = await screen.findByLabelText("Repository for launched Job");
+    const labels = within(select).getAllByRole("option").map((option) => option.textContent);
+    expect(labels).toEqual(expect.arrayContaining(["/team-a/payments", "/team-b/payments", "ledger"]));
+  });
+
+  it("drops the open conversation when the route no longer names a Chat", async () => {
+    vi.mocked(fetchChatMessages).mockResolvedValue([
+      { id: "m-1", chatId: "chat-1", role: "assistant", content: "# Summary\n\nDone.", createdAt: "2026-08-17T10:01:00Z" },
+    ] as any);
+    function Leave() {
+      const navigate = useNavigate();
+      return <button type="button" onClick={() => navigate("/chats")}>Leave</button>;
+    }
+    render(
+      <MemoryRouter initialEntries={["/chats/chat-1"]}>
+        <Leave />
+        <Routes>
+          <Route path="/chats" element={<ProjectChats />} />
+          <Route path="/chats/:chatId" element={<ProjectChats />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByRole("heading", { level: 2, name: "Architecture" })).toBeInTheDocument();
+    // Assistant headings sit below the page and conversation headings.
+    expect(await screen.findByRole("heading", { level: 3, name: "Summary" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Leave" }));
+    await waitFor(() => expect(screen.queryByRole("heading", { level: 2, name: "Architecture" })).not.toBeInTheDocument());
+    expect(screen.queryByText("Done.")).not.toBeInTheDocument();
   });
 
   it("exposes scoped actions for an unscoped Chat after explicit Project selection", async () => {

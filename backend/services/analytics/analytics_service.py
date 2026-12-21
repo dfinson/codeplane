@@ -14,6 +14,8 @@ import structlog
 from backend.models.currency import divide_known, sum_known
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     from sqlalchemy.ext.asyncio import AsyncSession
 
     from backend.models.domain import (
@@ -33,6 +35,21 @@ if TYPE_CHECKING:
         ToolStatsRow,
     )
     from backend.models.usage import UsageAmount
+
+
+def _aggregate_usage(items: Iterable[UsageAmount]) -> list[UsageAmount]:
+    """Sum usage records into one total per unit and attribution, dropping per-job identity."""
+    totals: dict[tuple[object, ...], UsageAmount] = {}
+    for item in items:
+        key = (item.unit, item.currency, item.verified, item.producer, item.role)
+        current = totals.get(key)
+        if current is None:
+            totals[key] = item.model_copy(
+                update={"model": None, "job_id": None, "execution_epoch": None, "source": "aggregate"}
+            )
+        else:
+            totals[key] = current.model_copy(update={"amount": current.amount + item.amount})
+    return list(totals.values())
 
 
 class AnalyticsService:
@@ -75,16 +92,19 @@ class AnalyticsService:
             )
         ids = await self._session.scalars(currency_query(query), params)
         by_job = await TelemetrySummaryRepository(self._session).batch_cost_usage(list(ids), all_roles=True)
-        return [usage for values in by_job.values() for usage in values]
+        return _aggregate_usage(usage for values in by_job.values() for usage in values)
 
     async def grouped_cost_usage(self, groups: dict[str, list[str]]) -> dict[str, list[UsageAmount]]:
-        """Merge all-role usage for each named group of jobs."""
+        """Total all-role usage for each named group of jobs, by unit and attribution."""
         from backend.persistence.telemetry_summary_repo import TelemetrySummaryRepository
 
         by_job = await TelemetrySummaryRepository(self._session).batch_cost_usage(
             sorted({job_id for ids in groups.values() for job_id in ids}), all_roles=True
         )
-        return {name: [usage for job_id in ids for usage in by_job.get(job_id, [])] for name, ids in groups.items()}
+        return {
+            name: _aggregate_usage(usage for job_id in ids for usage in by_job.get(job_id, []))
+            for name, ids in groups.items()
+        }
 
     async def cost_by_day(self, *, period_days: int) -> list[CostByDayRow]:
         from backend.persistence.telemetry_analytics_repo import TelemetryAnalyticsRepository
@@ -163,13 +183,20 @@ class AnalyticsService:
         *,
         period_days: int,
         repo: str | None = None,
+        include_usage: bool = False,
     ) -> list[ModelComparisonRow]:
+        """Compare models, optionally with each row's all-role usage from its own owning jobs."""
         from backend.persistence.telemetry_analytics_repo import TelemetryAnalyticsRepository
 
-        return await TelemetryAnalyticsRepository(self._session).model_comparison(
-            period_days=period_days,
-            repo=repo,
-        )
+        analytics = TelemetryAnalyticsRepository(self._session)
+        rows = await analytics.model_comparison(period_days=period_days, repo=repo)
+        if not include_usage:
+            return rows
+        groups = await analytics.model_comparison_job_ids(period_days=period_days, repo=repo)
+        usage = await self.grouped_cost_usage({f"{model}\x00{sdk}": ids for (model, sdk), ids in groups.items()})
+        for row in rows:
+            row["cost_usage"] = usage.get(f"{row['model']}\x00{row['sdk']}", [])
+        return rows
 
     async def job_context(self, job_id: str) -> dict[str, Any] | None:
         from backend.persistence.telemetry_analytics_repo import TelemetryAnalyticsRepository

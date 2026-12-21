@@ -24,15 +24,29 @@ if TYPE_CHECKING:
 
 _SESSION_KIND_ROLES = {"job": "primary", "preflight": "scout"}
 _USAGE_ROLES = {"primary", "scout", "monitor", "assessment", "title", "utility"}
+_JOB_ID_BATCH_SIZE = 500
 
 
 class TelemetrySummaryRepository(BaseRepository):
     """Event-driven upserts into ``job_telemetry_summary``."""
 
     async def batch_cost_usage(self, job_ids: list[str], *, all_roles: bool = False) -> dict[str, list[UsageAmount]]:
-        """Read source-typed primary cost evidence without relabeling historical totals."""
-        if not job_ids:
-            return {}
+        """Read source-typed primary cost evidence without relabeling historical totals.
+
+        Job identities are read in bounded batches so long analytics periods stay
+        below SQLite's bound-parameter limit.
+        """
+        unique_ids = list(dict.fromkeys(job_ids))
+        totals: dict[str, dict[str, UsageAmount]] = {}
+        for start in range(0, len(unique_ids), _JOB_ID_BATCH_SIZE):
+            batch = unique_ids[start : start + _JOB_ID_BATCH_SIZE]
+            await self._read_event_usage(batch, totals, all_roles=all_roles)
+            await self._read_summary_premium(batch, totals, all_roles=all_roles)
+        return {job_id: list(entries.values()) for job_id, entries in totals.items()}
+
+    async def _read_event_usage(
+        self, job_ids: list[str], totals: dict[str, dict[str, UsageAmount]], *, all_roles: bool
+    ) -> None:
         rows = await self._session.stream(
             select(EventRow.job_id, EventRow.event_id, EventRow.kind, EventRow.payload, EventRow.event_metadata)
             .where(
@@ -42,7 +56,6 @@ class TelemetrySummaryRepository(BaseRepository):
             .order_by(EventRow.id)
             .execution_options(yield_per=100)
         )
-        totals: dict[str, dict[str, UsageAmount]] = {}
         async for row in rows:
             assert row.job_id is not None  # The query selects only the supplied Job identities.
             qualified = event_usage_json(row.kind, row.job_id, row.payload, row.event_metadata)
@@ -58,8 +71,16 @@ class TelemetrySummaryRepository(BaseRepository):
                 by_source[key] = usage.model_copy(
                     update={"amount": (previous.amount if previous is not None else Decimal(0)) + usage.amount}
                 )
-        # Premium requests are reported once at session shutdown and kept only on the summary row.
-        # Event-sourced premium usage, when present, is authoritative for that job and role.
+
+    async def _read_summary_premium(
+        self, job_ids: list[str], totals: dict[str, dict[str, UsageAmount]], *, all_roles: bool
+    ) -> None:
+        """Add shutdown premium counters recorded against their own session kind.
+
+        Older shutdown writes added scout premium requests to the primary Job row,
+        so counters without ``premium_attributed`` are left out of role usage.
+        Event-sourced premium usage, when present, is authoritative for that role.
+        """
         premium_rows = await self._session.execute(
             select(
                 JobTelemetrySummaryRow.job_id,
@@ -67,7 +88,11 @@ class TelemetrySummaryRepository(BaseRepository):
                 JobTelemetrySummaryRow.sdk,
                 JobTelemetrySummaryRow.model,
                 JobTelemetrySummaryRow.premium_requests,
-            ).where(JobTelemetrySummaryRow.job_id.in_(job_ids), JobTelemetrySummaryRow.premium_requests > 0)
+            ).where(
+                JobTelemetrySummaryRow.job_id.in_(job_ids),
+                JobTelemetrySummaryRow.premium_requests > 0,
+                JobTelemetrySummaryRow.premium_attributed.is_(True),
+            )
         )
         event_premium_roles = {
             (job_id, usage.role)
@@ -94,7 +119,30 @@ class TelemetrySummaryRepository(BaseRepository):
                 role=role,
                 source="session.shutdown",
             )
-        return {job_id: list(entries.values()) for job_id, entries in totals.items()}
+
+    async def record_session_premium(
+        self, job_id: str, *, session_kind: str, sdk: str, model: str, premium_requests: float
+    ) -> None:
+        """Add shutdown premium requests to the consuming session's own summary row."""
+        await self.init_job(job_id, sdk=sdk, session_kind=session_kind)
+        await self._session.execute(
+            text("""
+                UPDATE job_telemetry_summary SET
+                    premium_requests   = premium_requests + :premium_requests,
+                    premium_attributed = 1,
+                    model              = CASE WHEN model = '' THEN :model ELSE model END,
+                    updated_at         = :now
+                WHERE job_id = :job_id AND session_kind = :session_kind
+            """),
+            {
+                "job_id": job_id,
+                "session_kind": session_kind,
+                "premium_requests": premium_requests,
+                "model": model,
+                "now": datetime.now(UTC).isoformat(),
+            },
+        )
+        await self._session.flush()
 
     async def init_job(
         self,

@@ -170,9 +170,23 @@ async def test_model_comparison_with_repo_filter():
 
     result = await analytics_model_comparison(svc=svc, period=14, repo="/tmp/my-repo")
 
-    svc.model_comparison.assert_awaited_once_with(period_days=14, repo="/tmp/my-repo")
+    svc.model_comparison.assert_awaited_once_with(period_days=14, repo="/tmp/my-repo", include_usage=False)
+    svc.cost_usage.assert_not_awaited()
     assert result.repo == "/tmp/my-repo"
     assert result.models == []
+    assert result.cost_usage == []
+
+
+@pytest.mark.asyncio
+async def test_model_comparison_reads_usage_only_when_requested():
+    svc = _mock_analytics_svc(model_comparison=[])
+
+    from backend.api.analytics import analytics_model_comparison
+
+    await analytics_model_comparison(svc=svc, period=14, repo=None, include_usage=True)
+
+    svc.model_comparison.assert_awaited_once_with(period_days=14, repo=None, include_usage=True)
+    svc.cost_usage.assert_awaited_once_with(period_days=14, repo=None, named_models_only=True)
 
 
 # ---------------------------------------------------------------------------

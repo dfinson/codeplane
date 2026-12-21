@@ -67,6 +67,7 @@ export function ProjectChats() {
   const createRequest = useRef(0);
   const activeChatId = useRef<string | null>(null);
   const messagesScrollRef = useRef<HTMLDivElement>(null);
+  const messagesContentRef = useRef<HTMLDivElement>(null);
   const drafts = useRef(new Map<string, { text: string; version: number }>());
   const draftGeneration = useRef(0);
   const invalidateSelection = useCallback(() => {
@@ -186,15 +187,30 @@ export function ProjectChats() {
   // deep link never shows the list first.
   const missingChatToast = useRef<string | null>(null);
   useLayoutEffect(() => {
-    if (loading || listError || !chatId || selected?.id === chatId) return;
-    const target = chats.find((chat) => chat.id === chatId);
+    if (loading || listError || (chatId && selected?.id === chatId)) return;
+    const target = chatId ? chats.find((chat) => chat.id === chatId) : undefined;
     if (target) {
       void selectChat(target);
-    } else if (missingChatToast.current !== chatId) {
+      return;
+    }
+    if (chatId && missingChatToast.current !== chatId) {
       missingChatToast.current = chatId;
       toast.error("Chat not found in this Project.");
     }
-  }, [chatId, chats, listError, loading, selectChat, selected?.id]);
+    // The route owns selection: with no matching chat, drop the old conversation
+    // and cancel its pending actions. Drafts stay cached per chat.
+    if (selected) {
+      invalidateSelection();
+      setSelected(null);
+      setMessages([]);
+      setMessage("");
+      setLaunchedJobIds([]);
+      setSendState("idle");
+      setSendError(null);
+      setChatAction("idle");
+      setActionError(null);
+    }
+  }, [chatId, chats, invalidateSelection, listError, loading, selectChat, selected]);
 
   useEffect(() => {
     const request = ++taskLinksRequest.current;
@@ -218,12 +234,17 @@ export function ProjectChats() {
   }, [actionProjectId]);
 
   const actionRepos = projects.find((project) => project.id === actionProjectId)?.repoPaths ?? [];
+  // Checkouts that share a folder name show their full path so the right one is launched.
+  const repoNameCounts = new Map<string, number>();
+  for (const repo of actionRepos) repoNameCounts.set(pathBasename(repo), (repoNameCounts.get(pathBasename(repo)) ?? 0) + 1);
+  const duplicateRepoNames = new Set([...repoNameCounts].filter(([, count]) => count > 1).map(([name]) => name));
   const effectiveLaunchRepo = launchRepo || (actionRepos.length === 1 ? actionRepos[0] ?? "" : "");
 
   // Follow new messages only while the reader is already near the bottom, so
   // reading history is not interrupted. Switching chats always starts at the end.
   const pinnedToBottom = useRef(true);
   const lastScrolledChat = useRef<string | null>(null);
+  const lastScrollTop = useRef(0);
   useEffect(() => {
     const pane = messagesScrollRef.current;
     if (!pane) return;
@@ -234,6 +255,19 @@ export function ProjectChats() {
       pinnedToBottom.current = true;
     }
   }, [messages, selected?.id]);
+
+  // Late layout changes (launched jobs loading above the pane, rendered
+  // markdown growing inside it) must not leave a pinned reader mid-history.
+  useEffect(() => {
+    const pane = messagesScrollRef.current;
+    if (!pane || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      if (pinnedToBottom.current) pane.scrollTop = pane.scrollHeight;
+    });
+    observer.observe(pane);
+    if (messagesContentRef.current) observer.observe(messagesContentRef.current);
+    return () => observer.disconnect();
+  }, [selected?.id]);
 
   function chatUrl(chat: Chat): string {
     return chat.projectId
@@ -546,7 +580,9 @@ export function ProjectChats() {
                     >
                       <option value="">Repository…</option>
                       {actionRepos.map((repo) => (
-                        <option key={repo} value={repo} title={repo}>{pathBasename(repo) || repo}</option>
+                        <option key={repo} value={repo} title={repo}>
+                          {duplicateRepoNames.has(pathBasename(repo)) ? repo : pathBasename(repo) || repo}
+                        </option>
                       ))}
                     </select>
                     <Button
@@ -614,7 +650,7 @@ export function ProjectChats() {
                   ) : launchedJobs.length === 0 ? (
                     <span className="text-muted-foreground">No jobs launched from this chat yet.</span>
                   ) : (
-                    <ul className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                    <ul className="flex max-h-16 flex-wrap items-center gap-x-3 gap-y-1 overflow-y-auto">
                       {launchedJobs.map((job) => (
                         <li key={job.id} className="flex min-w-0 items-center gap-1.5">
                           <Link to={`/jobs/${encodeURIComponent(job.id)}`} className="max-w-64 truncate text-sm hover:underline">
@@ -631,12 +667,18 @@ export function ProjectChats() {
               <div
                 ref={messagesScrollRef}
                 data-testid="chat-messages"
-                className="min-h-0 flex-1 overflow-y-auto px-4"
+                className="min-h-[10rem] flex-1 overflow-y-auto px-4"
                 onScroll={(event) => {
                   const pane = event.currentTarget;
-                  pinnedToBottom.current = pane.scrollHeight - pane.scrollTop - pane.clientHeight < 80;
+                  const nearBottom = pane.scrollHeight - pane.scrollTop - pane.clientHeight < 80;
+                  // Only an upward scroll unpins. Layout shifts can fire scroll
+                  // events that leave the pane briefly away from the bottom.
+                  if (nearBottom) pinnedToBottom.current = true;
+                  else if (pane.scrollTop < lastScrollTop.current) pinnedToBottom.current = false;
+                  lastScrollTop.current = pane.scrollTop;
                 }}
               >
+                <div ref={messagesContentRef}>
                 {messagesLoading ? (
                   <p role="status" className="py-6 text-sm text-muted-foreground">Loading messages...</p>
                 ) : messagesError ? (
@@ -652,17 +694,20 @@ export function ProjectChats() {
                   item.role === "user" ? (
                     <div key={item.id} className="flex justify-end gap-2 py-3 sm:gap-3">
                       <div className="min-w-0 max-w-[85%] rounded-lg border border-primary/25 bg-primary/[0.18] px-3 py-2">
+                        <span className="sr-only">You said:</span>
                         <p className="whitespace-pre-wrap break-words text-[0.9375rem] leading-relaxed sm:text-sm">{item.content}</p>
                         <MessageTime iso={item.createdAt} />
                       </div>
                     </div>
                   ) : (
                     <div key={item.id} className="min-w-0 py-3 text-[0.9375rem] leading-relaxed sm:text-sm">
-                      <AgentMarkdown content={item.content} />
+                      <span className="sr-only">Assistant said:</span>
+                      <AgentMarkdown content={item.content} headingOffset={2} />
                       <MessageTime iso={item.createdAt} />
                     </div>
                   )
                 ))}
+                </div>
               </div>
 
               <footer className="shrink-0 border-t border-border px-4 py-3">

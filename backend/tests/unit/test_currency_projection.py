@@ -217,13 +217,17 @@ async def test_mixed_currency_native_roles_and_unknown_attribution_reach_api(ses
             "decimal"
         ).Decimal("10.31")
         assert (await retry_cost_summary(svc, 7)).retry_cost_usd is None
-        scoped = await analytics_model_comparison(svc, 7, "/test")
-        assert {(u.unit, u.role) for u in scoped.cost_usage} == {
+        lightweight = await analytics_model_comparison(svc, 7, "/test")
+        assert lightweight.cost_usage == [] and lightweight.models[0].cost_usage is None
+        scoped = await analytics_model_comparison(svc, 7, "/test", include_usage=True)
+        expected_usage = {
             ("copilot_cost_unit", "primary"),
             ("USD", "primary"),
             ("copilot_cost_unit", "scout"),
         }
-        assert (await analytics_model_comparison(svc, 7, "/elsewhere")).cost_usage == []
+        assert {(u.unit, u.role) for u in scoped.cost_usage} == expected_usage
+        assert {(u.unit, u.role) for u in scoped.models[0].cost_usage or []} == expected_usage
+        assert (await analytics_model_comparison(svc, 7, "/elsewhere", include_usage=True)).cost_usage == []
         job_rows = await svc.query_jobs(period_days=7)
         assert {(u["unit"], u["role"]) for u in job_rows[0]["cost_usage"]} == {
             ("copilot_cost_unit", "primary"),
@@ -253,37 +257,44 @@ async def test_premium_requests_reach_native_usage_by_role_and_model_scope(sessi
     async with session_factory() as session:
         summaries = TelemetrySummaryRepository(session)
         await summaries.init_job("job-1", sdk="copilot", model="fixture", repo="/test")
-        await summaries.increment("job-1", premium_requests=3)
-        await summaries.init_job("job-1", sdk="copilot", session_kind="preflight")
-        await summaries.increment("job-1", session_kind="preflight", premium_requests=1)
-        await summaries.init_job("job-1", sdk="copilot", session_kind="narrator")
-        await summaries.increment("job-1", session_kind="narrator", premium_requests=1)
-        await summaries.init_job("job-1", sdk="copilot", session_kind="sidecar")
-        await summaries.increment("job-1", session_kind="sidecar", premium_requests=2)
+        for kind, model, amount in [
+            ("job", "fixture", 3),
+            ("preflight", "scout-model", 1),
+            ("narrator", "", 1),
+            ("sidecar", "", 2),
+        ]:
+            await summaries.record_session_premium(
+                "job-1", session_kind=kind, sdk="copilot", model=model, premium_requests=amount
+            )
         await summaries.init_job("job-2", sdk="copilot", repo="/test")
-        await summaries.increment("job-2", premium_requests=5)
+        await summaries.record_session_premium("job-2", session_kind="job", sdk="copilot", model="", premium_requests=5)
+        # Historical counters carry no reliable role, so they stay out of role usage.
+        await summaries.init_job("job-2", sdk="copilot", session_kind="preflight")
+        await summaries.increment("job-2", session_kind="preflight", premium_requests=7)
         await session.commit()
 
         primary = await summaries.batch_cost_usage(["job-1", "job-2"])
         assert [(u.unit, u.role, u.amount, u.model) for u in primary["job-1"]] == [
             ("premium_requests", "primary", Decimal(3), "fixture")
         ]
+        assert [(u.role, u.amount) for u in (await summaries.batch_cost_usage(["job-2"], all_roles=True))["job-2"]] == [
+            ("primary", Decimal(5))
+        ]
         every_role = await summaries.batch_cost_usage(["job-1"], all_roles=True)
-        assert sorted((u.role, u.amount) for u in every_role["job-1"]) == [
-            ("primary", Decimal(3)),
-            ("scout", Decimal(1)),
-            ("utility", Decimal(1)),
-            ("utility", Decimal(2)),
+        assert sorted((u.role, u.amount, u.model or "") for u in every_role["job-1"]) == [
+            ("primary", Decimal(3), "fixture"),
+            ("scout", Decimal(1), "scout-model"),
+            ("utility", Decimal(1), ""),
+            ("utility", Decimal(2), ""),
         ]
 
         svc = AnalyticsService(session)
         assert sum(u.amount for u in await svc.cost_usage(period_days=7)) == Decimal(12)
         named = await svc.cost_usage(period_days=7, named_models_only=True)
-        assert sorted((u.job_id, u.role, u.amount) for u in named) == [
-            ("job-1", "primary", Decimal(3)),
-            ("job-1", "scout", Decimal(1)),
-            ("job-1", "utility", Decimal(1)),
-            ("job-1", "utility", Decimal(2)),
+        assert sorted((u.role, u.amount, u.job_id, u.source) for u in named) == [
+            ("primary", Decimal(3), None, "aggregate"),
+            ("scout", Decimal(1), None, "aggregate"),
+            ("utility", Decimal(3), None, "aggregate"),
         ]
         assert sum(u.amount for u in (await svc.repo_cost_usage(period_days=7))["/test"]) == Decimal(12)
 
@@ -311,6 +322,138 @@ async def test_premium_requests_reach_native_usage_by_role_and_model_scope(sessi
         await session.commit()
         evented = await summaries.batch_cost_usage(["job-1"])
         assert [(u.source, u.amount) for u in evented["job-1"]] == [("native", Decimal(3))]
+
+
+async def _append_usage(session, job_id, *, model, role, amount, unit="copilot_cost_unit", event_id):
+    usage = UsageAmount(
+        amount=amount,
+        unit=unit,
+        currency="USD" if unit == "USD" else None,
+        verified=unit == "USD",
+        producer="copilot",
+        model=model,
+        job_id=job_id,
+        execution_epoch=f"{job_id}-epoch",
+        role=role,
+        source="native",
+    )
+    await EventRepository(session).append(
+        new_event(
+            job_id,
+            "telemetry.usage",
+            {"native_usage": [usage.model_dump(mode="json")]},
+            event_id=event_id,
+            metadata=EventMetadata(source_framework="copilot", execution_epoch=f"{job_id}-epoch"),
+        )
+    )
+
+
+async def test_batch_cost_usage_reads_job_ids_in_bounded_batches(session_factory, monkeypatch):
+    from decimal import Decimal
+
+    import backend.persistence.telemetry_summary_repo as summary_module
+
+    monkeypatch.setattr(summary_module, "_JOB_ID_BATCH_SIZE", 2)
+    async with session_factory() as session:
+        summaries = TelemetrySummaryRepository(session)
+        for job_id in ("job-1", "job-2"):
+            await summaries.init_job(job_id, sdk="copilot", model="fixture", repo="/test")
+            await _append_usage(session, job_id, model="fixture", role="primary", amount="2", event_id=f"{job_id}-u")
+        await summaries.record_session_premium(
+            "job-2", session_kind="job", sdk="copilot", model="fixture", premium_requests=4
+        )
+        await session.commit()
+
+        seen: list[list[str]] = []
+        original = summaries._read_event_usage
+
+        async def spy(job_ids, totals, *, all_roles):
+            seen.append(list(job_ids))
+            await original(job_ids, totals, all_roles=all_roles)
+
+        monkeypatch.setattr(summaries, "_read_event_usage", spy)
+        ids = ["missing-a", "job-1", "missing-b", "job-1", "missing-c", "job-2"]
+        result = await summaries.batch_cost_usage(ids)
+
+        assert seen == [["missing-a", "job-1"], ["missing-b", "missing-c"], ["job-2"]]
+        assert [(u.unit, u.amount) for u in result["job-1"]] == [("copilot_cost_unit", Decimal(2))]
+        assert sorted((u.unit, u.amount) for u in result["job-2"]) == [
+            ("copilot_cost_unit", Decimal(2)),
+            ("premium_requests", Decimal(4)),
+        ]
+
+
+async def test_group_usage_is_one_total_per_attribution_key(session_factory):
+    from decimal import Decimal
+
+    from backend.services.analytics.analytics_service import AnalyticsService
+
+    async with session_factory() as session:
+        summaries = TelemetrySummaryRepository(session)
+        for job_id in ("job-1", "job-2"):
+            await summaries.init_job(job_id, sdk="copilot", model="fixture", repo="/test")
+            await _append_usage(session, job_id, model="fixture", role="primary", amount="1.5", event_id=f"{job_id}-p")
+            await _append_usage(session, job_id, model="scout", role="scout", amount="0.25", event_id=f"{job_id}-s")
+        await session.commit()
+
+        svc = AnalyticsService(session)
+        for usage in (await svc.cost_usage(period_days=7), (await svc.repo_cost_usage(period_days=7))["/test"]):
+            assert sorted((u.role, u.amount) for u in usage) == [("primary", Decimal(3)), ("scout", Decimal("0.5"))]
+            assert {(u.job_id, u.execution_epoch, u.model, u.source) for u in usage} == {
+                (None, None, None, "aggregate")
+            }
+
+
+async def test_model_comparison_usage_belongs_to_each_rows_owning_jobs(session_factory):
+    from decimal import Decimal
+
+    from backend.api.analytics import analytics_model_comparison
+    from backend.services.analytics.analytics_service import AnalyticsService
+
+    async with session_factory() as session:
+        summaries = TelemetrySummaryRepository(session)
+        await summaries.init_job("job-1", sdk="copilot", model="model-a", repo="/test")
+        await summaries.init_job("job-2", sdk="copilot", model="model-b", repo="/test")
+        await _append_usage(session, "job-1", model="model-a", role="primary", amount="2", event_id="a-primary")
+        # The scout for job-1 runs on model-b, but its usage still belongs to job-1's row.
+        await _append_usage(session, "job-1", model="model-b", role="scout", amount="1", event_id="a-scout")
+        await _append_usage(session, "job-2", model="model-b", role="primary", amount="5", event_id="b-primary")
+        await session.commit()
+
+        response = await analytics_model_comparison(AnalyticsService(session), 7, "/test", include_usage=True)
+        by_model = {row.model: sorted((u.role, u.amount) for u in row.cost_usage or []) for row in response.models}
+        assert by_model == {
+            "model-a": [("primary", Decimal(2)), ("scout", Decimal(1))],
+            "model-b": [("primary", Decimal(5))],
+        }
+
+
+async def test_shutdown_premium_on_scout_session_is_scout_usage_with_its_model(session_factory):
+    from decimal import Decimal
+
+    async with session_factory() as session:
+        summaries = TelemetrySummaryRepository(session)
+        await summaries.init_job("job-1", sdk="copilot", model="primary-model", repo="/test")
+        await summaries.record_session_premium(
+            "job-1", session_kind="preflight", sdk="copilot", model="scout-model", premium_requests=2
+        )
+        await session.commit()
+
+        assert "job-1" not in await summaries.batch_cost_usage(["job-1"])
+        (scout,) = (await summaries.batch_cost_usage(["job-1"], all_roles=True))["job-1"]
+        assert (scout.role, scout.model, scout.producer, scout.amount, scout.source) == (
+            "scout",
+            "scout-model",
+            "copilot",
+            Decimal(2),
+            "session.shutdown",
+        )
+        primary_row = (
+            await session.execute(
+                text("SELECT premium_requests FROM job_telemetry_summary WHERE job_id='job-1' AND session_kind='job'")
+            )
+        ).scalar_one()
+        assert primary_row == 0
 
 
 @pytest.mark.parametrize("unit,amount", [("copilot_cost_unit", "2.31"), ("USD", "0"), ("USD", "0.5"), (None, None)])

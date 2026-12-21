@@ -20,10 +20,6 @@ function formatCost(usd: number): string {
   return `$${usd.toFixed(2)}`;
 }
 
-function modelUsage(usage: UsageAmount[], model: string): UsageAmount[] {
-  return usage.filter((item) => item.model === model);
-}
-
 function CostCell({ usd, usage, perCount }: { usd: number | null | undefined; usage?: UsageAmount[]; perCount?: number }) {
   const label = costLabel(usd == null ? null : formatCost(usd), usage, { allRoles: true, perCount });
   return label ?? <span title={NO_USD_TITLE}>{UNKNOWN_USD}</span>;
@@ -46,7 +42,7 @@ export function RepoCost() {
     let ignore = false;
     setLoading(true);
     Promise.all([
-      fetchModelComparison(period, decoded),
+      fetchModelComparison(period, decoded, { includeUsage: true }),
       fetchYield(period, decoded),
     ])
       .then(([modelRes, yieldRes]) => {
@@ -135,11 +131,11 @@ export function RepoCost() {
                 </thead>
                 <tbody>
                   {models.map((m) => (
-                    <tr key={m.model} className="border-b border-border/50">
+                    <tr key={`${m.model}:${m.sdk}`} className="border-b border-border/50">
                       <td className="px-4 py-2 text-foreground font-medium truncate max-w-[12rem]">{m.model}</td>
                       <td className="px-4 py-2 text-right text-muted-foreground">{m.jobCount}</td>
-                      <td className="px-4 py-2 text-right text-muted-foreground"><CostCell usd={m.totalCostUsd} usage={modelUsage(costUsage, m.model)} /></td>
-                      <td className="px-4 py-2 text-right text-muted-foreground"><CostCell usd={m.avgCost} usage={modelUsage(costUsage, m.model)} perCount={m.jobCount} /></td>
+                      <td className="px-4 py-2 text-right text-muted-foreground"><CostCell usd={m.totalCostUsd} usage={m.costUsage ?? []} /></td>
+                      <td className="px-4 py-2 text-right text-muted-foreground"><CostCell usd={m.avgCost} usage={m.costUsage ?? []} perCount={m.jobCount} /></td>
                       <td className="px-4 py-2 text-right text-muted-foreground">{m.premiumRequests.toLocaleString()}</td>
                     </tr>
                   ))}

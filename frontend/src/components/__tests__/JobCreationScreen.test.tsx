@@ -351,6 +351,20 @@ describe("JobCreationScreen", () => {
     })));
   });
 
+  it("says a pinned recipe controls approvals instead of the mode", async () => {
+    vi.mocked(fetchRecipes).mockResolvedValue({
+      items: [{ id: "custom", version: 1, definition: defaultRevision.definition, createdAt: defaultRevision.publishedAt, updatedAt: defaultRevision.publishedAt }],
+      nextCursor: null, highWater: 1,
+    });
+    await renderScreen();
+    fireEvent.click(screen.getByRole("button", { name: "Plan First" }));
+    expect(screen.getByText("You approve the exact plan before implementation starts.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Advanced options/ }));
+    fireEvent.change(await screen.findByLabelText("Launch recipe definition"), { target: { value: "custom" } });
+    expect(await screen.findByText(/The pinned recipe controls planning and approvals/)).toBeInTheDocument();
+    expect(screen.queryByText("You approve the exact plan before implementation starts.")).not.toBeInTheDocument();
+  });
+
   it("does not replace the latest mode's pin with a delayed Plan First resolution", async () => {
     let finishPlan: (value: RecipeRevision) => void = () => { throw new Error("No pending resolution"); };
     vi.mocked(resolveDefaultRecipe).mockImplementation((planFirst) => planFirst

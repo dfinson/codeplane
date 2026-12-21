@@ -8,7 +8,7 @@
  * non-GET request is aborted, so the spec never writes to the server.
  */
 import { test, expect, type Page } from "@playwright/test";
-import { NOW, setupBaseMocks } from "./helpers";
+import { NOW, makeJob, setupBaseMocks } from "./helpers";
 
 const PROJECT = {
   id: "layout-project",
@@ -28,8 +28,16 @@ const MESSAGES = Array.from({ length: 50 }, (_, index) => ({
   id: `message-${index}`,
   chatId: CHAT.id,
   role: index % 2 === 0 ? "user" : "assistant",
-  content: index % 2 === 0 ? `Question ${index} about the queue?` : `Answer ${index}: use **the queue** and \`retry()\`.`,
+  content: index % 2 === 0
+    ? `Question ${index} about the queue?`
+    : `${index === 1 ? "# Summary\n\n" : ""}Answer ${index}: use **the queue** and \`retry()\`.`,
   createdAt: NOW,
+}));
+// Enough launched jobs to wrap across several rows, which must not squeeze the transcript.
+const LAUNCHED_JOBS = Array.from({ length: 24 }, (_, index) => makeJob({
+  id: `layout-job-${index}`,
+  title: `Launched job number ${index} with a long title`,
+  chatId: CHAT.id,
 }));
 
 const VIEWPORTS = [
@@ -67,7 +75,7 @@ async function mockChatApi(page: Page) {
     await route.fulfill({ json: MESSAGES });
   });
   await page.route(`**/api/chats/${CHAT.id}/jobs`, async (route) => {
-    await route.fulfill({ json: [] });
+    await route.fulfill({ json: LAUNCHED_JOBS });
   });
 }
 

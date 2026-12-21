@@ -89,9 +89,10 @@ describe("RepoCost currency evidence", () => {
   });
 
   it("shows native Copilot cost units instead of a placeholder when USD is not reported", async () => {
+    const nativeUsage = [units("native", "3"), units("native", "1", "scout")];
     renderCost(
-      [model("native", null), { ...model("plain", null), jobCount: 2 }],
-      [units("native", "3"), units("native", "1", "scout")],
+      [{ ...model("native", null), costUsage: nativeUsage }, { ...model("plain", null), jobCount: 2, costUsage: [] }],
+      nativeUsage,
     );
     const row = await screen.findByRole("row", { name: /^native / });
     expect(within(row).getByText("4.00 Copilot cost units")).toBeInTheDocument();
@@ -101,6 +102,19 @@ describe("RepoCost currency evidence", () => {
     expect(within(screen.getByRole("row", { name: /^plain / })).getAllByText("\u2014")).toHaveLength(2);
     expect(screen.queryByText("Not reported")).not.toBeInTheDocument();
     expect(document.body.textContent).not.toContain("$4");
+    expect(fetchModelComparison).toHaveBeenCalledWith(30, "repo", { includeUsage: true });
+  });
+
+  it("uses each row's own usage so one model on two SDKs is not double counted", async () => {
+    // Event usage carries the event's model, which a row must not use to claim usage.
+    renderCost([
+      { ...model("shared", null), sdk: "copilot", costUsage: [units("other-scout-model", "3")] },
+      { ...model("shared", null), sdk: "claude", costUsage: [] },
+    ]);
+    const rows = await screen.findAllByRole("row", { name: /^shared / });
+    expect(rows).toHaveLength(2);
+    expect(within(rows[0]!).getByText("3.00 Copilot cost units")).toBeInTheDocument();
+    expect(within(rows[1]!).getAllByText("\u2014")).toHaveLength(2);
   });
 
   it("shows native units on yield rows that have no verified USD", async () => {

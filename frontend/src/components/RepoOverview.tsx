@@ -265,12 +265,16 @@ export function RepoOverview() {
               <DollarSign size={14} className="text-muted-foreground" />
               Cost (7d)
             </span>
-            <span className="text-xs text-muted-foreground">All repositories</span>
+            <span className="text-xs text-muted-foreground">
+              {failedRepoCount > 0
+                ? `${project.repoPaths.length - failedRepoCount} of ${project.repoPaths.length} repositories`
+                : "All repositories"}
+            </span>
           </div>
           <div className="space-y-2">
             {costText == null ? (
               <p className="text-sm text-muted-foreground">
-                {summary.cost.totalJobs === 0 ? "No spend in the last 7 days" : "No cost reported for these jobs"}
+                {summary.cost.totalJobs === 0 ? "No jobs in the last 7 days" : "No verified cost reported for these jobs"}
               </p>
             ) : (
               <div className="text-2xl font-bold text-foreground">{costText}</div>

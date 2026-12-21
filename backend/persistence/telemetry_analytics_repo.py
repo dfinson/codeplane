@@ -370,6 +370,28 @@ class TelemetryAnalyticsRepository(BaseRepository):
         )
         return cast("list[ModelComparisonRow]", [dict(r) for r in result.mappings().all()])
 
+    async def model_comparison_job_ids(
+        self, *, period_days: int = 30, repo: str | None = None
+    ) -> dict[tuple[str, str], list[str]]:
+        """Return the owning job ids behind each ``model_comparison`` row, keyed by ``(model, sdk)``."""
+        repo_filter = "AND j.repo = :repo" if repo else ""
+        result = await self._session.execute(
+            currency_query(f"""
+                SELECT t.model, t.sdk, t.job_id
+                FROM job_telemetry_summary t
+                JOIN jobs j ON j.id = t.job_id
+                WHERE t.created_at >= datetime('now', '-{int(period_days)} days')
+                    AND t.model != ''
+                    AND t.session_kind = 'job'
+                    {repo_filter}
+            """),
+            {"repo": repo} if repo else {},
+        )
+        grouped: dict[tuple[str, str], list[str]] = {}
+        for row in result.mappings():
+            grouped.setdefault((row["model"], row["sdk"]), []).append(row["job_id"])
+        return grouped
+
     async def job_context(self, job_id: str) -> dict[str, Any] | None:
         """Job telemetry plus comparison against repo averages."""
         job_row = await self.get(job_id)

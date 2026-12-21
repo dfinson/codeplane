@@ -369,14 +369,21 @@ async def analytics_model_comparison(
     svc: FromDishka[AnalyticsService],
     period: Annotated[int, Query(ge=1, le=365)] = 30,
     repo: str | None = None,
+    include_usage: bool = False,
 ) -> ModelComparisonResponse:
-    """Per-model comparison with resolution data joined from jobs table."""
-    rows = await svc.model_comparison(period_days=period, repo=repo)
+    """Per-model comparison with resolution data joined from jobs table.
+
+    ``include_usage`` adds aggregated all-role usage totals for the period and for each
+    row's owning jobs. It is off by default so lightweight consumers skip the usage read.
+    """
+    rows = await svc.model_comparison(period_days=period, repo=repo, include_usage=include_usage)
     return ModelComparisonResponse(
         period=period,
         repo=repo,
         models=rows,
-        cost_usage=await svc.cost_usage(period_days=period, repo=repo, named_models_only=True),
+        cost_usage=(
+            await svc.cost_usage(period_days=period, repo=repo, named_models_only=True) if include_usage else []
+        ),
     )
 
 

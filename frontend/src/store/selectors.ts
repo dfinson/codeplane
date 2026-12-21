@@ -118,7 +118,7 @@ function sortByUpdatedDesc(jobs: JobSummary[]): JobSummary[] {
 // Dashboard columns show top-level managed jobs only: child step jobs are
 // represented by their parent, and observations have no managed execution.
 function isDashboardJob(j: JobSummary): boolean {
-  return !j.archivedAt && !j.parentJobId && j.state !== "observing";
+  return !j.archivedAt && !j.parentJobId && !j.observationOnly && j.state !== "observing";
 }
 
 export const selectActiveJobs = (state: AppState): JobSummary[] =>

@@ -51,13 +51,13 @@ export function RecentJobsPreview({ period }: { period: number }) {
               <li key={j.job_id}>
                 <button
                   onClick={() => navigate(`/jobs/${j.job_id}`)}
-                  className="w-full flex items-center gap-3 rounded-md px-2 py-1.5 text-xs hover:bg-accent/40 transition-colors text-left"
+                  className="w-full flex flex-wrap items-center gap-x-3 gap-y-0.5 rounded-md px-2 py-1.5 text-xs hover:bg-accent/40 transition-colors text-left"
                 >
                   <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ background: statusColor }} />
                   <span className="text-muted-foreground w-16 shrink-0 truncate">{j.status}</span>
                   <span className="truncate flex-1 font-medium">{repoName}</span>
                   <Badge variant="outline" className="text-[0.6875rem] shrink-0">{j.model || j.sdk}</Badge>
-                  <span className="text-muted-foreground text-right shrink-0 whitespace-nowrap">{costLabel(j.total_cost_usd == null ? null : formatUsd(j.total_cost_usd), j.cost_usage) ?? formatUsd(null)}</span>
+                  <span className="text-muted-foreground text-right min-w-0 break-words">{costLabel(j.total_cost_usd == null ? null : formatUsd(j.total_cost_usd), j.cost_usage) ?? formatUsd(null)}</span>
                   <span className="text-muted-foreground w-16 text-right shrink-0">{when ? formatRelativeTime(when) : "—"}</span>
                 </button>
               </li>

@@ -716,6 +716,8 @@ class JobTelemetrySummaryRow(Base):
     agent_error_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     subagent_cost_usd: Mapped[float] = mapped_column(Float, nullable=False, default=0.0, server_default="0")
     derived_currency_qualified: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="0")
+    # Set only when premium_requests was recorded against this row's own session kind.
+    premium_attributed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="0")
 
 
 class JobTelemetrySpanRow(Base):

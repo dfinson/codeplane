@@ -72,6 +72,7 @@ export function KanbanBoard() {
   const filteredAttention = useMemo(() => process(attentionJobs), [attentionJobs, query, sort]);
 
   const currentSortLabel = SORT_OPTIONS.find((o) => o.key === sort)!.label;
+  const hasQuery = !!query.trim();
 
   const sortRef = useRef<HTMLDivElement>(null);
   const sortButtonRef = useRef<HTMLButtonElement>(null);
@@ -194,9 +195,9 @@ export function KanbanBoard() {
 
       {/* Board */}
       <div className="grid grid-cols-3 gap-3 flex-1 min-h-0 max-lg:grid-cols-2">
-        <KanbanColumn title={KANBAN_COLUMNS.IN_PROGRESS} jobs={filteredActive} />
-        <KanbanColumn title={KANBAN_COLUMNS.AWAITING_INPUT} jobs={filteredSignoff} />
-        <KanbanColumn title={KANBAN_COLUMNS.FAILED} jobs={filteredAttention} />
+        <KanbanColumn title={KANBAN_COLUMNS.IN_PROGRESS} jobs={filteredActive} filtered={hasQuery && activeJobs.length > 0} />
+        <KanbanColumn title={KANBAN_COLUMNS.AWAITING_INPUT} jobs={filteredSignoff} filtered={hasQuery && signoffJobs.length > 0} />
+        <KanbanColumn title={KANBAN_COLUMNS.FAILED} jobs={filteredAttention} filtered={hasQuery && attentionJobs.length > 0} />
       </div>
     </div>
   );
