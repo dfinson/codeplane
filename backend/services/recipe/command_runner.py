@@ -79,7 +79,8 @@ async def _stop(process: asyncio.subprocess.Process, windows_job: WindowsCommand
 async def _stop_owned_process(
     process: asyncio.subprocess.Process, windows_job: WindowsCommandJob | None = None
 ) -> None:
-    if sys.platform != "win32":
+    # os.name drives behavior (tests patch it); sys.platform lets mypy narrow killpg/SIGKILL.
+    if os.name == "posix" and sys.platform != "win32":
         with contextlib.suppress(ProcessLookupError):
             os.killpg(process.pid, signal.SIGKILL)
     else:
