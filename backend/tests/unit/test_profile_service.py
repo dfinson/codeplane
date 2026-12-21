@@ -163,3 +163,23 @@ async def test_concurrent_duplicate_name_is_a_conflict_and_keeps_the_session_usa
         )
 
     assert [p.name for p in await service.list() if not p.builtin] == ["Shared"]
+
+
+def test_copilot_discovery_roots_point_at_installed_agent_and_skills(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from backend.services.profiles import agents
+
+    (tmp_path / ".copilot" / "agents").mkdir(parents=True)
+    (tmp_path / ".copilot" / "agents" / "factory.agent.md").write_text(
+        "---\nname: factory\n---\nbody", encoding="utf-8"
+    )
+    (tmp_path / ".copilot" / "skills").mkdir()
+    monkeypatch.setattr(agents, "_home", lambda: tmp_path)
+
+    assert agents.copilot_discovery_roots("factory") == (
+        [str(tmp_path / ".copilot" / "agents")],
+        [str(tmp_path / ".copilot" / "skills")],
+    )
+    with pytest.raises(RuntimeError, match="not installed for Copilot"):
+        agents.copilot_discovery_roots("missing")
