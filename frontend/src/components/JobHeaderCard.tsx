@@ -18,7 +18,7 @@ import { ConnectionStatusIndicator } from "./ConnectionStatusIndicator";
 import { NavMenuSlideout } from "./NavMenuSlideout";
 import { BottomSheet } from "./ui/bottom-sheet";
 import { Tooltip } from "./ui/tooltip";
-import { isActiveSetupStep, setupStepLabel } from "../lib/utils";
+import { cn, isActiveSetupStep, setupStepLabel } from "../lib/utils";
 import { SessionIdentityPanel } from "./SessionIdentityPanel";
 
 /** States where the card should default to expanded (user needs context/actions). */
@@ -291,7 +291,7 @@ export function JobHeaderCard({
 
         {/* ── Expanded body ── */}
         {expanded && (
-          <div className="px-4 pb-3 space-y-2.5">
+          <div className="px-4 pb-2.5 space-y-2.5">
             {(job.description || job.prompt) && (
               <p className="text-sm text-foreground/60 line-clamp-2">{job.description ?? job.prompt}</p>
             )}
@@ -309,20 +309,16 @@ export function JobHeaderCard({
             )}
 
             {statusBanner}
-
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-              <MetadataChipStrip job={job} hasMergeConflict={hasMergeConflict} onCostClick={onCostClick} className="min-w-0" />
-              {contextLinks}
-              <SessionIdentityPanel job={job} inline />
-            </div>
           </div>
         )}
-        {!expanded && (
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-4 pb-2">
-            {contextLinks}
-            <SessionIdentityPanel job={job} inline />
-          </div>
-        )}
+        {/* One stable SessionIdentityPanel so expanding the header keeps its open state and draft. */}
+        <div className={cn("flex flex-wrap items-center gap-x-3 gap-y-1.5 px-4", expanded ? "pb-3" : "pb-2")}>
+          {expanded && (
+            <MetadataChipStrip job={job} hasMergeConflict={hasMergeConflict} onCostClick={onCostClick} className="min-w-0" />
+          )}
+          {contextLinks}
+          <SessionIdentityPanel job={job} inline />
+        </div>
       </div>
     </>
   );

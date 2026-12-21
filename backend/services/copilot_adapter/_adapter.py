@@ -716,7 +716,14 @@ class CopilotAdapter(BaseAgentAdapter):
                     from backend.services.analytics import telemetry as tel
 
                     tel.premium_requests_counter.add(premium, {"job_id": job_id, "sdk": "copilot"})
-                    self._schedule_db_write(self._db_write_increment(job_id=job_id, premium_requests=premium))
+                    self._schedule_db_write(
+                        self._db_write_session_premium(
+                            job_id=job_id,
+                            session_kind=self.get_session_kind(session_id),
+                            model=sd.current_model or self._session_models.get(session_id) or "",
+                            premium_requests=premium,
+                        )
+                    )
             finally:
                 self._accepting_events.discard(session_id)
                 queue.put_nowait(None)

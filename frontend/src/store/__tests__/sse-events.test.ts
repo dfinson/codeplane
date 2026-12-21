@@ -17,6 +17,9 @@ import {
   selectContextHandoffs,
   selectArchivedJobs,
   selectArchivedCount,
+  selectActiveJobs,
+  selectAttentionJobs,
+  selectSignoffJobs,
   selectOrchestrationEvents,
   selectGraphVersion,
   selectChatJobVersion,
@@ -847,6 +850,21 @@ describe("archived job selectors", () => {
       },
     });
     expect(selectArchivedCount(useStore.getState())).toBe(2);
+  });
+
+  it("dashboard selectors skip observation-only jobs in any state", () => {
+    useStore.setState({
+      jobs: {
+        "j-1": makeJob({ id: "j-1", state: "running" }),
+        "j-2": makeJob({ id: "j-2", state: "running", observationOnly: true }),
+        "j-3": makeJob({ id: "j-3", state: "failed", observationOnly: true }),
+        "j-4": makeJob({ id: "j-4", state: "review", observationOnly: true }),
+      },
+    });
+    const state = useStore.getState();
+    expect(selectActiveJobs(state).map((j) => j.id)).toEqual(["j-1"]);
+    expect(selectAttentionJobs(state)).toEqual([]);
+    expect(selectSignoffJobs(state)).toEqual([]);
   });
 });
 

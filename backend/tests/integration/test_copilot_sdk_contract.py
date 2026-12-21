@@ -33,6 +33,7 @@ def test_generated_usage_quota_and_shutdown_contracts() -> None:
                     adapter._schedule_db_write = writes.append
                     adapter._db_write_set_quota = AsyncMock()
                     adapter._db_write_increment = AsyncMock()
+                    adapter._db_write_session_premium = AsyncMock()
 
                     async def emit(kind, data):
                         event = SimpleNamespace(type=SimpleNamespace(value=kind), data=data)
@@ -88,12 +89,16 @@ def test_generated_usage_quota_and_shutdown_contracts() -> None:
                         model_metrics={}, session_start_time=0,
                         shutdown_type=sdk.ShutdownType.ROUTINE,
                         total_api_duration=timedelta(), _total_premium_requests=1.25,
+                        current_model="scout-model",
                     )
+                    adapter.set_session_kind("session", "preflight")
                     await emit("session.shutdown", shutdown)
                     assert queue.get_nowait() is None
                     await asyncio.gather(*writes)
-                    adapter._db_write_increment.assert_awaited_once_with(
-                        job_id="job", premium_requests=1.25
+                    adapter._db_write_increment.assert_not_awaited()
+                    adapter._db_write_session_premium.assert_awaited_once_with(
+                        job_id="job", session_kind="preflight",
+                        model="scout-model", premium_requests=1.25,
                     )
 
                     def reject_write(coro):

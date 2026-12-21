@@ -379,6 +379,26 @@ class BaseAgentAdapter(AgentAdapterInterface):
             return
         await self._maybe_broadcast_telemetry(job_id)
 
+    async def _db_write_session_premium(
+        self, *, job_id: str, session_kind: str, model: str, premium_requests: float
+    ) -> None:
+        """Record shutdown premium requests against the consuming session's role."""
+        try:
+            async with self._db_session() as session:
+                from backend.persistence.telemetry_summary_repo import TelemetrySummaryRepository
+
+                await TelemetrySummaryRepository(session).record_session_premium(
+                    job_id,
+                    session_kind=session_kind,
+                    sdk=self._source_framework,
+                    model=model,
+                    premium_requests=premium_requests,
+                )
+        except (_NoSessionFactoryError, DBAPIError, OSError):
+            log.warning("telemetry_db_write_failed", fn="record_session_premium", exc_info=True)
+            return
+        await self._maybe_broadcast_telemetry(job_id)
+
     async def _maybe_broadcast_telemetry(
         self,
         job_id: str,

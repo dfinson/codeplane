@@ -17,11 +17,13 @@ function matches(value: unknown, type: RecipeValueType): value is ParameterValue
     value.workspace.length > 0 && "commit" in value && typeof value.commit === "string" && /^(?:[a-fA-F0-9]{40}|[a-fA-F0-9]{64})$/.test(value.commit);
 }
 
-export function RecipeLaunchPicker({ planFirst, onChange }: {
+export function RecipeLaunchPicker({ planFirst, onChange, onCustomChange }: {
   planFirst: boolean;
   onChange: (selection: RecipeSelection | null) => void;
+  onCustomChange?: (custom: boolean) => void;
 }) {
   const [definitionId, setDefinitionId] = useState("");
+  useEffect(() => onCustomChange?.(Boolean(definitionId)), [definitionId, onCustomChange]);
   const [revision, setRevision] = useState<RecipeRevision | null>(null);
   const [drafts, setDrafts] = useState<RecipeDraftList | null>(null);
   const [revisions, setRevisions] = useState<RecipeRevisionList | null>(null);

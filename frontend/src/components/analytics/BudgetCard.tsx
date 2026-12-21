@@ -6,6 +6,7 @@ import { formatUsd, formatDuration } from "./helpers";
 import { NO_USD_TITLE, UNKNOWN_USD, sumKnown } from "../../lib/currency";
 import { costLabel, usageCostLabel } from "../../lib/jobCost";
 import { CostEvidence } from "../CostEvidence";
+import { quotaUsedPercent } from "../../lib/quota";
 
 // ---------------------------------------------------------------------------
 // Budget card — adapts per SDK
@@ -32,19 +33,8 @@ export function BudgetCard({ scorecard }: { scorecard: ScorecardResponse }) {
   const dailyPct = dailyLimit > 0 && todaysCost != null ? (todaysCost / dailyLimit) * 100 : 0;
   const monthlyPct = scorecard.pctMonthlyBudgetUsed ?? 0;
 
-  let quotaInfo: { pct: number } | null = null;
-  if (quotaJson) {
-    try {
-      const q = JSON.parse(quotaJson);
-      const snapshots = Array.isArray(q) ? q : q?.snapshots ?? [q];
-      const latest = snapshots[snapshots.length - 1];
-      if (latest && typeof latest.percentage_used === "number") {
-        quotaInfo = { pct: latest.percentage_used };
-      } else if (latest && latest.used != null && latest.total != null && latest.total > 0) {
-        quotaInfo = { pct: (latest.used / latest.total) * 100 };
-      }
-    } catch { /* ignore malformed quota */ }
-  }
+  const quotaPct = quotaUsedPercent(quotaJson);
+  const quotaInfo = quotaPct == null ? null : { pct: quotaPct };
 
   return (
     <div className="rounded-lg border border-border bg-card p-4 space-y-3">

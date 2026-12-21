@@ -39,8 +39,10 @@ export function MobileJobList() {
     [jobs],
   );
 
+  const tabJobs = useMemo(() => filterForTab({ jobs } as AppState, tab), [jobs, tab]);
+  const filterHidesJobs = !!query.trim() && tabJobs.length > 0;
+
   const filtered = useMemo(() => {
-    const tabJobs = filterForTab({ jobs } as AppState, tab);
     if (!query.trim()) return tabJobs;
     const q = query.trim().toLowerCase();
     return tabJobs.filter(
@@ -51,7 +53,7 @@ export function MobileJobList() {
         (j.branch ?? "").toLowerCase().includes(q) ||
         j.prompt.toLowerCase().includes(q),
     );
-  }, [jobs, tab, query]);
+  }, [tabJobs, query]);
 
   return (
     <div className="md:hidden" style={{ paddingBottom: "calc(6rem + env(safe-area-inset-bottom, 0px))" }}>
@@ -64,7 +66,7 @@ export function MobileJobList() {
           className="pl-8 h-8 text-sm"
         />
       </div>
-      <div className="flex rounded-lg bg-muted p-1 mb-4 gap-0.5" role="tablist">
+      <div className="flex rounded-lg bg-muted p-1 mb-4 gap-0.5" role="group" aria-label="Job status">
         {TABS.map((t) => {
           const label =
             t === KANBAN_COLUMNS.AWAITING_INPUT && awaitingCount > 0
@@ -73,8 +75,8 @@ export function MobileJobList() {
           return (
             <button
               key={t}
-              role="tab"
-              aria-selected={tab === t}
+              type="button"
+              aria-pressed={tab === t}
               onClick={() => setTab(t)}
               className={cn(
                 "flex-1 rounded-md px-2 py-2 text-xs font-medium transition-colors min-h-[44px] flex items-center justify-center",
@@ -91,6 +93,9 @@ export function MobileJobList() {
       <div className="flex flex-col gap-2">
         {filtered.length === 0 ? (
           (() => {
+            if (filterHidesJobs) {
+              return <p className="px-4 py-6 text-center text-sm text-muted-foreground">No jobs match your filter</p>;
+            }
             if (tab === KANBAN_COLUMNS.IN_PROGRESS) {
               return (
                 <div className="flex flex-col items-center gap-3 px-4 py-6">

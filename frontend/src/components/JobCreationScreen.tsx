@@ -54,6 +54,7 @@ export function JobCreationScreen() {
   const [branchEdited, setBranchEdited] = useState(false);
   const [model, setModel] = useState<string | null>(null);
   const [showAdvanced, setShowAdvanced] = useState(false);
+  const [customRecipe, setCustomRecipe] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [preset, setPreset] = useState<"autonomous" | "supervised" | "locked">("supervised");
   const [mode, setMode] = useState<"standard" | "plan">("standard");
@@ -463,8 +464,11 @@ export function JobCreationScreen() {
               ))}
             </div>
             <p className="text-xs text-muted-foreground leading-snug">
-              {mode === "standard" && "The agent gathers context, then implements."}
-              {mode === "plan" && "You approve the exact plan before implementation starts."}
+              {customRecipe
+                ? "The pinned recipe controls planning and approvals. This only changes the configured default recipe."
+                : mode === "standard"
+                  ? "The agent gathers context, then implements."
+                  : "You approve the exact plan before implementation starts."}
             </p>
           </div>
 
@@ -534,7 +538,7 @@ export function JobCreationScreen() {
           </button>
 
           <div hidden={!showAdvanced}>
-            <RecipeLaunchPicker planFirst={mode === "plan"} onChange={setRecipeSelection} />
+            <RecipeLaunchPicker planFirst={mode === "plan"} onChange={setRecipeSelection} onCustomChange={setCustomRecipe} />
           </div>
 
           {showAdvanced && (

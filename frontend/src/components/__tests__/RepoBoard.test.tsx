@@ -210,6 +210,24 @@ it("reads actual approvals for completed or archived Jobs independently of curre
   expect(screen.getByRole("link", { name: "Review in job" })).toHaveAttribute("href", "/jobs/archived-job");
 });
 
+it("keeps the attention reset visible when a later approval page is empty", async () => {
+  vi.mocked(fetchProjectBoardApprovals).mockImplementation(async (_project, after) => after
+    ? { items: [], nextCursor: null }
+    : {
+      items: [{
+        id: "approval-1", jobId: "job-a", description: "First page approval",
+        proposedAction: null, requestedAt: now, resolvedAt: null, resolution: null,
+        requiresExplicitApproval: true,
+      }], nextCursor: "approval-1",
+    });
+  renderBoard();
+  await screen.findByText("First page approval");
+  fireEvent.click(screen.getByText("More approvals"));
+  await waitFor(() => expect(fetchProjectBoardApprovals).toHaveBeenLastCalledWith("project-1", "approval-1", expect.any(AbortSignal)));
+  fireEvent.click(await screen.findByRole("button", { name: "First approvals" }));
+  await screen.findByText("First page approval");
+});
+
 it("opens the complete task instruction with the same disabled Start eligibility", async () => {
   renderBoard("/projects/id/project-1/board/task/task-a");
   await screen.findByText(inspection().prompt);

@@ -163,6 +163,7 @@ class ModelComparisonRow(CamelModel):
     cost_per_turn: float | None = None
     cost_per_tool_call: float | None = None
     cost_per_diff_line: float | None = None
+    cost_usage: list[UsageAmount] | None = None
 
 
 class ModelComparisonResponse(CamelModel):

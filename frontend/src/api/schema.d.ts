@@ -1593,6 +1593,9 @@ export interface paths {
         /**
          * Analytics Model Comparison
          * @description Per-model comparison with resolution data joined from jobs table.
+         *
+         *     ``include_usage`` adds aggregated all-role usage totals for the period and for each
+         *     row's owning jobs. It is off by default so lightweight consumers skip the usage read.
          */
         get: operations["analytics_model_comparison_api_analytics_model_comparison_get"];
         put?: never;
@@ -6459,6 +6462,8 @@ export interface components {
             costPerToolCall?: number | null;
             /** Costperdiffline */
             costPerDiffLine?: number | null;
+            /** Costusage */
+            costUsage?: components["schemas"]["UsageAmount"][] | null;
         };
         /** ModelCostMixEntry */
         ModelCostMixEntry: {
@@ -13562,6 +13567,7 @@ export interface operations {
             query?: {
                 period?: number;
                 repo?: string | null;
+                include_usage?: boolean;
             };
             header?: never;
             path?: never;

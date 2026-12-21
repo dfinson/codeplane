@@ -9,6 +9,8 @@ interface KanbanColumnProps {
   jobs: JobSummary[];
   onLoadMore?: () => void;
   hasMore?: boolean;
+  /** True when a search filter hides every job this column would otherwise show. */
+  filtered?: boolean;
 }
 
 export const KanbanColumn = memo(function KanbanColumn({
@@ -16,6 +18,7 @@ export const KanbanColumn = memo(function KanbanColumn({
   jobs,
   onLoadMore,
   hasMore,
+  filtered,
 }: KanbanColumnProps) {
   return (
     <div className="flex flex-col overflow-hidden h-full rounded-lg border border-border bg-card" role="region" aria-label={title}>
@@ -29,6 +32,9 @@ export const KanbanColumn = memo(function KanbanColumn({
       <div className="flex flex-col gap-2 flex-1 min-h-0 overflow-y-auto p-2">
         {jobs.length === 0 ? (
           (() => {
+            if (filtered) {
+              return <p className="px-4 py-6 text-center text-sm text-muted-foreground">No jobs match your filter</p>;
+            }
             if (title === "In Progress") {
               return (
                 <div className="flex flex-col items-center gap-3 px-4 py-6">

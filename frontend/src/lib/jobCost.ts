@@ -46,14 +46,23 @@ export function usageCostLabel(
   }).join(" + ");
 }
 
-/** A verified USD figure (already formatted) followed by any native non-USD units. */
+/**
+ * A verified USD figure (already formatted) followed by any native non-USD units.
+ * With `allRoles`, only non-USD units widen to every role. A missing `usdText`
+ * falls back to primary-agent verified USD, so a scout's USD never stands in for
+ * the primary subtotal.
+ */
 export function costLabel(
   usdText: string | null,
   usage: readonly UsageAmount[] | null | undefined,
   options: UsageLabelOptions = {},
 ): string | null {
-  const native = usageCostLabel(usage, { ...options, excludeUsd: usdText != null || options.excludeUsd });
-  return [usdText, native].filter(Boolean).join(" + ") || null;
+  const usd = usdText ?? (options.excludeUsd ? null : usageCostLabel(
+    (usage ?? []).filter((item) => item.role === "primary" && item.unit === "USD"),
+    { perCount: options.perCount },
+  ));
+  const native = usageCostLabel(usage, { ...options, excludeUsd: true });
+  return [usd, native].filter(Boolean).join(" + ") || null;
 }
 
 export function jobCostLabel(job: CostJob): string | null {

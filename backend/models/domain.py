@@ -12,6 +12,7 @@ if TYPE_CHECKING:
 
     from backend.models.api_schemas import ArtifactType, ExecutionPhase
     from backend.models.schemas.recipes import RecipeSelection
+    from backend.models.usage import UsageAmount
 
 
 class JobState(StrEnum):
@@ -702,6 +703,8 @@ class ModelComparisonRow(TypedDict, total=False):
     cost_per_turn: float | None
     cost_per_tool_call: float | None
     cost_per_diff_line: float | None
+    # All-role usage totals from this row's owning jobs, present only when requested.
+    cost_usage: list[UsageAmount]
 
 
 @dataclass

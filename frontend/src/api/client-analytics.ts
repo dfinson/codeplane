@@ -398,6 +398,7 @@ export interface ModelComparisonRow {
   costPerTurn: CurrencyValue;
   costPerToolCall: CurrencyValue;
   costPerDiffLine: CurrencyValue;
+  costUsage?: JobTelemetryResponse["costUsage"] | null;
 }
 
 export interface ModelComparisonResponse {
@@ -459,9 +460,12 @@ export function fetchScorecard(period = 7): Promise<ScorecardResponse> {
 export function fetchModelComparison(
   period = 30,
   repo?: string,
+  options: { includeUsage?: boolean } = {},
 ): Promise<ModelComparisonResponse> {
   const params = new URLSearchParams({ period: String(period) });
   if (repo) params.set("repo", repo);
+  // Usage totals cost an extra read, so only consumers that render them opt in.
+  if (options.includeUsage) params.set("include_usage", "true");
   return request(`/analytics/model-comparison?${params}`);
 }
 

@@ -73,8 +73,22 @@ function mapChildren(children: ReactNode, mapper: (text: string) => ReactNode): 
   });
 }
 
-/** Shared markdown renderer for agent messages — used by CuratedFeed. */
-export const AgentMarkdown = memo(function AgentMarkdown({ content, highlight }: { content: string; highlight?: string }) {
+const HEADING_CLASSES = [
+  "text-[1.0625rem] sm:text-base font-semibold mb-1 mt-2 first:mt-0",
+  "text-[0.9375rem] sm:text-sm font-semibold mb-1 mt-2 first:mt-0",
+  "text-[0.9375rem] sm:text-sm font-medium mb-1 mt-1 first:mt-0",
+];
+
+/**
+ * Shared markdown renderer for agent messages. `headingOffset` demotes Markdown
+ * headings (capped at h6) when the message sits under a page heading, keeping
+ * the visual size of the original level.
+ */
+export const AgentMarkdown = memo(function AgentMarkdown({ content, highlight, headingOffset = 0 }: {
+  content: string;
+  highlight?: string;
+  headingOffset?: number;
+}) {
   // Build a text processing pipeline: file path linkification → search highlight
   const processText = (children: ReactNode) => {
     let result = mapChildren(children, linkifyFilePaths);
@@ -82,6 +96,10 @@ export const AgentMarkdown = memo(function AgentMarkdown({ content, highlight }:
       result = mapChildren(result, (t) => highlightText(t, highlight));
     }
     return result;
+  };
+  const heading = (level: number) => ({ children }: { children?: ReactNode }) => {
+    const Tag = `h${Math.min(level + headingOffset, 6)}` as "h1";
+    return <Tag className={HEADING_CLASSES[level - 1]}>{level <= 3 ? processText(children) : children}</Tag>;
   };
   return (
     <MarkdownErrorBoundary fallback={content}>
@@ -92,9 +110,10 @@ export const AgentMarkdown = memo(function AgentMarkdown({ content, highlight }:
         ul: ({ children }) => <ul className="mb-2 pl-4 list-disc space-y-0.5">{children}</ul>,
         ol: ({ children }) => <ol className="mb-2 pl-4 list-decimal space-y-0.5">{children}</ol>,
         li: ({ children }) => <li className="leading-relaxed">{processText(children)}</li>,
-        h1: ({ children }) => <h1 className="text-[1.0625rem] sm:text-base font-semibold mb-1 mt-2 first:mt-0">{processText(children)}</h1>,
-        h2: ({ children }) => <h2 className="text-[0.9375rem] sm:text-sm font-semibold mb-1 mt-2 first:mt-0">{processText(children)}</h2>,
-        h3: ({ children }) => <h3 className="text-[0.9375rem] sm:text-sm font-medium mb-1 mt-1 first:mt-0">{processText(children)}</h3>,
+        h1: heading(1),
+        h2: heading(2),
+        h3: heading(3),
+        ...(headingOffset > 0 ? { h4: heading(4), h5: heading(5), h6: heading(6) } : {}),
         blockquote: ({ children }) => (
           <blockquote className="border-l-2 border-muted-foreground/40 pl-3 text-muted-foreground italic my-2">
             {children}

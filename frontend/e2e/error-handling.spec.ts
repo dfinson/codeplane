@@ -271,7 +271,10 @@ test.describe("Nonexistent Job", () => {
     // Should show not found message
     await expect(page.getByText("Job not found")).toBeVisible({ timeout: 5_000 });
     // Should have a back button
-    await expect(page.locator("button", { hasText: "Back to Jobs" })).toBeVisible();
+    const back = page.locator("button", { hasText: "Back to Jobs" });
+    await expect(back).toBeVisible();
+    await back.click();
+    await expect(page).toHaveURL((url) => url.pathname === "/");
   });
 });
 
