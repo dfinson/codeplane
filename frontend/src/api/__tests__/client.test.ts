@@ -450,6 +450,17 @@ describe("unregisterRepo", () => {
       await expect(trustJob("j-1")).rejects.toMatchObject({ status: 403 });
       expect(mockFetch).toHaveBeenCalledTimes(1);
     });
+
+    it("exchanges the launch token from the URL once and strips it from the address bar", async () => {
+      window.history.replaceState(null, "", "/jobs/j-1?ui_token=launch%2Fsecret&tab=diff#top");
+      vi.resetModules();
+      mockFetch.mockResolvedValue(jsonResponse({ csrfToken: "started" }));
+      await import("../client");
+
+      expect(window.location.pathname + window.location.search + window.location.hash).toBe("/jobs/j-1?tab=diff#top");
+      expect(mockFetch.mock.calls[0]![0]).toBe("/api/auth/csrf?ui_token=launch%2Fsecret");
+      window.history.replaceState(null, "", "/");
+    });
   });
 
   describe("detachTrackerLink", () => {

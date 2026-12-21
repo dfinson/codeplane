@@ -21,9 +21,7 @@ from backend.models.api_schemas import (
 )
 from backend.models.domain import DecisionCategory
 from backend.services.auth.principals import has_human_session, human_principal
-from backend.services.events.ingest_service import IngestService
 from backend.services.job.decision_service import DecisionService
-from backend.services.job.job_service import JobService
 from backend.services.recipe.recipe_service import RecipeService
 from backend.services.runtime import RuntimeService
 from backend.services.task_execution_service import parse_spawn_action
@@ -124,13 +122,10 @@ async def send_message(
     job_id: str,
     body: SendMessageRequest,
     runtime_service: FromDishka[RuntimeService],
-    ingest: FromDishka[IngestService],
-    job_service: FromDishka[JobService],
 ) -> SendMessageResponse:
     """Inject an operator message into a running job's agent session."""
     from datetime import UTC, datetime
 
-    # Delegate to IngestService for imported sessions
     from backend.services.completers.copilot_steer import NativeDeliveryError
 
     try:

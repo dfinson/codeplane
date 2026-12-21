@@ -3,7 +3,10 @@
 Two kinds of caller may resolve ``authorization`` decisions:
 
 - a human using the served UI, proved by an HttpOnly ``cpl_ui`` cookie plus a
-  matching ``X-CSRF-Token`` header derived from it;
+  matching ``X-CSRF-Token`` header derived from it. The cookie is issued only
+  in exchange for the launch token in ``CODEPLANE_HOME/ui-launch-token``,
+  which reaches the browser through the URL ``cpl up`` prints. Request headers
+  are never trusted, because any local process can set them;
 - the operator's MCP client, proved by the operator token stored in
   ``CODEPLANE_HOME/operator-token``.
 
@@ -44,6 +47,8 @@ UI_SESSION_TTL: float = 30 * 86400
 
 _ui_secret: bytes | None = None
 _operator_token: str | None = None
+_launch_token: str | None = None
+LAUNCH_TOKEN_PARAM = "ui_token"
 
 
 # --- human UI session -------------------------------------------------------
@@ -83,21 +88,6 @@ def _valid_ui_token(token: str | None) -> bool:
     return 0 <= time.time() - issued <= UI_SESSION_TTL
 
 
-def is_browser_document_request(request: Request) -> bool:
-    """True for a top-level browser navigation (fetch metadata set by the browser)."""
-    headers = request.headers
-    return headers.get("sec-fetch-dest") == "document" and headers.get("sec-fetch-mode") == "navigate"
-
-
-def is_same_origin_browser_fetch(request: Request) -> bool:
-    """True when the browser reports a same-origin script fetch.
-
-    Scripts cannot set ``Sec-Fetch-*`` headers, so this marks a request made by
-    the served SPA rather than by a cross-site page.
-    """
-    return request.headers.get("sec-fetch-site") == "same-origin"
-
-
 def issue_ui_session(request: Request, response: Response, *, secure: bool) -> None:
     """Attach the human session cookie and its readable CSRF companion."""
     token = request.cookies.get(UI_COOKIE_NAME)
@@ -124,6 +114,29 @@ def csrf_token_for_response(response: Response) -> str:
         if name.lower() == b"set-cookie" and value.startswith(CSRF_COOKIE_NAME.encode() + b"="):
             return value.split(b";", 1)[0].split(b"=", 1)[1].decode()
     raise RuntimeError("UI session was not issued on this response")
+
+
+def ui_launch_token() -> str:
+    """Return the UI launch token, creating ``CODEPLANE_HOME/ui-launch-token`` on first use."""
+    global _launch_token  # noqa: PLW0603
+    if _launch_token is None:
+        _launch_token = _read_or_create_secret("ui-launch-token", lambda: secrets.token_urlsafe(32))
+    return _launch_token
+
+
+def ui_launch_url(base_url: str) -> str:
+    """The URL that bootstraps a human UI session in the browser that opens it."""
+    return f"{base_url.rstrip('/')}/?{LAUNCH_TOKEN_PARAM}={ui_launch_token()}"
+
+
+def has_launch_token(presented: str | None) -> bool:
+    if not presented:
+        return False
+    return hmac.compare_digest(presented.encode(), ui_launch_token().encode())
+
+
+def has_ui_session_cookie(request: Request) -> bool:
+    return _valid_ui_token(request.cookies.get(UI_COOKIE_NAME))
 
 
 def has_human_session(request: Request) -> bool:
@@ -184,6 +197,7 @@ def has_operator_token(request: Request | None) -> bool:
 
 
 def _reset_for_testing() -> None:
-    global _operator_token, _ui_secret  # noqa: PLW0603
+    global _operator_token, _ui_secret, _launch_token  # noqa: PLW0603
     _ui_secret = None
     _operator_token = None
+    _launch_token = None

@@ -35,6 +35,7 @@ from backend.models.db import JobRow
 from backend.models.domain import JobNotFoundError
 from backend.persistence.database import _set_sqlite_pragmas
 from backend.services.adapters.platform_adapter import PlatformRegistry
+from backend.services.auth.principals import LAUNCH_TOKEN_PARAM, ui_launch_token
 from backend.services.completers.voice_service import VoiceService
 from backend.services.events.event_bus import EventBus
 from backend.services.events.ingest_service import IngestService
@@ -350,7 +351,7 @@ async def client(app: FastAPI) -> AsyncGenerator[AsyncClient, None]:
     async with AsyncClient(transport=transport, base_url="http://test") as ac:
         # The default client is the operator using the served UI: it holds the
         # human session cookie and sends the CSRF header like the SPA does.
-        csrf = (await ac.get("/api/auth/csrf", headers={"Sec-Fetch-Site": "same-origin"})).json()["csrfToken"]
+        csrf = (await ac.get("/api/auth/csrf", params={LAUNCH_TOKEN_PARAM: ui_launch_token()})).json()["csrfToken"]
         ac.headers["X-CSRF-Token"] = csrf
         yield ac
 

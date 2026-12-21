@@ -966,11 +966,10 @@ export interface paths {
         };
         /**
          * Get Ui Session
-         * @description Issue (or refresh) the human UI session cookie and return its CSRF token.
+         * @description Renew the human UI session, or start one in exchange for the launch token.
          *
-         *     The served SPA also receives these cookies with ``index.html``; this
-         *     endpoint covers dev servers and expired cookies. Only a same-origin browser
-         *     fetch qualifies, so a plain HTTP client (an agent's shell tool) is refused.
+         *     A caller with neither a valid session cookie nor the launch token printed
+         *     by ``cpl up`` is refused, whatever headers it sends.
          */
         get: operations["get_ui_session_api_auth_csrf_get"];
         put?: never;
@@ -12452,7 +12451,9 @@ export interface operations {
     };
     get_ui_session_api_auth_csrf_get: {
         parameters: {
-            query?: never;
+            query?: {
+                ui_token?: string | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -12466,6 +12467,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UiSessionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

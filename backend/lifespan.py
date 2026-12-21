@@ -10,6 +10,7 @@ import asyncio
 import contextlib
 import json
 import os
+import sys
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -371,6 +372,7 @@ def _print_qr_code(url: str) -> None:
         console.print()
     except ImportError:
         log.debug("qrcode_not_available")
+        print(f"Open CodePlane: {url}", file=sys.stderr)  # noqa: T201 - the launch URL carries a secret, so it never goes to the log
 
 
 _EVENT_PERSIST_MAX_ATTEMPTS = 3
@@ -1256,18 +1258,20 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     # Activate the Rich live display — connection info is shown
     # persistently in the dashboard header.  Print the QR code once
     # before the live display takes over the terminal.
+    from backend.services.auth.principals import ui_launch_url
+
     banner_args = getattr(app.state, "banner_args", None)
     if banner_args:
         tunnel_url = banner_args.get("tunnel_url")
         local_url = f"http://{banner_args.get('host', '127.0.0.1')}:{banner_args.get('port', 8080)}"
-        _print_qr_code(tunnel_url or local_url)
+        _print_qr_code(ui_launch_url(tunnel_url or local_url))
     if dashboard is not None:
         if banner_args:
             host = banner_args.get("host", "127.0.0.1")
             port = banner_args.get("port", 8080)
             dashboard.set_server_info(
-                server_url=f"http://{host}:{port}",
-                tunnel_url=banner_args.get("tunnel_url"),
+                server_url=ui_launch_url(f"http://{host}:{port}"),
+                tunnel_url=ui_launch_url(banner_args["tunnel_url"]) if banner_args.get("tunnel_url") else None,
                 password=banner_args.get("password"),
             )
         dashboard.start()

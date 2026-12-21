@@ -296,6 +296,11 @@ requires positive proof of a human session:
 - an HttpOnly, SameSite=Strict session cookie issued to the served UI (or a paired phone), and
 - a matching CSRF header on the resolve request.
 
+The cookie is issued only by `/api/auth/csrf` in exchange for the launch token in
+`CODEPLANE_HOME/ui-launch-token`, which reaches the browser through the `?ui_token=` URL that
+`cpl up` prints and QR-codes. The SPA strips the token from the address bar on load. Request headers
+such as `Sec-Fetch-*` are never trusted, because any local process can forge them.
+
 A request with neither gets `403`, even from localhost with auth disabled. Agent tokens (section
 5.3) get `403` on both REST and MCP. The operator's MCP client must present an operator token, which
 records `resolution_channel = 'mcp-operator'`. This closes the self-approval gap in
@@ -512,7 +517,8 @@ interprets phase names.
 `authorization` decisions need positive proof of a human, not an agent identity:
 
 - the served UI proves a human with the HttpOnly `cpl_ui` session cookie plus a matching `X-CSRF-Token`
-  header, and records `resolved_by = 'user:<principal>'`, `resolution_channel = 'web'`;
+  header, and records `resolved_by = 'user:<principal>'`, `resolution_channel = 'web'`. The cookie is
+  minted only for a browser that presents the launch token from `CODEPLANE_HOME/ui-launch-token`;
 - the operator's MCP client proves itself with the operator token stored in
   `CODEPLANE_HOME/operator-token`, and records `resolution_channel = 'mcp-operator'`.
 

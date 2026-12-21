@@ -244,7 +244,24 @@ function sanitize(text: string): string {
 }
 
 const CSRF_COOKIE = "cpl_csrf";
+const LAUNCH_TOKEN_PARAM = "ui_token";
 let csrfPromise: Promise<string | null> | null = null;
+
+/**
+ * Take the launch token from the URL `cpl up` printed, removing it from the
+ * address bar and history so it is not bookmarked or shared.
+ */
+function takeLaunchToken(): string | null {
+  if (typeof window === "undefined") return null;
+  const url = new URL(window.location.href);
+  const token = url.searchParams.get(LAUNCH_TOKEN_PARAM);
+  if (!token) return null;
+  url.searchParams.delete(LAUNCH_TOKEN_PARAM);
+  window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
+  return token;
+}
+
+let launchToken = takeLaunchToken();
 
 function readCsrfCookie(): string | null {
   if (typeof document === "undefined") return null;
@@ -253,21 +270,28 @@ function readCsrfCookie(): string | null {
 }
 
 /**
- * The UI session's CSRF value; issues the session once when the cookie is
- * absent. `refresh` ignores the cookie so an expired or rotated session is
- * reissued.
+ * The UI session's CSRF value. The server starts a session only in exchange
+ * for the launch token and otherwise renews an existing one. `refresh` ignores
+ * the cookie so an expired or rotated session is reissued.
  */
 async function csrfToken(refresh = false): Promise<string | null> {
   const existing = refresh ? null : readCsrfCookie();
   if (existing) return existing;
-  csrfPromise ??= fetch(`${BASE}/auth/csrf`, { credentials: "same-origin" })
-    .then(async (res) => (res.ok ? ((await res.json()) as { csrfToken?: string }).csrfToken ?? readCsrfCookie() : null))
+  const query = launchToken ? `?${LAUNCH_TOKEN_PARAM}=${encodeURIComponent(launchToken)}` : "";
+  csrfPromise ??= fetch(`${BASE}/auth/csrf${query}`, { credentials: "same-origin" })
+    .then(async (res) => {
+      if (!res.ok) return null;
+      launchToken = null;
+      return ((await res.json()) as { csrfToken?: string }).csrfToken ?? readCsrfCookie();
+    })
     .catch(() => null)
     .finally(() => {
       csrfPromise = null;
     });
   return csrfPromise;
 }
+
+if (launchToken) void csrfToken(true);
 
 /** The server's refusal when the UI session cookie or its CSRF header is stale. */
 function isStaleUiSession(error: unknown): boolean {

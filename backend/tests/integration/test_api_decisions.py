@@ -57,16 +57,11 @@ class TestRuntimeContract:
 
         from backend.api.decisions import send_message
         from backend.models.api_schemas import SendMessageRequest
-        from backend.tests.unit.conftest import make_job
 
         runtime = AsyncMock()
         runtime.send_operator_message.return_value = True
-        ingest = AsyncMock()
-        jobs = AsyncMock()
-        jobs.get_job.return_value = make_job(source="copilot_cli", external_session_id="native-1")
-        await send_message("job-1", SendMessageRequest(content="fixture"), runtime, ingest, jobs)
-        assert runtime.send_operator_message.await_count == 1
-        ingest.send_operator_message.assert_not_awaited()
+        await send_message("job-1", SendMessageRequest(content="fixture"), runtime)
+        runtime.send_operator_message.assert_awaited_once_with("job-1", "fixture")
 
 
 class TestListApprovals:
