@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 from sqlalchemy import or_, select, update
 
 from backend.models.db import JobRow
+from backend.models.domain import PullRequestState
 from backend.persistence.repository import BaseRepository
 
 if TYPE_CHECKING:
@@ -40,7 +41,7 @@ class PRStatusRepository(BaseRepository):
                     JobRow.pr_url.is_not(None),
                     JobRow.repo.is_not(None),
                     JobRow.archived_at.is_(None),
-                    or_(JobRow.pr_state.is_(None), JobRow.pr_state == "OPEN"),
+                    or_(JobRow.pr_state.is_(None), JobRow.pr_state == PullRequestState.OPEN),
                 )
             )
         ).all()

@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 from sqlalchemy import and_, or_, select
 
 from backend.models.db import DecisionRow, JobRow, ProjectRow, TrackerOperationRow
+from backend.models.domain import PullRequestChecks, PullRequestReview, PullRequestState
 from backend.models.schemas.inbox import InboxItem
 from backend.persistence.repository import BaseRepository
 
@@ -142,10 +143,12 @@ class InboxRepository(BaseRepository):
             .where(
                 JobRow.pr_url.is_not(None),
                 JobRow.archived_at.is_(None),
-                JobRow.pr_state == "OPEN",
+                JobRow.pr_state == PullRequestState.OPEN,
                 or_(
-                    JobRow.pr_checks == "failure",
-                    JobRow.pr_review_decision.in_(("CHANGES_REQUESTED", "REVIEW_REQUIRED")),
+                    JobRow.pr_checks == PullRequestChecks.failure,
+                    JobRow.pr_review_decision.in_(
+                        (PullRequestReview.CHANGES_REQUESTED, PullRequestReview.REVIEW_REQUIRED)
+                    ),
                 ),
             )
             .order_by(JobRow.pr_checked_at)
@@ -153,9 +156,9 @@ class InboxRepository(BaseRepository):
         )
         items: list[InboxItem] = []
         for job, project_name in (await self._session.execute(_scoped(query, project_id))).all():
-            if job.pr_checks == "failure":
+            if job.pr_checks == PullRequestChecks.failure:
                 kind, title = "checks_failed", "Checks failing"
-            elif job.pr_review_decision == "CHANGES_REQUESTED":
+            elif job.pr_review_decision == PullRequestReview.CHANGES_REQUESTED:
                 kind, title = "review_finding", "Changes requested"
             else:
                 kind, title = "pr_attention", "Review required"

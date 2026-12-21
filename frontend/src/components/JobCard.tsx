@@ -54,18 +54,18 @@ function ResolutionBadge({ resolution }: { resolution: string }) {
 function PrBadge({ job }: { job: JobSummary }) {
   if (!job.prState || !job.prUrl) return null;
   const number = job.prUrl.match(/\/pull\/(\d+)/)?.[1];
-  const failing = job.prChecks === "failing";
-  const changes = job.prReviewDecision === "changes_requested";
+  const failing = job.prChecks === "failure";
+  const changes = job.prReviewDecision === "CHANGES_REQUESTED";
   const tone = failing
     ? "bg-red-500/15 text-red-500 border-red-500/30"
     : changes ? "bg-amber-500/15 text-amber-600 border-amber-500/30"
-    : job.prState === "merged" ? "bg-green-500/15 text-green-600 border-green-500/30"
+    : job.prState === "MERGED" ? "bg-green-500/15 text-green-600 border-green-500/30"
     : "bg-blue-500/15 text-blue-500 border-blue-500/30";
-  const detail = job.prState === "merged" ? "merged"
-    : job.prState === "closed" ? "closed"
+  const detail = job.prState === "MERGED" ? "merged"
+    : job.prState === "CLOSED" ? "closed"
     : failing ? "checks failing"
     : changes ? "changes requested"
-    : job.prChecks === "passing" ? "checks pass"
+    : job.prChecks === "success" ? "checks pass"
     : job.prChecks === "pending" ? "checks running" : null;
   return (
     <Tooltip content={`Pull request${number ? ` #${number}` : ""}${detail ? `, ${detail}` : ""}`}>

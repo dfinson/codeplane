@@ -5850,12 +5850,9 @@ export interface components {
             profileId?: string | null;
             /** Profilerevisionid */
             profileRevisionId?: string | null;
-            /** Prstate */
-            prState?: string | null;
-            /** Prchecks */
-            prChecks?: string | null;
-            /** Prreviewdecision */
-            prReviewDecision?: string | null;
+            prState?: components["schemas"]["PullRequestState"] | null;
+            prChecks?: components["schemas"]["PullRequestChecks"] | null;
+            prReviewDecision?: components["schemas"]["PullRequestReview"] | null;
             /** Profilename */
             profileName?: string | null;
             /**
@@ -7099,6 +7096,22 @@ export interface components {
             /** Expectedversion */
             expectedVersion: number;
         };
+        /**
+         * PullRequestChecks
+         * @description One verdict for all of a pull request's checks.
+         * @enum {string}
+         */
+        PullRequestChecks: "success" | "failure" | "pending";
+        /**
+         * PullRequestReview
+         * @enum {string}
+         */
+        PullRequestReview: "APPROVED" | "CHANGES_REQUESTED" | "REVIEW_REQUIRED";
+        /**
+         * PullRequestState
+         * @enum {string}
+         */
+        PullRequestState: "OPEN" | "CLOSED" | "MERGED";
         /** RecipeAgentResult */
         RecipeAgentResult: {
             /**
@@ -7957,12 +7970,9 @@ export interface components {
             profileId?: string | null;
             /** Profilerevisionid */
             profileRevisionId?: string | null;
-            /** Prstate */
-            prState?: string | null;
-            /** Prchecks */
-            prChecks?: string | null;
-            /** Prreviewdecision */
-            prReviewDecision?: string | null;
+            prState?: components["schemas"]["PullRequestState"] | null;
+            prChecks?: components["schemas"]["PullRequestChecks"] | null;
+            prReviewDecision?: components["schemas"]["PullRequestReview"] | null;
             /** Profilename */
             profileName?: string | null;
             /**

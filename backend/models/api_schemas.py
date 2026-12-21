@@ -20,6 +20,9 @@ from backend.models.domain import (  # noqa: TC001 — Pydantic resolves annotat
     JobMode,
     JobState,
     Preset,
+    PullRequestChecks,
+    PullRequestReview,
+    PullRequestState,
     Resolution,
 )
 from backend.models.schemas.base import (
@@ -328,9 +331,9 @@ class JobResponse(CamelModel):
     agent: str | None = None
     profile_id: str | None = None
     profile_revision_id: str | None = None
-    pr_state: str | None = None
-    pr_checks: str | None = None
-    pr_review_decision: str | None = None
+    pr_state: PullRequestState | None = None
+    pr_checks: PullRequestChecks | None = None
+    pr_review_decision: PullRequestReview | None = None
     profile_name: str | None = None
     open_decision_count: int = 0
 

@@ -296,9 +296,9 @@ export function handleJobPrStatusChanged(state: AppState, payload: Record<string
       ...state.jobs,
       [jobId]: {
         ...existing,
-        prState: (payload.prState as string | null | undefined) ?? null,
-        prChecks: (payload.prChecks as string | null | undefined) ?? null,
-        prReviewDecision: (payload.prReviewDecision as string | null | undefined) ?? null,
+        prState: (payload.prState as JobSummary["prState"]) ?? null,
+        prChecks: (payload.prChecks as JobSummary["prChecks"]) ?? null,
+        prReviewDecision: (payload.prReviewDecision as JobSummary["prReviewDecision"]) ?? null,
       },
     },
   };

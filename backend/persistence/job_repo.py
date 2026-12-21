@@ -23,6 +23,9 @@ from backend.models.domain import (
     JobNotFoundError,
     JobState,
     Preset,
+    PullRequestChecks,
+    PullRequestReview,
+    PullRequestState,
     Resolution,
     StateConflictError,
 )
@@ -204,9 +207,9 @@ class JobRepository(BaseRepository):
             agent=row.agent,
             profile_id=row.profile_id,
             profile_revision_id=row.profile_revision_id,
-            pr_state=row.pr_state,
-            pr_checks=row.pr_checks,
-            pr_review_decision=row.pr_review_decision,
+            pr_state=PullRequestState(row.pr_state) if row.pr_state else None,
+            pr_checks=PullRequestChecks(row.pr_checks) if row.pr_checks else None,
+            pr_review_decision=PullRequestReview(row.pr_review_decision) if row.pr_review_decision else None,
             pr_checked_at=row.pr_checked_at,
         )
 

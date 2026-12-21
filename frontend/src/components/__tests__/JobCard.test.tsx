@@ -45,3 +45,21 @@ describe("JobCard decision banner", () => {
     expect(onOpen).toHaveBeenCalledWith("job-1");
   });
 });
+
+describe("JobCard PR badge", () => {
+  const pr = { prUrl: "https://github.com/o/r/pull/42" };
+
+  it.each([
+    [{ prState: "OPEN", prChecks: "failure", prReviewDecision: null }, "#42 checks failing"],
+    [{ prState: "OPEN", prChecks: "success", prReviewDecision: "CHANGES_REQUESTED" }, "#42 changes requested"],
+    [{ prState: "OPEN", prChecks: "success", prReviewDecision: "APPROVED" }, "#42 checks pass"],
+    [{ prState: "OPEN", prChecks: "pending", prReviewDecision: null }, "#42 checks running"],
+    [{ prState: "MERGED", prChecks: "success", prReviewDecision: "APPROVED" }, "#42 merged"],
+    [{ prState: "CLOSED", prChecks: null, prReviewDecision: null }, "#42 closed"],
+  ])("renders the poller's %o as %s", (status, label) => {
+    useStore.setState({ jobs: { "job-1": makeJob({ state: "review", ...pr }) } });
+    render(<LiveCard />);
+    dispatch("job.pr_status_changed", { jobId: "job-1", ...status });
+    expect(screen.getByText(label)).toBeInTheDocument();
+  });
+});

@@ -91,6 +91,26 @@ class ResolutionChannel(StrEnum):
     policy = "policy"
 
 
+class PullRequestState(StrEnum):
+    OPEN = "OPEN"
+    CLOSED = "CLOSED"
+    MERGED = "MERGED"
+
+
+class PullRequestChecks(StrEnum):
+    """One verdict for all of a pull request's checks."""
+
+    success = "success"
+    failure = "failure"
+    pending = "pending"
+
+
+class PullRequestReview(StrEnum):
+    APPROVED = "APPROVED"
+    CHANGES_REQUESTED = "CHANGES_REQUESTED"
+    REVIEW_REQUIRED = "REVIEW_REQUIRED"
+
+
 class GitMergeOutcome(StrEnum):
     """Outcome of the automatic git merge operation after an agent session.
 
@@ -927,9 +947,9 @@ class Job:
     agent: str | None = None
     profile_id: str | None = None
     profile_revision_id: str | None = None
-    pr_state: str | None = None
-    pr_checks: str | None = None
-    pr_review_decision: str | None = None
+    pr_state: PullRequestState | None = None
+    pr_checks: PullRequestChecks | None = None
+    pr_review_decision: PullRequestReview | None = None
     pr_checked_at: datetime | None = None
 
     @property

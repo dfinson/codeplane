@@ -13,9 +13,12 @@ import shutil
 import subprocess  # noqa: S404
 import tempfile
 from dataclasses import dataclass
+from enum import StrEnum
 from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
 import structlog
+
+from backend.models.domain import PullRequestChecks, PullRequestReview, PullRequestState
 
 if TYPE_CHECKING:
     from backend.config import PlatformConfig
@@ -49,27 +52,35 @@ class PlatformStatus:
 
 @dataclass(frozen=True)
 class PRStatus:
-    """Live state of a pull request: ``state`` is OPEN, CLOSED or MERGED."""
+    """Live state of a pull request in CodePlane's own vocabulary."""
 
-    state: str
-    checks: str | None  # success, failure, pending, or None when the PR has no checks
-    review_decision: str | None  # APPROVED, CHANGES_REQUESTED, REVIEW_REQUIRED or None
+    state: PullRequestState
+    checks: PullRequestChecks | None  # None when the PR has no checks
+    review_decision: PullRequestReview | None
 
 
 _FAILED_CHECKS = {"FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE"}
 _PASSED_CHECKS = {"SUCCESS", "NEUTRAL", "SKIPPED"}
 
 
-def summarize_checks(rollup: list[dict[str, object]]) -> str | None:
+def summarize_checks(rollup: list[dict[str, object]]) -> PullRequestChecks | None:
     """Collapse GitHub's statusCheckRollup into one verdict."""
     if not rollup:
         return None
     outcomes = [str(item.get("conclusion") or item.get("state") or "").upper() for item in rollup]
     if any(outcome in _FAILED_CHECKS for outcome in outcomes):
-        return "failure"
+        return PullRequestChecks.failure
     if all(outcome in _PASSED_CHECKS for outcome in outcomes):
-        return "success"
-    return "pending"
+        return PullRequestChecks.success
+    return PullRequestChecks.pending
+
+
+def _member[E: StrEnum](enum: type[E], value: object) -> E | None:
+    """The member named by a platform value, or None for a value CodePlane does not model."""
+    try:
+        return enum(str(value).upper()) if value else None
+    except ValueError:
+        return None
 
 
 @runtime_checkable
@@ -234,14 +245,14 @@ class GitHubAdapter:
         except ValueError:
             log.info("github_pr_status_unparseable", url=url)
             return None
-        state = data.get("state")
-        if not state:
-            log.info("github_pr_status_missing_state", url=url)
+        state = _member(PullRequestState, data.get("state"))
+        if state is None:
+            log.info("github_pr_status_unknown_state", url=url, state=data.get("state"))
             return None
         return PRStatus(
-            state=str(state),
+            state=state,
             checks=summarize_checks(data.get("statusCheckRollup") or []),
-            review_decision=data.get("reviewDecision") or None,
+            review_decision=_member(PullRequestReview, data.get("reviewDecision")),
         )
 
 
