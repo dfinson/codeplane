@@ -12,6 +12,9 @@ import { ConnectionStatusIndicator } from "./components/ConnectionStatusIndicato
 import { Spinner } from "./components/ui/spinner";
 import { lazyRetry } from "./lib/lazyRetry";
 
+const DashboardScreen = lazyRetry(() =>
+  import("./components/DashboardScreen").then((module) => ({ default: module.DashboardScreen })),
+);
 const JobDetailScreen = lazyRetry(() =>
   import("./components/JobDetailScreen").then((module) => ({ default: module.JobDetailScreen })),
 );
@@ -115,7 +118,7 @@ function NotFoundScreen() {
     <div className="flex flex-col items-center gap-3 py-16 text-center">
       <h1 className="text-lg font-semibold text-foreground">Page not found</h1>
       <p className="text-sm text-muted-foreground">This address doesn't match any CodePlane page.</p>
-      <Link to="/projects" className="text-sm text-primary hover:underline">Go to Projects</Link>
+      <Link to="/" className="text-sm text-primary hover:underline">Go to Jobs</Link>
     </div>
   );
 }
@@ -247,7 +250,7 @@ export function App() {
         <ErrorBoundary>
           <Suspense fallback={<RouteFallback />}>
             <Routes>
-              <Route path="/" element={<Navigate to="/projects" replace />} />
+              <Route path="/" element={<DashboardScreen />} />
               <Route path="/jobs/new" element={<JobCreationScreen />} />
               <Route path="/recipes/:definitionId?" element={<RecipeDefinitionEditor />} />
               <Route path="/jobs/:jobId" element={<JobDetailScreen />} />

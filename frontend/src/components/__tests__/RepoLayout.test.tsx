@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { act, render, screen, waitFor, fireEvent } from "@testing-library/react";
+import { act, render, screen, waitFor, fireEvent, within } from "@testing-library/react";
 import {
   MemoryRouter,
   Routes,
@@ -115,6 +115,15 @@ function ProjectCreator() {
 }
 
 describe("RepoLayout project sidebar", () => {
+  it("opens project creation from the sidebar on the projects page", async () => {
+    vi.mocked(fetchProjects).mockResolvedValueOnce({ items: [] });
+    renderLayout();
+    await screen.findByText("No Projects");
+    fireEvent.click(within(screen.getByRole("complementary")).getByRole("button", { name: "New Project" }));
+    expect(await screen.findByRole("dialog", { name: "New Project" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Project name")).toBeInTheDocument();
+  });
+
   it("removes retired Health navigation while retaining real shell destinations", async () => {
     const repo = "C:\\repos\\api";
     vi.mocked(fetchProjects).mockResolvedValueOnce({
@@ -203,17 +212,18 @@ describe("RepoLayout project sidebar", () => {
       ],
     } as any);
 
-    renderLayout();
+    renderLayout("/projects/id/alpha");
 
-    await waitFor(() => expect(screen.getByText("alpha-project")).toBeInTheDocument());
-    expect(screen.getByText("beta-project")).toBeInTheDocument();
+    const sidebar = await screen.findByRole("complementary");
+    await waitFor(() => expect(within(sidebar).getByText("alpha-project")).toBeInTheDocument());
+    expect(within(sidebar).getByText("beta-project")).toBeInTheDocument();
 
-    fireEvent.change(screen.getByLabelText("Filter projects"), {
+    fireEvent.change(within(sidebar).getByLabelText("Filter projects"), {
       target: { value: "ALPHA" },
     });
 
-    expect(screen.getByText("alpha-project")).toBeInTheDocument();
-    expect(screen.queryByText("beta-project")).not.toBeInTheDocument();
+    expect(within(sidebar).getByText("alpha-project")).toBeInTheDocument();
+    expect(within(sidebar).queryByText("beta-project")).not.toBeInTheDocument();
   });
 
   it("shows a no-matches state when the filter matches nothing", async () => {
@@ -221,16 +231,17 @@ describe("RepoLayout project sidebar", () => {
       items: [{ id: "alpha", name: "alpha-project", repoPaths: ["/repos/alpha-project"] }],
     } as any);
 
-    renderLayout();
+    renderLayout("/projects/id/alpha");
 
-    await waitFor(() => expect(screen.getByText("alpha-project")).toBeInTheDocument());
+    const sidebar = await screen.findByRole("complementary");
+    await waitFor(() => expect(within(sidebar).getByText("alpha-project")).toBeInTheDocument());
 
-    fireEvent.change(screen.getByLabelText("Filter projects"), {
+    fireEvent.change(within(sidebar).getByLabelText("Filter projects"), {
       target: { value: "zzz" },
     });
 
-    expect(screen.queryByText("alpha-project")).not.toBeInTheDocument();
-    expect(screen.getByText("No matches")).toBeInTheDocument();
+    expect(within(sidebar).queryByText("alpha-project")).not.toBeInTheDocument();
+    expect(within(sidebar).getByText("No matches")).toBeInTheDocument();
   });
 
   it("does not render a filter box when there are no Projects", async () => {
@@ -242,37 +253,101 @@ describe("RepoLayout project sidebar", () => {
     expect(screen.queryByLabelText("Filter projects")).not.toBeInTheDocument();
   });
 
-  it("keeps multi-repo projects unselected but shows a disabled repository sub-nav", async () => {
+  it("leaves Project filtering to the Projects page instead of duplicating it in the sidebar", async () => {
     vi.mocked(fetchProjects).mockResolvedValueOnce({
-      items: [{
-        id: "multi",
-        name: "multi-project",
-        repoPaths: ["/repos/api", "/repos/web"],
-      }],
+      items: [{ id: "alpha", name: "alpha-project", repoPaths: ["/repos/alpha-project"] }],
     } as any);
 
-    renderLayout("/projects/id/multi");
+    renderLayout();
 
-    const selector = await screen.findByLabelText("Repository");
-    expect(selector).toHaveValue("");
-    expect(screen.getByText("Select a repository above to view Jobs and Cost.")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Jobs" })).toBeDisabled();
-    expect(screen.queryByRole("button", { name: "Health" })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Cost" })).toBeDisabled();
+    const sidebar = await screen.findByRole("complementary");
+    await waitFor(() => expect(within(sidebar).getByText("alpha-project")).toBeInTheDocument());
+    expect(within(sidebar).queryByLabelText("Filter projects")).not.toBeInTheDocument();
   });
 
-  it("auto-selects the only repository and enables the repository sub-nav", async () => {
+  it("links sidebar Projects to their Overview", async () => {
+    vi.mocked(fetchProjects).mockResolvedValueOnce({
+      items: [{ id: "alpha", name: "alpha-project", repoPaths: ["/repos/alpha-project"] }],
+    } as any);
+
+    renderLayout();
+
+    const sidebar = await screen.findByRole("complementary");
+    const link = await within(sidebar).findByRole("link", { name: /alpha-project/ });
+    expect(link).toHaveAttribute("href", "/projects/id/alpha");
+  });
+
+  it("puts Jobs and Cost in the single Project tab row and opens the first repository", async () => {
+    vi.mocked(fetchProjects).mockResolvedValueOnce({
+      items: [{ id: "multi", name: "multi-project", repoPaths: ["/repos/api", "/repos/web"] }],
+    } as any);
+
+    render(
+      <MemoryRouter initialEntries={["/projects/id/multi"]}>
+        <Routes>
+          <Route path="/projects" element={<RepoLayout />}>
+            <Route path="id/:projectId" element={<div>Overview page</div>} />
+            <Route path="id/:projectId/repos/:repoPath/jobs" element={<div>Jobs page</div>} />
+          </Route>
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    const nav = await screen.findByRole("navigation", { name: "Project navigation" });
+    expect(within(nav).getAllByRole("button").map((button) => button.textContent)).toEqual([
+      "Overview", "Board", "Chats", "Jobs", "Cost", "Settings",
+    ]);
+    expect(screen.queryByRole("navigation", { name: "Repository navigation" })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Repository")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Select a repository/)).not.toBeInTheDocument();
+    expect(within(nav).getByRole("button", { name: "Cost" })).not.toBeDisabled();
+
+    fireEvent.click(within(nav).getByRole("button", { name: "Jobs" }));
+    expect(await screen.findByText("Jobs page")).toBeInTheDocument();
+    expect(screen.getByLabelText("Repository")).toHaveValue("/repos/api");
+  });
+
+  it.each(["", "/board", "/chats", "/settings"])(
+    "keeps one page heading and no repository selector on the %s tab",
+    async (tab) => {
+      vi.mocked(fetchProjects).mockResolvedValueOnce({
+        items: [{ id: "multi", name: "multi-project", repoPaths: ["/repos/api", "/repos/web"] }],
+      } as any);
+
+      render(
+        <MemoryRouter initialEntries={[`/projects/id/multi${tab}`]}>
+          <Routes>
+            <Route path="/projects/id/:projectId/*" element={<RepoLayout />} />
+          </Routes>
+        </MemoryRouter>,
+      );
+
+      expect(await screen.findByRole("heading", { level: 1, name: "multi-project" })).toBeInTheDocument();
+      expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+      expect(screen.queryByLabelText("Repository")).not.toBeInTheDocument();
+    },
+  );
+
+  it("hides the repository selector for single-repository Projects", async () => {
     vi.mocked(fetchProjects).mockResolvedValueOnce({
       items: [{ id: "single", name: "single-project", repoPaths: ["/repos/api"] }],
     } as any);
 
-    renderLayout("/projects/id/single");
+    renderLayout("/projects/id/single/repos/%2Frepos%2Fapi/jobs");
 
-    await waitFor(() => expect(screen.getByLabelText("Repository")).toHaveValue("/repos/api"));
-    expect(screen.queryByText("Select a repository above to view Jobs and Cost.")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Jobs" })).not.toBeDisabled();
-    expect(screen.getByRole("button", { name: "Cost" })).not.toBeDisabled();
-    expect(screen.queryByRole("button", { name: "Health" })).not.toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Jobs" })).toHaveAttribute("aria-current", "page");
+    expect(screen.queryByLabelText("Repository")).not.toBeInTheDocument();
+  });
+
+  it("disables Jobs and Cost when a Project has no repositories", async () => {
+    vi.mocked(fetchProjects).mockResolvedValueOnce({
+      items: [{ id: "empty", name: "empty-project", repoPaths: [] }],
+    } as any);
+
+    renderLayout("/projects/id/empty");
+
+    expect(await screen.findByRole("button", { name: "Jobs" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Cost" })).toBeDisabled();
   });
 
   it("reveals repository basenames through an accessible disclosure", async () => {
@@ -298,7 +373,7 @@ describe("RepoLayout project sidebar", () => {
     expect(screen.queryByRole("button", { name: "Agent Runs" })).not.toBeInTheDocument();
   });
 
-  it("labels the project-scoped settings action clearly", async () => {
+  it("reaches Project settings through the Settings tab", async () => {
     vi.mocked(fetchProjects).mockResolvedValueOnce({
       items: [{ id: "multi", name: "multi-project", repoPaths: ["/repos/api"] }],
     } as any);
@@ -314,8 +389,9 @@ describe("RepoLayout project sidebar", () => {
       </MemoryRouter>,
     );
 
-    fireEvent.click(await screen.findByRole("button", { name: "Project settings" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
     expect(await screen.findByText("Project settings page")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Project settings" })).not.toBeInTheDocument();
   });
 
   it("redirects a repository path that is not a member of the active Project", async () => {
@@ -342,10 +418,10 @@ describe("RepoLayout project sidebar", () => {
     } as any);
 
     render(
-      <MemoryRouter initialEntries={["/projects/id/multi/settings"]}>
+      <MemoryRouter initialEntries={["/projects/id/multi/repos/%2Frepos%2Fkeep/jobs"]}>
         <Routes>
           <Route path="/projects" element={<RepoLayout />}>
-            <Route path="id/:projectId/settings" element={<MembershipUpdater />} />
+            <Route path="id/:projectId/repos/:repoPath/jobs" element={<MembershipUpdater />} />
           </Route>
         </Routes>
       </MemoryRouter>,

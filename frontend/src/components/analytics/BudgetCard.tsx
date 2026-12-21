@@ -3,7 +3,8 @@ import { Tooltip } from "../ui/tooltip";
 import { type ScorecardResponse } from "../../api/client";
 import { Badge } from "../ui/badge";
 import { formatUsd, formatDuration } from "./helpers";
-import { sumKnown } from "../../lib/currency";
+import { NO_USD_TITLE, UNKNOWN_USD, sumKnown } from "../../lib/currency";
+import { costLabel, usageCostLabel } from "../../lib/jobCost";
 import { CostEvidence } from "../CostEvidence";
 
 // ---------------------------------------------------------------------------
@@ -14,6 +15,14 @@ export function BudgetCard({ scorecard }: { scorecard: ScorecardResponse }) {
   const { budget, quotaJson, dailySpendLimitUsd, costTrend } = scorecard;
   const totalCost = sumKnown(budget.map(b => b.totalCostUsd));
   const totalJobs = budget.reduce((s, b) => s + b.jobCount, 0);
+  const headline = costLabel(totalCost == null ? null : formatUsd(totalCost), scorecard.costUsage, { allRoles: true });
+  const sdkNative = new Map(budget.map(b => [
+    b.sdk,
+    usageCostLabel(scorecard.costUsage?.filter(u => u.producer === b.sdk), { allRoles: true, excludeUsd: true }),
+  ]));
+  const sdkHasPremiumUsage = new Set(
+    (scorecard.costUsage ?? []).filter(u => u.unit === "premium_requests").map(u => u.producer),
+  );
   const hasBudgetConfig = ((scorecard.monthlyBudgetUsd ?? -1) > 0) || (dailySpendLimitUsd ?? -1) > 0 || !!quotaJson;
   const periodLabel = scorecard.period === 1 ? "today" : `last ${scorecard.period} days`;
 
@@ -44,13 +53,17 @@ export function BudgetCard({ scorecard }: { scorecard: ScorecardResponse }) {
           <DollarSign size={14} />
           {hasBudgetConfig ? "Spend & Budget" : "Spend"}
         </div>
-        <span className="text-muted-foreground text-[11px]">{periodLabel}</span>
+        <span className="text-muted-foreground text-[0.75rem]">{periodLabel}</span>
       </div>
 
       <div className="text-2xl font-semibold text-foreground">
-        <Tooltip content={`Verified source USD across ${totalJobs} jobs. Native units, estimates and unverified historical values are excluded.`}>
-          <span className="cursor-help">{formatUsd(totalCost)}</span>
-        </Tooltip>
+        {headline ? (
+          <Tooltip content={`Spend across ${totalJobs} jobs. Verified USD and native Copilot units are shown separately, never converted.`}>
+            <span className="cursor-help">{headline}</span>
+          </Tooltip>
+        ) : (
+          <span className="text-muted-foreground" title={NO_USD_TITLE}>{UNKNOWN_USD}</span>
+        )}
       </div>
       <CostEvidence usage={scorecard.costUsage} estimate={scorecard.estimatedCostUsd} />
 
@@ -58,7 +71,7 @@ export function BudgetCard({ scorecard }: { scorecard: ScorecardResponse }) {
         {budget.map((b) => (
           <div key={b.sdk} className="flex items-center justify-between text-xs">
             <div className="flex items-center gap-1.5">
-              <Badge variant="outline" className="text-[10px]">{b.sdk}</Badge>
+              <Badge variant="outline" className="text-[0.6875rem]">{b.sdk}</Badge>
               <span className="text-muted-foreground">{b.jobCount} jobs</span>
             </div>
             <div className="flex items-center gap-3">
@@ -66,10 +79,12 @@ export function BudgetCard({ scorecard }: { scorecard: ScorecardResponse }) {
                 <Tooltip content={`${formatUsd(b.avgCostPerJob)} verified source USD per job · ${formatDuration(b.avgDurationMs)} avg duration. Unknown costs and estimates are excluded.`}>
                   <span className="cursor-help text-foreground">{formatUsd(b.totalCostUsd)}</span>
                 </Tooltip>
-              ) : (
-                <span className="text-muted-foreground italic">No verified USD</span>
+              ) : sdkNative.get(b.sdk) ? (
+                <span className="text-foreground">{sdkNative.get(b.sdk)}</span>
+              ) : b.premiumRequests > 0 ? null : (
+                <span className="text-muted-foreground" title={NO_USD_TITLE}>{UNKNOWN_USD}</span>
               )}
-              {b.premiumRequests > 0 && (
+              {b.premiumRequests > 0 && !sdkHasPremiumUsage.has(b.sdk) && (
                 <Tooltip content="Premium requests consumed from your Copilot entitlement this period">
                   <span className="cursor-help text-muted-foreground">{b.premiumRequests} reqs</span>
                 </Tooltip>
@@ -97,7 +112,7 @@ export function BudgetCard({ scorecard }: { scorecard: ScorecardResponse }) {
           </div>
           {dailyPct > 80 && (
             <Tooltip content="Agent spend today is close to your configured daily cap. New jobs may be throttled once the limit is reached.">
-            <div className="flex items-center gap-1 mt-1 text-[11px] text-red-400 cursor-help">
+            <div className="flex items-center gap-1 mt-1 text-[0.75rem] text-red-400 cursor-help">
               <AlertTriangle size={11} />
               Approaching daily limit
             </div>
@@ -124,7 +139,7 @@ export function BudgetCard({ scorecard }: { scorecard: ScorecardResponse }) {
           </div>
           {quotaInfo.pct > 80 && (
             <Tooltip content="Your Copilot API quota is nearly exhausted for this billing period. Jobs may be denied once 100% is reached.">
-            <div className="flex items-center gap-1 mt-1 text-[11px] text-red-400 cursor-help">
+            <div className="flex items-center gap-1 mt-1 text-[0.75rem] text-red-400 cursor-help">
               <AlertTriangle size={11} />
               Approaching quota limit
             </div>
@@ -153,7 +168,7 @@ export function BudgetCard({ scorecard }: { scorecard: ScorecardResponse }) {
               style={{ width: `${Math.min(monthlyPct * 100, 100)}%` }}
             />
           </div>
-          <div className="flex items-center justify-between text-[11px] text-muted-foreground mt-1">
+          <div className="flex items-center justify-between text-[0.75rem] text-muted-foreground mt-1">
             <span>Day {scorecard.daysElapsed} of {scorecard.daysInMonth}</span>
             <Tooltip content={`At ${formatUsd(scorecard.dailyAvgUsd)}/day average, projected month-end total`}>
               <span className="cursor-help">Proj: {formatUsd(scorecard.projectedMonthEndUsd)}</span>
@@ -161,7 +176,7 @@ export function BudgetCard({ scorecard }: { scorecard: ScorecardResponse }) {
           </div>
           {monthlyPct > 0.8 && (
             <Tooltip content="Monthly agent spend is approaching your configured budget. Consider reducing job concurrency or pausing lower-priority work.">
-            <div className="flex items-center gap-1 mt-1 text-[11px] text-red-400 cursor-help">
+            <div className="flex items-center gap-1 mt-1 text-[0.75rem] text-red-400 cursor-help">
               <AlertTriangle size={11} />
               Approaching monthly budget
             </div>
@@ -169,7 +184,7 @@ export function BudgetCard({ scorecard }: { scorecard: ScorecardResponse }) {
           )}
           {scorecard.projectedMonthEndUsd != null && scorecard.projectedMonthEndUsd > scorecard.monthlyBudgetUsd && (
             <Tooltip content="Based on your average daily spend so far, you're on track to exceed your monthly budget. Projection = daily average × days in month.">
-            <div className="flex items-center gap-1 mt-1 text-[11px] text-red-400 cursor-help">
+            <div className="flex items-center gap-1 mt-1 text-[0.75rem] text-red-400 cursor-help">
               <AlertTriangle size={11} />
               Projected month-end: {formatUsd(scorecard.projectedMonthEndUsd)} (exceeds {formatUsd(scorecard.monthlyBudgetUsd)} budget by {Math.round(((scorecard.projectedMonthEndUsd - scorecard.monthlyBudgetUsd) / scorecard.monthlyBudgetUsd) * 100)}%)
             </div>

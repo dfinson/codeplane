@@ -141,7 +141,7 @@ export function DiffViewerFileList({
       {diffs.length > 1 && (
         <div className="flex items-center gap-1.5 px-3 py-1 border-b border-border/50 bg-muted/10">
           <BookOpenCheck size={11} className="text-muted-foreground/60 shrink-0" />
-          <span className="text-[10px] text-muted-foreground/70">{viewedFiles.size}/{diffs.length} reviewed</span>
+          <span className="text-[0.6875rem] text-muted-foreground/70">{viewedFiles.size}/{diffs.length} reviewed</span>
           <div className="flex-1 h-1 rounded-full bg-muted/30 overflow-hidden">
             <div
               className="h-full bg-primary/60 rounded-full transition-all duration-300"
@@ -204,7 +204,7 @@ export function DiffViewerFileList({
                           )}
                           {(fileMot.unmatchedEdits?.length ?? 0) > 0 && (
                             <div className="mt-1.5 pt-1.5 border-t border-border">
-                              <p className="text-[10px] text-muted-foreground/60 mb-1">Other edits:</p>
+                              <p className="text-[0.6875rem] text-muted-foreground/60 mb-1">Other edits:</p>
                               {fileMot.unmatchedEdits.map((e, ei) => (
                                 <p key={ei} className="text-muted-foreground">{e.title}</p>
                               ))}
@@ -222,7 +222,7 @@ export function DiffViewerFileList({
                   {churn >= 2 && (
                     <Tooltip content={`Edited ${churn} times${file.retryCount ? ` (${file.retryCount} retries)` : ""} — high churn may indicate the agent struggled with this file`}>
                       <span className={cn(
-                        "text-[9px] font-bold rounded px-1 shrink-0",
+                        "text-[0.625rem] font-bold rounded px-1 shrink-0",
                         churn >= 4 ? "bg-red-500/20 text-red-400" : "bg-amber-500/20 text-amber-400",
                       )}>
                         {churn}×
@@ -231,7 +231,7 @@ export function DiffViewerFileList({
                   )}
                   {commentCount > 0 && (
                     <span
-                      className="flex items-center gap-0.5 text-[10px] text-primary shrink-0"
+                      className="flex items-center gap-0.5 text-[0.6875rem] text-primary shrink-0"
                       aria-label={`${commentCount} comment${commentCount === 1 ? "" : "s"}`}
                     >
                       <MessageSquare size={10} aria-hidden="true" />
@@ -257,12 +257,12 @@ export function DiffViewerFileList({
             className="flex items-center gap-1.5 w-full px-3 py-1.5 text-left hover:bg-accent/30 transition-colors"
           >
             <Eye size={11} className="text-blue-400/70 shrink-0" />
-            <span className="text-[10px] text-muted-foreground">Context files read ({contextFiles.length})</span>
+            <span className="text-[0.6875rem] text-muted-foreground">Context files read ({contextFiles.length})</span>
           </button>
           {contextFilesOpen && (
             <div className="max-h-32 overflow-y-auto">
               {contextFiles.map((cf, ci) => (
-                <div key={ci} className="flex items-center gap-2 px-3 py-1 text-[10px] text-muted-foreground/70">
+                <div key={ci} className="flex items-center gap-2 px-3 py-1 text-[0.6875rem] text-muted-foreground/70">
                   <FileCode size={10} className="shrink-0 text-blue-400/40" />
                   <span className="flex-1 min-w-0 truncate" title={cf.filePath}>
                     {cf.filePath}

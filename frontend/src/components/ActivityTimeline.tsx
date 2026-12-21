@@ -78,7 +78,7 @@ function StepButton({
       <StepDot active={isActive} />
       <span
         className={cn(
-          "text-[13px] leading-snug transition-opacity duration-300 flex-1",
+          "text-[0.8125rem] leading-snug transition-opacity duration-300 flex-1",
           isActive ? "text-foreground font-medium" : "text-foreground/70",
           updated && "text-blue-400",
         )}
@@ -91,7 +91,7 @@ function StepButton({
         return badge ? (
           <Tooltip content={badge.tip}>
             <span
-              className={cn("text-[11px] shrink-0 leading-none cursor-help", badge.cls)}
+              className={cn("text-[0.75rem] shrink-0 leading-none cursor-help", badge.cls)}
             >
               {badge.icon}
             </span>
@@ -261,7 +261,7 @@ export function ActivityTimeline({
               </button>
             </Tooltip>
           )}
-          <span className={cn("text-[11px] text-muted-foreground/50 tabular-nums shrink-0", activities.length <= 1 && "ml-auto")}>{activities.length}</span>
+          <span className={cn("text-[0.75rem] text-muted-foreground/50 tabular-nums shrink-0", activities.length <= 1 && "ml-auto")}>{activities.length}</span>
         </div>
       )}
       {/* Minimal toggle header when no plan panel but multiple activities */}

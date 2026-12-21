@@ -40,7 +40,8 @@ from backend.models.domain import (
     StateConflictError,
 )
 from backend.models.events import TRANSCRIPT_KINDS, EventKind, SessionEvent, new_event
-from backend.persistence.database import _set_sqlite_pragmas
+from backend.persistence import database
+from backend.persistence.database import create_engine
 from backend.services.adapters.adapter_registry import AdapterRegistry
 from backend.services.adapters.agent_adapter import AgentAdapterInterface, CompletionResult
 from backend.services.events.event_bus import EventBus
@@ -189,9 +190,14 @@ class FakeAdapterRegistry(AdapterRegistry):
 
 
 @pytest.fixture
-async def engine() -> AsyncGenerator[AsyncEngine, None]:
-    eng = create_async_engine("sqlite+aiosqlite:///:memory:")
-    sa_event.listen(eng.sync_engine, "connect", _set_sqlite_pragmas)
+async def engine(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AsyncGenerator[AsyncEngine, None]:
+    # A file database gives each session its own connection, as in production.
+    # In-memory aiosqlite shares one connection, so a concurrent session's
+    # rollback can discard another session's uncommitted state transition.
+    # The process-wide write lock is reset so a lock bound to an earlier test's
+    # event loop cannot leak into this one.
+    monkeypatch.setattr(database, "_write_lock", None)
+    eng = create_engine(tmp_path / "runtime.db")
     async with eng.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
     yield eng
@@ -1997,20 +2003,6 @@ class TestBuildSessionConfig:
 
 
 class TestConcurrencyGuards:
-    @pytest.fixture(name="engine")
-    async def disk_engine(self, tmp_path: Path) -> AsyncGenerator[AsyncEngine, None]:
-        from backend.persistence.database import create_engine
-
-        # Concurrent ORM sessions need separate connections, not one shared
-        # in-memory transaction that another session can roll back.
-        engine = create_engine(tmp_path / "runtime-concurrency.db")
-        async with engine.begin() as connection:
-            await connection.run_sync(Base.metadata.create_all)
-        try:
-            yield engine
-        finally:
-            await engine.dispose()
-
     async def test_managed_cleanup_continues_when_artifact_finalization_raises(
         self,
         runtime: RuntimeService,

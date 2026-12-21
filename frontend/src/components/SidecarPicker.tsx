@@ -110,7 +110,7 @@ export function SidecarPicker({
             </span>
           </Tooltip>
           {selected.length > 0 && (
-            <Badge variant="secondary" className="text-[10px] px-1.5 py-0">{selected.length}</Badge>
+            <Badge variant="secondary" className="text-[0.6875rem] px-1.5 py-0">{selected.length}</Badge>
           )}
         </div>
         <Button size="sm" variant="ghost" onClick={() => setCreating(true)} className="h-7 text-xs">
@@ -150,21 +150,21 @@ export function SidecarPicker({
                   <span className="text-xs font-medium text-foreground truncate">{t.name}</span>
                 </Tooltip>
                 {phase && (
-                  <Badge variant="secondary" className="text-[9px] px-1 py-0">{phase}</Badge>
+                  <Badge variant="secondary" className="text-[0.625rem] px-1 py-0">{phase}</Badge>
                 )}
                 {hasGate && (
                   <Tooltip content="This sidecar can gate (approve/reject) agent actions">
-                    <Badge variant="outline" className="text-[9px] px-1 py-0 border-amber-500/50 text-amber-600">gate</Badge>
+                    <Badge variant="outline" className="text-[0.625rem] px-1 py-0 border-amber-500/50 text-amber-600">gate</Badge>
                   </Tooltip>
                 )}
                 {hasAgentMsg && (
                   <Tooltip content="This sidecar can inject messages into the agent's conversation">
-                    <Badge variant="outline" className="text-[9px] px-1 py-0 border-blue-500/50 text-blue-600">msg</Badge>
+                    <Badge variant="outline" className="text-[0.625rem] px-1 py-0 border-blue-500/50 text-blue-600">msg</Badge>
                   </Tooltip>
                 )}
               </div>
               <Tooltip content={t.description}>
-                <p className="text-[11px] text-muted-foreground truncate mt-0.5">{t.description}</p>
+                <p className="text-[0.75rem] text-muted-foreground truncate mt-0.5">{t.description}</p>
               </Tooltip>
             </div>
             <Tooltip content="View details">
@@ -203,9 +203,9 @@ export function SidecarPicker({
                 ×
               </Button>
             </div>
-            {parsed.description && <p className="text-[11px] text-muted-foreground truncate">{parsed.description}</p>}
+            {parsed.description && <p className="text-[0.75rem] text-muted-foreground truncate">{parsed.description}</p>}
             {expandedInline === i && (
-              <pre className="mt-2 text-[10px] font-mono text-muted-foreground bg-muted/50 rounded p-2 overflow-x-auto max-h-40 overflow-y-auto">
+              <pre className="mt-2 text-[0.6875rem] font-mono text-muted-foreground bg-muted/50 rounded p-2 overflow-x-auto max-h-40 overflow-y-auto">
                 {JSON.stringify(parsed, null, 2)}
               </pre>
             )}

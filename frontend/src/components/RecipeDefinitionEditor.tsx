@@ -257,7 +257,7 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
       aria-label={label}
       className="grid gap-2 border-b border-border py-[11px] last:border-0 sm:grid-cols-[155px_minmax(0,1fr)] sm:gap-[18px]"
     >
-      <span className="text-[13px] text-muted-foreground">{label}</span>
+      <span className="text-[0.8125rem] text-muted-foreground">{label}</span>
       <div className="min-w-0 space-y-2">{children}</div>
     </div>
   );
@@ -838,7 +838,7 @@ export function RecipeDefinitionEditor() {
           <h1 className="break-words text-xl font-semibold">
             {definition.name || "Untitled recipe"}
           </h1>
-          <p className="mt-1 text-[13px] text-muted-foreground">
+          <p className="mt-1 text-[0.8125rem] text-muted-foreground">
             {definition.description || "Configure work, not an execution."}
           </p>
           <p className="mt-1 text-xs text-muted-foreground">
@@ -1001,14 +1001,14 @@ export function RecipeDefinitionEditor() {
                   className={`w-full rounded-md border p-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${selectedId === step.id ? "border-primary bg-primary/5" : "border-border hover:bg-accent/30"}`}
                   onClick={() => selectStep(step.id)}
                 >
-                  <span className="block truncate text-[13px] font-semibold">
+                  <span className="block truncate text-[0.8125rem] font-semibold">
                     {step.title}
                   </span>
                   <span className="mt-1 block text-xs text-muted-foreground">
                     {step.runner.kind} /{" "}
                     {(step.capabilities ?? []).join(", ") || "decision only"}
                   </span>
-                  <span className="mt-1 block break-words text-[11px] text-muted-foreground">
+                  <span className="mt-1 block break-words text-[0.75rem] text-muted-foreground">
                     {Object.values(step.inputs ?? {})
                       .flatMap((input) =>
                         input.binding?.source === "output"
@@ -1098,7 +1098,7 @@ export function RecipeDefinitionEditor() {
                       <option key={kind}>{kind}</option>
                     ))}
                   </select>
-                  <p className="break-all font-mono text-[11px] text-muted-foreground">
+                  <p className="break-all font-mono text-[0.75rem] text-muted-foreground">
                     Stable ID: {selected.id}
                   </p>
                 </Row>

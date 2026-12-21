@@ -73,10 +73,7 @@ test.describe("Keyboard Shortcuts — Navigation", () => {
     await expect(page.getByText(/Settings/i).first()).toBeVisible({ timeout: 5_000 });
 
     await page.keyboard.press("Alt+j");
-    // The root dashboard now redirects to the Projects overview.
-    await page.waitForURL("**/projects", { timeout: 5_000 });
-    const url = new URL(page.url());
-    expect(url.pathname).toBe("/projects");
+    await page.waitForURL((url) => url.pathname === "/", { timeout: 5_000 });
   });
 
   test("Alt+H navigates to History", async ({ page }) => {

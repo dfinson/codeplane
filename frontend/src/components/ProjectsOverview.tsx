@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback, useMemo } from "react";
+import { useEffect, useState, useCallback, useMemo, useRef } from "react";
 import { useNavigate, useOutletContext } from "react-router-dom";
 import { FolderGit2, PlayCircle, Clock, AlertTriangle, Plus, RotateCw } from "lucide-react";
 import { toast } from "sonner";
@@ -8,19 +8,11 @@ import { Spinner } from "./ui/spinner";
 import { Button } from "./ui/button";
 import { pathBasename } from "../lib/paths";
 import { matchesNameFilter } from "../lib/nameFilter";
+import { cn } from "../lib/utils";
 import { CreateProjectDialog } from "./CreateProjectDialog";
 import type { RepoLayoutOutletContext } from "./RepoLayout";
-
-function timeAgo(dateStr: string): string {
-  const diff = Date.now() - new Date(dateStr).getTime();
-  const mins = Math.floor(diff / 60000);
-  if (mins < 1) return "just now";
-  if (mins < 60) return `${mins}m ago`;
-  const hours = Math.floor(mins / 60);
-  if (hours < 24) return `${hours}h ago`;
-  const days = Math.floor(hours / 24);
-  return `${days}d ago`;
-}
+import { Input } from "./ui/input";
+import { formatDateTime, timeAgo } from "../lib/time";
 
 function projectDisplayName(project: ProjectSummaryResponse): string {
   return project.name || pathBasename(project.repoPaths[0] ?? "") || project.id;
@@ -29,41 +21,46 @@ function projectDisplayName(project: ProjectSummaryResponse): string {
 function ProjectCard({ project, onOpen }: { project: ProjectSummaryResponse; onOpen: () => void }) {
   const hasJobs = project.activeJobCount > 0 || project.awaitingInputCount > 0 || project.failedCount > 0;
   const displayName = projectDisplayName(project);
-
   return (
-    <button
-      type="button"
-      onClick={onOpen}
-      className="text-left rounded-lg border border-border bg-card p-4 space-y-3 hover:bg-accent/50 transition-colors"
-    >
+    <article className="text-left rounded-lg border border-border bg-card p-4 space-y-3 hover:bg-accent/50 transition-colors">
       <div className="flex items-center justify-between gap-2">
-        <span className="text-sm font-semibold flex items-center gap-2 truncate">
+        <button
+          type="button"
+          onClick={onOpen}
+          aria-label={`Open ${displayName}`}
+          className="min-w-0 text-sm font-semibold flex items-center gap-2 truncate hover:text-primary transition-colors"
+        >
           <FolderGit2 size={14} className="text-muted-foreground shrink-0" />
           <span className="truncate">{displayName}</span>
-        </span>
+        </button>
       </div>
 
       <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
         <span className="flex items-center gap-1">
           <PlayCircle size={12} className="text-blue-400" />
-          {project.activeJobCount} active
+          <span>{project.activeJobCount} active</span>
         </span>
         <span className="flex items-center gap-1">
           <Clock size={12} className="text-yellow-400" />
-          {project.awaitingInputCount} awaiting
+          <span>{project.awaitingInputCount} awaiting review or input</span>
         </span>
         <span className="flex items-center gap-1">
           <AlertTriangle size={12} className="text-red-400" />
-          {project.failedCount} failed
+          <span>{project.failedCount} failed</span>
         </span>
       </div>
 
       {!hasJobs && !project.lastActivityAt ? (
-        <p className="text-xs text-muted-foreground/60">No jobs yet</p>
+        <p className="text-xs text-muted-foreground">No jobs yet</p>
       ) : project.lastActivityAt ? (
-        <p className="text-[10px] text-muted-foreground/60">Last activity {timeAgo(project.lastActivityAt)}</p>
+        <p className="text-xs text-muted-foreground">
+          Last activity{" "}
+          <time dateTime={project.lastActivityAt} title={formatDateTime(project.lastActivityAt)}>
+            {timeAgo(project.lastActivityAt)}
+          </time>
+        </p>
       ) : null}
-    </button>
+    </article>
   );
 }
 
@@ -73,35 +70,48 @@ export function ProjectsOverview() {
   const [loading, setLoading] = useState(true);
   const [projects, setProjects] = useState<ProjectSummaryResponse[]>([]);
   const [filterQuery, setFilterQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState<"all" | "active" | "respond" | "failed">("all");
   const [createOpen, setCreateOpen] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
+  const requestId = useRef(0);
 
-  // Combined cross-Project attention signal (Story 2.4): summed awaiting+failed
-  // across all Projects, derived from the same batch summary fetch as Story 2.2
-  // (no second endpoint, no extra fetch).
-  const attentionCount = useMemo(
-    () => projects.reduce((sum, p) => sum + p.awaitingInputCount + p.failedCount, 0),
-    [projects],
-  );
+  const attentionSummary = useMemo(() => projects.reduce(
+    (summary, project) => ({
+      active: summary.active + project.activeJobCount,
+      respond: summary.respond + project.awaitingInputCount,
+      failed: summary.failed + project.failedCount,
+    }),
+    { active: 0, respond: 0, failed: 0 },
+  ), [projects]);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setLoadFailed(false);
+  const load = useCallback(async (background = false) => {
+    const currentRequest = ++requestId.current;
+    if (!background) {
+      setLoading(true);
+      setLoadFailed(false);
+    }
     try {
       const res = await fetchProjectsSummary();
+      if (currentRequest !== requestId.current) return;
       setProjects(res.items);
+      setLoadFailed(false);
     } catch {
+      if (currentRequest !== requestId.current) return;
       setLoadFailed(true);
-      toast.error("Failed to load Projects overview");
+      if (!background) toast.error("Failed to load Projects overview");
     } finally {
-      setLoading(false);
+      if (currentRequest === requestId.current) setLoading(false);
     }
   }, []);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    void load();
+    const timer = window.setInterval(() => { void load(true); }, 30000);
+    return () => { window.clearInterval(timer); requestId.current += 1; };
+  }, [load]);
 
   function openProject(project: ProjectSummaryResponse) {
-    navigate(`/projects/id/${encodeURIComponent(project.id)}/board`);
+    navigate(`/projects/id/${encodeURIComponent(project.id)}`);
   }
 
   if (loading) {
@@ -112,7 +122,7 @@ export function ProjectsOverview() {
     );
   }
 
-  if (loadFailed) {
+  if (loadFailed && projects.length === 0) {
     return (
       <div role="alert" className="flex items-center justify-center h-64 text-muted-foreground">
         <div className="text-center space-y-3">
@@ -157,46 +167,109 @@ export function ProjectsOverview() {
     );
   }
 
-  const filteredProjects = projects.filter((project) =>
-    matchesNameFilter(projectDisplayName(project), filterQuery),
-  );
+  const filteredProjects = projects.filter((project) => {
+    const matchesName = matchesNameFilter(projectDisplayName(project), filterQuery);
+    const matchesStatus =
+      statusFilter === "all"
+        || (statusFilter === "active" && project.activeJobCount > 0)
+        || (statusFilter === "respond" && project.awaitingInputCount > 0)
+        || (statusFilter === "failed" && project.failedCount > 0);
+    return matchesName && matchesStatus;
+  });
 
   return (
-    <div className="max-w-5xl mx-auto space-y-4">
+    <div className="max-w-screen-2xl mx-auto space-y-4">
+      {loadFailed && (
+        <div role="alert" className="rounded-lg border border-destructive/40 p-3 text-sm">
+          Could not refresh Projects. Displayed counts may be out of date.{" "}
+          <Button size="sm" variant="outline" onClick={() => { void load(true); }}>Retry</Button>
+        </div>
+      )}
       <div className="flex items-center gap-3">
         <h1 className="text-xl font-semibold text-foreground">Projects</h1>
-        <span
-          data-testid="attention-badge"
-          title="Combined awaiting-input + failed jobs across all Projects"
-          className={
-            attentionCount > 0
-              ? "alarming flex items-center gap-1 rounded-full bg-red-500/15 px-2 py-0.5 text-xs font-medium text-red-400"
-              : "neutral flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground"
-          }
-        >
-          {attentionCount > 0 ? <AlertTriangle size={12} /> : null}
-          {attentionCount}
-        </span>
         <div className="flex-1" />
         <Button size="sm" onClick={() => setCreateOpen(true)}>
           <Plus size={14} />
           New Project
         </Button>
       </div>
-      <input
+      <div className="flex flex-wrap gap-2" aria-label="Project attention summary">
+        <button
+          type="button"
+          onClick={() => setStatusFilter("respond")}
+          aria-pressed={statusFilter === "respond"}
+          className={cn(
+            "flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs transition-colors",
+            statusFilter === "respond"
+              ? "border-yellow-500/50 bg-yellow-500/15 text-yellow-400"
+              : "border-border bg-card text-muted-foreground hover:text-yellow-400",
+          )}
+        >
+          <Clock size={12} />
+          {attentionSummary.respond} awaiting review or input
+        </button>
+        <button
+          type="button"
+          onClick={() => setStatusFilter("failed")}
+          aria-pressed={statusFilter === "failed"}
+          className={cn(
+            "flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs transition-colors",
+            statusFilter === "failed"
+              ? "border-red-500/50 bg-red-500/15 text-red-400"
+              : "border-border bg-card text-muted-foreground hover:text-red-400",
+          )}
+        >
+          <AlertTriangle size={12} />
+          {attentionSummary.failed} failed
+        </button>
+        <button
+          type="button"
+          onClick={() => setStatusFilter("active")}
+          aria-pressed={statusFilter === "active"}
+          className={cn(
+            "flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs transition-colors",
+            statusFilter === "active"
+              ? "border-blue-500/50 bg-blue-500/15 text-blue-400"
+              : "border-border bg-card text-muted-foreground hover:text-blue-400",
+          )}
+        >
+          <PlayCircle size={12} />
+          {attentionSummary.active} active
+        </button>
+        {statusFilter !== "all" && (
+          <button
+            type="button"
+            onClick={() => setStatusFilter("all")}
+            className="rounded-full px-2 py-1 text-xs text-muted-foreground hover:text-foreground"
+          >
+            Show all
+          </button>
+        )}
+      </div>
+      <Input
         type="text"
         value={filterQuery}
         onChange={(e) => setFilterQuery(e.target.value)}
         placeholder="Filter projects"
         aria-label="Filter projects"
-        className="w-full max-w-sm rounded-md border border-border bg-background px-3 py-1.5 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring"
+        className="max-w-sm"
       />
       {filteredProjects.length === 0 ? (
         <div className="flex items-center justify-center h-32 text-muted-foreground">
-          <p className="text-sm">No Projects match &quot;{filterQuery.trim()}&quot;</p>
+          <p className="text-sm">
+            {filterQuery.trim()
+              ? <>No Projects match &quot;{filterQuery.trim()}&quot;</>
+              : statusFilter === "respond"
+                ? "No Projects are awaiting review or input"
+                : statusFilter === "failed"
+                  ? "No Projects have failed jobs"
+                  : statusFilter === "active"
+                    ? "No Projects have active jobs"
+                    : "No Projects to show"}
+          </p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
           {filteredProjects.map((project) => (
             <ProjectCard key={project.id} project={project} onOpen={() => openProject(project)} />
           ))}

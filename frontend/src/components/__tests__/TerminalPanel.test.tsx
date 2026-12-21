@@ -4,6 +4,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@xterm/xterm", () => ({
   Terminal: class {
+    options: { fontSize?: number };
+    constructor(options: { fontSize?: number } = {}) { this.options = { ...options }; }
     loadAddon() {}
     open() {}
     focus() {}

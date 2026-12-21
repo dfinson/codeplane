@@ -64,7 +64,7 @@ export function ReviewCommentComposer({
         className="w-full resize-y rounded border border-border bg-card px-2 py-1 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
       />
       {error && (
-        <p role="alert" className="text-[11px] text-red-400">
+        <p role="alert" className="text-[0.75rem] text-red-400">
           {error}
         </p>
       )}

@@ -19,6 +19,10 @@ const STATE_CONFIG: Record<string, { bg: string; text: string; label: string; Ic
 
 const DEFAULT_CFG = { bg: "bg-gray-800/50", text: "text-gray-400", label: "Unknown", Icon: Clock, tip: "Unknown job state" };
 
+export function stateLabel(state: string): string {
+  return (STATE_CONFIG[state] ?? DEFAULT_CFG).label;
+}
+
 export const StateBadge = memo(function StateBadge({ state }: { state: string }) {
   const cfg = STATE_CONFIG[state] ?? DEFAULT_CFG;
   const badge = (

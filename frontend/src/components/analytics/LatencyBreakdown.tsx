@@ -108,7 +108,7 @@ export function LatencyBreakdown({
           return (
             <div
               key={seg.bucket}
-              className="flex items-center gap-1.5 text-[10px]"
+              className="flex items-center gap-1.5 text-[0.6875rem]"
             >
               <div
                 className={`w-2 h-2 rounded-sm ${ACTIVITY_COLORS[seg.bucket] ?? "bg-slate-400"}`}
@@ -129,7 +129,7 @@ export function LatencyBreakdown({
 
       {/* Parallelism indicator */}
       {parallelismRatio > 1.1 && (
-        <div className="text-[10px] text-muted-foreground">
+        <div className="text-[0.6875rem] text-muted-foreground">
           Parallelism ratio:{" "}
           <span className="text-foreground">
             {parallelismRatio.toFixed(2)}x
@@ -146,7 +146,7 @@ export function LatencyBreakdown({
           .map((seg) => (
             <div
               key={seg.bucket}
-              className="flex items-center gap-1 text-[10px] text-muted-foreground"
+              className="flex items-center gap-1 text-[0.6875rem] text-muted-foreground"
             >
               <span>{formatActivityBucket(seg.bucket)} p95:</span>
               <span className="text-foreground tabular-nums">

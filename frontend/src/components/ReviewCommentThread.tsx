@@ -20,7 +20,7 @@ function formatCommentTime(iso: string, now: number = Date.now()): string {
 }
 
 const actionClass =
-  "rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary disabled:opacity-50";
+  "rounded px-1.5 py-0.5 text-[0.75rem] text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary disabled:opacity-50";
 
 interface CommentItemProps {
   comment: ReviewComment;
@@ -53,7 +53,7 @@ function CommentItem({ comment, isRoot, onUpdate, onDelete }: CommentItemProps) 
 
   return (
     <div className="flex flex-col gap-1" data-testid={`review-comment-${comment.id}`}>
-      <div className="flex items-center gap-2 text-[11px]">
+      <div className="flex items-center gap-2 text-[0.75rem]">
         <span className="font-semibold text-foreground">{comment.author}</span>
         <time dateTime={comment.createdAt} title={new Date(comment.createdAt).toLocaleString()} className="text-muted-foreground">
           {formatCommentTime(comment.createdAt)}
@@ -85,7 +85,7 @@ function CommentItem({ comment, isRoot, onUpdate, onDelete }: CommentItemProps) 
           </button>
           {confirmingDelete ? (
             <span className="flex items-center gap-1" role="group" aria-label={`Confirm deleting this ${kind}`}>
-              <span className="text-[11px] text-red-400">
+              <span className="text-[0.75rem] text-red-400">
                 {isRoot ? "Delete this comment and its replies?" : "Delete this reply?"}
               </span>
               <button
@@ -123,7 +123,7 @@ function CommentItem({ comment, isRoot, onUpdate, onDelete }: CommentItemProps) 
         </div>
       )}
       {error && (
-        <p role="alert" className="text-[11px] text-red-400">
+        <p role="alert" className="text-[0.75rem] text-red-400">
           {error}
         </p>
       )}
@@ -180,7 +180,7 @@ export function ReviewCommentThread({ root, replies, outdated, onReply, onUpdate
           type="button"
           aria-expanded={expanded}
           onClick={() => setExpanded(!expanded)}
-          className="flex w-full items-center gap-1.5 text-left text-[11px] text-muted-foreground hover:text-foreground"
+          className="flex w-full items-center gap-1.5 text-left text-[0.75rem] text-muted-foreground hover:text-foreground"
         >
           {expanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
           <CheckCircle2 size={12} className="text-green-400" />
@@ -198,7 +198,7 @@ export function ReviewCommentThread({ root, replies, outdated, onReply, onUpdate
       {(expanded || !root.resolved) && (
         <div className={cn("flex flex-col gap-2", root.resolved && "mt-2")}>
           {outdated && (
-            <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
+            <div className="flex items-center gap-2 text-[0.75rem] text-muted-foreground">
               <span className="rounded border border-amber-500/40 bg-amber-500/15 px-1 font-semibold text-amber-400">Outdated</span>
               <span>Was on {location}</span>
             </div>
@@ -236,7 +236,7 @@ export function ReviewCommentThread({ root, replies, outdated, onReply, onUpdate
             </div>
           )}
           {resolveError && (
-            <p role="alert" className="text-[11px] text-red-400">
+            <p role="alert" className="text-[0.75rem] text-red-400">
               {resolveError}
             </p>
           )}

@@ -105,8 +105,8 @@ export const OrchestrationEventCard = memo(function OrchestrationEventCard({ ent
   return (
     <div data-testid="orchestration-event" data-kind={entry.kind} className={cn("my-1.5 flex items-start gap-2 rounded-md border px-3 py-1.5", tone)}>
       <Icon size={13} className="mt-0.5 shrink-0 opacity-80" aria-hidden="true" />
-      <p className="min-w-0 flex-1 break-words text-[13px] text-foreground/80">{body}</p>
-      <time dateTime={entry.timestamp} className="shrink-0 text-[11px] text-muted-foreground/60">
+      <p className="min-w-0 flex-1 break-words text-[0.8125rem] text-foreground/80">{body}</p>
+      <time dateTime={entry.timestamp} className="shrink-0 text-[0.75rem] text-muted-foreground/60">
         {new Date(entry.timestamp).toLocaleTimeString()}
       </time>
     </div>

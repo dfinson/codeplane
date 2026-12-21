@@ -49,17 +49,17 @@ export const HandoffCard = memo(function HandoffCard({ handoff }: { handoff: Con
       {/* Header */}
       <div className="flex items-center gap-2">
         <Icon size={13} className="shrink-0 opacity-80" />
-        <span className="text-[11px] font-medium uppercase tracking-wide opacity-70">
+        <span className="text-[0.75rem] font-medium uppercase tracking-wide opacity-70">
           Context Handoff
         </span>
-        <span className="text-[11px] text-muted-foreground/60 mx-1">·</span>
-        <span className="text-[12px] text-muted-foreground/80 flex-1 min-w-0 truncate">
+        <span className="text-[0.75rem] text-muted-foreground/60 mx-1">·</span>
+        <span className="text-[0.75rem] text-muted-foreground/80 flex-1 min-w-0 truncate">
           {config.label}
         </span>
       </div>
 
       {/* Summary line */}
-      <p className="text-[13px] text-foreground/70 mt-1.5 pl-[21px] leading-relaxed">
+      <p className="text-[0.8125rem] text-foreground/70 mt-1.5 pl-[21px] leading-relaxed">
         {handoff.summary}
       </p>
 
@@ -67,7 +67,7 @@ export const HandoffCard = memo(function HandoffCard({ handoff }: { handoff: Con
       {handoff.content && (
         <button
           onClick={() => setExpanded((e) => !e)}
-          className="flex items-center gap-1 mt-1.5 text-[11px] text-primary/60 hover:text-primary transition-colors pl-[21px]"
+          className="flex items-center gap-1 mt-1.5 text-[0.75rem] text-primary/60 hover:text-primary transition-colors pl-[21px]"
         >
           {expanded ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
           {expanded ? "Hide brief" : "View full brief"}
@@ -77,7 +77,7 @@ export const HandoffCard = memo(function HandoffCard({ handoff }: { handoff: Con
       {/* Expanded content */}
       {expanded && handoff.content && (
         <div className="mt-2 pt-2 border-t border-border/50 pl-[21px]">
-          <div className="text-[13px] text-foreground/80 leading-relaxed max-h-64 overflow-y-auto">
+          <div className="text-[0.8125rem] text-foreground/80 leading-relaxed max-h-64 overflow-y-auto">
             <AgentMarkdown content={handoff.content} />
           </div>
         </div>

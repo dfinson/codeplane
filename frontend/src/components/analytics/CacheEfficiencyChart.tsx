@@ -57,7 +57,7 @@ export function CacheEfficiencyChart({ data: initialData, period }: { data: Cach
           Cache Efficiency
         </div>
         <div className="flex items-center gap-2">
-          <div className="flex rounded-md border border-border overflow-hidden text-[11px]">
+          <div className="flex rounded-md border border-border overflow-hidden text-[0.75rem]">
             {["phase", "activity"].map((dim) => (
               <button
                 key={dim}

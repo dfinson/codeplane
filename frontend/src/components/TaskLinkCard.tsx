@@ -48,7 +48,7 @@ function DependencyList({ dependencies }: { dependencies: TaskLinkDependencyView
         {visibleDependencies.map((dependency) => (
           <li
             key={dependency.id}
-            className={dependency.resolved ? "text-foreground/80" : "font-mono text-[11px] text-muted-foreground/80"}
+            className={dependency.resolved ? "text-foreground/80" : "font-mono text-[0.75rem] text-muted-foreground/80"}
             title={dependency.resolved ? undefined : dependency.id}
           >
             {dependency.label}
@@ -56,7 +56,7 @@ function DependencyList({ dependencies }: { dependencies: TaskLinkDependencyView
         ))}
       </ul>
       {hiddenCount > 0 && (
-        <details className="text-[11px] text-muted-foreground">
+        <details className="text-[0.75rem] text-muted-foreground">
           <summary className="cursor-pointer list-none hover:text-foreground">
             +{hiddenCount} more blocker{hiddenCount === 1 ? "" : "s"}
           </summary>
@@ -64,7 +64,7 @@ function DependencyList({ dependencies }: { dependencies: TaskLinkDependencyView
             {dependencies.slice(2).map((dependency) => (
               <li
                 key={dependency.id}
-                className={dependency.resolved ? "text-foreground/80" : "font-mono text-[11px] text-muted-foreground/80"}
+                className={dependency.resolved ? "text-foreground/80" : "font-mono text-[0.75rem] text-muted-foreground/80"}
                 title={dependency.resolved ? undefined : dependency.id}
               >
                 {dependency.label}

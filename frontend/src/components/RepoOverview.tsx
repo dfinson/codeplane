@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
 import { sumKnown } from "../lib/currency";
-import { useParams, Link, Navigate } from "react-router-dom";
+import { costLabel } from "../lib/jobCost";
+import { useParams, Link, Navigate, useOutletContext } from "react-router-dom";
+import type { RepoLayoutOutletContext } from "./RepoLayout";
 import {
   Activity, DollarSign,
-  Briefcase, LayoutGrid,
+  Briefcase,
 } from "lucide-react";
 import { toast } from "sonner";
 import { fetchRepoSummary, fetchProject } from "../api/client";
@@ -13,6 +15,7 @@ import { Spinner } from "./ui/spinner";
 import { JobLineage, type LineageJob } from "./JobLineage";
 import { cn } from "../lib/utils";
 import { pathBasename } from "../lib/paths";
+import { timeAgo, formatDateTime } from "../lib/time";
 
 function StatBadge({ icon: Icon, label, value, className }: {
   icon: React.ComponentType<{ size?: string | number; className?: string }>;
@@ -46,27 +49,16 @@ function stateColor(state: string): string {
   }
 }
 
-function formatCost(usd: number | null | undefined): string {
-  if (usd == null) return "Unknown USD";
+function formatCost(usd: number): string {
   if (usd === 0) return "$0.00";
   if (usd < 0.01) return "<$0.01";
   return `$${usd.toFixed(2)}`;
 }
 
-function timeAgo(dateStr: string): string {
-  const diff = Date.now() - new Date(dateStr).getTime();
-  const mins = Math.floor(diff / 60000);
-  if (mins < 1) return "just now";
-  if (mins < 60) return `${mins}m ago`;
-  const hours = Math.floor(mins / 60);
-  if (hours < 24) return `${hours}h ago`;
-  const days = Math.floor(hours / 24);
-  return `${days}d ago`;
-}
-
 /** Stable Project overview aggregated across every member repository. */
 export function RepoOverview() {
   const { projectId } = useParams<{ projectId: string }>();
+  const layoutContext = useOutletContext<RepoLayoutOutletContext | null>();
 
   const [loading, setLoading] = useState(true);
   const [summary, setSummary] = useState<RepoSummaryResponse | null>(null);
@@ -121,6 +113,7 @@ export function RepoOverview() {
                 totalCostUsd: sumKnown(summaries.map(item => item.cost.totalCostUsd)),
                 totalJobs: summaries.reduce((total, item) => total + item.cost.totalJobs, 0),
                 totalTokens: summaries.reduce((total, item) => total + item.cost.totalTokens, 0),
+                costUsage: summaries.flatMap((item) => item.cost.costUsage ?? []),
               },
             });
             if (failures > 0) toast.error(`${failures} repository summaries could not be loaded`);
@@ -161,21 +154,19 @@ export function RepoOverview() {
     );
   }
 
+  const projectUrl = `/projects/id/${encodeURIComponent(project.id)}`;
+  const layoutRepo = layoutContext?.tabRepoPath;
+  const linkRepo = layoutRepo && project.repoPaths.includes(layoutRepo) ? layoutRepo : project.repoPaths[0];
+  const jobsUrl = linkRepo ? `${projectUrl}/repos/${encodeURIComponent(linkRepo)}/jobs` : `${projectUrl}/board`;
+  const costUrl = linkRepo ? `${projectUrl}/repos/${encodeURIComponent(linkRepo)}/cost` : `${projectUrl}/settings`;
+  const knownCost = summary?.cost.totalCostUsd;
+  const costText = summary
+    ? costLabel(knownCost == null ? null : formatCost(knownCost), summary.cost.costUsage, { allRoles: true })
+    : null;
+
   return (
-    <div className="max-w-4xl mx-auto space-y-5">
-      {/* Header */}
+    <div className="space-y-5">
       <div className="space-y-1">
-        <div className="flex items-center justify-between gap-3">
-          <h1 className="text-xl font-semibold text-foreground">{project.name}</h1>
-          <p className="text-xs text-muted-foreground">{project.repoPaths.length} member repositories</p>
-          <Link
-            to={`/projects/id/${encodeURIComponent(project.id)}/board`}
-            className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground transition-colors shrink-0"
-          >
-            <LayoutGrid size={12} />
-            Board
-          </Link>
-        </div>
         {summary && (
           <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
             {summary.activeJobCount > 0 && (
@@ -184,12 +175,16 @@ export function RepoOverview() {
                 {summary.activeJobCount} active
               </span>
             )}
-            {failedRepoCount > 0 && <span className="text-amber-500">{failedRepoCount} unavailable</span>}
+            {failedRepoCount > 0 && (
+              <Link to={`${projectUrl}/settings`} className="text-amber-500 hover:underline">
+                {failedRepoCount} unavailable
+              </Link>
+            )}
           </div>
         )}
-        <div className="flex flex-wrap gap-1.5 pt-2">
+        <div className="flex flex-wrap gap-1.5">
           {project.repoPaths.map((path) => (
-            <span key={path} className="rounded-full bg-muted px-2 py-0.5 text-[10px] font-mono">{pathBasename(path) || path}</span>
+            <span key={path} className="rounded-full bg-muted px-2 py-0.5 text-xs font-mono">{pathBasename(path) || path}</span>
           ))}
         </div>
       </div>
@@ -198,7 +193,7 @@ export function RepoOverview() {
         <div className="rounded-lg border border-border bg-card p-8 text-center text-sm text-muted-foreground">
           <p>This project has no repositories. Add one in Project settings.</p>
           <Link
-            to={`/projects/id/${encodeURIComponent(project.id)}/settings`}
+            to={`${projectUrl}/settings`}
             className="mt-3 inline-flex text-xs text-primary hover:underline"
           >
             Open Project settings
@@ -215,14 +210,19 @@ export function RepoOverview() {
               Recent Jobs
             </span>
             <Link
-              to={`/projects/id/${encodeURIComponent(project.id)}/board`}
+              to={jobsUrl}
               className="text-xs text-muted-foreground hover:text-foreground transition-colors"
             >
               View all →
             </Link>
           </div>
           {summary.recentJobs.length === 0 ? (
-            <p className="text-xs text-muted-foreground py-3 text-center">No jobs yet</p>
+            <div className="py-3 text-center text-xs text-muted-foreground">
+              <p>No jobs yet</p>
+              <Link to={`${projectUrl}/board`} className="mt-1 inline-flex text-primary hover:underline">
+                Plan work on the Board
+              </Link>
+            </div>
           ) : (
             <div className="space-y-1">
               {summary.recentJobs.map((job) => (
@@ -242,17 +242,16 @@ export function RepoOverview() {
                     <span className="block truncate">{job.title || job.id.slice(0, 8)}</span>
                     <JobLineage jobId={job.id} parentJobId={job.parentJobId} related={lineageJobs} />
                   </span>
-                  <span className={cn("text-[10px]", stateColor(job.state))}>
+                  <span className={cn("text-xs", stateColor(job.state))}>
                     {job.state}
                   </span>
-                  {job.totalCostUsd != null && (job.totalCostUsd ?? -1) > 0 && (
-                    <span className="text-[10px] text-muted-foreground">
-                      {formatCost(job.totalCostUsd)}
-                    </span>
-                  )}
-                  <span className="text-[10px] text-muted-foreground/60">
+                  {(() => {
+                    const label = costLabel(job.totalCostUsd != null && job.totalCostUsd > 0 ? formatCost(job.totalCostUsd) : null, job.costUsage);
+                    return label ? <span className="text-xs text-muted-foreground">{label}</span> : null;
+                  })()}
+                  <time dateTime={job.createdAt} title={formatDateTime(job.createdAt)} className="text-xs text-muted-foreground">
                     {timeAgo(job.createdAt)}
-                  </span>
+                  </time>
                 </Link>
               ))}
             </div>
@@ -266,16 +265,23 @@ export function RepoOverview() {
               <DollarSign size={14} className="text-muted-foreground" />
               Cost (7d)
             </span>
-            <span className="text-xs text-muted-foreground">Select a repository above for details</span>
+            <span className="text-xs text-muted-foreground">All repositories</span>
           </div>
           <div className="space-y-2">
-            <div className="text-2xl font-bold text-foreground">
-              {formatCost(summary.cost.totalCostUsd)}
-            </div>
+            {costText == null ? (
+              <p className="text-sm text-muted-foreground">
+                {summary.cost.totalJobs === 0 ? "No spend in the last 7 days" : "No cost reported for these jobs"}
+              </p>
+            ) : (
+              <div className="text-2xl font-bold text-foreground">{costText}</div>
+            )}
             <div className="flex items-center gap-4">
               <StatBadge icon={Briefcase} label="Jobs" value={summary.cost.totalJobs} />
               <StatBadge icon={Activity} label="Tokens" value={summary.cost.totalTokens.toLocaleString()} />
             </div>
+            <Link to={costUrl} className="inline-flex text-xs text-muted-foreground hover:text-foreground transition-colors">
+              {linkRepo && project.repoPaths.length > 1 ? `View ${pathBasename(linkRepo)} cost →` : "View cost →"}
+            </Link>
           </div>
         </div>
 

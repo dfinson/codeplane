@@ -1,21 +1,25 @@
 import { useEffect, useState, useCallback } from "react";
 import { Link, Navigate, Outlet, useLocation, useNavigate, useParams } from "react-router-dom";
-import { FolderGit2, ChevronLeft, ChevronRight } from "lucide-react";
+import { FolderGit2, ChevronLeft, ChevronRight, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { fetchProjects } from "../api/client";
 import type { ProjectResponse } from "../api/types";
 import { cn } from "../lib/utils";
 import { Spinner } from "./ui/spinner";
-import { Button } from "./ui/button";
 import { matchesNameFilter } from "../lib/nameFilter";
 import { ProjectsOverview } from "./ProjectsOverview";
 import { ViewTabBar, type ViewTabBarItem } from "./ViewTabBar";
 import { pathBasename } from "../lib/paths";
 import { useIsMobile } from "../hooks/useIsMobile";
+import { CreateProjectDialog } from "./CreateProjectDialog";
+import { Input } from "./ui/input";
+import { selectClassName } from "./ui/select";
 
 export interface RepoLayoutOutletContext {
   onProjectUpdated: (project: ProjectResponse) => void;
   onProjectCreated: (project: ProjectResponse) => void;
+  /** Repository the Jobs and Cost tabs open, so in-page links agree with them. */
+  tabRepoPath?: string;
 }
 
 export function RepoLayout() {
@@ -30,6 +34,7 @@ export function RepoLayout() {
   const [loadFailed, setLoadFailed] = useState(false);
   const [selectedRepoPath, setSelectedRepoPath] = useState<string | undefined>(undefined);
   const [expandedProjectRepoListId, setExpandedProjectRepoListId] = useState<string | null>(null);
+  const [createOpen, setCreateOpen] = useState(false);
 
   useEffect(() => {
     if (isNarrow) setCollapsed(true);
@@ -63,45 +68,39 @@ export function RepoLayout() {
   const filteredProjects = projects.filter((project) => matchesNameFilter(project.name, filterQuery));
   const activeProject = projects.find((project) => project.id === projectId);
   const projectUrl = projectId ? `/projects/id/${encodeURIComponent(projectId)}` : "";
+  const projectRepoPaths = activeProject?.repoPaths ?? [];
+  const rememberedRepoPath = selectedRepoPath && projectRepoPaths.includes(selectedRepoPath)
+    ? selectedRepoPath
+    : undefined;
+  // Jobs and Cost are repository-scoped routes. The tab opens the repository in
+  // the URL, else the last one visited in this Project, else the first member.
+  const tabRepoPath = repoPath ?? rememberedRepoPath ?? projectRepoPaths[0];
+  const noReposTip = "Add a repository in Settings to view Jobs and Cost.";
   const projectTabs: ViewTabBarItem[] = [
     { id: "overview", label: "Overview" },
     { id: "board", label: "Board" },
     { id: "chats", label: "Chats" },
+    { id: "jobs", label: "Jobs", disabled: !tabRepoPath, disabledTip: noReposTip },
+    { id: "cost", label: "Cost", disabled: !tabRepoPath, disabledTip: noReposTip },
     { id: "settings", label: "Settings" },
   ];
-  const displayedRepoPath = selectedRepoPath ?? (activeProject?.repoPaths.length === 1 ? activeProject.repoPaths[0] : undefined);
-  const repoScopedUrl = displayedRepoPath
-    ? `${projectUrl}/repos/${encodeURIComponent(displayedRepoPath)}`
-    : null;
-  const repoView = location.pathname.match(/\/(jobs|cost|settings)$/)?.[1] ?? "jobs";
-  const activeRepoView = location.pathname.includes("/repos/") ? repoView : "";
-  const activeProjectTab = location.pathname === projectUrl
+  const pathname = location.pathname;
+  const repoView = pathname.match(/\/repos\/[^/]+\/(jobs|cost|settings)$/)?.[1];
+  const activeProjectTab = pathname === projectUrl
     ? "overview"
-    : location.pathname.startsWith(`${projectUrl}/board`)
+    : pathname.startsWith(`${projectUrl}/board`)
       ? "board"
-      : location.pathname.startsWith(`${projectUrl}/chats`)
+      : pathname.startsWith(`${projectUrl}/chats`)
         ? "chats"
-        : location.pathname.startsWith(`${projectUrl}/settings`)
+        : pathname.startsWith(`${projectUrl}/settings`)
           ? "settings"
-          : "";
-  const repoTabs: ViewTabBarItem[] = (["jobs", "cost"] as const).map((view) => ({
-    id: view,
-    label: view === "jobs" ? "Jobs" : view.charAt(0).toUpperCase() + view.slice(1),
-    disabled: !repoScopedUrl,
-    disabledTip: "Select a repository above to view Jobs and Cost.",
-  }));
+          : repoView ?? "";
+  const isChatRoute = Boolean(projectId) && pathname.startsWith(`${projectUrl}/chats`);
+  const showRepoSelect = Boolean(repoPath) && projectRepoPaths.length > 1 && (repoView === "jobs" || repoView === "cost");
 
   useEffect(() => {
-    if (repoPath) {
-      setSelectedRepoPath(repoPath);
-      return;
-    }
-    if (activeProject?.repoPaths.length === 1) {
-      setSelectedRepoPath(activeProject.repoPaths[0]);
-      return;
-    }
-    setSelectedRepoPath(undefined);
-  }, [activeProject, repoPath]);
+    if (repoPath) setSelectedRepoPath(repoPath);
+  }, [repoPath]);
 
   if (!loading && activeProject && repoPath && !activeProject.repoPaths.includes(repoPath)) {
     return <Navigate to={`${projectUrl}/board`} replace />;
@@ -116,35 +115,41 @@ export function RepoLayout() {
       {/* Sidebar */}
       <aside
         className={cn(
-          "shrink-0 border-r border-border bg-card flex flex-col transition-all duration-200",
+          "hidden md:flex shrink-0 border-r border-border bg-card flex-col transition-all duration-200",
           collapsed ? "w-12" : "w-56",
         )}
       >
         <div className="flex items-center justify-between px-3 py-3 border-b border-border">
           {!collapsed && (
-            <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+            <Link to="/projects" className="text-sm font-semibold text-foreground hover:text-primary">
               Projects
-            </span>
+            </Link>
           )}
-          <button
-            onClick={() => setCollapsed(!collapsed)}
-            className="p-1 rounded hover:bg-accent text-muted-foreground hover:text-foreground transition-colors"
-            aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-          >
-            {collapsed ? <ChevronRight size={14} /> : <ChevronLeft size={14} />}
-          </button>
+          <div className={cn("flex items-center gap-1", collapsed && "flex-col")}>
+            <button type="button" onClick={() => setCreateOpen(true)} aria-label="New Project"
+              title="New Project" className="p-1 rounded hover:bg-accent text-muted-foreground hover:text-foreground">
+              <Plus size={16} />
+            </button>
+            <button
+              onClick={() => setCollapsed(!collapsed)}
+              className="p-1 rounded hover:bg-accent text-muted-foreground hover:text-foreground transition-colors"
+              aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+            >
+              {collapsed ? <ChevronRight size={14} /> : <ChevronLeft size={14} />}
+            </button>
+          </div>
         </div>
 
         <nav className="flex-1 overflow-y-auto py-1" aria-label="Project list">
-          {!collapsed && !loading && projects.length > 0 && (
+          {!collapsed && !loading && projects.length > 0 && projectId && (
             <div className="px-2 pb-2">
-              <input
+              <Input
                 type="text"
                 value={filterQuery}
                 onChange={(e) => setFilterQuery(e.target.value)}
                 placeholder="Filter projects"
                 aria-label="Filter projects"
-                className="w-full rounded-md border border-border bg-background px-2 py-1 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring"
+                className="h-8"
               />
             </div>
           )}
@@ -168,8 +173,9 @@ export function RepoLayout() {
                 <div key={project.id} className="px-1 py-0.5">
                   <div className="flex items-center gap-2">
                     <Link
-                      to={`/projects/id/${encodeURIComponent(project.id)}/board`}
+                      to={`/projects/id/${encodeURIComponent(project.id)}`}
                       title={project.repoPaths.join(", ")}
+                      aria-label={collapsed ? project.name : undefined}
                       className={cn(
                         "flex flex-1 items-center gap-2 rounded-md px-2 py-2 text-sm transition-colors",
                         project.id === projectId
@@ -182,7 +188,7 @@ export function RepoLayout() {
                         <>
                           <span className="flex-1 truncate">{project.name}</span>
                           {project.repoPaths.length > 1 && (
-                            <span className="text-[10px] text-muted-foreground shrink-0">
+                            <span className="text-[0.6875rem] text-muted-foreground shrink-0">
                               {project.repoPaths.length} repos
                             </span>
                           )}
@@ -203,7 +209,7 @@ export function RepoLayout() {
                     )}
                   </div>
                   {!collapsed && repoListExpanded && project.repoPaths.length > 0 && (
-                    <ul id={repoDisclosureId} className="mt-1 ml-6 space-y-1 text-[11px] text-muted-foreground">
+                    <ul id={repoDisclosureId} className="mt-1 ml-6 space-y-1 text-[0.75rem] text-muted-foreground">
                       {project.repoPaths.map((path) => (
                         <li key={path}>{pathBasename(path) || path}</li>
                       ))}
@@ -218,75 +224,53 @@ export function RepoLayout() {
       </aside>
 
       {/* Main content area */}
-      <div className="flex-1 min-w-0 overflow-y-auto p-4 md:p-6">
+      <div className={cn(
+        "flex-1 min-w-0 md:pl-6",
+        isChatRoute ? "flex flex-col min-h-0 overflow-y-auto" : "overflow-y-auto",
+      )}>
         {!projectId ? <ProjectsOverview /> : (
-          <>
+          <div className={cn("mx-auto w-full max-w-screen-2xl", isChatRoute && "flex flex-1 min-h-0 flex-col")}>
             {activeProject && (
-              <div className="max-w-4xl mx-auto mb-5">
-                <div className="flex items-baseline justify-between gap-3 mb-3">
-                  <div>
-                    <h1 className="text-xl font-semibold">{activeProject.name}</h1>
-                    <p className="text-xs text-muted-foreground">
-                      {activeProject.repoPaths.length} {activeProject.repoPaths.length === 1 ? "repository" : "repositories"} in this Project
-                    </p>
-                  </div>
-                  <Button variant="ghost" size="sm" onClick={() => navigate(`${projectUrl}/settings`)}>Project settings</Button>
+              <div className="mb-5 shrink-0">
+                <div className="mb-3">
+                  <h1 className="text-xl font-semibold">{activeProject.name}</h1>
+                  <p className="text-xs text-muted-foreground">
+                    {projectRepoPaths.length} {projectRepoPaths.length === 1 ? "repository" : "repositories"}
+                  </p>
                 </div>
-                <ViewTabBar
-                  activeTab={activeProjectTab}
-                  onTabChange={(tab) => {
-                    const destination = tab === "overview"
-                      ? projectUrl
-                      : `${projectUrl}/${tab}`;
-                    navigate(destination);
-                  }}
-                  items={projectTabs}
-                  variant="inline"
-                  mobileBehavior="visible"
-                  className="gap-0"
-                  ariaLabel="Project navigation"
-                />
-                <div className="mt-3 flex flex-wrap items-center gap-2">
-                  <label htmlFor="project-repository" className="text-xs text-muted-foreground">
-                    Repository
-                  </label>
-                  <select
-                    id="project-repository"
-                    value={displayedRepoPath ?? ""}
-                    onChange={(event) => {
-                      const selectedRepo = event.target.value;
-                      if (!selectedRepo) {
-                        setSelectedRepoPath(undefined);
+                <div className="flex flex-wrap items-center gap-2">
+                  <ViewTabBar
+                    activeTab={activeProjectTab}
+                    onTabChange={(tab) => {
+                      if (tab === "jobs" || tab === "cost") {
+                        if (tabRepoPath) navigate(`${projectUrl}/repos/${encodeURIComponent(tabRepoPath)}/${tab}`);
                         return;
                       }
-                      setSelectedRepoPath(selectedRepo);
-                      navigate(`${projectUrl}/repos/${encodeURIComponent(selectedRepo)}/${repoView}`);
+                      navigate(tab === "overview" ? projectUrl : `${projectUrl}/${tab}`);
                     }}
-                    className="h-8 min-w-48 rounded-md border border-border bg-background px-2 text-xs"
-                  >
-                    {activeProject.repoPaths.length > 1 && <option value="">Select a repository...</option>}
-                    {activeProject.repoPaths.map((path) => (
-                      <option key={path} value={path}>{pathBasename(path) || path}</option>
-                    ))}
-                  </select>
-                  <div className="flex-1 min-w-0">
-                    <ViewTabBar
-                      activeTab={repoScopedUrl ? activeRepoView : ""}
-                      onTabChange={(tab) => {
-                        if (repoScopedUrl) navigate(`${repoScopedUrl}/${tab}`);
+                    items={projectTabs}
+                    variant="inline"
+                    mobileBehavior="visible"
+                    className="w-fit max-w-full gap-1 rounded-lg border-0 bg-muted/50 p-1"
+                    itemClassName="rounded-md border-0 mb-0 px-3 py-2 aria-[current=page]:bg-background aria-[current=page]:shadow-sm"
+                    ariaLabel="Project navigation"
+                  />
+                  {showRepoSelect && repoPath && (
+                    <select
+                      aria-label="Repository"
+                      value={repoPath}
+                      onChange={(event) => {
+                        const selectedRepo = event.target.value;
+                        setSelectedRepoPath(selectedRepo);
+                        navigate(`${projectUrl}/repos/${encodeURIComponent(selectedRepo)}/${repoView}`);
                       }}
-                      items={repoTabs}
-                      variant="inline"
-                      mobileBehavior="visible"
-                      className="gap-0"
-                      ariaLabel="Repository navigation"
-                    />
-                    {!repoScopedUrl && (
-                      <span className="mt-2 block text-xs text-muted-foreground">
-                        Select a repository above to view Jobs and Cost.
-                      </span>
-                    )}
-                  </div>
+                      className={cn(selectClassName, "w-full sm:w-auto sm:min-w-48")}
+                    >
+                      {projectRepoPaths.map((path) => (
+                        <option key={path} value={path}>{pathBasename(path) || path}</option>
+                      ))}
+                    </select>
+                  )}
                 </div>
               </div>
             )}
@@ -297,11 +281,22 @@ export function RepoLayout() {
                 Project navigation could not be loaded.
               </div>
             ) : (
-              <Outlet context={{ onProjectUpdated, onProjectCreated } satisfies RepoLayoutOutletContext} />
+              <div className={cn(isChatRoute && "flex-1 min-h-0")}>
+                <Outlet context={{ onProjectUpdated, onProjectCreated, tabRepoPath } satisfies RepoLayoutOutletContext} />
+              </div>
             )}
-          </>
+          </div>
         )}
       </div>
+      <CreateProjectDialog
+        open={createOpen}
+        onClose={() => setCreateOpen(false)}
+        onCreated={(project) => {
+          onProjectCreated(project);
+          setCreateOpen(false);
+          navigate(`/projects/id/${encodeURIComponent(project.id)}`);
+        }}
+      />
     </div>
   );
 }

@@ -31,7 +31,8 @@ describe("currency provenance analytics", () => {
   it("shows native units and estimates separately without inventing measured zero USD", () => {
     const data = { ...scorecard(null), estimatedCostUsd: 0.12 };
     const { container } = render(<BudgetCard scorecard={data} />);
-    expect(screen.getByText("Unknown USD")).toBeInTheDocument();
+    expect(screen.getAllByText("2.31 Copilot cost units")).toHaveLength(2);
+    expect(screen.queryByText("\u2014")).not.toBeInTheDocument();
     expect(screen.getByText("copilot primary cost units: 2.31")).toBeInTheDocument();
     expect(screen.getByText(/Estimated API-equivalent cost: \$0.12/)).toBeInTheDocument();
     expect(container.textContent).not.toContain("$2.31");
@@ -42,7 +43,8 @@ describe("currency provenance analytics", () => {
     const { container } = render(<BudgetCard scorecard={scorecard(cost)} />);
     expect(screen.getAllByText(`$${cost.toFixed(2)}`).length).toBeGreaterThan(0);
     expect(container.textContent).not.toContain("$2.31");
-    expect(screen.queryByText("Unknown USD")).not.toBeInTheDocument();
+    expect(screen.getByText(`$${cost.toFixed(2)} + 2.31 Copilot cost units`)).toBeInTheDocument();
+    expect(screen.queryByText("\u2014")).not.toBeInTheDocument();
   });
 
   it("retains producer roles rather than combining native usage into a dollar total", () => {
@@ -56,7 +58,7 @@ describe("currency provenance analytics", () => {
     const { container } = render(<SidecarSessionsSection sessions={[
       { sessionKind: "preflight", totalCostUsd: null, inputTokens: 10, outputTokens: 5, llmCallCount: 1, toolCallCount: 0 },
     ]} />);
-    expect(container.textContent).toContain("Unknown USD");
+    expect(container.textContent).toContain("\u2014");
     expect(container.textContent).not.toContain("$0");
   });
 
@@ -74,11 +76,31 @@ describe("currency provenance analytics", () => {
       totalTokens: 10, toolCalls: 1, avgDurationMs: 1, premiumRequests: 0,
     }]} />);
     if (cost == null) {
-      expect(screen.getAllByText("Unknown USD")).toHaveLength(2);
+      expect(screen.getAllByText("\u2014")).toHaveLength(2);
       expect(container.textContent).not.toContain("$0.00");
     } else {
       expect(screen.getAllByText("$0.00")).toHaveLength(2);
     }
+  });
+
+  it("shows premium requests instead of a dash when a repository has no verified USD", () => {
+    const premium = (amount: string, role: "primary" | "scout"): UsageAmount => ({
+      amount, unit: "premium_requests", producer: "copilot", model: "m", job_id: `j-${role}`,
+      execution_epoch: "e", role, source: "summary", verified: false, currency: null,
+    });
+    const { container } = render(<RepoBreakdown repos={[{
+      repo: "/fixture", jobCount: 4, succeeded: 4, failed: 0, totalCostUsd: null,
+      totalTokens: 10, toolCalls: 1, avgDurationMs: 1, premiumRequests: 6,
+      costUsage: [premium("5", "primary"), premium("1", "scout")],
+    }, {
+      repo: "/single", jobCount: 1, succeeded: 1, failed: 0, totalCostUsd: null,
+      totalTokens: 10, toolCalls: 1, avgDurationMs: 1, premiumRequests: 1,
+      costUsage: [premium("1", "primary")],
+    }]} />);
+    expect(screen.getByText("6 premium requests")).toBeInTheDocument();
+    expect(screen.getByText("1.50 premium requests")).toBeInTheDocument();
+    expect(screen.getAllByText("1 premium request")).toHaveLength(2);
+    expect(container.textContent).not.toContain("Unknown USD");
   });
 
   it("does not describe unknown motivation cost as a zero percent share", () => {

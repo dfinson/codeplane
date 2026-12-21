@@ -68,7 +68,8 @@ describe("RepoSettings", () => {
           </Routes>
         </MemoryRouter>,
       );
-      await screen.findByText("Project Settings");
+      await screen.findByText("Project configuration");
+      expect(screen.queryByRole("heading", { level: 1 })).not.toBeInTheDocument();
       expect(screen.queryByRole("option", { name: "Inference only" })).not.toBeInTheDocument();
       if (provider) {
         expect(screen.getByLabelText("Select tracker credential")).toHaveValue("tracker-1");
@@ -156,7 +157,7 @@ describe("RepoSettings", () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByText("Project Settings")).toBeInTheDocument();
+      expect(screen.getByText("Project configuration")).toBeInTheDocument();
     });
 
     expect(screen.getByText("Integrations & board sync")).toBeInTheDocument();
@@ -236,11 +237,12 @@ describe("RepoSettings", () => {
       </MemoryRouter>,
     );
 
-    expect(await screen.findByText("Alpha project")).toBeInTheDocument();
+    expect(await screen.findByDisplayValue("Alpha project")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("link", { name: "Open missing Project" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent("Unable to load Project settings");
-    expect(screen.queryByText("Alpha project")).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { level: 1 })).not.toBeInTheDocument();
+    expect(screen.queryByDisplayValue("Alpha project")).not.toBeInTheDocument();
   });
 
   it("ignores a stale Project response after navigating to another Project", async () => {
@@ -284,7 +286,7 @@ describe("RepoSettings", () => {
     );
 
     fireEvent.click(screen.getByRole("link", { name: "Open current Project" }));
-    expect(await screen.findByText("Current project")).toBeInTheDocument();
+    expect(await screen.findByDisplayValue("Current project")).toBeInTheDocument();
 
     resolveFirst({
       id: "project-1",
@@ -295,8 +297,8 @@ describe("RepoSettings", () => {
     } as ProjectResponse);
 
     await waitFor(() => expect(fetchProject).toHaveBeenCalledTimes(2));
-    expect(screen.getByText("Current project")).toBeInTheDocument();
-    expect(screen.queryByText("Stale project")).not.toBeInTheDocument();
+    expect(screen.getByDisplayValue("Current project")).toBeInTheDocument();
+    expect(screen.queryByDisplayValue("Stale project")).not.toBeInTheDocument();
 
     fireEvent.change(screen.getByDisplayValue("Current project"), {
       target: { value: "Current project updated" },

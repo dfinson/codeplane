@@ -35,6 +35,9 @@ vi.mock("./components/RepoLayout", () => ({
 vi.mock("./components/RepoBoard", () => ({
   RepoBoard: () => <div data-testid="repo-board">RepoBoard</div>,
 }));
+vi.mock("./components/DashboardScreen", () => ({
+  DashboardScreen: () => <div data-testid="dashboard">Dashboard</div>,
+}));
 
 import { fetchProjects } from "./api/client";
 
@@ -87,9 +90,9 @@ describe("App", () => {
     expect(screen.getByText("Reconnecting\u2026")).toBeInTheDocument();
   });
 
-  it("routes / to /projects", async () => {
+  it("routes / to the jobs dashboard", async () => {
     await renderApp("/");
-    await waitFor(() => expect(screen.getByTestId("repo-layout")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByTestId("dashboard")).toBeInTheDocument());
   });
 
   it("routes /jobs/new to JobCreationScreen", async () => {
@@ -120,7 +123,7 @@ describe("App", () => {
   it("renders a not-found page for unknown routes", async () => {
     await renderApp("/no-such-page");
     expect(await screen.findByRole("heading", { name: "Page not found" })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Go to Projects" })).toHaveAttribute("href", "/projects");
+    expect(screen.getByRole("link", { name: "Go to Jobs" })).toHaveAttribute("href", "/");
   });
 
   it("redirects a legacy repository path containing a percent sign without decoding twice", async () => {

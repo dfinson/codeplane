@@ -51,7 +51,7 @@ export function DirectoryField({ label, value, onChange }: DirectoryFieldProps) 
         <FolderOpen size={12} />
         <span className="truncate font-mono">{browseCurrent || value || "~"}</span>
       </div>
-      {value && <p className="text-[11px] text-muted-foreground">Selected: <span className="font-mono">{value}</span></p>}
+      {value && <p className="text-[0.75rem] text-muted-foreground">Selected: <span className="font-mono">{value}</span></p>}
       {browseError && (
         <div className="flex items-center justify-between gap-2 text-xs text-red-500">
           <p>{browseError}</p>
@@ -93,7 +93,7 @@ export function DirectoryField({ label, value, onChange }: DirectoryFieldProps) 
               </button>
               <div className="flex items-center gap-1.5 shrink-0">
                 {item.isGitRepo && (
-                  <span className="flex items-center gap-1 text-[10px] text-green-500">
+                  <span className="flex items-center gap-1 text-[0.6875rem] text-green-500">
                     <GitBranch size={10} /> git
                   </span>
                 )}

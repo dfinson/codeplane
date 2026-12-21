@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { useStore } from "../../store";
 import type { JobSummary } from "../../store";
@@ -189,7 +189,7 @@ describe("JobDetailScreen", () => {
     expect(screen.queryByText("Couldn't load this job")).not.toBeInTheDocument();
   });
 
-  it("shows an unavailable-project breadcrumb for legacy jobs without projectId", async () => {
+  it("notes an unavailable project for legacy jobs without projectId", async () => {
     useStore.setState({ jobs: { "job-1": makeJob({ projectId: null }) } });
     vi.mocked(fetchJob).mockResolvedValueOnce(makeJob({ projectId: null }) as any);
 
@@ -202,10 +202,12 @@ describe("JobDetailScreen", () => {
     );
 
     expect(await screen.findByText("Original project is unavailable")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Projects" })).toHaveAttribute("href", "/projects");
+    const breadcrumb = screen.getByRole("navigation", { name: "Breadcrumb" });
+    expect(breadcrumb).toHaveTextContent("Original project is unavailable");
+    expect(within(breadcrumb).queryByRole("link")).not.toBeInTheDocument();
   });
 
-  it("renders Project, repository, Task, and Job breadcrumbs with deep links", async () => {
+  it("links the job's Project, repository and Task from the header card", async () => {
     useStore.setState({ jobs: { "job-1": makeJob() } });
     vi.mocked(fetchJob).mockResolvedValueOnce(makeJob() as any);
     vi.mocked(fetchProject).mockResolvedValueOnce({
@@ -249,6 +251,28 @@ describe("JobDetailScreen", () => {
     useStore.setState({ jobs: { "job-1": makeJob({ parentJobId: "parent-1" }) } });
     vi.mocked(fetchJob).mockImplementation(async (id: string) =>
       (id === "parent-1" ? makeJob({ id: "parent-1", title: "Plan the migration" }) : makeJob({ parentJobId: "parent-1" })) as any,
+    );
+
+    render(
+      <MemoryRouter initialEntries={["/jobs/job-1"]}>
+        <Routes>
+          <Route path="/jobs/:jobId" element={<JobDetailScreen />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByRole("link", { name: "Parent job: Plan the migration" })).toHaveAttribute(
+      "href",
+      "/jobs/parent-1",
+    );
+  });
+
+  it("keeps the parent job link on the collapsed header of an active job", async () => {
+    useStore.setState({ jobs: { "job-1": makeJob({ state: "preparing", resolution: null, parentJobId: "parent-1" }) } });
+    vi.mocked(fetchJob).mockImplementation(async (id: string) =>
+      (id === "parent-1"
+        ? makeJob({ id: "parent-1", title: "Plan the migration" })
+        : makeJob({ state: "preparing", resolution: null, parentJobId: "parent-1" })) as any,
     );
 
     render(

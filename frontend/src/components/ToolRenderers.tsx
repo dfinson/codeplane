@@ -64,10 +64,10 @@ export function trimWorktreePaths(text: string, worktreeRoot?: string | null): s
 
 export function TruncatedPayload({ content, maxLength = 500 }: { content: string; maxLength?: number }) {
   const [expanded, setExpanded] = useState(false);
-  if (!content || content.length <= maxLength) return <pre className="text-[13px] sm:text-xs whitespace-pre-wrap break-all">{content}</pre>;
+  if (!content || content.length <= maxLength) return <pre className="text-[0.8125rem] sm:text-xs whitespace-pre-wrap break-all">{content}</pre>;
   return (
     <div>
-      <pre className="text-[13px] sm:text-xs whitespace-pre-wrap break-all">
+      <pre className="text-[0.8125rem] sm:text-xs whitespace-pre-wrap break-all">
         {expanded ? content : content.slice(0, maxLength) + "…"}
       </pre>
       <button
@@ -129,7 +129,7 @@ export function StructuredToolContent({ entry }: { entry: TranscriptEntry }) {
       return (
         <div className="font-mono text-xs">
           {description && (
-            <div className="px-3 py-1 text-muted-foreground border-b border-border/30 text-[11px]">
+            <div className="px-3 py-1 text-muted-foreground border-b border-border/30 text-[0.75rem]">
               {description}
             </div>
           )}
@@ -191,7 +191,7 @@ export function StructuredToolContent({ entry }: { entry: TranscriptEntry }) {
             </span>
           </div>
           {typeof oldStr === "string" && typeof newStr === "string" && (
-            <div className="mt-1.5 font-mono text-[11px] leading-relaxed pl-5">
+            <div className="mt-1.5 font-mono text-[0.75rem] leading-relaxed pl-5">
               <div className="text-red-400/80">- {oldStr.slice(0, 80)}{oldStr.length > 80 ? "…" : ""}</div>
               <div className="text-green-400/80">+ {newStr.slice(0, 80)}{newStr.length > 80 ? "…" : ""}</div>
             </div>
@@ -227,9 +227,9 @@ export function StructuredToolContent({ entry }: { entry: TranscriptEntry }) {
             const newStr = (e.new_string ?? e.new_str ?? e.newString) as string | undefined;
             return (
               <div key={i} className="mt-1.5 pl-5">
-                {paths.length > 1 && <div className="text-muted-foreground/60 font-mono text-[10px]" title={rawPath}>{p}</div>}
+                {paths.length > 1 && <div className="text-muted-foreground/60 font-mono text-[0.6875rem]" title={rawPath}>{p}</div>}
                 {typeof oldStr === "string" && typeof newStr === "string" && (
-                  <div className="font-mono text-[11px] leading-relaxed">
+                  <div className="font-mono text-[0.75rem] leading-relaxed">
                     <div className="text-red-400/80">- {oldStr.slice(0, 80)}{oldStr.length > 80 ? "…" : ""}</div>
                     <div className="text-green-400/80">+ {newStr.slice(0, 80)}{newStr.length > 80 ? "…" : ""}</div>
                   </div>
@@ -238,7 +238,7 @@ export function StructuredToolContent({ entry }: { entry: TranscriptEntry }) {
             );
           })}
           {edits.length > 3 && (
-            <div className="mt-1 pl-5 text-muted-foreground/60 text-[10px]">
+            <div className="mt-1 pl-5 text-muted-foreground/60 text-[0.6875rem]">
               +{edits.length - 3} more edit{edits.length - 3 !== 1 ? "s" : ""}
             </div>
           )}
@@ -415,7 +415,7 @@ export function hasStructuredRenderer(toolName?: string): boolean {
 
 export function ToolDetail({ entry }: { entry: TranscriptEntry }) {
   return (
-    <div className="ml-0 mt-1 mb-2 rounded border border-border/40 bg-muted/20 text-[13px] sm:text-xs overflow-hidden">
+    <div className="ml-0 mt-1 mb-2 rounded border border-border/40 bg-muted/20 text-[0.8125rem] sm:text-xs overflow-hidden">
       {isFailedTool(entry) && entry.toolIssue && (
         <div className="px-3 py-1.5 bg-red-500/5 border-b border-border/30">
           <span className="text-red-400 font-medium">{entry.toolIssue}</span>
@@ -426,13 +426,13 @@ export function ToolDetail({ entry }: { entry: TranscriptEntry }) {
         <>
           {entry.arguments && (
             <div className="px-3 py-1.5 border-b border-border/30">
-              <span className="text-muted-foreground font-medium text-[10px] uppercase">Input</span>
+              <span className="text-muted-foreground font-medium text-[0.6875rem] uppercase">Input</span>
               <pre className="mt-0.5 whitespace-pre-wrap break-all text-xs">{prettifyJson(entry.arguments)}</pre>
             </div>
           )}
           {entry.result && (
             <div className="px-3 py-1.5">
-              <span className="text-muted-foreground font-medium text-[10px] uppercase">Output</span>
+              <span className="text-muted-foreground font-medium text-[0.6875rem] uppercase">Output</span>
               <SyntaxBlock content={entry.result} maxLength={500} />
             </div>
           )}
@@ -522,7 +522,7 @@ function SubAgentResult({ result }: { result: string }) {
     <div className="rounded border border-border/30 bg-muted/10 overflow-hidden mt-1">
       <button
         onClick={() => setOpen(!open)}
-        className="w-full flex items-center gap-1.5 px-2.5 py-1 text-left text-[10px] text-muted-foreground hover:text-foreground hover:bg-muted/30 transition-colors"
+        className="w-full flex items-center gap-1.5 px-2.5 py-1 text-left text-[0.6875rem] text-muted-foreground hover:text-foreground hover:bg-muted/30 transition-colors"
       >
         <Network size={10} className="shrink-0 text-violet-400/60" />
         <span className="font-medium uppercase tracking-wide">Sub-agent Result</span>
@@ -593,12 +593,12 @@ export function SubAgentSection({
             {label}{isRunning ? "\u2026" : ""}
           </span>
           {entry.toolDurationMs != null && (
-            <span className="text-[10px] text-muted-foreground/60 shrink-0">
+            <span className="text-[0.6875rem] text-muted-foreground/60 shrink-0">
               {formatDuration(entry.toolDurationMs)}
             </span>
           )}
           {failed && entry.toolIssue && (
-            <span className="text-[10px] text-red-400 truncate max-w-[200px] shrink-0">
+            <span className="text-[0.6875rem] text-red-400 truncate max-w-[200px] shrink-0">
               {entry.toolIssue}
             </span>
           )}
@@ -689,17 +689,17 @@ export function ToolStep({ entry, isActive }: {
             {label}{isRunning ? "…" : ""}
           </span>
           {entry.toolDurationMs != null && (
-            <span className="text-[10px] text-muted-foreground/60 shrink-0">
+            <span className="text-[0.6875rem] text-muted-foreground/60 shrink-0">
               {formatDuration(entry.toolDurationMs)}
             </span>
           )}
           {entry.pairingStatus === "unresolved" && (
-            <span className="text-[10px] text-amber-400 shrink-0">
+            <span className="text-[0.6875rem] text-amber-400 shrink-0">
               {entry.kind === "tool.call.started" ? "Outcome unrecorded" : "Start unrecorded"}
             </span>
           )}
           {failed && entry.toolIssue && (
-            <span className="text-[10px] text-red-400 truncate max-w-[200px] shrink-0">
+            <span className="text-[0.6875rem] text-red-400 truncate max-w-[200px] shrink-0">
               {entry.toolIssue}
             </span>
           )}

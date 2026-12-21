@@ -35,5 +35,6 @@ describe("RepoJobs", () => {
     expect(lineageLinks.some((link) => link.closest("[data-testid='job-lineage']"))).toBe(true);
     expect(lineageLinks.every((link) => link.getAttribute("href") === "/jobs/parent-1")).toBe(true);
     expect(screen.getByText("1 child job")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { level: 1 })).not.toBeInTheDocument();
   });
 });

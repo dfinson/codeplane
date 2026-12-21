@@ -313,7 +313,7 @@ export function CreateProjectDialog({ open, onClose, onCreated }: CreateProjectD
           <div className="space-y-2">
             <div className="flex items-center justify-between gap-2">
               <label className="text-xs text-muted-foreground">Member repositories</label>
-              <span className="text-[10px] text-muted-foreground">{repoPaths.length} added</span>
+              <span className="text-[0.6875rem] text-muted-foreground">{repoPaths.length} added</span>
             </div>
             {repoPaths.length === 0 ? (
               <p className="text-xs text-muted-foreground">No repositories added yet.</p>
@@ -322,7 +322,7 @@ export function CreateProjectDialog({ open, onClose, onCreated }: CreateProjectD
                 {repoPaths.map((path) => (
                   <div
                     key={path}
-                    className="flex items-center gap-1 rounded-full bg-muted px-2 py-1 text-[10px] font-mono"
+                    className="flex items-center gap-1 rounded-full bg-muted px-2 py-1 text-[0.6875rem] font-mono"
                   >
                     <span className="truncate max-w-[16rem]">{path}</span>
                     <button

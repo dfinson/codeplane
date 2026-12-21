@@ -105,6 +105,47 @@ beforeEach(() => {
   vi.mocked(fetchProjectTaskLinks).mockResolvedValue({ items: [] });
 });
 
+it("shows all board columns even when following an old attention link", async () => {
+  renderBoard("/projects/id/project-1/board?attention=respond");
+
+  expect(await screen.findByRole("region", { name: "Ready / blocked" })).toBeInTheDocument();
+  expect(screen.getByRole("region", { name: "Needs a decision" })).toBeInTheDocument();
+  expect(screen.getByRole("region", { name: "In Progress" })).toBeInTheDocument();
+  expect(screen.getByRole("region", { name: "Failed" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Refresh attention queue" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("heading", { level: 1 })).not.toBeInTheDocument();
+});
+
+it("refreshes attention on reconnect and automatically retries failed reads", async () => {
+  vi.mocked(fetchProjectBoardApprovals)
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValue({ items: [], nextCursor: null });
+  renderBoard();
+  expect(await screen.findByText(/Approval read failed/)).toBeInTheDocument();
+  act(() => useStore.setState({ connectionStatus: "reconnecting" }));
+  act(() => useStore.setState({ connectionStatus: "connected" }));
+  await waitFor(() => expect(screen.queryByText(/Approval read failed/)).not.toBeInTheDocument());
+  expect(vi.mocked(fetchProjectBoardApprovals).mock.calls.length).toBeGreaterThan(1);
+});
+
+it("refreshes the board and attention without a manual action", async () => {
+  vi.useFakeTimers();
+  try {
+    renderBoard();
+    await act(async () => { await vi.advanceTimersByTimeAsync(150); });
+    expect(screen.getByLabelText("Work item: task-a")).toBeInTheDocument();
+    vi.mocked(fetchProjectBoard).mockClear();
+    vi.mocked(fetchProjectBoardApprovals).mockClear();
+    await act(async () => { await vi.advanceTimersByTimeAsync(30000); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(150); });
+    expect(fetchProjectBoard).toHaveBeenCalled();
+    expect(fetchProjectBoardApprovals).toHaveBeenCalled();
+    expect(screen.getByLabelText("Work item: task-a")).toBeInTheDocument();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it("shows three unique work cards for three tasks and one linked Job, not extra recipe-step cards", async () => {
   renderBoard();
   await screen.findByLabelText("Persisted Project totals");
@@ -113,7 +154,7 @@ it("shows three unique work cards for three tasks and one linked Job, not extra 
   expect(within(combined).getByText("Task task-linked: ready")).toBeInTheDocument();
   expect(within(combined).getByText(/Job: review/)).toBeInTheDocument();
   expect(within(combined).getByText(/Pinned recipe \/ revision 2/)).toBeInTheDocument();
-  expect(screen.getByLabelText("Persisted Project totals")).toHaveTextContent("3 tasks / 1 linked Jobs");
+  expect(screen.getByLabelText("Persisted Project totals")).toHaveTextContent("3 tasks / 1 linked job");
   expect(screen.queryByRole("button", { name: /Ingest/ })).not.toBeInTheDocument();
   expect(fetchJobs).not.toHaveBeenCalled();
 });
@@ -134,6 +175,22 @@ it("uses full-scope server totals while paging only the selected Project column"
   expect(fetchJobs).not.toHaveBeenCalled();
 });
 
+it("refreshes the displayed column page after reconnecting", async () => {
+  const value = board();
+  value.columns.ready_blocked!.nextCursor = "task:page-one-end";
+  vi.mocked(fetchProjectBoard).mockResolvedValue(value);
+  vi.mocked(fetchProjectBoardPage).mockResolvedValue({ items: [item("later-task")], nextCursor: null });
+  renderBoard();
+  fireEvent.click(within(await screen.findByRole("region", { name: "Ready / blocked" })).getByText("More work"));
+  await screen.findByLabelText("Work item: later-task");
+  vi.mocked(fetchProjectBoardPage).mockClear();
+  act(() => useStore.setState({ connectionStatus: "reconnecting" }));
+  act(() => useStore.setState({ connectionStatus: "connected" }));
+  await waitFor(() => expect(fetchProjectBoardPage).toHaveBeenCalledWith(
+    "project-1", "ready_blocked", "task:page-one-end", expect.any(AbortSignal),
+  ));
+});
+
 it("reads actual approvals for completed or archived Jobs independently of current Job cards", async () => {
   const value = board();
   value.totals.pendingApprovalCount = 3;
@@ -150,7 +207,7 @@ it("reads actual approvals for completed or archived Jobs independently of curre
   expect(screen.getByLabelText("Project attention queue")).toHaveTextContent("3 pending approvals");
   fireEvent.click(screen.getByText("More approvals"));
   await waitFor(() => expect(fetchProjectBoardApprovals).toHaveBeenLastCalledWith("project-1", "approval-1", expect.any(AbortSignal)));
-  expect(screen.getByRole("link", { name: "Inspect decision in Job" })).toHaveAttribute("href", "/jobs/archived-job");
+  expect(screen.getByRole("link", { name: "Review in job" })).toHaveAttribute("href", "/jobs/archived-job");
 });
 
 it("opens the complete task instruction with the same disabled Start eligibility", async () => {

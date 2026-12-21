@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { AlertCircle, CheckCircle2, Link2, MessageSquare, Play, Send, Unlink } from "lucide-react";
+import { AlertCircle, ArrowLeft, CheckCircle2, Link2, MessageSquare, Play, Send, Unlink } from "lucide-react";
 import { toast } from "sonner";
 import { useShallow } from "zustand/react/shallow";
 import { useStore, beginJobRead } from "../store";
@@ -22,6 +22,12 @@ import type { Chat, ChatMessage, ProjectResponse, TaskLinkResponse } from "../ap
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { Spinner } from "./ui/spinner";
+import { Textarea } from "./ui/textarea";
+import { selectClassName } from "./ui/select";
+import { AgentMarkdown } from "./AgentMarkdown";
+import { cn } from "../lib/utils";
+import { formatDateTime, timeAgo } from "../lib/time";
+import { pathBasename } from "../lib/paths";
 
 type SendState = "idle" | "sending" | "awaiting-assistant" | "assistant" | "error";
 type ChatAction = "idle" | "launching" | "attaching" | "detaching";
@@ -60,6 +66,7 @@ export function ProjectChats() {
   const messageReadRequest = useRef(0);
   const createRequest = useRef(0);
   const activeChatId = useRef<string | null>(null);
+  const messagesScrollRef = useRef<HTMLDivElement>(null);
   const drafts = useRef(new Map<string, { text: string; version: number }>());
   const draftGeneration = useRef(0);
   const invalidateSelection = useCallback(() => {
@@ -154,11 +161,6 @@ export function ProjectChats() {
         if (cancelled || listRequest.current !== request) return;
         setChats(chatResponse.items);
         setProjects(projectResponse.items);
-        if (chatId) {
-          const deepLinked = chatResponse.items.find((chat) => chat.id === chatId);
-          if (deepLinked) void selectChat(deepLinked);
-          else toast.error("Chat not found in this Project.");
-        }
       })
       .catch(() => {
         if (!cancelled && listRequest.current === request) {
@@ -177,7 +179,22 @@ export function ProjectChats() {
       cancelled = true;
       invalidateSelection();
     };
-  }, [chatId, invalidateSelection, projectId, selectChat, reload]);
+  }, [invalidateSelection, projectId, reload]);
+
+  // Selecting from the URL is separate from loading the list, so moving between
+  // chats does not refetch the list. A layout effect selects before paint, so a
+  // deep link never shows the list first.
+  const missingChatToast = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    if (loading || listError || !chatId || selected?.id === chatId) return;
+    const target = chats.find((chat) => chat.id === chatId);
+    if (target) {
+      void selectChat(target);
+    } else if (missingChatToast.current !== chatId) {
+      missingChatToast.current = chatId;
+      toast.error("Chat not found in this Project.");
+    }
+  }, [chatId, chats, listError, loading, selectChat, selected?.id]);
 
   useEffect(() => {
     const request = ++taskLinksRequest.current;
@@ -199,6 +216,24 @@ export function ProjectChats() {
         }
       });
   }, [actionProjectId]);
+
+  const actionRepos = projects.find((project) => project.id === actionProjectId)?.repoPaths ?? [];
+  const effectiveLaunchRepo = launchRepo || (actionRepos.length === 1 ? actionRepos[0] ?? "" : "");
+
+  // Follow new messages only while the reader is already near the bottom, so
+  // reading history is not interrupted. Switching chats always starts at the end.
+  const pinnedToBottom = useRef(true);
+  const lastScrolledChat = useRef<string | null>(null);
+  useEffect(() => {
+    const pane = messagesScrollRef.current;
+    if (!pane) return;
+    const chatChanged = lastScrolledChat.current !== (selected?.id ?? null);
+    lastScrolledChat.current = selected?.id ?? null;
+    if (chatChanged || pinnedToBottom.current) {
+      pane.scrollTop = pane.scrollHeight;
+      pinnedToBottom.current = true;
+    }
+  }, [messages, selected?.id]);
 
   function chatUrl(chat: Chat): string {
     return chat.projectId
@@ -310,7 +345,7 @@ export function ProjectChats() {
   }
 
   async function launchJob() {
-    if (!selected || !launchRepo) {
+    if (!selected || !effectiveLaunchRepo) {
       setActionError("Select a repository before launching a Job.");
       return;
     }
@@ -321,7 +356,7 @@ export function ProjectChats() {
     const targetChatId = selected.id;
     const isCurrent = () => actionRequest.current === operation && selectionRequest.current === selection;
     try {
-      const job = await launchJobFromChat(targetChatId, { repo: launchRepo });
+      const job = await launchJobFromChat(targetChatId, { repo: effectiveLaunchRepo });
       toast.success("Job launched from Chat");
       if (isCurrent()) navigate(`/jobs/${encodeURIComponent(job.id)}`);
     } catch (error) {
@@ -387,64 +422,103 @@ export function ProjectChats() {
     </div>
   );
 
+  const composerLocked = messagesLoading || Boolean(messagesError) || sendState === "sending" || sendState === "awaiting-assistant";
+  const listUrl = projectId ? `/projects/id/${encodeURIComponent(projectId)}/chats` : "/chats";
+  // On phones only one pane shows. A chat id that did not resolve falls back to
+  // the list so the user is never left on an empty pane with no way back.
+  const showConversation = Boolean(chatId && (selected?.id === chatId || chats.some((chat) => chat.id === chatId)));
+
   return (
-    <div className="max-w-4xl mx-auto space-y-4">
-      <div className="flex items-center gap-2">
-        <MessageSquare size={18} />
-        <h1 className="text-xl font-semibold">{projectId ? "Project Chats" : "Chats"}</h1>
-      </div>
-      <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(10rem,14rem)_auto]">
-        <Input
-          value={title}
-          onChange={(event) => { createRequest.current += 1; setTitle(event.target.value); }}
-          placeholder="New chat title"
-          onKeyDown={(event) => event.key === "Enter" && void startChat()}
-        />
-        <select
-          value={newChatProjectId}
-          onChange={(event) => { createRequest.current += 1; setNewChatProjectId(event.target.value); }}
-          aria-label="Chat Project"
-          className="h-9 rounded-md border border-border bg-background px-2 text-xs text-foreground"
+    // The floor keeps the message area usable on short screens; the page
+    // scrolls instead of squeezing the conversation to nothing.
+    <div className="flex h-full min-h-[34rem] flex-col gap-4">
+      {!projectId && <h1 className="shrink-0 text-xl font-semibold">Chats</h1>}
+      <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)] gap-4 md:grid-cols-[18rem_minmax(0,1fr)] xl:grid-cols-[20rem_minmax(0,1fr)]">
+        <aside
+          aria-label="Chat list"
+          className={cn("min-h-0 flex-col gap-2 rounded-lg border border-border bg-card p-2", showConversation ? "hidden md:flex" : "flex")}
         >
-          <option value="">Unscoped</option>
-          {projects.map((project) => (
-            <option key={project.id} value={project.id}>{project.name}</option>
-          ))}
-        </select>
-        <Button onClick={() => void startChat()} disabled={!title.trim()}>Start</Button>
-      </div>
-      <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)]">
-        <div className="rounded-lg border border-border bg-card p-2 space-y-1">
-          {chats.length === 0 ? <p className="p-4 text-sm text-muted-foreground">No chats yet</p> : chats.map((chat) => (
-            <Link
-              key={chat.id}
-              to={chatUrl(chat)}
-              onClick={() => void selectChat(chat)}
-              className={`block w-full text-left rounded-md px-3 py-2 text-sm ${selected?.id === chat.id ? "bg-accent" : "hover:bg-accent/50"}`}
-            >
-              <span className="block truncate">{chat.title}</span>
-              <span className="text-xs text-muted-foreground">{new Date(chat.lastMessageAt).toLocaleString()}</span>
-            </Link>
-          ))}
-        </div>
-        <div className="rounded-lg border border-border bg-card p-4 min-h-40">
+          <div className="shrink-0 space-y-2 p-1">
+            <div className="flex gap-2">
+              <Input
+                value={title}
+                onChange={(event) => { createRequest.current += 1; setTitle(event.target.value); }}
+                placeholder="New chat title"
+                onKeyDown={(event) => event.key === "Enter" && void startChat()}
+              />
+              <Button onClick={() => void startChat()} disabled={!title.trim()}>Start</Button>
+            </div>
+            {!projectId && (
+              <select
+                value={newChatProjectId}
+                onChange={(event) => { createRequest.current += 1; setNewChatProjectId(event.target.value); }}
+                aria-label="Chat Project"
+                className={cn(selectClassName, "w-full")}
+              >
+                <option value="">Unscoped</option>
+                {projects.map((project) => (
+                  <option key={project.id} value={project.id}>{project.name}</option>
+                ))}
+              </select>
+            )}
+          </div>
+          <div className="min-h-0 flex-1 space-y-0.5 overflow-y-auto">
+            {chats.length === 0 ? (
+              <p className="px-3 py-4 text-sm text-muted-foreground">No chats yet. Name one above to start.</p>
+            ) : chats.map((chat) => (
+              <Link
+                key={chat.id}
+                to={chatUrl(chat)}
+                onClick={() => void selectChat(chat)}
+                aria-current={selected?.id === chat.id ? "page" : undefined}
+                className={cn(
+                  "block w-full rounded-md px-3 py-2 text-left text-sm no-underline text-foreground",
+                  selected?.id === chat.id ? "bg-accent" : "hover:bg-accent/50",
+                )}
+              >
+                <span className="block truncate font-medium">{chat.title}</span>
+                <time
+                  dateTime={chat.lastMessageAt}
+                  title={formatDateTime(chat.lastMessageAt)}
+                  className="text-xs text-muted-foreground"
+                >
+                  {timeAgo(chat.lastMessageAt)}
+                </time>
+              </Link>
+            ))}
+          </div>
+        </aside>
+
+        <section
+          aria-label="Conversation"
+          className={cn("min-h-0 min-w-0 flex-col rounded-lg border border-border bg-card", showConversation ? "flex" : "hidden md:flex")}
+        >
           {selected ? (
             <>
-              <div className="flex items-baseline justify-between gap-2">
-                <h2 className="font-semibold">{selected.title}</h2>
-                <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                  <span>{projects.find((project) => project.id === selected.projectId)?.name ?? "Unscoped"}</span>
-                  {selected.projectId && selected.taskLinkId && (
-                    <Link
-                      to={`/projects/id/${encodeURIComponent(selected.projectId)}/board/task/${encodeURIComponent(selected.taskLinkId)}`}
-                      className="hover:text-foreground"
-                    >
-                      Supervising chain
-                    </Link>
-                  )}
+              <header className="shrink-0 space-y-3 border-b border-border px-4 py-3">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <Link
+                    to={listUrl}
+                    className="inline-flex items-center gap-1 text-sm text-muted-foreground no-underline hover:text-foreground md:hidden"
+                  >
+                    <ArrowLeft size={14} /> All chats
+                  </Link>
+                  <h2 className="min-w-0 flex-1 truncate text-base font-semibold">{selected.title}</h2>
+                  <div className="flex items-center gap-3 text-xs text-muted-foreground">
+                    {!projectId && (
+                      <span>{projects.find((project) => project.id === selected.projectId)?.name ?? "Unscoped"}</span>
+                    )}
+                    {selected.projectId && selected.taskLinkId && (
+                      <Link
+                        to={`/projects/id/${encodeURIComponent(selected.projectId)}/board/task/${encodeURIComponent(selected.taskLinkId)}`}
+                        className="hover:text-foreground"
+                      >
+                        Supervising chain
+                      </Link>
+                    )}
+                  </div>
                 </div>
-              </div>
-              <div className="mt-4 grid gap-3 rounded-md border border-border bg-background p-3">
+                <div className="flex flex-wrap items-center gap-2">
                   {!selected.projectId && (
                     <select
                       aria-label="Project for Chat action"
@@ -455,43 +529,43 @@ export function ProjectChats() {
                         setChainTaskLinkId("");
                         setActionError(null);
                       }}
-                      className="h-9 rounded-md border border-border bg-background px-2 text-xs"
+                      className={cn(selectClassName, "w-full sm:w-auto sm:max-w-48")}
                     >
-                      <option value="">Select Project for actions…</option>
+                      <option value="">Project for actions…</option>
                       {projects.map((project) => (
                         <option key={project.id} value={project.id}>{project.name}</option>
                       ))}
                     </select>
                   )}
-                  <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
+                  <div className="flex min-w-0 items-center gap-2">
                     <select
                       aria-label="Repository for launched Job"
-                      value={launchRepo}
+                      value={effectiveLaunchRepo}
                       onChange={(event) => { invalidateAction(); setLaunchRepo(event.target.value); }}
-                      className="h-9 rounded-md border border-border bg-background px-2 text-xs"
+                      className={cn(selectClassName, "min-w-0 max-w-48")}
                     >
-                      <option value="">Select repository for Job…</option>
-                      {projects.find((project) => project.id === actionProjectId)?.repoPaths.map((repo) => (
-                        <option key={repo} value={repo}>{repo}</option>
+                      <option value="">Repository…</option>
+                      {actionRepos.map((repo) => (
+                        <option key={repo} value={repo} title={repo}>{pathBasename(repo) || repo}</option>
                       ))}
                     </select>
                     <Button
                       size="sm"
                       onClick={() => void launchJob()}
                       loading={chatAction === "launching"}
-                      disabled={!launchRepo || chatAction !== "idle"}
+                      disabled={!effectiveLaunchRepo || chatAction !== "idle"}
                     >
                       <Play size={12} /> Launch Job
                     </Button>
                   </div>
-                  <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
+                  <div className="flex min-w-0 items-center gap-2">
                     <select
                       aria-label="Task Recipe chain"
                       value={chainTaskLinkId}
                       onChange={(event) => { invalidateAction(); setChainTaskLinkId(event.target.value); }}
-                      className="h-9 rounded-md border border-border bg-background px-2 text-xs"
+                      className={cn(selectClassName, "min-w-0 max-w-48")}
                     >
-                      <option value="">Select Task Recipe chain…</option>
+                      <option value="">Task Recipe chain…</option>
                       {taskLinks.map((link) => (
                         <option key={link.id} value={link.id}>
                           {link.storyNodeId ?? link.trackerTicketRef ?? link.id}
@@ -520,89 +594,135 @@ export function ProjectChats() {
                       </Button>
                     )}
                   </div>
-                  {actionError && (
-                    <p role="alert" className="text-xs text-red-500">{actionError}</p>
-                  )}
                 </div>
-              <section aria-label="Jobs launched from this chat" className="mt-4">
-                <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Jobs launched from this chat</h3>
-                {launchedJobsState === "loading" ? (
-                  <p role="status" className="mt-1 text-xs text-muted-foreground">Loading jobs...</p>
-                ) : launchedJobsState === "error" ? (
-                  <div role="alert" className="mt-1 flex items-center gap-2 text-xs text-red-500">
-                    <span>Failed to load jobs launched from this chat.</span>
-                    <Button size="sm" variant="secondary" onClick={() => void loadLaunchedJobs(selected, selectionRequest.current)}>
-                      Retry
-                    </Button>
-                  </div>
-                ) : launchedJobs.length === 0 ? (
-                  <p className="mt-1 text-xs text-muted-foreground">No jobs launched from this chat yet.</p>
-                ) : (
-                  <ul className="mt-1 space-y-1">
-                    {launchedJobs.map((job) => (
-                      <li key={job.id} className="flex items-center justify-between gap-2 text-sm">
-                        <Link to={`/jobs/${encodeURIComponent(job.id)}`} className="truncate hover:underline">
-                          {job.title || job.id}
-                        </Link>
-                        <span className="shrink-0 text-xs text-muted-foreground">{job.state}</span>
-                      </li>
-                    ))}
-                  </ul>
+                {actionError && (
+                  <p role="alert" className="text-xs text-red-500">{actionError}</p>
                 )}
-              </section>
-              <div className="mt-4 space-y-2 max-h-80 overflow-y-auto" aria-live="polite">
+                <section aria-label="Jobs launched from this chat" className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+                  <span className="font-medium text-muted-foreground">
+                    Launched jobs{launchedJobsState === "ready" && launchedJobs.length > 0 ? ` (${launchedJobs.length})` : ""}:
+                  </span>
+                  {launchedJobsState === "loading" ? (
+                    <span role="status" className="text-muted-foreground">Loading jobs...</span>
+                  ) : launchedJobsState === "error" ? (
+                    <span role="alert" className="flex items-center gap-2 text-red-500">
+                      <span>Failed to load jobs launched from this chat.</span>
+                      <Button size="sm" variant="secondary" onClick={() => void loadLaunchedJobs(selected, selectionRequest.current)}>
+                        Retry
+                      </Button>
+                    </span>
+                  ) : launchedJobs.length === 0 ? (
+                    <span className="text-muted-foreground">No jobs launched from this chat yet.</span>
+                  ) : (
+                    <ul className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                      {launchedJobs.map((job) => (
+                        <li key={job.id} className="flex min-w-0 items-center gap-1.5">
+                          <Link to={`/jobs/${encodeURIComponent(job.id)}`} className="max-w-64 truncate text-sm hover:underline">
+                            {job.title || job.id}
+                          </Link>
+                          <span className="shrink-0 text-muted-foreground">{job.state}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </section>
+              </header>
+
+              <div
+                ref={messagesScrollRef}
+                data-testid="chat-messages"
+                className="min-h-0 flex-1 overflow-y-auto px-4"
+                onScroll={(event) => {
+                  const pane = event.currentTarget;
+                  pinnedToBottom.current = pane.scrollHeight - pane.scrollTop - pane.clientHeight < 80;
+                }}
+              >
                 {messagesLoading ? (
-                  <p role="status" className="text-sm text-muted-foreground">Loading messages...</p>
+                  <p role="status" className="py-6 text-sm text-muted-foreground">Loading messages...</p>
                 ) : messagesError ? (
-                  <div role="alert" className="space-y-2">
+                  <div role="alert" className="space-y-2 py-6">
                     <p className="text-sm text-red-500">{messagesError}</p>
                     <Button size="sm" variant="secondary" onClick={() => void loadMessages(selected, selectionRequest.current)}>
                       Retry loading messages
                     </Button>
                   </div>
                 ) : messages.length === 0 ? (
-                  <p className="text-sm text-muted-foreground">No messages yet.</p>
+                  <p className="py-6 text-sm text-muted-foreground">No messages yet.</p>
                 ) : messages.map((item) => (
-                  <div key={item.id} className={`rounded-md px-3 py-2 text-sm ${item.role === "user" ? "bg-primary/10 ml-6" : "bg-muted mr-6"}`}>
-                    <p className="text-[10px] uppercase tracking-wide text-muted-foreground">{item.role}</p>
-                    <p className="whitespace-pre-wrap">{item.content}</p>
-                  </div>
+                  item.role === "user" ? (
+                    <div key={item.id} className="flex justify-end gap-2 py-3 sm:gap-3">
+                      <div className="min-w-0 max-w-[85%] rounded-lg border border-primary/25 bg-primary/[0.18] px-3 py-2">
+                        <p className="whitespace-pre-wrap break-words text-[0.9375rem] leading-relaxed sm:text-sm">{item.content}</p>
+                        <MessageTime iso={item.createdAt} />
+                      </div>
+                    </div>
+                  ) : (
+                    <div key={item.id} className="min-w-0 py-3 text-[0.9375rem] leading-relaxed sm:text-sm">
+                      <AgentMarkdown content={item.content} />
+                      <MessageTime iso={item.createdAt} />
+                    </div>
+                  )
                 ))}
               </div>
-              <div className="flex gap-2 mt-6">
-                <Input
-                  value={message}
-                  onChange={(event) => {
-                    setMessage(event.target.value);
-                    drafts.current.set(selected.id, { text: event.target.value, version: ++draftGeneration.current });
-                  }}
-                  placeholder="Write a message…"
-                  disabled={messagesLoading || Boolean(messagesError) || sendState === "sending" || sendState === "awaiting-assistant"}
-                  onKeyDown={(event) => event.key === "Enter" && void sendMessage()}
-                />
-                <Button
-                  size="sm"
-                  onClick={() => void sendMessage()}
-                  disabled={messagesLoading || Boolean(messagesError) || sendState === "sending" || sendState === "awaiting-assistant"}
-                  aria-label="Send message"
-                >
-                  <Send size={14} />
-                </Button>
-              </div>
-              <div className="mt-2 min-h-5 text-xs" aria-live="polite">
-                {sendState === "sending" && <span className="text-muted-foreground">Sending…</span>}
-                {sendState === "awaiting-assistant" && <span className="text-muted-foreground">Waiting for assistant…</span>}
-                {sendState === "assistant" && (
-                  <span className="inline-flex items-center gap-1 text-green-500"><CheckCircle2 size={12} /> Assistant replied</span>
-                )}
-                {sendState === "error" && (
-                  <span className="inline-flex items-center gap-1 text-red-500"><AlertCircle size={12} /> {sendError}</span>
-                )}
-              </div>
+
+              <footer className="shrink-0 border-t border-border px-4 py-3">
+                <div className="flex items-end gap-2">
+                  <Textarea
+                    autoResize
+                    rows={1}
+                    value={message}
+                    onChange={(event) => {
+                      setMessage(event.target.value);
+                      drafts.current.set(selected.id, { text: event.target.value, version: ++draftGeneration.current });
+                    }}
+                    placeholder="Write a message…"
+                    aria-label="Message"
+                    disabled={composerLocked}
+                    className="min-h-9 max-h-32 overflow-y-auto"
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+                        event.preventDefault();
+                        void sendMessage();
+                      }
+                    }}
+                  />
+                  <Button
+                    onClick={() => void sendMessage()}
+                    disabled={composerLocked}
+                    aria-label="Send message"
+                  >
+                    <Send size={14} />
+                  </Button>
+                </div>
+                {/* Always mounted so screen readers announce status changes. */}
+                <div className={cn("text-xs", sendState !== "idle" && "mt-2")} aria-live="polite" data-testid="send-status">
+                  {sendState === "sending" && <span className="text-muted-foreground">Sending…</span>}
+                  {sendState === "awaiting-assistant" && <span className="text-muted-foreground">Waiting for assistant…</span>}
+                  {sendState === "assistant" && (
+                    <span className="inline-flex items-center gap-1 text-green-500"><CheckCircle2 size={12} /> Assistant replied</span>
+                  )}
+                  {sendState === "error" && (
+                    <span className="inline-flex items-center gap-1 text-red-500"><AlertCircle size={12} /> {sendError}</span>
+                  )}
+                </div>
+              </footer>
             </>
-          ) : <p className="text-sm text-muted-foreground">Select a chat to view it.</p>}
-        </div>
+          ) : (
+            <div className="flex flex-1 flex-col items-center justify-center gap-2 p-8 text-center text-sm text-muted-foreground">
+              <MessageSquare size={20} />
+              <p>{chats.length === 0 ? "Start a chat from the list to begin." : "Select a chat to view it."}</p>
+            </div>
+          )}
+        </section>
       </div>
     </div>
+  );
+}
+
+function MessageTime({ iso }: { iso: string }) {
+  return (
+    <time dateTime={iso} title={formatDateTime(iso)} className="mt-1 block text-[0.6875rem] text-muted-foreground">
+      {timeAgo(iso)}
+    </time>
   );
 }

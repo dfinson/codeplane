@@ -107,24 +107,24 @@ function DiffCard({
           <button
             type="button"
             onClick={() => onOpenFile(file, anchor)}
-            className={cn("font-mono text-[11px] text-primary/80 truncate min-w-0", FILE_LINK_CLASS)}
+            className={cn("font-mono text-[0.75rem] text-primary/80 truncate min-w-0", FILE_LINK_CLASS)}
             title={openTitle(file, anchor)}
           >
             {file}
           </button>
         ) : (
-          <span className="font-mono text-[11px] text-primary/80 truncate min-w-0">{file}</span>
+          <span className="font-mono text-[0.75rem] text-primary/80 truncate min-w-0">{file}</span>
         )}
         {lineLabel(anchor) && !missing && (
-          <span className="font-mono text-[10px] text-muted-foreground shrink-0">{lineLabel(anchor)}</span>
+          <span className="font-mono text-[0.6875rem] text-muted-foreground shrink-0">{lineLabel(anchor)}</span>
         )}
         {missing && onOpenFile && (
-          <span className="text-[10px] text-muted-foreground shrink-0" title="This file is not in the job's current diff">
+          <span className="text-[0.6875rem] text-muted-foreground shrink-0" title="This file is not in the job's current diff">
             not in current diff
           </span>
         )}
       </div>
-      <pre className="px-0 py-1 font-mono text-[11px] overflow-x-auto whitespace-pre m-0">
+      <pre className="px-0 py-1 font-mono text-[0.75rem] overflow-x-auto whitespace-pre m-0">
         {displayLines.map((line, i) => {
           let cls = "text-foreground/60 px-3";
           if (line.startsWith("+") && !line.startsWith("+++")) {
@@ -169,10 +169,10 @@ function StoryTOC({ blocks, onOpenFile }: { blocks: StoryBlock[]; onOpenFile?: O
 
   const FileList = ({ items, label, color, linkable }: { items: typeof unique; label: string; color: string; linkable: boolean }) => {
     if (items.length === 0) return null;
-    const chipClass = "font-mono text-[11px] text-primary/70 bg-muted/30 px-1.5 py-0.5 rounded break-all";
+    const chipClass = "font-mono text-[0.75rem] text-primary/70 bg-muted/30 px-1.5 py-0.5 rounded break-all";
     return (
       <div className="flex items-start gap-2 min-w-0">
-        <span className={`text-[10px] font-semibold uppercase tracking-wider shrink-0 mt-px ${color}`}>
+        <span className={`text-[0.6875rem] font-semibold uppercase tracking-wider shrink-0 mt-px ${color}`}>
           {label}
         </span>
         <div className="flex flex-wrap gap-x-2 gap-y-1 min-w-0">
@@ -200,7 +200,7 @@ function StoryTOC({ blocks, onOpenFile }: { blocks: StoryBlock[]; onOpenFile?: O
 
   return (
     <div className="border border-border/30 rounded-md bg-muted/10 p-3 mb-2 flex flex-col gap-2">
-      <span className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider">
+      <span className="text-[0.6875rem] font-semibold text-muted-foreground uppercase tracking-wider">
         Files &middot; {unique.length}
       </span>
       <FileList items={modified} label="Modified" color="text-yellow-500/80" linkable />
@@ -351,14 +351,14 @@ function TrailStory({ jobId, onOpenFile }: { jobId: string; onOpenFile?: OpenFil
 
   const versionPicker =
     versionCount > 1 && shown?.version != null ? (
-      <label className="flex items-center gap-1.5 text-[10px] text-muted-foreground/70">
+      <label className="flex items-center gap-1.5 text-[0.6875rem] text-muted-foreground/70">
         <span>Version</span>
         <select
           aria-label="Story version"
           value={shown.version}
           disabled={versionLoading}
           onChange={(e) => void handleSelectVersion(Number(e.target.value))}
-          className="bg-transparent border border-border/40 rounded px-1 py-0.5 text-[10px] text-muted-foreground"
+          className="bg-transparent border border-border/40 rounded px-1 py-0.5 text-[0.6875rem] text-muted-foreground"
         >
           {(versions ?? [{ version: shown.version, createdAt: "", model: null }]).map((v) => (
             <option key={v.version} value={v.version}>
@@ -391,13 +391,13 @@ function TrailStory({ jobId, onOpenFile }: { jobId: string; onOpenFile?: OpenFil
       <div className="flex items-center gap-2">{versionPicker}</div>
       <div className="flex items-center gap-2">
         {pending && story && (
-          <span className="text-[10px] text-muted-foreground/60">Generating a new version…</span>
+          <span className="text-[0.6875rem] text-muted-foreground/60">Generating a new version…</span>
         )}
         <button
           type="button"
           disabled={regenerating || pending}
           onClick={handleRegenerate}
-          className="flex items-center gap-1 text-[10px] text-muted-foreground/60 hover:text-muted-foreground transition-colors"
+          className="flex items-center gap-1 text-[0.6875rem] text-muted-foreground/60 hover:text-muted-foreground transition-colors"
         >
           <RefreshCw size={10} className={cn((regenerating || pending) && "animate-spin")} />
           {regenerating ? "Regenerating\u2026" : "Regenerate"}
@@ -475,7 +475,7 @@ function TrailStory({ jobId, onOpenFile }: { jobId: string; onOpenFile?: OpenFil
                       {block.text}
                     </h4>
                   ) : (
-                    <h5 className="text-[13px] font-medium text-foreground/80 pt-2 pb-0.5">
+                    <h5 className="text-[0.8125rem] font-medium text-foreground/80 pt-2 pb-0.5">
                       {block.text}
                     </h5>
                   )}
@@ -581,7 +581,7 @@ function StoryTimelineSidebar({
     <nav className="w-52 shrink-0 border-r border-border/30 overflow-y-auto py-3 px-3 hidden lg:block">
       <div className="flex items-center gap-1.5 mb-3 px-1">
         <BookOpen size={13} className="text-muted-foreground" />
-        <span className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">Story</span>
+        <span className="text-[0.75rem] font-semibold text-muted-foreground uppercase tracking-wider">Story</span>
       </div>
       <div className="space-y-0.5">
         {sections.map((section, si) => {
@@ -607,7 +607,7 @@ function StoryTimelineSidebar({
                 />
                 <span
                   className={cn(
-                    "text-[12px] leading-snug truncate",
+                    "text-[0.75rem] leading-snug truncate",
                     isSectionActive ? "font-semibold" : "font-medium",
                   )}
                   title={section.text}
@@ -640,7 +640,7 @@ function StoryTimelineSidebar({
                         />
                         <span
                           className={cn(
-                            "text-[11px] leading-snug",
+                            "text-[0.75rem] leading-snug",
                             isChildActive && "font-medium text-foreground/80",
                           )}
                           title={child.text}

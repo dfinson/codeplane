@@ -257,7 +257,7 @@ test.describe("Project board SSE Integration", () => {
     const active = page.getByRole("region", { name: "In Progress" });
     await expect(active.getByRole("link", { name: "Open Job", exact: true })).toHaveAttribute("href", "/jobs/job-1");
     await expect(active).toContainText("Job: running");
-    await expect(page.getByLabel("Persisted Project totals")).toContainText("1 standalone Jobs");
+    await expect(page.getByLabel("Persisted Project totals")).toContainText("1 standalone job");
   });
 
   test("SSE job_state_changed updates job card on project board", async ({ page }) => {
@@ -289,7 +289,7 @@ test.describe("Project board SSE Integration", () => {
     await expect(decisions.getByRole("link", { name: "Open Job" })).toHaveAttribute("href", "/jobs/job-1");
     await expect(decisions).toContainText("Job: review");
     await expect(activeColumn.getByRole("link", { name: "Open Job" })).toHaveCount(0);
-    await expect(page.getByLabel("Persisted Project totals")).toContainText("1 standalone Jobs / 1 Jobs in review");
+    await expect(page.getByLabel("Persisted Project totals")).toContainText("1 standalone job / 1 in review");
   });
 });
 

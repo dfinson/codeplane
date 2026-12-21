@@ -88,7 +88,7 @@ export function FleetCostDriverInsights({ fleetDrivers, period }: { fleetDrivers
   return (
     <div className="space-y-2">
       {/* Group-by toggle */}
-      <div className="flex items-center justify-end gap-2 text-[11px]">
+      <div className="flex items-center justify-end gap-2 text-[0.75rem]">
         <span className="text-muted-foreground">Group by:</span>
         <div className="flex rounded-md border border-border overflow-hidden">
           {(["none", "repo"] as const).map((mode) => (
@@ -133,7 +133,7 @@ export function FleetCostDriverInsights({ fleetDrivers, period }: { fleetDrivers
                         .filter((b) => b.dimension === "activity")
                         .sort((a, b) => (b.costUsd ?? 0) - (a.costUsd ?? 0))
                         .map((b) => (
-                          <div key={b.bucket} className="flex items-center justify-between text-[10px]">
+                          <div key={b.bucket} className="flex items-center justify-between text-[0.6875rem]">
                             <span className="text-muted-foreground">{formatActivityBucket(b.bucket)}</span>
                             <span className="tabular-nums">{formatUsd(b.costUsd)}</span>
                           </div>
@@ -173,13 +173,13 @@ export function FleetCostDriverInsights({ fleetDrivers, period }: { fleetDrivers
                     {formatActivityBucket(row.bucket)}
                   </div>
                 </Tooltip>
-                <div className="text-[10px] text-muted-foreground">
+                <div className="text-[0.6875rem] text-muted-foreground">
                   {row.callCount} turn{row.callCount !== 1 ? "s" : ""} · {pct}% of total · {row.jobCount} job{row.jobCount !== 1 ? "s" : ""}
                 </div>
               </div>
               <div className="text-right tabular-nums shrink-0">
                 <div className="text-xs">{formatUsd(row.costUsd)}</div>
-                <div className="text-[10px] text-muted-foreground">{formatTokens(row.inputTokens + row.outputTokens)}</div>
+                <div className="text-[0.6875rem] text-muted-foreground">{formatTokens(row.inputTokens + row.outputTokens)}</div>
               </div>
             </div>
 
@@ -192,11 +192,11 @@ export function FleetCostDriverInsights({ fleetDrivers, period }: { fleetDrivers
             {isExpanded && (
               <div className="ml-7 space-y-2 pb-1 border-l border-border/50 pl-3">
                 {ACTIVITY_DESCRIPTIONS[row.bucket] && (
-                  <div className="text-[10px] text-muted-foreground/80 italic">
+                  <div className="text-[0.6875rem] text-muted-foreground/80 italic">
                     {ACTIVITY_DESCRIPTIONS[row.bucket]}
                   </div>
                 )}
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-1 text-[10px] text-muted-foreground">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-1 text-[0.6875rem] text-muted-foreground">
                   <div>
                     <div className="text-muted-foreground/60">Input</div>
                     <div className="tabular-nums">{formatTokens(row.inputTokens)}</div>
@@ -215,7 +215,7 @@ export function FleetCostDriverInsights({ fleetDrivers, period }: { fleetDrivers
                   </div>
                 </div>
                 {(row.cacheReadTokens > 0 || row.cacheWriteTokens > 0) && (
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-1 text-[10px] text-muted-foreground">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-1 text-[0.6875rem] text-muted-foreground">
                     <div>
                       <div className="text-muted-foreground/60">Cache read</div>
                       <div className="tabular-nums">{formatTokens(row.cacheReadTokens)}</div>
@@ -239,7 +239,7 @@ export function FleetCostDriverInsights({ fleetDrivers, period }: { fleetDrivers
       })}
 
       {/* Footer summary */}
-      <div className="flex items-center justify-between text-[10px] text-muted-foreground pt-2 border-t border-border/50">
+      <div className="flex items-center justify-between text-[0.6875rem] text-muted-foreground pt-2 border-t border-border/50">
         <span>{totalTurns} total turns across {activityRows.reduce((s, r) => Math.max(s, r.jobCount), 0)} jobs</span>
         <span className="tabular-nums font-medium">{formatUsd(totalCost)} total</span>
       </div>

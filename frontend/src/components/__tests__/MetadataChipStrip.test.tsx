@@ -28,10 +28,15 @@ function renderStrip(job: JobSummary) {
 }
 
 describe("MetadataChipStrip cost", () => {
-  it("does not label unqualified historical cost as USD", () => {
+  it("withholds unqualified historical cost and shows tokens only", () => {
     const { container } = renderStrip(makeJob({ totalCostUsd: 2.31, totalTokens: 116678, sdk: "codeplane" }));
-    expect(container.textContent).not.toContain("$2.31");
-    expect(screen.getByText("2.31 legacy units (unverified) · 117k tok")).toBeInTheDocument();
+    expect(container.textContent).not.toContain("2.31");
+    expect(screen.getByText("117k tok")).toBeInTheDocument();
+  });
+
+  it("shows a failed job's reason once, not as a truncated chip", () => {
+    const { container } = renderStrip(makeJob({ state: "failed", failureReason: "Agent session crashed while applying patch" }));
+    expect(container.textContent).not.toContain("Failed:");
   });
 
   it("retains native units and verified USD without conversion", () => {
@@ -44,13 +49,12 @@ describe("MetadataChipStrip cost", () => {
       ...native, amount: "0.12", unit: "USD", producer: "claude", verified: true, currency: "USD",
     };
     const { container } = renderStrip(makeJob({ totalCostUsd: 2.43, totalTokens: 116678, sdk: "codeplane", costUsage: [native, usd] }));
-    expect(screen.getByText("2.31 Copilot cost units + $0.12 USD · 117k tok")).toBeInTheDocument();
+    expect(screen.getByText("2.31 Copilot cost units + $0.12 · 117k tok")).toBeInTheDocument();
     expect(container.textContent).not.toContain("$2.43");
     expect(container.textContent).not.toContain("$2.31");
     fireEvent.mouseEnter(screen.getByRole("button", { name: "View cost breakdown" }));
-    expect(screen.getByRole("tooltip")).toHaveTextContent("Legacy aggregate (unit unverified)2.43");
-    expect(screen.getByRole("tooltip")).toHaveTextContent("Native units are not dollars");
-    expect(screen.getByRole("tooltip")).not.toHaveTextContent("$2.43");
+    expect(screen.getByRole("tooltip")).toHaveTextContent("Cost2.31 Copilot cost units + $0.12");
+    expect(screen.getByRole("tooltip")).not.toHaveTextContent("2.43");
   });
 
   it("preserves verified zero USD and does not infer a currency from the provider name", () => {
@@ -60,12 +64,12 @@ describe("MetadataChipStrip cost", () => {
       source: "native-response",
     };
     const { rerender } = renderStrip(makeJob({ totalCostUsd: 0, costUsage: [usd] }));
-    expect(screen.getByText("$0.00 USD")).toBeInTheDocument();
+    expect(screen.getByText("$0.00")).toBeInTheDocument();
     rerender(<MemoryRouter>
       <MetadataChipStrip job={makeJob({ totalCostUsd: 2.31, sdk: "claude", costUsage: [] })} hasMergeConflict={false} />
     </MemoryRouter>);
-    expect(screen.getByText("2.31 legacy units (unverified)")).toBeInTheDocument();
-    expect(screen.queryByText("$2.31")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "View cost breakdown" })).not.toBeInTheDocument();
+    expect(screen.queryByText(/2\.31/)).not.toBeInTheDocument();
   });
 
   it("shows the captured Copilot cost unit without any dollars", () => {

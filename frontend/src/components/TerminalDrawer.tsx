@@ -261,7 +261,7 @@ export function TerminalDrawer() {
 
         {/* Connection status label for active tab */}
         {activeStatus && activeStatus !== "connected" && (
-          <span className="text-[10px] text-muted-foreground/70 shrink-0 mr-1">
+          <span className="text-[0.6875rem] text-muted-foreground/70 shrink-0 mr-1">
             {activeStatus === "connecting" ? "Connecting…" :
              activeStatus === "reconnecting" ? "Reconnecting…" :
              "Disconnected"}

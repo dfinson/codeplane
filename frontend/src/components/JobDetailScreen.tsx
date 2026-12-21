@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback, useRef, useMemo, Suspense, Component, type ReactNode } from "react";
+import { useEffect, useState, useCallback, useRef, useMemo, Suspense, Component, Fragment, type ReactNode } from "react";
 import { Link, useParams, useNavigate, useSearchParams } from "react-router-dom";
 import { ArrowLeft, PanelLeftClose } from "lucide-react";
 import { toast } from "sonner";
@@ -107,7 +107,7 @@ export function JobDetailScreen() {
   const artifactVersion = useStore((s) => jobId ? (s.artifactVersions[jobId] ?? 0) : 0);
   const projectBoardUrl = owningProject
     ? `/projects/id/${encodeURIComponent(owningProject.id)}/board`
-    : "/projects";
+    : "/";
 
   useEffect(() => {
     if (!job?.projectId) {
@@ -581,9 +581,9 @@ export function JobDetailScreen() {
         ) : (
           <p className="text-muted-foreground">Job not found</p>
         )}
-        <Button variant="ghost" onClick={() => navigate("/projects")}>
+        <Button variant="ghost" onClick={() => navigate("/")}>
           <ArrowLeft size={16} />
-          Back to Projects
+          Back to Jobs
         </Button>
       </div>
     );
@@ -609,81 +609,84 @@ export function JobDetailScreen() {
     job.resolution !== "conflict";
   const canArchive = (job.state === "failed" || job.state === "canceled" || (job.state === "completed" && !isResolved)) && !job.archivedAt;
 
+  const linkClass = "hover:text-foreground hover:underline truncate max-w-[16rem]";
+  const contextItems: ReactNode[] = [];
+  if (owningProject) {
+    contextItems.push(<Link key="project" to={projectBoardUrl} className={linkClass}>{owningProject.name}</Link>);
+    contextItems.push(job.repo && !job.observationOnly
+      ? <Link
+          key="repo"
+          to={`/projects/id/${encodeURIComponent(owningProject.id)}/repos/${encodeURIComponent(job.repo)}/jobs`}
+          className={linkClass}
+        >
+          {pathBasename(job.repo) || job.repo}
+        </Link>
+      : <span key="repo">External observation</span>);
+    if (taskLink) {
+      contextItems.push(
+        <Link
+          key="task"
+          to={`/projects/id/${encodeURIComponent(owningProject.id)}/board/task/${encodeURIComponent(taskLink.id)}`}
+          className={linkClass}
+        >
+          {taskLink.storyNodeId || taskLink.trackerTicketRef || "Task"}
+        </Link>,
+      );
+    }
+  } else {
+    contextItems.push(<span key="project">Original project is unavailable</span>);
+  }
+  if (sourceChatId && sourceChatStatus === "missing") {
+    contextItems.push(<span key="chat" title="The chat that launched this job no longer exists">From a deleted chat</span>);
+  }
+  if (sourceChatUrl) {
+    contextItems.push(
+      <Link
+        key="chat"
+        to={sourceChatUrl}
+        className={linkClass}
+        title={`From chat: ${sourceChatLabel}`}
+        aria-label={`From chat: ${sourceChatLabel}`}
+      >
+        From chat: {sourceChatLabel}
+      </Link>,
+    );
+  }
+  if (parentJobId) {
+    contextItems.push(
+      <Link
+        key="parent"
+        to={`/jobs/${encodeURIComponent(parentJobId)}`}
+        className={linkClass}
+        title={`Parent job: ${parentJobLabel}`}
+        aria-label={`Parent job: ${parentJobLabel}`}
+      >
+        Parent job: {parentJobLabel}
+      </Link>,
+    );
+  }
+  const contextItemsWithSeparators = contextItems.map((item, index) => (
+    <Fragment key={index}>
+      {index > 0 && <span aria-hidden="true">·</span>}
+      {item}
+    </Fragment>
+  ));
+  const contextLinks = (
+    <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-muted-foreground">
+      {contextItemsWithSeparators}
+    </nav>
+  );
+
   return (
     <div className="px-0 md:flex md:flex-col md:h-full md:min-h-0 md:pb-2">
-      <nav className="hidden md:flex items-center gap-1.5 px-4 py-2 text-xs text-muted-foreground" aria-label="Breadcrumb">
-        {owningProject ? (
-          <>
-            <Link to={projectBoardUrl} className="hover:text-foreground">{owningProject.name}</Link>
-            <span>/</span>
-            {job.repo && !job.observationOnly ? <Link
-              to={`/projects/id/${encodeURIComponent(owningProject.id)}/repos/${encodeURIComponent(job.repo)}/jobs`}
-              className="hover:text-foreground"
-            >
-              {pathBasename(job.repo) || job.repo}
-            </Link> : <span>External observation</span>}
-            <span>/</span>
-            {taskLink && (
-              <>
-                <Link
-                  to={`/projects/id/${encodeURIComponent(owningProject.id)}/board/task/${encodeURIComponent(taskLink.id)}`}
-                  className="hover:text-foreground"
-                >
-                  {taskLink.storyNodeId || taskLink.trackerTicketRef || "Task"}
-                </Link>
-                <span>/</span>
-              </>
-            )}
-          </>
-        ) : (
-          <>
-            <Link to="/projects" className="hover:text-foreground">Projects</Link>
-            <span>/</span>
-            <span>Original project is unavailable</span>
-            <span>/</span>
-          </>
-        )}
-        {sourceChatId && sourceChatStatus === "missing" && (
-          <>
-            <span title="The chat that launched this job no longer exists">From a deleted chat</span>
-            <span>/</span>
-          </>
-        )}
-        {sourceChatUrl && (
-          <>
-            <Link
-              to={sourceChatUrl}
-              className="hover:text-foreground truncate max-w-[16rem]"
-              title={`From chat: ${sourceChatLabel}`}
-              aria-label={`From chat: ${sourceChatLabel}`}
-            >
-              From chat: {sourceChatLabel}
-            </Link>
-            <span>/</span>
-          </>
-        )}
-        {parentJobId && (
-          <>
-            <Link
-              to={`/jobs/${encodeURIComponent(parentJobId)}`}
-              className="hover:text-foreground truncate max-w-[16rem]"
-              title={`Parent job: ${parentJobLabel}`}
-              aria-label={`Parent job: ${parentJobLabel}`}
-            >
-              Parent job: {parentJobLabel}
-            </Link>
-            <span>/</span>
-          </>
-        )}
-        <span className="truncate text-foreground">{job.title || job.id}</span>
-      </nav>
       {/* ── Collapsible job header card (all viewports) ── */}
       <JobHeaderCard
         job={job}
         isPreparing={isPreparing}
         hasMergeConflict={hasMergeConflict}
-        onNavigateHome={() => navigate(projectBoardUrl)}
+        onNavigateHome={() => navigate("/")}
         onCostClick={() => handleTabChange("metrics")}
+        contextLinks={contextLinks}
         actionProps={{
           canCancel,
           canResume,

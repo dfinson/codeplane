@@ -14,13 +14,16 @@ from typing import TYPE_CHECKING, Any, cast
 from sqlalchemy import select, text
 
 from backend.models.currency import event_usage_json
-from backend.models.db import EventRow
+from backend.models.db import EventRow, JobTelemetrySummaryRow
 from backend.models.usage import UsageAmount
 from backend.persistence.currency_projection import currency_query
 from backend.persistence.repository import BaseRepository
 
 if TYPE_CHECKING:
     from backend.models.domain import TelemetrySummaryRow
+
+_SESSION_KIND_ROLES = {"job": "primary", "preflight": "scout"}
+_USAGE_ROLES = {"primary", "scout", "monitor", "assessment", "title", "utility"}
 
 
 class TelemetrySummaryRepository(BaseRepository):
@@ -55,6 +58,42 @@ class TelemetrySummaryRepository(BaseRepository):
                 by_source[key] = usage.model_copy(
                     update={"amount": (previous.amount if previous is not None else Decimal(0)) + usage.amount}
                 )
+        # Premium requests are reported once at session shutdown and kept only on the summary row.
+        # Event-sourced premium usage, when present, is authoritative for that job and role.
+        premium_rows = await self._session.execute(
+            select(
+                JobTelemetrySummaryRow.job_id,
+                JobTelemetrySummaryRow.session_kind,
+                JobTelemetrySummaryRow.sdk,
+                JobTelemetrySummaryRow.model,
+                JobTelemetrySummaryRow.premium_requests,
+            ).where(JobTelemetrySummaryRow.job_id.in_(job_ids), JobTelemetrySummaryRow.premium_requests > 0)
+        )
+        event_premium_roles = {
+            (job_id, usage.role)
+            for job_id, entries in totals.items()
+            for usage in entries.values()
+            if usage.unit == "premium_requests"
+        }
+        for premium in premium_rows.mappings():
+            role = _SESSION_KIND_ROLES.get(premium["session_kind"], premium["session_kind"])
+            if role not in _USAGE_ROLES:
+                role = "utility"
+            if not all_roles and role != "primary":
+                continue
+            if (premium["job_id"], role) in event_premium_roles:
+                continue
+            by_source = totals.setdefault(premium["job_id"], {})
+            by_source[f"premium:{premium['session_kind']}"] = UsageAmount(
+                amount=Decimal(str(premium["premium_requests"])),
+                unit="premium_requests",
+                producer=premium["sdk"] or "copilot",
+                model=premium["model"] or None,
+                job_id=premium["job_id"],
+                execution_epoch=None,
+                role=role,
+                source="session.shutdown",
+            )
         return {job_id: list(entries.values()) for job_id, entries in totals.items()}
 
     async def init_job(

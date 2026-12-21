@@ -169,6 +169,7 @@ class ModelComparisonResponse(CamelModel):
     period: int
     repo: str | None = None
     models: list[ModelComparisonRow] = []
+    cost_usage: list[UsageAmount] = []
 
 
 # ---------------------------------------------------------------------------
@@ -182,6 +183,7 @@ class YieldCategoryRow(CamelModel):
     total_cost_usd: float | None = None
     avg_cost_usd: float | None = None
     pct_of_total: float | None = None
+    cost_usage: list[UsageAmount] = []
 
 
 class YieldResponse(CamelModel):
@@ -512,6 +514,7 @@ class RepoStatsEntry(CamelModel, extra="allow"):
     tool_calls: int = 0
     avg_duration_ms: float = 0.0
     premium_requests: float = 0.0
+    cost_usage: list[UsageAmount] = []
 
 
 class ToolStatsEntry(CamelModel, extra="allow"):

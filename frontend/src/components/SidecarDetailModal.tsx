@@ -69,7 +69,7 @@ export function SidecarDetailModal({
           />
 
           {/* Metadata */}
-          <div className="flex items-center gap-4 text-[11px] text-muted-foreground pt-3 mt-3 border-t border-border">
+          <div className="flex items-center gap-4 text-[0.75rem] text-muted-foreground pt-3 mt-3 border-t border-border">
             <span>Created {new Date(template.createdAt).toLocaleDateString()}</span>
             {template.lastUsedAt && (
               <span>Last used {new Date(template.lastUsedAt).toLocaleDateString()}</span>

@@ -65,10 +65,10 @@ function VizBarChart({ data, config }: { data: unknown[]; config: VizConfig }) {
     <ResponsiveContainer width="100%" height={220}>
       <BarChart data={data as Record<string, unknown>[]} margin={{ top: 5, right: 10, left: 0, bottom: 0 }}>
         <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.06)" />
-        <XAxis dataKey={xKey} tick={{ fontSize: 11, fill: "#888" }} />
-        <YAxis tick={{ fontSize: 11, fill: "#888" }} />
+        <XAxis dataKey={xKey} tick={{ fontSize: "0.75rem", fill: "#888" }} />
+        <YAxis tick={{ fontSize: "0.75rem", fill: "#888" }} />
         <RTooltip
-          contentStyle={{ background: "#1a1a2e", border: "1px solid #333", borderRadius: 8, fontSize: 12 }}
+          contentStyle={{ background: "#1a1a2e", border: "1px solid #333", borderRadius: 8, fontSize: "0.75rem" }}
         />
         {keys.map((key, i) => (
           <Bar key={key} dataKey={key} fill={COLORS[i % COLORS.length]} radius={[3, 3, 0, 0]} />
@@ -91,10 +91,10 @@ function VizLineChart({ data, config }: { data: unknown[]; config: VizConfig }) 
     <ResponsiveContainer width="100%" height={220}>
       <LineChart data={data as Record<string, unknown>[]} margin={{ top: 5, right: 10, left: 0, bottom: 0 }}>
         <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.06)" />
-        <XAxis dataKey={xKey} tick={{ fontSize: 11, fill: "#888" }} />
-        <YAxis tick={{ fontSize: 11, fill: "#888" }} />
+        <XAxis dataKey={xKey} tick={{ fontSize: "0.75rem", fill: "#888" }} />
+        <YAxis tick={{ fontSize: "0.75rem", fill: "#888" }} />
         <RTooltip
-          contentStyle={{ background: "#1a1a2e", border: "1px solid #333", borderRadius: 8, fontSize: 12 }}
+          contentStyle={{ background: "#1a1a2e", border: "1px solid #333", borderRadius: 8, fontSize: "0.75rem" }}
         />
         {keys.map((key, i) => (
           <Line key={key} type="monotone" dataKey={key} stroke={COLORS[i % COLORS.length]} strokeWidth={2} dot={false} />
@@ -118,10 +118,10 @@ function VizStackedBar({ data, config }: { data: unknown[]; config: VizConfig })
     <ResponsiveContainer width="100%" height={220}>
       <BarChart data={data as Record<string, unknown>[]} margin={{ top: 5, right: 10, left: 0, bottom: 0 }}>
         <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.06)" />
-        <XAxis dataKey={xKey} tick={{ fontSize: 11, fill: "#888" }} />
-        <YAxis tick={{ fontSize: 11, fill: "#888" }} />
+        <XAxis dataKey={xKey} tick={{ fontSize: "0.75rem", fill: "#888" }} />
+        <YAxis tick={{ fontSize: "0.75rem", fill: "#888" }} />
         <RTooltip
-          contentStyle={{ background: "#1a1a2e", border: "1px solid #333", borderRadius: 8, fontSize: 12 }}
+          contentStyle={{ background: "#1a1a2e", border: "1px solid #333", borderRadius: 8, fontSize: "0.75rem" }}
         />
         {keys.map((key, i) => (
           <Bar key={key} dataKey={key} stackId="a" fill={COLORS[i % COLORS.length]} />
@@ -161,7 +161,7 @@ function VizDonut({ data, config }: { data: unknown[]; config: VizConfig }) {
           ))}
         </Pie>
         <RTooltip
-          contentStyle={{ background: "#1a1a2e", border: "1px solid #333", borderRadius: 8, fontSize: 12 }}
+          contentStyle={{ background: "#1a1a2e", border: "1px solid #333", borderRadius: 8, fontSize: "0.75rem" }}
         />
       </PieChart>
     </ResponsiveContainer>

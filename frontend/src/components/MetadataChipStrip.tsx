@@ -7,6 +7,7 @@ import { Tooltip } from "./ui/tooltip";
 import { cn, isActiveSetupStep, setupStepLabel } from "../lib/utils";
 import { pathBasename } from "../lib/paths";
 import { jobCostLabel, jobCostWithTokens } from "../lib/jobCost";
+import { timeAgo } from "../lib/time";
 
 interface MetadataChipStripProps {
   job: JobSummary;
@@ -58,6 +59,7 @@ function CostChip({ job, onCostClick }: { job: JobSummary; onCostClick?: () => v
   }, [showTooltip, close]);
 
   const label = jobCostWithTokens(job);
+  const cost = jobCostLabel(job);
 
   return (
     <span
@@ -84,19 +86,15 @@ function CostChip({ job, onCostClick }: { job: JobSummary; onCostClick?: () => v
           ref={tooltipRef}
           role="tooltip"
           style={{ position: "fixed", top: pos.top, left: pos.left }}
-          className="z-50 w-52 rounded-lg border border-border bg-popover p-2.5 shadow-lg text-[11px] text-popover-foreground"
+          className="z-50 w-52 rounded-lg border border-border bg-popover p-2.5 shadow-lg text-[0.75rem] text-popover-foreground"
           onMouseEnter={() => setShowTooltip(true)}
           onMouseLeave={() => setShowTooltip(false)}
         >
           <div className="space-y-1">
-            <div className="flex justify-between">
-              <span className="text-muted-foreground">Reported usage</span>
-              <span className="font-medium">{jobCostLabel(job)}</span>
-            </div>
-            {!!job.costUsage?.length && job.totalCostUsd != null && (
+            {cost && (
               <div className="flex justify-between gap-2">
-                <span className="text-muted-foreground">Legacy aggregate (unit unverified)</span>
-                <span>{job.totalCostUsd}</span>
+                <span className="text-muted-foreground">Cost</span>
+                <span className="font-medium">{cost}</span>
               </div>
             )}
             {job.inputTokens != null && job.inputTokens > 0 && (
@@ -124,12 +122,8 @@ function CostChip({ job, onCostClick }: { job: JobSummary; onCostClick?: () => v
               </div>
             )}
           </div>
-          <p className="mt-2 text-[10px] text-muted-foreground/70 leading-tight">
-            Native units are not dollars. USD is shown only with verified currency provenance.
-            Historical aggregates have unverified units and are not converted.
-          </p>
           {onCostClick && (
-            <p className="mt-1 text-[10px] text-primary/70">Click for full breakdown →</p>
+            <p className="mt-1 text-[0.6875rem] text-primary/70">Click for full breakdown →</p>
           )}
         </div>,
         document.body,
@@ -159,13 +153,13 @@ export function MetadataChipStrip({ job, hasMergeConflict, className, onCostClic
       <Chip>{timeAgo(job.createdAt)}</Chip>
       {job.prUrl && (
         <Tooltip content="Open the pull request on GitHub">
-          <a href={job.prUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium bg-muted text-primary hover:underline whitespace-nowrap">
+          <a href={job.prUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[0.75rem] font-medium bg-muted text-primary hover:underline whitespace-nowrap">
             <ExternalLink size={10} /> PR
           </a>
         </Tooltip>
       )}
       {/* Cost / token chip */}
-      {jobCostLabel(job) != null && (
+      {jobCostWithTokens(job) != null && (
         <CostChip job={job} onCostClick={onCostClick} />
       )}
       {/* Status chips */}
@@ -183,11 +177,6 @@ export function MetadataChipStrip({ job, hasMergeConflict, className, onCostClic
           </Chip>
         </Tooltip>
       )}
-      {job.state === "failed" && (
-        <Chip className="bg-red-500/15 text-red-500">
-          Failed{job.failureReason ? `: ${job.failureReason.slice(0, 40)}` : ""}
-        </Chip>
-      )}
       {(isPreparing || isActiveSetupStep(job.setupStep)) && (
         <Chip className="bg-violet-500/15 text-violet-400">
           <Loader2 size={10} className="animate-spin" />
@@ -196,17 +185,6 @@ export function MetadataChipStrip({ job, hasMergeConflict, className, onCostClic
       )}
     </div>
   );
-}
-
-function timeAgo(iso: string): string {
-  const diff = Date.now() - new Date(iso).getTime();
-  const mins = Math.floor(diff / 60000);
-  if (mins < 1) return "just now";
-  if (mins < 60) return `${mins}m ago`;
-  const hrs = Math.floor(mins / 60);
-  if (hrs < 24) return `${hrs}h ago`;
-  const days = Math.floor(hrs / 24);
-  return `${days}d ago`;
 }
 
 function formatTokens(tokens: number): string {

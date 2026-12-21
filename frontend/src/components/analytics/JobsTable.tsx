@@ -11,6 +11,7 @@ import { Spinner } from "../ui/spinner";
 import { formatRelativeTime, formatUsd, formatDuration, downloadCsv, STATUS_COLORS } from "./helpers";
 import { CsvButton } from "./CsvButton";
 import { pathBasename } from "../../lib/paths";
+import { costLabel } from "../../lib/jobCost";
 
 // ---------------------------------------------------------------------------
 // Jobs table
@@ -122,8 +123,8 @@ export function JobsTable({ period }: { period: number }) {
               <tr key={j.job_id} className="border-b border-border/50 hover:bg-accent/30 cursor-pointer" onClick={() => navigate(`/jobs/${j.job_id}`)}>
                 <td className="py-1.5 px-2 font-mono text-muted-foreground" title={j.job_id}>{shortId}</td>
                 <td className="py-1.5 px-2 truncate max-w-[120px]" title={j.repo}>{repoName}</td>
-                <td className="py-1.5 px-2"><Badge variant="outline" className="text-[10px]">{j.sdk}</Badge></td>
-                <td className="py-1.5 px-2"><Badge variant="outline" className="text-[10px]">{j.model || "—"}</Badge></td>
+                <td className="py-1.5 px-2"><Badge variant="outline" className="text-[0.6875rem]">{j.sdk}</Badge></td>
+                <td className="py-1.5 px-2"><Badge variant="outline" className="text-[0.6875rem]">{j.model || "—"}</Badge></td>
                 <td className="py-1.5 px-2">
                   <span className="inline-flex items-center gap-1">
                     <span className="w-1.5 h-1.5 rounded-full" style={{ background: statusColor }} />
@@ -131,7 +132,7 @@ export function JobsTable({ period }: { period: number }) {
                   </span>
                 </td>
                 <td className="text-right py-1.5 px-2">
-                  <Tooltip content="Verified source USD; unknown is not zero"><span className="cursor-help">{formatUsd(j.total_cost_usd)}</span></Tooltip>
+                  <Tooltip content="Verified USD plus native Copilot cost units and premium requests, never converted"><span className="cursor-help">{costLabel(j.total_cost_usd == null ? null : formatUsd(j.total_cost_usd), j.cost_usage) ?? formatUsd(null)}</span></Tooltip>
                 </td>
                 <td className="text-right py-1.5 px-2">{formatDuration(j.duration_ms || 0)}</td>
                 <td className="text-right py-1.5 px-2 text-muted-foreground" title={when || undefined}>{when ? formatRelativeTime(when) : "—"}</td>

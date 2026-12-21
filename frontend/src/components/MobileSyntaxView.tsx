@@ -52,7 +52,7 @@ export default function MobileSyntaxView({ content, language, diffHunks }: Mobil
           margin: 0,
           padding: "1rem",
           background: "transparent",
-          fontSize: "12px",
+          fontSize: "0.75rem",
           lineHeight: "1.5",
         }}
         showLineNumbers

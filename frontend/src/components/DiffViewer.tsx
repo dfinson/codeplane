@@ -11,6 +11,7 @@ import { Spinner } from "./ui/spinner";
 import { Tooltip } from "./ui/tooltip";
 import { Button } from "./ui/button";
 import { cn } from "../lib/utils";
+import { useScaledPx } from "../lib/fontScale";
 import { diffPathsMatch, findDiffPath } from "../lib/paths";
 import { editorHunkRanges, resolveAnchorReveal } from "../lib/diffEditorLines";
 import { MicButton } from "./VoiceButton";
@@ -82,6 +83,7 @@ export default function DiffViewer({ jobId, jobState, onAskSent, stepFilter, onC
   const recipeRun = useStore((state) => state.recipeCurrentRuns[jobId]);
   const allDiffs = useStore(selectJobDiffs(jobId));
   const isMobile = useIsMobile();
+  const editorFontSize = useScaledPx(isMobile ? 12 : 13);
   const [selectedIdx, setSelectedIdx] = useState(0);
   const [showAllChanges, setShowAllChanges] = useState(false);
   const [mobileFilePickerOpen, setMobileFilePickerOpen] = useState(false);
@@ -652,7 +654,7 @@ export default function DiffViewer({ jobId, jobState, onAskSent, stepFilter, onC
             <button
               onClick={() => setShowAllChanges(!showAllChanges)}
               className={cn(
-                "px-2 py-1 md:py-0.5 rounded text-[11px] font-medium transition-colors min-h-[44px] md:min-h-0",
+                "px-2 py-1 md:py-0.5 rounded text-[0.75rem] font-medium transition-colors min-h-[44px] md:min-h-0",
                 isFiltered
                   ? "bg-primary/15 text-primary border border-primary/30"
                   : "bg-muted/30 text-muted-foreground hover:bg-accent/40 border border-transparent",
@@ -663,7 +665,7 @@ export default function DiffViewer({ jobId, jobState, onAskSent, stepFilter, onC
             <button
               onClick={() => setShowAllChanges(!showAllChanges)}
               className={cn(
-                "px-2 py-1 md:py-0.5 rounded text-[11px] font-medium transition-colors min-h-[44px] md:min-h-0",
+                "px-2 py-1 md:py-0.5 rounded text-[0.75rem] font-medium transition-colors min-h-[44px] md:min-h-0",
                 !isFiltered
                   ? "bg-primary/15 text-primary border border-primary/30"
                   : "bg-muted/30 text-muted-foreground hover:bg-accent/40 border border-transparent",
@@ -773,14 +775,14 @@ export default function DiffViewer({ jobId, jobState, onAskSent, stepFilter, onC
         <div className="flex-1 min-h-0 overflow-hidden rounded-lg border border-border bg-card relative flex flex-col">
           {/* V8: Layer toggles toolbar — sliding switches matching mockup */}
           <div className="flex items-center gap-4 px-3 py-1.5 border-b border-border bg-[#2d2d2d] shrink-0">
-            <button onClick={() => setShowIntent(!showIntent)} className="flex items-center gap-[5px] text-[11px] text-[#a0a0a0] hover:text-[#d4d4d4] cursor-pointer select-none">
+            <button onClick={() => setShowIntent(!showIntent)} className="flex items-center gap-[5px] text-[0.75rem] text-[#a0a0a0] hover:text-[#d4d4d4] cursor-pointer select-none">
               <span className={cn("relative w-6 h-[13px] rounded-[7px] transition-colors", showIntent ? "bg-[#569cd6]" : "bg-[#555]")}>
                 <span className={cn("absolute top-[2px] w-[9px] h-[9px] bg-[#e0e0e0] rounded-full transition-[left]", showIntent ? "left-[13px]" : "left-[2px]")} />
               </span>
               <span>Motivation</span>
             </button>
             <span className="flex-1" />
-            <span className="text-[11px] text-[#808080]">{selectedFile?.path}</span>
+            <span className="text-[0.75rem] text-[#808080]">{selectedFile?.path}</span>
             <button
               type="button"
               aria-pressed={commentsOpen}
@@ -788,7 +790,7 @@ export default function DiffViewer({ jobId, jobState, onAskSent, stepFilter, onC
               title={commentsAvailable ? undefined : "Show all changes to view and add review comments"}
               onClick={() => setShowComments((v) => !v)}
               className={cn(
-                "flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] cursor-pointer select-none disabled:cursor-not-allowed disabled:opacity-50",
+                "flex items-center gap-1 rounded px-1.5 py-0.5 text-[0.75rem] cursor-pointer select-none disabled:cursor-not-allowed disabled:opacity-50",
                 commentsOpen ? "bg-[#569cd6]/30 text-[#d4d4d4]" : "text-[#a0a0a0] hover:text-[#d4d4d4]",
               )}
             >
@@ -837,7 +839,7 @@ export default function DiffViewer({ jobId, jobState, onAskSent, stepFilter, onC
                 minimap: { enabled: !isMobile },
                 renderSideBySide: splitView && !isMobile,
                 scrollBeyondLastLine: false,
-                fontSize: isMobile ? 12 : 13,
+                fontSize: editorFontSize,
                 lineNumbersMinChars: 3,
                 glyphMargin: true,
                 lineDecorationsWidth: 4,

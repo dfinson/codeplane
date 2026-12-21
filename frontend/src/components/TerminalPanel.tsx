@@ -12,6 +12,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import { SearchAddon } from "@xterm/addon-search";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import "@xterm/xterm/css/xterm.css";
+import { scaledPx, useScaledPx } from "../lib/fontScale";
 import { useTerminalSocket, type TerminalConnectionStatus } from "../hooks/useTerminalSocket";
 
 interface TerminalPanelProps {
@@ -32,6 +33,7 @@ export function TerminalPanel({ sessionId, onExit, onStatusChange, className, se
   const termRef = useRef<Terminal | null>(null);
   const fitAddonRef = useRef<FitAddon | null>(null);
   const [terminal, setTerminal] = useState<Terminal | null>(null);
+  const fontSize = useScaledPx(13);
 
   // Initialize xterm.js instance
   useEffect(() => {
@@ -39,7 +41,7 @@ export function TerminalPanel({ sessionId, onExit, onStatusChange, className, se
 
     const term = new Terminal({
       cursorBlink: true,
-      fontSize: 13,
+      fontSize: scaledPx(13),
       fontFamily: "'JetBrains Mono', 'Fira Code', 'Cascadia Code', Menlo, Monaco, monospace",
       allowTransparency: true,
       theme: {
@@ -111,6 +113,13 @@ export function TerminalPanel({ sessionId, onExit, onStatusChange, className, se
       });
     }
   }, [sessionId]);
+
+  useEffect(() => {
+    const term = termRef.current;
+    if (!term || term.options.fontSize === fontSize) return;
+    term.options.fontSize = fontSize;
+    requestAnimationFrame(() => fitAddonRef.current?.fit());
+  }, [fontSize, terminal]);
 
   return (
     <div

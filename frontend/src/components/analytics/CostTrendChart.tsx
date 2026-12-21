@@ -21,10 +21,10 @@ export function CostTrendChart({ data }: { data: import("../../api/types").Analy
           </linearGradient>
         </defs>
         <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.06)" />
-        <XAxis dataKey="date" tick={{ fontSize: 11, fill: "#888" }} tickFormatter={(v: string) => v.slice(5)} />
-        <YAxis tick={{ fontSize: 11, fill: "#888" }} tickFormatter={(v: number) => `$${v.toFixed(2)}`} />
+        <XAxis dataKey="date" tick={{ fontSize: "0.75rem", fill: "#888" }} tickFormatter={(v: string) => v.slice(5)} />
+        <YAxis tick={{ fontSize: "0.75rem", fill: "#888" }} tickFormatter={(v: number) => `$${v.toFixed(2)}`} />
         <RTooltip
-          contentStyle={{ background: "#1a1a2e", border: "1px solid #333", borderRadius: 8, fontSize: 12 }}
+          contentStyle={{ background: "#1a1a2e", border: "1px solid #333", borderRadius: 8, fontSize: "0.75rem" }}
           formatter={(v: TooltipValueType | undefined) => [formatUsd(v == null ? null : Number(v)), "Verified USD"]}
           labelFormatter={(l: unknown) => String(l)}
         />

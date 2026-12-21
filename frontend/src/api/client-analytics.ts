@@ -6,7 +6,7 @@
  */
 
 import { request } from "./client";
-import type { AnalyticsOverviewResponse, AnalyticsToolsResponse, CurrencyValue, JobTelemetryResponse, RetryCostResponse as GeneratedRetryCostResponse } from "./types";
+import type { AnalyticsOverviewResponse, AnalyticsToolsResponse, CurrencyValue, JobTelemetryResponse, RetryCostResponse as GeneratedRetryCostResponse, UsageAmount } from "./types";
 
 // ---------------------------------------------------------------------------
 // Analytics Overview / Models / Tools / Repos / Jobs
@@ -63,6 +63,7 @@ export interface AnalyticsJobs {
     tool_call_count: number;
     llm_call_count: number;
     premium_requests: number;
+    cost_usage?: UsageAmount[];
   }[];
 }
 
@@ -78,6 +79,7 @@ export interface AnalyticsRepos {
     toolCalls: number;
     avgDurationMs: number;
     premiumRequests: number;
+    costUsage?: UsageAmount[];
   }[];
 }
 
@@ -402,6 +404,7 @@ export interface ModelComparisonResponse {
   period: number;
   repo: string | null;
   models: ModelComparisonRow[];
+  costUsage?: JobTelemetryResponse["costUsage"];
 }
 
 export interface JobContextFlag {
@@ -491,6 +494,7 @@ export interface YieldCategoryRow {
   totalCostUsd: CurrencyValue;
   avgCostUsd: CurrencyValue;
   pctOfTotal: CurrencyValue;
+  costUsage?: UsageAmount[];
 }
 
 export interface YieldResponse {
