@@ -161,6 +161,7 @@ def test_watchdog_restart_process_retries_until_healthy() -> None:
     )
     watchdog._stop_event = threading.Event()
     watchdog._BACKOFF_BASE = 0  # Skip backoff delay in tests
+    watchdog._RESTART_GRACE_PERIOD = 0
 
     with (
         patch("backend.services.sharing.tunnel_service.subprocess.Popen", side_effect=[failed_proc, recovered_proc]),
@@ -182,6 +183,7 @@ def test_watchdog_restart_process_gives_up_after_retries() -> None:
     )
     watchdog._stop_event = threading.Event()
     watchdog._BACKOFF_BASE = 0  # Skip backoff delay in tests
+    watchdog._RESTART_GRACE_PERIOD = 0
     failed_procs = [_FakeProc(poll_result=1, output=f"failure {index}") for index in range(3)]
 
     with patch("backend.services.sharing.tunnel_service.subprocess.Popen", side_effect=failed_procs):
@@ -280,6 +282,7 @@ class TestWatchdogLock:
             label="test",
         )
         watchdog._stop_event = threading.Event()
+        watchdog._RESTART_GRACE_PERIOD = 0
 
         with (
             patch("backend.services.sharing.tunnel_service.subprocess.Popen", return_value=new_proc),

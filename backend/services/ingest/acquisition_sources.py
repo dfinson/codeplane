@@ -24,6 +24,7 @@ if TYPE_CHECKING:
 
 MAX_BYTES = 1024 * 1024
 MAX_RECORDS = 1000
+SSE_IDLE_TIMEOUT: float = 5
 _IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}")
 
 
@@ -369,7 +370,7 @@ async def sse_page(
                     return True
         return total == MAX_BYTES and bool(records)
 
-    async with client.stream("GET", url, headers=headers, follow_redirects=False, timeout=5) as response:
+    async with client.stream("GET", url, headers=headers, follow_redirects=False, timeout=SSE_IDLE_TIMEOUT) as response:
         response.raise_for_status()
         if response.headers.get("content-encoding", "identity") != "identity":
             raise ValueError("Compressed acquisition responses are unsupported")
