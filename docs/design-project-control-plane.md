@@ -314,6 +314,16 @@ separate OS user or in a container, which is out of scope here.
 policy verdicts per action (`action_digest`, `decision`) for delivery. These are policy outcomes, not
 requests for a human, so they neither enter the Inbox nor compete with the decisions table.
 
+Migration 0101 drops the governance tables that only held state imported from the TraceForge ledger
+(`cp_legacy_*`, `cp_retained_*`, `cp_governance_merge`, `cp_governance_orphans`) and the superseded
+`cp_reason_grants`. On main those rows still fed budget totals, the cross-policy grant guard, reason
+grants and the guard against recounting imported tool calls. All of that matters only while a job can
+run. The upgrade therefore fails, listing the affected jobs, while any such row (or any pre-`cp-tool-v1`
+tool identity) belongs to a job that is not completed, failed or canceled. For terminal jobs the rows
+are history only. The author's database held 117 `cp_legacy_rows` and one `cp_legacy_budget` row. Each
+belongs to a failed job or to a TraceForge session that never became a CodePlane job, so it upgrades
+without losing live state.
+
 ### 3.5 Profiles
 
 An **execution profile** is a named, revisioned launch policy. It decides *what an agent is allowed and

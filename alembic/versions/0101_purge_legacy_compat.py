@@ -6,6 +6,15 @@
   TraceForge ledger import and the one-time ``governance.db`` merge were
   removed, and reason grants live in ``cp_reason_grant_issuances``. The source
   ``governance.db`` file is left untouched.
+
+  These tables held governance state only for jobs carried over from the
+  TraceForge ledger: imported budget counts, imported policy grants, imported
+  tool identities used to avoid recounting, and pre-issuance reason grants. That
+  state only matters while a job can still run. The upgrade therefore refuses to
+  proceed while any of those rows, or any unqualified pre-``cp-tool-v1`` tool
+  identity in ``cp_executed_tools``, references a job that is not completed,
+  failed or canceled. Finish or cancel such jobs first. For terminal jobs the
+  rows are history only and are dropped.
 * Drop ``integration_source_checkpoints.legacy_checkpoint_json``; the retired
   checkpoint conversion that read it is gone.
 * Retype stored artifacts to the current vocabulary: ``session_snapshot``
@@ -41,6 +50,18 @@ _DROPPED_TABLES = (
     "cp_retained_forward",
     "cp_reason_grants",
 )
+_TERMINAL_STATES = ("completed", "failed", "canceled")
+# Each query returns the job identities a dropped table still governs.
+_GOVERNED_JOB_QUERIES = {
+    "cp_legacy_budget": "SELECT job_id FROM cp_legacy_budget",
+    "cp_legacy_grants": "SELECT job_id FROM cp_legacy_grants",
+    "cp_reason_grants": "SELECT job_id FROM cp_reason_grants",
+    "cp_retained_forward": "SELECT job_id FROM cp_retained_forward",
+    "cp_legacy_rows": (
+        "SELECT json_extract(row_json, '$.session_id') FROM cp_legacy_rows WHERE table_name = 'processed_events'"
+    ),
+    "cp_executed_tools": "SELECT job_id FROM cp_executed_tools WHERE tool_call_id NOT LIKE '[\"cp-tool-v1\",%'",
+}
 _ADMISSION_KINDS = (
     "execution.admission.declared",
     "execution.admission.abandoned",
@@ -88,7 +109,30 @@ def _singleton(table: str) -> sa.CheckConstraint:
     return sa.CheckConstraint("singleton = 1", name=f"ck_{table}_singleton")
 
 
+def _require_only_terminal_jobs_governed() -> None:
+    bind = op.get_bind()
+    present = set(sa.inspect(bind).get_table_names())
+    states = sa.bindparam("states", expanding=True)
+    blocking: list[str] = []
+    for table, query in _GOVERNED_JOB_QUERIES.items():
+        if table not in present:
+            continue
+        rows = bind.execute(
+            sa.text(f"SELECT DISTINCT j.id FROM jobs j WHERE j.id IN ({query}) AND j.state NOT IN :states").bindparams(
+                states
+            ),
+            {"states": list(_TERMINAL_STATES)},
+        ).fetchall()
+        blocking.extend(f"{table}:{row[0]}" for row in rows)
+    if blocking:
+        raise RuntimeError(
+            "Migration 0101 drops imported governance state that still governs jobs which can run. "
+            "Complete or cancel these jobs, then upgrade again: " + ", ".join(sorted(blocking))
+        )
+
+
 def upgrade() -> None:
+    _require_only_terminal_jobs_governed()
     for table in _DROPPED_TABLES:
         op.drop_table(table)
     with op.batch_alter_table("integration_source_checkpoints") as batch:
