@@ -11,7 +11,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from backend.models.db import Base, CredentialRow, JobRow, ProjectRow, TrackerLinkRow
+from backend.models.db import CredentialRow, JobRow, ProjectRow, TrackerLinkRow
 from backend.models.domain import StateConflictError
 from backend.persistence import database
 from backend.services.job.approval_service import ApprovalService
@@ -22,6 +22,7 @@ from backend.services.tracker_write_service import (
     TrackerWriteService,
     TrackerWriteState,
 )
+from backend.tests.schema import create_schema
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
@@ -34,7 +35,7 @@ async def session_factory(tmp_path, monkeypatch) -> AsyncGenerator[async_session
     monkeypatch.setattr(database, "_write_lock", None)
     engine = database.create_engine(tmp_path / "tracker-write.db")
     async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
+        await create_schema(conn)
     factory = database.create_session_factory(engine)
     async with factory() as session:
         session.add(

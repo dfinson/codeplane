@@ -11,7 +11,7 @@ import pytest
 from sqlalchemy import update
 
 from backend import config as backend_config
-from backend.models.db import Base, CredentialRow, JobRow
+from backend.models.db import CredentialRow, JobRow
 from backend.persistence.credential_repo import CredentialRepository
 from backend.persistence.database import create_engine, create_session_factory
 from backend.persistence.project_repo import ProjectRepository
@@ -24,6 +24,7 @@ from backend.services.tracker_resolution import (
     resolve_tracker_for_job,
 )
 from backend.services.tracker_write_service import TrackerWriteAction, TrackerWriteRequest
+from backend.tests.schema import create_schema
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
@@ -36,7 +37,7 @@ async def session_factory(tmp_path, monkeypatch):
     monkeypatch.setattr(backend_config, "_codeplane_dir", tmp_path / "credentials")
     engine = create_engine(tmp_path / "tracker-resolution.db")
     async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
+        await create_schema(conn)
     try:
         yield create_session_factory(engine)
     finally:

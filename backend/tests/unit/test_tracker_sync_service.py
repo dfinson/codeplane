@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock
 import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async_engine
 
-from backend.models.db import Base, CredentialRow, ProjectRow, TrackerLinkRow
+from backend.models.db import CredentialRow, ProjectRow, TrackerLinkRow
 from backend.persistence.credential_repo import CredentialRepository
 from backend.persistence.tracker_summary_repo import TrackerSummaryRepository
 from backend.services.tracker_adapter import TrackerAdapterError, TrackerTicket
@@ -17,6 +17,7 @@ from backend.services.tracker_sync_service import (
     TrackerLinkNotFoundError,
     TrackerSyncService,
 )
+from backend.tests.schema import create_schema
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
@@ -28,7 +29,7 @@ if TYPE_CHECKING:
 async def engine() -> AsyncGenerator[AsyncEngine, None]:
     value = create_async_engine("sqlite+aiosqlite:///:memory:")
     async with value.begin() as connection:
-        await connection.run_sync(Base.metadata.create_all)
+        await create_schema(connection)
     yield value
     await value.dispose()
 

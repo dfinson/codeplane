@@ -14,10 +14,11 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
-from backend.models.db import Base, JobRow, ProjectRow
+from backend.models.db import JobRow, ProjectRow
 from backend.models.events import EventKind, SessionEvent, new_event
 from backend.services.events.event_bus import EventBus
 from backend.services.trail import TrailService
+from backend.tests.schema import create_schema
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -28,7 +29,7 @@ from backend.services.trail import TrailService
 async def engine():
     eng = create_async_engine("sqlite+aiosqlite:///:memory:")
     async with eng.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
+        await create_schema(conn)
     yield eng
     await eng.dispose()
 

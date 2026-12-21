@@ -23,6 +23,7 @@ from backend.services.events.event_bus import EventBus
 from backend.services.job.approval_service import ApprovalService
 from backend.services.runtime import RuntimeService
 from backend.services.tracker_write_service import TrackerWriteAction, TrackerWriteRequest, TrackerWriteService
+from backend.tests.schema import create_schema
 
 
 @pytest.fixture
@@ -31,7 +32,7 @@ async def tracker_db(tmp_path, monkeypatch):
     monkeypatch.setattr(database, "_write_lock", None)
     engine = database.create_engine(tmp_path / "tracker.db")
     async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
+        await create_schema(conn)
     factory = database.create_session_factory(engine)
     now = datetime.now(UTC)
     async with factory() as session:

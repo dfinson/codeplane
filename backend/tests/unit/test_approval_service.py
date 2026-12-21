@@ -11,10 +11,11 @@ import pytest
 from sqlalchemy import event as sa_event
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
-from backend.models.db import Base, JobRow, ProjectRow
+from backend.models.db import JobRow, ProjectRow
 from backend.models.domain import ApprovalAlreadyResolvedError, ApprovalNotFoundError
 from backend.persistence.database import _set_sqlite_pragmas
 from backend.services.job.approval_service import ApprovalService
+from backend.tests.schema import create_schema
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
@@ -25,7 +26,7 @@ async def approval_database(database_url: str) -> AsyncGenerator[async_sessionma
     engine = create_async_engine(database_url)
     sa_event.listen(engine.sync_engine, "connect", _set_sqlite_pragmas)
     async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
+        await create_schema(conn)
     factory = async_sessionmaker(engine, expire_on_commit=False)
     # Create job rows for FK constraints
     async with factory() as session:

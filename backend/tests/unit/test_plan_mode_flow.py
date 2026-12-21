@@ -16,7 +16,7 @@ from sqlalchemy import event as sa_event
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from backend.config import CPLConfig
-from backend.models.db import Base, JobRow
+from backend.models.db import JobRow
 from backend.models.domain import (
     ApprovalResolution,
     Job,
@@ -34,6 +34,7 @@ from backend.services.job.approval_service import ApprovalService
 from backend.services.runtime import RuntimeService
 from backend.services.trail import TrailService
 from backend.services.trail.plan_manager import PlanManager
+from backend.tests.schema import create_schema
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
@@ -134,7 +135,7 @@ async def engine(tmp_path: Path) -> AsyncGenerator[AsyncEngine, None]:
     eng = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'data.db'}")
     sa_event.listen(eng.sync_engine, "connect", _set_sqlite_pragmas)
     async with eng.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
+        await create_schema(conn)
     yield eng
     await eng.dispose()
 

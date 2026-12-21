@@ -6,13 +6,13 @@ import sys
 
 import pytest
 
-from backend.models.db import Base
 from backend.models.domain import StateConflictError
 from backend.persistence.database import create_engine, create_session_factory, serialized_write
 from backend.persistence.event_repo import EventRepository
 from backend.persistence.job_repo import JobRepository
 from backend.persistence.project_repo import ProjectRepository
 from backend.services.ingest.source_ownership import hold_native_source
+from backend.tests.schema import create_schema
 from backend.tests.unit.conftest import make_job
 from backend.tests.unit.test_native_jsonl_watch import _checkpoint, _watcher
 
@@ -44,7 +44,7 @@ async def stores(tmp_path, monkeypatch):
             engine = create_engine(path)
             engines.append(engine)
             async with engine.begin() as connection:
-                await connection.run_sync(Base.metadata.create_all)
+                await create_schema(connection)
             factory = create_session_factory(engine)
             async with serialized_write(factory) as session:
                 await ProjectRepository(session).create("proj-1", "Ownership fixture", [])

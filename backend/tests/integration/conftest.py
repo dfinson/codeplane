@@ -11,14 +11,14 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncGenerator, Callable, Coroutine
 from datetime import UTC, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock, MagicMock, Mock
 from uuid import uuid4
 
 import pytest
 from dishka import make_async_container
 from dishka.integrations.fastapi import setup_dishka
-from fastapi import FastAPI
+from fastapi import APIRouter, FastAPI
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import event as sa_event
 from sqlalchemy.ext.asyncio import (
@@ -31,7 +31,7 @@ from sqlalchemy.ext.asyncio import (
 from backend.api import settings as _settings  # noqa: F401 - bind route types before per-test Git factory patches
 from backend.config import CPLConfig
 from backend.di import AppProvider, CachedModelsBySdk, RequestProvider, VoiceMaxBytes
-from backend.models.db import Base, JobRow
+from backend.models.db import JobRow
 from backend.models.domain import JobNotFoundError
 from backend.persistence.database import _set_sqlite_pragmas
 from backend.services.adapters.platform_adapter import PlatformRegistry
@@ -50,6 +50,10 @@ from backend.services.task_execution_service import TaskExecutionService
 from backend.services.terminal.terminal_service import TerminalService
 from backend.services.tracker_sync_service import TrackerSyncService
 from backend.services.tracker_write_service import TrackerWriteService
+from backend.tests.schema import create_schema
+
+if TYPE_CHECKING:
+    from starlette.routing import BaseRoute
 
 # ---------------------------------------------------------------------------
 # Database
@@ -61,7 +65,7 @@ async def engine() -> AsyncGenerator[AsyncEngine, None]:
     eng = create_async_engine("sqlite+aiosqlite:///:memory:", echo=False)
     sa_event.listen(eng.sync_engine, "connect", _set_sqlite_pragmas)
     async with eng.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
+        await create_schema(conn)
     yield eng
     await eng.dispose()
 
@@ -183,23 +187,14 @@ def _test_config() -> CPLConfig:
 # ---------------------------------------------------------------------------
 
 
-@pytest.fixture
-async def app(
-    session_factory: async_sessionmaker[AsyncSession],
-    event_bus: EventBus,
-    sse_manager: SSEManager,
-    approval_service: ApprovalService,
-    mock_runtime_service: AsyncMock,
-    mock_merge_service: AsyncMock,
-    mock_git_service: AsyncMock,
-    mock_voice_service: Mock,
-    mock_platform_registry: Mock,
-    mock_utility_session: AsyncMock,
-    mock_terminal_service: Mock,
-    mock_tracker_sync_service: AsyncMock,
-    voice_max_bytes_value: int,
-    monkeypatch: pytest.MonkeyPatch,
-) -> AsyncGenerator[FastAPI, None]:
+@pytest.fixture(scope="session")
+def api_routes() -> list[BaseRoute]:
+    """Build the ``/api`` route objects once per process.
+
+    Constructing FastAPI/Dishka routes dominates per-test app setup. The route objects hold
+    no per-application state (Dishka resolves its container from ``app.state`` at request
+    time), so each test's fresh ``FastAPI`` instance can reuse them.
+    """
     from backend.api import (
         approvals,
         artifacts,
@@ -224,35 +219,61 @@ async def app(
         voice,
         workspace,
     )
+
+    api = APIRouter()
+    # Same order as create_app.
+    for module in (
+        health,
+        jobs,
+        session_coordination,
+        job_artifacts,
+        job_telemetry,
+        events,
+        approvals,
+        artifacts,
+        workspace,
+        voice,
+        settings,
+        credentials,
+        projects,
+        share,
+        terminal,
+        chats,
+        tracker_links,
+        recipes,
+        integrations,
+        recipe_runs,
+        reviews,
+        review_comments,
+    ):
+        api.include_router(module.router, prefix="/api")
+    return list(api.routes)
+
+
+@pytest.fixture
+async def app(
+    api_routes: list[BaseRoute],
+    session_factory: async_sessionmaker[AsyncSession],
+    event_bus: EventBus,
+    sse_manager: SSEManager,
+    approval_service: ApprovalService,
+    mock_runtime_service: AsyncMock,
+    mock_merge_service: AsyncMock,
+    mock_git_service: AsyncMock,
+    mock_voice_service: Mock,
+    mock_platform_registry: Mock,
+    mock_utility_session: AsyncMock,
+    mock_terminal_service: Mock,
+    mock_tracker_sync_service: AsyncMock,
+    voice_max_bytes_value: int,
+    monkeypatch: pytest.MonkeyPatch,
+) -> AsyncGenerator[FastAPI, None]:
     from backend.app_factory import _register_domain_exception_handlers
 
     application = FastAPI(title="CodePlane", version="0.1.0")
     application.add_middleware(ObservationBodyLimit)
     _register_domain_exception_handlers(application)
-
-    # -- routers (same order as create_app) --------------------------------
-    application.include_router(health.router, prefix="/api")
-    application.include_router(jobs.router, prefix="/api")
-    application.include_router(session_coordination.router, prefix="/api")
-    application.include_router(job_artifacts.router, prefix="/api")
-    application.include_router(job_telemetry.router, prefix="/api")
-    application.include_router(events.router, prefix="/api")
-    application.include_router(approvals.router, prefix="/api")
-    application.include_router(artifacts.router, prefix="/api")
-    application.include_router(workspace.router, prefix="/api")
-    application.include_router(voice.router, prefix="/api")
-    application.include_router(settings.router, prefix="/api")
-    application.include_router(credentials.router, prefix="/api")
-    application.include_router(projects.router, prefix="/api")
-    application.include_router(share.router, prefix="/api")
-    application.include_router(terminal.router, prefix="/api")
-    application.include_router(chats.router, prefix="/api")
-    application.include_router(tracker_links.router, prefix="/api")
-    application.include_router(recipes.router, prefix="/api")
-    application.include_router(integrations.router, prefix="/api")
-    application.include_router(recipe_runs.router, prefix="/api")
-    application.include_router(reviews.router, prefix="/api")
-    application.include_router(review_comments.router, prefix="/api")
+    application.router.routes.extend(api_routes)
 
     config = _test_config()
     tracker_write_service = TrackerWriteService(

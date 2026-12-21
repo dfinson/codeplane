@@ -29,7 +29,6 @@ from backend.config import (
     discover_mcp_servers,
     resolve_protected_paths,
 )
-from backend.models.db import Base
 from backend.models.domain import (
     Job,
     JobSpec,
@@ -50,6 +49,7 @@ from backend.services.runtime import (
     EventAction,
     RuntimeService,
 )
+from backend.tests.schema import create_schema
 
 log = structlog.get_logger()
 
@@ -199,7 +199,7 @@ async def engine(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AsyncGenera
     monkeypatch.setattr(database, "_write_lock", None)
     eng = create_engine(tmp_path / "runtime.db")
     async with eng.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
+        await create_schema(conn)
     yield eng
     await eng.dispose()
 
@@ -752,7 +752,7 @@ async def test_http_cancel_order_preserves_scout_terminal_history(
         connection.execute("PRAGMA busy_timeout=1000")
 
     async with engine.begin() as connection:
-        await connection.run_sync(Base.metadata.create_all)
+        await create_schema(connection)
     factory = async_sessionmaker(engine, expire_on_commit=False)
     runtime._session_factory = factory
     job = await _prepare_scout_job(runtime, factory, config)

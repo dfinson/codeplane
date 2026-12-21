@@ -12,7 +12,6 @@ from cryptography.fernet import Fernet
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from backend.config import CPLConfig
-from backend.models.db import Base
 from backend.models.domain import JobSpec, SessionConfig
 from backend.models.events import EventKind, new_event
 from backend.persistence.credential_repo import CredentialRepository
@@ -22,6 +21,7 @@ from backend.services.adapters.inference_utility_adapter import InferenceUtility
 from backend.services.copilot_adapter._adapter import CopilotAdapter
 from backend.services.inference_account import InferenceAccountError, inference_scope, resolve_inference_token
 from backend.services.job.job_service import JobService
+from backend.tests.schema import create_schema
 
 
 @pytest.fixture
@@ -35,7 +35,7 @@ async def accounts(monkeypatch):
     )
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
     async with engine.begin() as connection:
-        await connection.run_sync(Base.metadata.create_all)
+        await create_schema(connection)
     factory = async_sessionmaker(engine, expire_on_commit=False)
     async with factory() as session:
         await ProjectRepository(session).create("project", "Project", ["/repo"])

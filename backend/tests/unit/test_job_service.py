@@ -14,7 +14,6 @@ if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
 
 from backend.config import CPLConfig
-from backend.models.db import Base
 from backend.models.domain import (
     ACTIVE_STATES,
     TERMINAL_STATES,
@@ -33,6 +32,7 @@ from backend.services.job.job_service import (
     RepoNotAllowedError,
     StateConflictError,
 )
+from backend.tests.schema import create_schema
 
 
 @pytest.fixture
@@ -40,7 +40,7 @@ async def session() -> AsyncGenerator[AsyncSession, None]:
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
     sa_event.listen(engine.sync_engine, "connect", _set_sqlite_pragmas)
     async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
+        await create_schema(conn)
     factory = async_sessionmaker(engine, expire_on_commit=False)
     async with factory() as sess:
         yield sess

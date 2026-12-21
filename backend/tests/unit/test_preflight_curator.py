@@ -14,11 +14,11 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from backend.config import CPLConfig
-from backend.models.db import Base
 from backend.models.events import EventKind, new_event
 from backend.persistence.job_repo import JobRepository
 from backend.persistence.project_repo import ProjectRepository
 from backend.services.tools import preflight_curator
+from backend.tests.schema import create_schema
 from backend.tests.unit.conftest import make_job
 
 if TYPE_CHECKING:
@@ -31,7 +31,7 @@ async def scout_session_factory(tmp_path: Path) -> AsyncIterator[async_sessionma
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
     try:
         async with engine.begin() as connection:
-            await connection.run_sync(Base.metadata.create_all)
+            await create_schema(connection)
         factory = async_sessionmaker(engine, expire_on_commit=False)
         repo = str(tmp_path / "checkout")
         async with factory() as session:

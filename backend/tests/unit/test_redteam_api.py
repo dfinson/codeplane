@@ -28,7 +28,6 @@ from backend.di import (
     RequestProvider,
     VoiceMaxBytes,
 )
-from backend.models.db import Base
 from backend.services.adapters.platform_adapter import PlatformRegistry
 from backend.services.completers.voice_service import VoiceService
 from backend.services.events.event_bus import EventBus
@@ -37,6 +36,7 @@ from backend.services.job.approval_service import ApprovalService
 from backend.services.merge_service import MergeService
 from backend.services.runtime import RuntimeService
 from backend.services.sidecar.session import SidecarSessionManager
+from backend.tests.schema import create_schema
 
 
 @pytest.fixture
@@ -57,7 +57,7 @@ async def _client() -> AsyncGenerator[Any, None]:
 
     engine = create_async_engine("sqlite+aiosqlite://", echo=False)
     async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
+        await create_schema(conn)
     session_factory = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
 
     app = FastAPI(title="CodePlane-test")

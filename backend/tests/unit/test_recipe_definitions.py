@@ -48,6 +48,7 @@ from backend.services.recipe.definition_service import (
     RecipeValidationError,
 )
 from backend.services.recipe.validation import content_checksum, validate_definition
+from backend.tests.schema import create_schema
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
@@ -154,7 +155,7 @@ def test_configured_compatibility_graph_preserves_agent_phases_and_plan_bound(pl
 async def store() -> AsyncIterator[tuple[RecipeDefinitionService, AsyncSession]]:
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
     async with engine.begin() as connection:
-        await connection.run_sync(Base.metadata.create_all)
+        await create_schema(connection)
     async with AsyncSession(engine, expire_on_commit=False) as session:
         yield RecipeDefinitionService(RecipeRepository(session)), session
     await engine.dispose()

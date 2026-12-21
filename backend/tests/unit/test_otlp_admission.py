@@ -6,7 +6,6 @@ from sqlalchemy import event as sa_event
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from backend.config import CPLConfig, RuntimeConfig
-from backend.models.db import Base
 from backend.models.domain import StateConflictError
 from backend.persistence.database import _set_sqlite_pragmas
 from backend.persistence.event_repo import EventRepository
@@ -19,6 +18,7 @@ from backend.services.events.observation import is_observation_history
 from backend.services.ingest.credentials import IngestCredentials
 from backend.services.ingest.history_registration import HistoryRegistration
 from backend.services.ingest.record_service import ObservationRecords
+from backend.tests.schema import create_schema
 
 CONFIG = CPLConfig(runtime=RuntimeConfig(copilot_only=False))
 
@@ -66,7 +66,7 @@ async def otlp_store(tmp_path):
     sa_event.listen(engine.sync_engine, "connect", _set_sqlite_pragmas)
     factory = async_sessionmaker(engine, expire_on_commit=False)
     async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
+        await create_schema(conn)
     async with factory() as session:
         projects = ProjectRepository(session)
         await projects.create("project", "Project", [])

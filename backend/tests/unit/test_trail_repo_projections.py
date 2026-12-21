@@ -8,8 +8,9 @@ from datetime import UTC, datetime
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
-from backend.models.db import Base, TrailNodeRow
+from backend.models.db import TrailNodeRow
 from backend.persistence.trail_repo import TrailNodeRepository
+from backend.tests.schema import create_schema
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -20,7 +21,7 @@ from backend.persistence.trail_repo import TrailNodeRepository
 async def engine():
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
     async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
+        await create_schema(conn)
     yield engine
     await engine.dispose()
 
