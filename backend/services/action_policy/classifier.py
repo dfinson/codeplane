@@ -79,7 +79,7 @@ WAIVABLE_REASON_CODES = frozenset(
 REASON_TEXT: Mapping[str, str] = MappingProxyType(
     {
         "incomplete_evidence": "The safety check could not gather enough evidence to clear this action on its own.",
-        "decision_timeout": "The policy check ran out of time before reaching a verdict.",
+        "decision_timeout": "The automatic safety review did not finish in time, so it handed this action to you.",
         "budget_pressure": "The session is close to its spending limit.",
         "external_mutation": "This action changes something outside the workspace.",
         "git_mutation_supervised": "This action changes git state, which the supervised profile asks you to confirm.",

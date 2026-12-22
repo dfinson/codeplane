@@ -312,7 +312,7 @@ export function InlineApprovalCard({ approval, onOpenSession, showTitle = true }
               ))}
             </ol>
           ) : approval.proposedAction && !isPlanApproval ? (
-            <ProposedAction text={approval.proposedAction} jobId={approval.jobId} />
+            <ProposedAction text={approval.proposedAction} jobId={approval.jobId} resolution={isResolved ? approval.resolution : null} />
           ) : null}
           {isResolved ? (
             <div className="flex items-center gap-1.5 text-xs text-muted-foreground/50">

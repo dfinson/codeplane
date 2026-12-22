@@ -150,7 +150,13 @@ function ActionBody({ kind, args, command, root }: { kind: ActionKind; args: Rec
  * Why the policy stopped it follows as a plain line; the signed record stays one
  * click away for audit. Paths are worktree-relative, never absolute.
  */
-export function ProposedAction({ text, jobId }: { text: string; jobId?: string | null }) {
+const STATUS: Record<string, { label: string; className: string }> = {
+  pending: { label: "awaiting approval", className: "text-amber-400/90" },
+  approved: { label: "approved", className: "text-emerald-400/90" },
+  rejected: { label: "rejected", className: "text-red-400/90" },
+};
+
+export function ProposedAction({ text, jobId, resolution }: { text: string; jobId?: string | null; resolution?: string | null }) {
   const root = useStore((s) => (jobId ? s.jobs[jobId]?.worktreePath ?? null : null));
   const action = parsePolicyAction(text);
   if (!action) {
@@ -172,6 +178,7 @@ export function ProposedAction({ text, jobId }: { text: string; jobId?: string |
     heading = /tool_?search/i.test(action.toolName) ? "Tool lookup" : toolWords(action.toolName);
   }
   const description = str(action.arguments.description);
+  const status = STATUS[resolution ?? "pending"] ?? { label: resolution ?? "", className: "text-muted-foreground" };
   return (
     <div className="space-y-1.5 text-xs">
       <div className="overflow-hidden rounded-md border border-border/50 bg-muted/10">
@@ -183,14 +190,14 @@ export function ProposedAction({ text, jobId }: { text: string; jobId?: string |
               {hideAbsolutePaths(description, root)}
             </span>
           )}
-          <span className="ml-auto shrink-0 text-[0.6875rem] text-amber-400/90">awaiting approval</span>
+          <span className={cn("ml-auto shrink-0 text-[0.6875rem]", status.className)}>{status.label}</span>
         </div>
         <div className="border-t border-border/20">
           <ActionBody kind={kind} args={action.arguments} command={actionCommand(action)} root={root} />
         </div>
       </div>
       <p className="text-muted-foreground">
-        <span className="text-muted-foreground/60">Why it stopped: </span>
+        <span className="text-muted-foreground/60">{resolution ? "Why it asked: " : "Why it stopped: "}</span>
         <span>{hideAbsolutePaths(action.reasonText, root)}</span>
       </p>
       <details className="group">

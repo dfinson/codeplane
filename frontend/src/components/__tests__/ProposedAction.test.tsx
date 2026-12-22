@@ -126,6 +126,13 @@ describe("ProposedAction", () => {
     expect(screen.getByText("awaiting approval")).toBeInTheDocument();
   });
 
+  it("shows the outcome instead of awaiting approval once the decision is resolved", () => {
+    render(<ProposedAction text={shell} resolution="approved" />);
+    expect(screen.getByText("approved")).toBeInTheDocument();
+    expect(screen.queryByText("awaiting approval")).not.toBeInTheDocument();
+    expect(screen.getByText("Why it asked:")).toBeInTheDocument();
+  });
+
   it("previews the content of a file it wants to create", () => {
     const create = policy({
       context: "Native tool: create; permission kind: write",
