@@ -471,7 +471,12 @@ class TestPlanEdits:
         await self._beat(
             manager,
             steps,
-            {"assign_to": 1, "summary": "s", "status": "done", "edit": {"op": "insert", "label": "Add regression test"}},
+            {
+                "assign_to": 1,
+                "summary": "s",
+                "status": "done",
+                "edit": {"op": "insert", "label": "Add regression test"},
+            },
             "t1",
         )
 
@@ -530,7 +535,10 @@ class TestPlanEdits:
         job_state["j1"] = _state(plan_steps=steps, active_idx=0, beats_since_plan_edit=5)
 
         await self._beat(
-            manager, steps, {"assign_to": 1, "summary": "s", "status": "active", "edit": {"op": "drop", "index": 2}}, "t1"
+            manager,
+            steps,
+            {"assign_to": 1, "summary": "s", "status": "active", "edit": {"op": "drop", "index": 2}},
+            "t1",
         )
 
         assert steps[1].status == "pending"
