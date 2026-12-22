@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { OrchestrationEntry, TranscriptEntry } from "../../store";
-import { buildFeedItems, interleaveFeedExtras } from "../CuratedFeedLogic";
+import { buildFeedItems, clusterToolCalls, interleaveFeedExtras } from "../CuratedFeedLogic";
 
 const operator = (timestamp: string, content: string): TranscriptEntry => ({ jobId: "job", timestamp, kind: "message.user", content });
 const event = (id: string, timestamp: string, kind: OrchestrationEntry["kind"], payload: Record<string, unknown>): OrchestrationEntry => ({
@@ -27,5 +27,19 @@ describe("interleaveFeedExtras", () => {
       .toEqual(["first", "e1", "e2", "second", "e3"]);
     const completed = merged.find((item) => item.type === "orchestration" && item.entry.id === "e2");
     expect(completed).toMatchObject({ agentName: "Planner" });
+  });
+});
+
+describe("clusterToolCalls", () => {
+  it("drops nameless completions whose start was lost to a restart, keeping named ones", () => {
+    const call = (toolName: string | undefined, extra: Partial<TranscriptEntry> = {}): TranscriptEntry => ({
+      jobId: "job", timestamp: "2026-01-01T00:00:01Z", kind: "tool.call.failed", content: "", toolName, ...extra,
+    });
+    const clusters = clusterToolCalls([
+      call("tool", { pairingStatus: "unresolved", pairingReason: "missing_start" }),
+      call(undefined, { pairingStatus: "unresolved", pairingReason: "missing_start" }),
+      call("web_fetch", { pairingStatus: "unresolved", pairingReason: "missing_start" }),
+    ]);
+    expect(clusters.map((cluster) => cluster.label)).toEqual(["web_fetch"]);
   });
 });

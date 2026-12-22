@@ -333,6 +333,15 @@ export function buildFeedItems(
   return items;
 }
 
+/** A completion whose start was never seen (a call in flight when the server
+ *  stopped) that carries no name, arguments or output: nothing to show. */
+function isAnonymousOrphan(call: TranscriptEntry): boolean {
+  return call.pairingReason === "missing_start"
+    && (!call.toolName || call.toolName === "tool")
+    && !call.arguments
+    && !call.toolResult;
+}
+
 export function clusterToolCalls(calls: TranscriptEntry[]): ActionCluster[] {
   if (calls.length === 0) return [];
 
@@ -342,6 +351,7 @@ export function clusterToolCalls(calls: TranscriptEntry[]): ActionCluster[] {
       : entries.length;
 
   const filtered = calls.filter((call) => {
+    if (isAnonymousOrphan(call)) return false;
     const kind = classifyTool(call.toolName);
     if (kind === "read" || kind === "write" || kind === "create") {
       const key = extractFileKey(call);

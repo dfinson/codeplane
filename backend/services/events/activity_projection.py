@@ -44,6 +44,9 @@ _TOOL_ACTIONS: tuple[tuple[tuple[str, ...], str], ...] = (
     (("task", "agent", "delegate"), "Delegating to a helper agent"),
 )
 _INTERNAL_TOOLS = frozenset({"report_intent"})
+# Placeholder names for calls whose start was never seen (for example a call in
+# flight when the server stopped). They say nothing about the work.
+_GENERIC_TOOL_NAMES = frozenset({"tool"})
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s")
 _COMMAND_SPLIT = re.compile(r"\s*(?:\|\||&&|[|;\n])\s*")
 _PATH_KEYS = ("path", "file_path", "filePath", "filename", "file")
@@ -72,7 +75,7 @@ def _tool_action(tool_name: str) -> str:
     for needles, action in _TOOL_ACTIONS:
         if _family(tool_name, needles):
             return action
-    return f"Using {tool_name}" if tool_name else ""
+    return f"Using {tool_name}" if tool_name and tool_name not in _GENERIC_TOOL_NAMES else ""
 
 
 def _arguments(arguments: object) -> dict[str, Any]:
@@ -165,7 +168,10 @@ def _turn_evidence(event: SessionEvent) -> _Evidence | None:
 def tool_call_title(event: SessionEvent) -> str:
     """The most specific title a single tool call supports, or its tool name."""
     evidence = _turn_evidence(event)
-    return evidence.title if evidence is not None else str(event.payload.get("tool_name") or "")
+    if evidence is not None:
+        return evidence.title
+    name = str(event.payload.get("tool_name") or "")
+    return "" if name in _GENERIC_TOOL_NAMES else name
 
 
 @dataclass

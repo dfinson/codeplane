@@ -548,7 +548,11 @@ class CopilotAdapter(BaseAgentAdapter):
                         result_text = str(tc.result)
 
                 buffered = self._tool_buf.pop((session_id, tool_id), {})
-                resolved_name = str(buffered.get("tool_name", "tool"))
+                # A call in flight when the server stopped completes after resume
+                # with no buffered start. Use the SDK's own description when it
+                # has one; never invent a placeholder name.
+                described = getattr(tc.tool_description, "name", None) if tc.tool_description else None
+                resolved_name = str(buffered.get("tool_name") or described or "")
 
                 # Correct false failures for file-edit tools
                 if not success:

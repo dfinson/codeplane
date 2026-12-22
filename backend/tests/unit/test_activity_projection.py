@@ -63,6 +63,20 @@ async def test_plan_step_names_activity_and_each_turn_is_titled_by_its_own_work(
 
 
 @pytest.mark.asyncio
+async def test_nameless_completion_after_restart_never_titles_a_turn() -> None:
+    bus = _RecordingBus()
+    projection = ActivityProjection(bus)  # type: ignore[arg-type]
+
+    await projection.push(_event(EventKind.tool_call_completed, {"turn_id": "t1", "tool_name": "tool"}))
+    await projection.push(_event(EventKind.tool_call_completed, {"turn_id": "t1", "tool_name": ""}))
+    await projection.push(_event(EventKind.tool_call_completed, {"turn_id": "t1", "tool_name": "grep"}))
+
+    titles = {s["title"] for s in bus.summaries()}
+    assert not any(title.startswith("Using") for title in titles)
+    assert "tool" not in titles
+
+
+@pytest.mark.asyncio
 async def test_turn_title_only_strengthens_and_operator_request_starts_a_new_activity() -> None:
     bus = _RecordingBus()
     projection = ActivityProjection(bus)  # type: ignore[arg-type]
