@@ -34,4 +34,16 @@ describe("splitShellStatements", () => {
     expect(splitShellStatements(command)).toEqual([{ operator: "", text: command }]);
     expect(splitShellStatements("Write-Host a`; b; Get-Date")).toHaveLength(1);
   });
+
+  it("treats everything after a word-initial # as comment text", () => {
+    expect(splitShellStatements("printf visible # comment; printf HIDDEN")).toEqual([
+      { operator: "", text: "printf visible # comment; printf HIDDEN" },
+    ]);
+    expect(splitShellStatements("cd a; make #x; rm -rf b")).toEqual([
+      { operator: "", text: "cd a" },
+      { operator: ";", text: "make #x; rm -rf b" },
+    ]);
+    expect(splitShellStatements("echo a#b; echo $#; ls")).toHaveLength(3);
+    expect(splitShellStatements("Get-Date <# a; b #>; ls")).toHaveLength(1);
+  });
 });
