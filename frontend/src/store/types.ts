@@ -148,6 +148,8 @@ export interface ActivityTimelineActivity {
   status: "active" | "done";
   steps: ActivityTimelineStep[];
   planItemId?: string | null;
+  /** Version of the turn summary that set the label; refined labels outrank live ones. */
+  labelVersion?: number;
 }
 
 /** Per-job activity timeline state. */

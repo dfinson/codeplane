@@ -5,6 +5,7 @@ import type { ActivityTimelineActivity } from "../store";
 import { PlanPanel } from "./PlanPanel";
 import { Tooltip } from "./ui/tooltip";
 import { cn } from "../lib/utils";
+import { activityHeading, distinctSteps } from "../lib/activityTimeline";
 
 /** Terminal job states where the agent is no longer working. */
 const TERMINAL_STATES = new Set([
@@ -102,6 +103,7 @@ function StepButton({
   );
 }
 
+
 function ActivitySection({
   activity,
   isLast,
@@ -111,6 +113,7 @@ function ActivitySection({
   searchActive,
   highlightPlanItemId,
   expandSignal,
+  fallbackLabel,
 }: {
   activity: ActivityTimelineActivity;
   isLast: boolean;
@@ -120,6 +123,8 @@ function ActivitySection({
   searchActive?: boolean;
   highlightPlanItemId?: string | null;
   expandSignal: { gen: number; expand: boolean };
+  /** Heading for work no operator request or agent plan has named yet. */
+  fallbackLabel?: string;
 }) {
   const [expanded, setExpanded] = useState(activity.status === "active");
 
@@ -149,16 +154,36 @@ function ActivitySection({
     if (containsVisible) setExpanded(true); // expand only — don't collapse others
   }, [containsVisible]);
 
+  const label = activityHeading(activity, fallbackLabel);
+  const steps = distinctSteps({ ...activity, label });
+  const firstTurnId = activity.steps[0]?.turnId;
+  // A heading with nothing distinct beneath it is itself the link to its work.
+  const isLeaf = steps.length === 0;
+  // When the step in view is not listed (it repeats the heading), the heading carries the highlight.
+  const leafHighlighted =
+    (containsSelected || containsVisible) &&
+    !steps.some((s) => s.turnId === selectedTurnId || s.turnId === visibleStepTurnId);
+
   return (
     <div>
       <button
-        onClick={() => setExpanded((e) => !e)}
+        onClick={() => {
+          if (isLeaf) {
+            if (firstTurnId) onStepClick(firstTurnId);
+          } else {
+            setExpanded((e) => !e);
+          }
+        }}
+        aria-expanded={isLeaf ? undefined : expanded}
         className={cn(
           "flex items-center gap-1.5 w-full text-left py-1.5 hover:bg-accent/50 rounded-sm transition-colors group",
           isLinkedToHoveredPlan && "bg-primary/5 ring-1 ring-primary/30",
+          leafHighlighted && "bg-primary/10",
         )}
       >
-        {expanded ? (
+        {isLeaf ? (
+          <span className="w-[13px] shrink-0" aria-hidden />
+        ) : expanded ? (
           <ChevronDown size={13} className="text-muted-foreground shrink-0" />
         ) : (
           <ChevronRight size={13} className="text-muted-foreground shrink-0" />
@@ -168,16 +193,16 @@ function ActivitySection({
             "text-sm font-semibold leading-snug truncate flex-1",
             activity.status === "active" ? "text-foreground" : "text-muted-foreground",
           )}
-          title={activity.label}
+          title={label}
         >
-          {activity.label}
+          {label}
         </span>
         <ActivityStatusIcon status={activity.status} />
       </button>
-      {expanded && (
+      {expanded && !isLeaf && (
         <div className="ml-3 pl-2 border-l-2 border-border space-y-0.5 pb-1">
-          {activity.steps.map((step, i) => {
-            const isActive = isLast && i === activity.steps.length - 1 && activity.status === "active";
+          {steps.map((step, i) => {
+            const isActive = isLast && i === steps.length - 1 && activity.status === "active";
             const isSelected = selectedTurnId === step.turnId;
             const isVisible = !!visibleStepTurnId && visibleStepTurnId === step.turnId;
             return (
@@ -216,6 +241,7 @@ export function ActivityTimeline({
   const timeline = useStore(selectActivityTimeline(jobId));
   const planSteps = useStore(selectJobPlan(jobId));
   const hoveredPlanItemId = useStore(selectHoveredPlanItemId);
+  const jobTitle = useStore((s) => s.jobs[jobId]?.title ?? "");
 
   // Expand-all / collapse-all toggle
   const [allExpanded, setAllExpanded] = useState(false);
@@ -289,6 +315,7 @@ export function ActivityTimeline({
             searchActive={searchActive}
             highlightPlanItemId={hoveredPlanItemId}
             expandSignal={expandSignal}
+            fallbackLabel={i === 0 ? jobTitle : undefined}
           />
         ))}
       </div>

@@ -50,8 +50,8 @@ function StepList({ steps, onHover }: { steps: PlanStep[]; onHover: (id: string 
           <div className="mt-0.5">
             <StepIcon status={step.status} />
           </div>
-          <div className="flex-1 min-w-0">
-            <span className={cn("text-xs leading-snug", step.status === "active" && "font-medium")}>
+          <div className="flex-1 min-w-0 text-xs leading-snug">
+            <span className={cn(step.status === "active" && "font-medium")}>
               {step.label}
             </span>
             {step.status === "done" && step.filesWritten && step.filesWritten.length > 0 && (

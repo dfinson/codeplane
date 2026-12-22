@@ -6,6 +6,7 @@
  */
 
 import type { DiffFileModel, StoryResponse, TrackerOperationResponse } from "../api/types";
+import { approvalSummary } from "../lib/policyAction";
 import type {
   AppState,
   JobSummary,
@@ -72,13 +73,15 @@ export const selectBatchApprovals = (state: AppState) => state.batchApprovals;
 
 const pendingDecisionIndex = new WeakMap<AppState["approvals"], Map<string, string>>();
 
-/** Description of a job's first unresolved decision, indexed once per approvals snapshot. */
+/** One-line summary of a job's first unresolved decision, indexed once per approvals snapshot. */
 export const selectPendingDecision = (jobId: string) => (state: AppState) => {
   let index = pendingDecisionIndex.get(state.approvals);
   if (!index) {
     index = new Map();
     for (const approval of Object.values(state.approvals)) {
-      if (!approval.resolvedAt && !index.has(approval.jobId)) index.set(approval.jobId, approval.description);
+      if (!approval.resolvedAt && !index.has(approval.jobId)) {
+        index.set(approval.jobId, approvalSummary(approval.description, approval.proposedAction));
+      }
     }
     pendingDecisionIndex.set(state.approvals, index);
   }
