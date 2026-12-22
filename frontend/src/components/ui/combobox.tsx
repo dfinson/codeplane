@@ -17,6 +17,8 @@ interface ComboboxProps {
   onChange: (value: string | null) => void;
   placeholder?: string;
   label?: string;
+  /** Accessible name when the visible label is rendered outside the combobox. */
+  ariaLabel?: string;
   clearable?: boolean;
   className?: string;
   disabled?: boolean;
@@ -28,6 +30,7 @@ export function Combobox({
   onChange,
   placeholder = "Select…",
   label,
+  ariaLabel,
   clearable,
   className,
   disabled = false,
@@ -62,6 +65,7 @@ export function Combobox({
           <button
             type="button"
             disabled={disabled}
+            aria-label={ariaLabel ? `${ariaLabel}: ${selected?.label ?? placeholder}` : undefined}
             className={cn(
               "flex h-9 w-full items-center justify-between rounded-md border border-input bg-transparent px-3 py-2 text-sm shadow-sm focus:outline-none focus:ring-1 focus:ring-ring",
               disabled && "cursor-not-allowed opacity-60",
@@ -116,7 +120,7 @@ export function Combobox({
                   <span className="flex flex-col items-start min-w-0">
                     <span className="truncate">{item.label}</span>
                     {item.description && (
-                      <span className="text-xs text-muted-foreground truncate">{item.description}</span>
+                      <span className="text-left text-xs text-muted-foreground line-clamp-2">{item.description}</span>
                     )}
                   </span>
                 </button>

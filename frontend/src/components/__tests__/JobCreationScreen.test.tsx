@@ -45,11 +45,11 @@ vi.mock("../ui/tooltip", () => ({
 
 // Mock Combobox to render a simple select
 vi.mock("../ui/combobox", () => ({
-  Combobox: ({ label, items, value, onChange, disabled }: any) => (
+  Combobox: ({ label, ariaLabel, items, value, onChange, disabled }: any) => (
     <div>
       <label>{label}</label>
       <select
-        data-testid={`combo-${label}`}
+        data-testid={`combo-${label ?? ariaLabel}`}
         value={value ?? ""}
         disabled={disabled}
         onChange={(e) => onChange(e.target.value || null)}
@@ -316,7 +316,7 @@ describe("JobCreationScreen", () => {
     vi.mocked(createJob).mockResolvedValueOnce({ id: "j-new" } as any);
     await renderScreen();
     await selectRepository();
-    await screen.findByRole("button", { name: "Direct" });
+    await waitFor(() => expect(screen.getByTestId("combo-Profile")).toHaveValue("direct"));
 
     fireEvent.change(screen.getByTestId("prompt-input"), { target: { value: "Fix the bug" } });
     await waitFor(() => expect(screen.getByRole("button", { name: "Create Job" })).toBeEnabled());
@@ -334,7 +334,7 @@ describe("JobCreationScreen", () => {
     vi.mocked(createJob).mockResolvedValueOnce({ id: "j-plan" } as any);
     await renderScreen();
     await selectRepository();
-    await screen.findByRole("button", { name: "Direct" });
+    await waitFor(() => expect(screen.getByTestId("combo-Profile")).toHaveValue("direct"));
     fireEvent.click(screen.getByText("Plan First", { selector: "button" }));
     fireEvent.change(screen.getByTestId("prompt-input"), { target: { value: "Plan it" } });
     await waitFor(() => expect(screen.getByRole("button", { name: "Create Job" })).toBeEnabled());
@@ -382,12 +382,13 @@ describe("JobCreationScreen", () => {
       nextCursor: null, highWater: 1,
     });
     await renderScreen();
-    expect(await screen.findByRole("button", { name: "Direct" })).toBeEnabled();
+    await waitFor(() => expect(screen.getByTestId("combo-Profile")).toHaveValue("direct"));
+    expect(screen.getByTestId("combo-Profile")).toBeEnabled();
     fireEvent.click(screen.getByRole("button", { name: /Advanced options/ }));
     fireEvent.change(await screen.findByLabelText("Launch workflow definition"), { target: { value: "custom" } });
     expect(await screen.findByText("Not used: the chosen workflow sets each step's agent.")).toBeInTheDocument();
     expect(screen.getByText("Not used: the chosen workflow controls planning and approvals.")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Direct" })).toBeDisabled();
+    expect(screen.getByTestId("combo-Profile")).toBeDisabled();
     expect(screen.getByRole("button", { name: "Plan First" })).toBeDisabled();
     expect(screen.getByTestId("create-job-requirements")).toHaveTextContent(/finish choosing the workflow/);
   });
@@ -402,9 +403,11 @@ describe("JobCreationScreen", () => {
     await renderScreen();
     await selectRepository();
 
-    expect(await screen.findByRole("button", { name: "Careful" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Foreman" })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Careful" }));
+    await waitFor(() => expect(screen.getByTestId("combo-Profile")).toHaveValue("direct"));
+    expect(screen.getByRole("option", { name: "Careful" })).toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: "Foreman" })).not.toBeInTheDocument();
+    fireEvent.change(screen.getByTestId("combo-Profile"), { target: { value: "careful" } });
+    expect(screen.getByTestId("combo-Profile")).toHaveValue("careful");
     expect(screen.getByText("You approve the exact plan before implementation starts.", { selector: "p" })).toBeInTheDocument();
 
     fireEvent.change(screen.getByTestId("prompt-input"), { target: { value: "Ship it" } });

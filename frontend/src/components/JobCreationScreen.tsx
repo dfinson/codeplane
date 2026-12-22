@@ -461,25 +461,22 @@ export function JobCreationScreen() {
                 More…
               </Link>
             </div>
-            <div className="flex flex-wrap gap-2">
-              {launchProfiles.map((p) => (
-                <Tooltip key={p.id} content={p.unavailableReason || p.description}>
-                  <button
-                    type="button"
-                    disabled={!p.available || customRecipe}
-                    aria-pressed={!customRecipe && activeProfile?.id === p.id}
-                    onClick={() => selectProfile(p)}
-                    className={`flex-1 rounded-md border px-3 py-1.5 sm:py-1.5 min-h-[44px] sm:min-h-0 text-xs font-medium transition-colors disabled:opacity-40 ${
-                      activeProfile?.id === p.id
-                        ? "border-primary bg-primary text-primary-foreground"
-                        : "border-border bg-transparent text-muted-foreground hover:text-foreground hover:border-foreground/40"
-                    }`}
-                  >
-                    {p.name}
-                  </button>
-                </Tooltip>
-              ))}
-            </div>
+            <Combobox
+              ariaLabel="Profile"
+              placeholder="Select profile…"
+              disabled={customRecipe}
+              items={launchProfiles.map((p) => ({
+                value: p.id,
+                label: p.name,
+                disabled: !p.available,
+                description: p.unavailableReason || p.description,
+              }))}
+              value={activeProfile?.id ?? null}
+              onChange={(id) => {
+                const next = launchProfiles.find((p) => p.id === id);
+                if (next) selectProfile(next);
+              }}
+            />
             {customRecipe
               ? <p className="text-xs text-muted-foreground leading-snug">Not used: the chosen workflow sets each step's agent.</p>
               : activeProfile && <p className="text-xs text-muted-foreground leading-snug">{activeProfile.description}</p>}
