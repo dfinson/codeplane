@@ -195,7 +195,7 @@ describe("ProposedAction", () => {
     expect(container.querySelector("dd pre")?.textContent).toBe(JSON.stringify({ state: "open" }, null, 2));
   });
 
-  it("shortens paths in the preview but keeps the exact request in the technical details", () => {
+  it("shortens paths everywhere on screen and keeps the exact request in tooltips", () => {
     const withPaths = policy({
       command: String.raw`Remove-Item C:\Users\me\repo\build -Recurse`,
       context: "Native tool: powershell; permission kind: shell",
@@ -208,8 +208,10 @@ describe("ProposedAction", () => {
     expect(preview.textContent).not.toMatch(/C:\\|\/home\//);
     const shortened = screen.getByText("Remove-Item build -Recurse");
     expect(shortened.closest("[title]")).toHaveAttribute("title", String.raw`Remove-Item C:\Users\me\repo\build -Recurse`);
-    expect(details.textContent).toContain(JSON.stringify(String.raw`Remove-Item C:\Users\me\repo\build -Recurse`));
-    expect(details.textContent).toContain("/home/me/repo");
+    const raw = details.querySelector("pre")!;
+    expect(raw.textContent).not.toMatch(/C:\\|\/home\//);
+    expect(raw.getAttribute("title")).toContain(JSON.stringify(String.raw`Remove-Item C:\Users\me\repo\build -Recurse`));
+    expect(raw.getAttribute("title")).toContain("/home/me/repo");
     expect(screen.getByText("Delete build")).toHaveAttribute("title", String.raw`Delete C:\Users\me\repo\build`);
   });
 
@@ -225,11 +227,10 @@ describe("ProposedAction", () => {
     expect(preview.textContent).toContain("const unused = 1;");
   });
 
-  it("keeps the exact text of an unparsed action available for inspection", () => {
+  it("keeps the exact text of an unparsed action in the tooltip only", () => {
     const { container } = render(<ProposedAction text="rm -rf /home/me/important/build" />);
     const pre = container.querySelector("pre")!;
     expect(pre).toHaveAttribute("title", "rm -rf /home/me/important/build");
-    expect(pre.textContent).not.toContain("/home/");
-    expect(container.querySelector("details pre")?.textContent).toBe("rm -rf /home/me/important/build");
+    expect(container.textContent).not.toContain("/home/");
   });
 });

@@ -1,6 +1,6 @@
 import { FileText, Folder, Pencil, FilePlus, Terminal, Globe, Bot, Search } from "lucide-react";
 import { actionCommand, actionKind, isFolder, parsePolicyAction, toolWords, type ActionKind } from "../lib/policyAction";
-import { hideAbsolutePaths, hideWorktreeRoot } from "../lib/pathDisplay";
+import { hideAbsolutePaths, hideAbsolutePathsDeep, hideWorktreeRoot } from "../lib/pathDisplay";
 import { detectLanguage } from "../lib/detectLanguage";
 import { cn } from "../lib/utils";
 import { useStore } from "../store";
@@ -170,21 +170,12 @@ export function ProposedAction({ text, jobId, resolution }: { text: string; jobI
   const root = useStore((s) => (jobId ? s.jobs[jobId]?.worktreePath ?? null : null));
   const action = parsePolicyAction(text);
   if (!action) {
-    // The preview shortens paths; the exact request stays one click away so the operator can check the real target.
-    const shown = hideAbsolutePaths(text, root);
+    // Paths are shortened on screen; the exact request, with its real target, is in the tooltip.
     return (
       <div className="space-y-1 text-xs">
         <pre className="max-h-24 overflow-auto whitespace-pre-wrap break-words rounded bg-black/20 px-2 py-1 text-[0.75rem] text-muted-foreground/80" title={text}>
-          {shown}
+          {hideAbsolutePaths(text, root)}
         </pre>
-        {shown !== text && (
-          <details className="group">
-            <summary className="cursor-pointer select-none py-1 text-muted-foreground/70 hover:text-foreground">Technical details</summary>
-            <pre className="mt-1 max-h-60 overflow-auto whitespace-pre-wrap break-all rounded bg-black/20 px-2 py-1.5 font-mono text-[0.6875rem] text-muted-foreground">
-              {text}
-            </pre>
-          </details>
-        )}
       </div>
     );
   }
@@ -224,8 +215,11 @@ export function ProposedAction({ text, jobId, resolution }: { text: string; jobI
       </p>
       <details className="group">
         <summary className="cursor-pointer select-none py-1 text-muted-foreground/70 hover:text-foreground">Technical details</summary>
-        <pre className="mt-1 max-h-60 overflow-auto whitespace-pre-wrap break-all rounded bg-black/20 px-2 py-1.5 font-mono text-[0.6875rem] text-muted-foreground">
-          {JSON.stringify(action.raw, null, 2)}
+        <pre
+          className="mt-1 max-h-60 overflow-auto whitespace-pre-wrap break-all rounded bg-black/20 px-2 py-1.5 font-mono text-[0.6875rem] text-muted-foreground"
+          title={JSON.stringify(action.raw, null, 2)}
+        >
+          {JSON.stringify(hideAbsolutePathsDeep(action.raw, root), null, 2)}
         </pre>
       </details>
     </div>
