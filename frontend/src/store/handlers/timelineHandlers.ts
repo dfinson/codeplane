@@ -192,17 +192,22 @@ export function applyTurnSummary(
   activities: ActivityTimelineActivity[],
   input: TurnSummaryInput,
 ): ActivityTimelineActivity[] {
-  const { turnId, title, activityId } = input;
+  const { turnId, title } = input;
   if (!turnId) return activities;
   const version = input.version ?? 0;
   const label = input.activityLabel || "";
   const status = input.activityStatus === "done" ? "done" : "active";
   const planItemId = input.planItemId ?? null;
 
-  const index = activityId ? activities.findIndex((a) => a.activityId === activityId) : -1;
-  if (index < 0 && !activityId && activities.length > 0 && !input.isNewActivity) {
-    return applyTurnSummary(activities, { ...input, activityId: activities[activities.length - 1]!.activityId });
-  }
+  // A summary without an activity ID continues the latest activity, which may
+  // itself have an empty ID, so it is matched by position rather than by ID.
+  const continuesLatest = !input.activityId && activities.length > 0 && !input.isNewActivity;
+  const index = continuesLatest
+    ? activities.length - 1
+    : input.activityId
+      ? activities.findIndex((a) => a.activityId === input.activityId)
+      : -1;
+  const activityId = continuesLatest ? activities[index]!.activityId : input.activityId;
 
   if (index >= 0) {
     const current = activities[index]!;

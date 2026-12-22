@@ -8,6 +8,15 @@ function fold(inputs: Parameters<typeof applyTurnSummary>[1][]): ActivityTimelin
 }
 
 describe("applyTurnSummary", () => {
+  it("appends an unnamed summary to an unnamed latest activity", () => {
+    const result = fold([
+      { turnId: "t1", title: "Read the worker", activityId: "", activityLabel: "Investigate", isNewActivity: true },
+      { turnId: "t2", title: "Read the runner", activityId: "" },
+    ]);
+    expect(result).toHaveLength(1);
+    expect(result[0]!.steps.map((s) => s.turnId)).toEqual(["t1", "t2"]);
+  });
+
   it("routes a late update to its own activity without moving the step", () => {
     const result = fold([
       { turnId: "t1", title: "Read the worker", activityId: "a1", activityLabel: "Investigate cancellation", isNewActivity: true, version: 1 },
