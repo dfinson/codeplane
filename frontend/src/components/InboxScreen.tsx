@@ -89,6 +89,22 @@ export function InboxScreen() {
   );
 }
 
+// A gate's detail is its internal binding proposal; only the step's proposed
+// action, when present, is meant for a person.
+function gateProposedAction(detail: string | null | undefined): string | null {
+  if (!detail) return null;
+  try {
+    const parsed: unknown = JSON.parse(detail);
+    if (parsed && typeof parsed === "object" && "proposed_action" in parsed) {
+      const action = (parsed as { proposed_action?: unknown }).proposed_action;
+      return typeof action === "string" && action.trim() ? action : null;
+    }
+    return null;
+  } catch {
+    return detail;
+  }
+}
+
 export function InboxRow({ item, showProject }: { item: InboxItem; showProject: boolean }) {
   const openJob = useOpenJob();
   const stored = useStore((state) => (item.decisionId ? state.approvals[item.decisionId] : undefined));
@@ -97,6 +113,7 @@ export function InboxRow({ item, showProject }: { item: InboxItem; showProject: 
   // Workflow gates need their declared outputs and exact attempt, which only the
   // session's gate controls collect, so they are never approved from the inbox.
   const workflowGate = item.decisionKind === "workflow_gate";
+  const gateAction = useMemo(() => (workflowGate ? gateProposedAction(item.detail) : null), [workflowGate, item.detail]);
   // The inbox row carries the decision itself, so it can be answered here
   // without first loading the session that raised it.
   const approval = useMemo<ApprovalRequest | undefined>(
@@ -159,7 +176,9 @@ export function InboxRow({ item, showProject }: { item: InboxItem; showProject: 
             ) : null}
             <time dateTime={item.createdAt} title={formatDateTime(item.createdAt)}>{timeAgo(item.createdAt)}</time>
           </p>
-          {item.detail && !approval && (item.kind === "decision"
+          {workflowGate
+            ? gateAction && <p className="text-xs text-muted-foreground/80">{hideAbsolutePaths(gateAction, worktreeRoot)}</p>
+            : item.detail && !approval && (item.kind === "decision"
             ? <div className="mt-1"><ProposedAction text={item.detail} jobId={item.jobId} worktreeRoot={worktreeRoot} /></div>
             : <p className="text-xs text-muted-foreground/80">{hideAbsolutePaths(item.detail, worktreeRoot)}</p>)}
           {item.why && <p className="text-xs"><span className="text-muted-foreground">Why: </span>{hideAbsolutePaths(item.why, worktreeRoot)}</p>}
