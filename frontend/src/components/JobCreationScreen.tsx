@@ -65,7 +65,10 @@ export function JobCreationScreen() {
   const { data: profiles = [] } = useExecutionProfiles();
   // Coordinator profiles (Foreman) start from the Agents screen, one per project.
   const launchProfiles = profiles.filter((p) => p.role !== "coordinator");
-  const activeProfile = launchProfiles.find((p) => p.id === profileId) ?? launchProfiles.find((p) => p.isDefault) ?? launchProfiles[0];
+  const activeProfile = launchProfiles.find((p) => p.id === profileId)
+    ?? launchProfiles.find((p) => p.isDefault && p.available)
+    ?? launchProfiles.find((p) => p.available)
+    ?? launchProfiles[0];
   const mode = modeOverride ?? (activeProfile?.planReview ? "plan" : "standard");
   const selectProfile = (profile: ExecutionProfile) => {
     setProfileId(profile.id);
@@ -479,7 +482,9 @@ export function JobCreationScreen() {
             />
             {customRecipe
               ? <p className="text-xs text-muted-foreground leading-snug">Not used: the chosen workflow sets each step's agent.</p>
-              : activeProfile && <p className="text-xs text-muted-foreground leading-snug">{activeProfile.description}</p>}
+              : activeProfile && (activeProfile.available
+                ? <p className="text-xs text-muted-foreground leading-snug">{activeProfile.description}</p>
+                : <p role="alert" className="text-xs text-destructive leading-snug">{activeProfile.unavailableReason || "This profile is unavailable."}</p>)}
           </div>
 
           <div className="flex flex-col gap-1.5">

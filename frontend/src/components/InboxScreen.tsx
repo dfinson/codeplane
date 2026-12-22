@@ -94,10 +94,13 @@ export function InboxRow({ item, showProject }: { item: InboxItem; showProject: 
   const stored = useStore((state) => (item.decisionId ? state.approvals[item.decisionId] : undefined));
   const storedRoot = useStore((state) => (item.jobId ? state.jobs[item.jobId]?.worktreePath : null));
   const worktreeRoot = storedRoot ?? item.worktreePath ?? null;
+  // Workflow gates need their declared outputs and exact attempt, which only the
+  // session's gate controls collect, so they are never approved from the inbox.
+  const workflowGate = item.decisionKind === "workflow_gate";
   // The inbox row carries the decision itself, so it can be answered here
   // without first loading the session that raised it.
   const approval = useMemo<ApprovalRequest | undefined>(
-    () => stored ?? (item.kind === "decision" && item.decisionId && item.jobId
+    () => workflowGate ? undefined : stored ?? (item.kind === "decision" && item.decisionId && item.jobId
       ? {
           id: item.decisionId,
           jobId: item.jobId,
@@ -110,7 +113,7 @@ export function InboxRow({ item, showProject }: { item: InboxItem; showProject: 
           notes: null,
         }
       : undefined),
-    [stored, item],
+    [workflowGate, stored, item],
   );
   const client = useQueryClient();
   const [resuming, setResuming] = useState(false);
@@ -161,6 +164,7 @@ export function InboxRow({ item, showProject }: { item: InboxItem; showProject: 
             : <p className="text-xs text-muted-foreground/80">{hideAbsolutePaths(item.detail, worktreeRoot)}</p>)}
           {item.why && <p className="text-xs"><span className="text-muted-foreground">Why: </span>{hideAbsolutePaths(item.why, worktreeRoot)}</p>}
           {item.recommendation && <p className="text-xs"><span className="text-muted-foreground">Recommended: </span>{hideAbsolutePaths(item.recommendation, worktreeRoot)}</p>}
+          {workflowGate && <p className="text-xs text-muted-foreground">Workflow gate: open the session to fill in its outputs and decide.</p>}
         </div>
         {hasActions && (
         <div className="flex flex-wrap gap-2 sm:shrink-0">

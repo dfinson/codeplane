@@ -101,7 +101,9 @@
         body: JSON.stringify({ password: pw.value }),
       });
       if (res.ok) {
-        window.location.href = "/";
+        // The login page is served at the URL that was requested, so reload it
+        // to keep a launch token such as ?ui_token= from the QR code.
+        window.location.replace(window.location.pathname + window.location.search + window.location.hash);
       } else {
         const data = await res.json();
         showError(data.detail || "Invalid password");
