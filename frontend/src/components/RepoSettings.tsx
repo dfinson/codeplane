@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams, Link } from "react-router-dom";
-import { GitBranch, Globe, Plus, Trash2 } from "lucide-react";
+import { Copy, GitBranch, Globe, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import {
   fetchProject,
@@ -18,6 +18,7 @@ import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { ConfirmDialog } from "./ui/confirm-dialog";
 import { useUpsertProject } from "../hooks/useProjects";
+import { pathBasename } from "../lib/paths";
 
 export function RepoSettings() {
   const { projectId, repoPath } = useParams<{ projectId: string; repoPath?: string }>();
@@ -223,11 +224,11 @@ export function RepoSettings() {
                       className="truncate max-w-[16rem] hover:underline"
                       title="Open repository details"
                     >
-                      {path}
+                      {pathBasename(path)}
                     </Link>
                     <button
                       type="button"
-                      aria-label={`Remove ${path}`}
+                      aria-label={`Remove ${pathBasename(path)}`}
                       className="text-muted-foreground hover:text-foreground"
                       disabled={repoPaths.length === 1}
                       title={repoPaths.length === 1 ? "A Project must retain at least one repository" : undefined}
@@ -342,8 +343,28 @@ export function RepoSettings() {
               <h3 className="text-sm font-semibold">Repository Information</h3>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
                 <div>
-                  <p className="text-xs text-muted-foreground mb-1">Path</p>
-                  <p className="font-mono text-xs text-foreground break-all">{detail.path}</p>
+                  <p className="text-xs text-muted-foreground mb-1">Folder</p>
+                  <p className="flex items-center gap-1.5 font-mono text-xs text-foreground">
+                    <span className="break-all">{pathBasename(detail.path)}</span>
+                    <button
+                      type="button"
+                      className="rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+                      title="Copy the folder location"
+                      aria-label="Copy the folder location"
+                      onClick={() => {
+                        if (!navigator.clipboard) {
+                          toast.error("Clipboard is unavailable.");
+                          return;
+                        }
+                        void navigator.clipboard.writeText(detail.path).then(
+                          () => toast.success("Folder location copied"),
+                          () => toast.error("Could not copy the folder location."),
+                        );
+                      }}
+                    >
+                      <Copy size={11} />
+                    </button>
+                  </p>
                 </div>
                 {detail.originUrl && (
                   <div>
@@ -402,7 +423,7 @@ export function RepoSettings() {
               <p>Project TrackerLinks remain attached. Repository detail views stop appearing here.</p>
               <ul className="list-disc pl-5 font-mono text-xs">
                 {project?.repoPaths.filter((path) => !repoPaths.includes(path)).map((path) => (
-                  <li key={path}>{path}</li>
+                  <li key={path}>{pathBasename(path)}</li>
                 ))}
               </ul>
             </div>

@@ -200,7 +200,7 @@ describe("RepoSettings", () => {
       })]);
     });
 
-    fireEvent.click(screen.getByRole("button", { name: "Remove /repo/shared" }));
+    fireEvent.click(screen.getByRole("button", { name: "Remove shared" }));
     fireEvent.click(screen.getByRole("button", { name: /save project/i }));
 
     expect(await screen.findByText("Remove repositories from this Project?")).toBeInTheDocument();

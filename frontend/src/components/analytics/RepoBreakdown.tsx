@@ -64,8 +64,8 @@ export function RepoBreakdown({ repos }: { repos: AnalyticsRepos["repos"] }) {
               const costPerJob = r.jobCount > 0 && r.totalCostUsd != null ? r.totalCostUsd / r.jobCount : null;
               return (
                 <tr key={i} className="border-b border-border/50 hover:bg-accent/30">
-                  <td className="py-1.5 px-2 font-mono truncate max-w-[200px]" title={r.repo || "(none)"}>
-                    {r.repo || <span className="text-muted-foreground italic">(none)</span>}
+                  <td className="py-1.5 px-2 font-mono truncate max-w-[200px]" title={r.repo ? `Repository: ${pathBasename(r.repo)}` : "Jobs not tied to a repository"}>
+                    {r.repo ? pathBasename(r.repo) : <span className="text-muted-foreground italic">(none)</span>}
                   </td>
                   <td className="text-right py-1.5 px-2">{r.jobCount}</td>
                   <td className="text-right py-1.5 px-2">{costLabel(r.totalCostUsd == null ? null : formatUsd(r.totalCostUsd), r.costUsage, { allRoles: true }) ?? <span title={NO_USD_TITLE}>{UNKNOWN_USD}</span>}</td>

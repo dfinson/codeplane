@@ -12,7 +12,7 @@ import {
 } from "./ToolRenderers";
 import type { FileText } from "lucide-react";
 import { isFailedTool, isToolOutcome, removePairedToolStarts, transcriptIdentity } from "../lib/transcriptIdentity";
-import { repositoryRelativePath } from "../lib/pathDisplay";
+import { hideAbsolutePaths, repositoryRelativePath } from "../lib/pathDisplay";
 
 // ---------------------------------------------------------------------------
 // Tool classification for clustering
@@ -166,7 +166,7 @@ export function fileNameOnly(path: string): string {
 
 /** Path relative to worktree root (strips worktree prefix). */
 export function relativeToWorktree(path: string, worktreeRoot?: string | null): string {
-  return repositoryRelativePath(path, worktreeRoot) ?? "(outside workspace)";
+  return repositoryRelativePath(path, worktreeRoot) ?? fileNameOnly(path);
 }
 
 /** True if the path is inside the job worktree (a repo file, not a temp/session artifact). */
@@ -193,12 +193,12 @@ export function deduplicateByFile(entries: TranscriptEntry[], worktreeRoot?: str
       let relativePath: string;
       if (kind === "execute") {
         const args = parseArgs(e.arguments);
-        const cmd = (args.command as string) ?? "";
+        const cmd = hideAbsolutePaths((args.command as string) ?? "", worktreeRoot);
         fileName = cmd.length > 40 ? cmd.slice(0, 40) + "…" : cmd;
         relativePath = cmd;
       } else if (kind === "search") {
         const args = parseArgs(e.arguments);
-        const q = ((args.query ?? args.pattern ?? "") as string).slice(0, 30);
+        const q = hideAbsolutePaths((args.query ?? args.pattern ?? "") as string, worktreeRoot).slice(0, 30);
         fileName = `"${q}"`;
         relativePath = `"${q}"`;
       } else {

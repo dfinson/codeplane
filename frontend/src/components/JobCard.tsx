@@ -125,7 +125,7 @@ export const JobCard = memo(function JobCard({ job, onOpen, projectName, decisio
             <span className="shrink-0 rounded border border-border bg-muted/50 px-1 text-[0.6875rem] text-foreground/80">{projectName}</span>
           </Tooltip>
         )}
-        <span className="text-xs text-muted-foreground/80 font-mono truncate" title={repoPath || undefined}>{repoName}</span>
+        <span className="text-xs text-muted-foreground/80 font-mono truncate" title={repoName ? `Repository: ${repoName}` : undefined}>{repoName}</span>
       </div>
 
       <div className="flex items-center gap-2 mb-1">

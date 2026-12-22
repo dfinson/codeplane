@@ -269,7 +269,7 @@ function HistoryRow({ job, onNavigate }: { job: JobSummary; onNavigate: () => vo
           )}
         </div>
         <div className="flex items-center gap-3 text-xs text-muted-foreground">
-          <span title={job.repo ?? undefined}>{repoName}</span>
+          <span title={repoName ? `Repository: ${repoName}` : undefined}>{repoName}</span>
           <Tooltip content="Job ID">
             <span className="font-mono">{job.id}</span>
           </Tooltip>

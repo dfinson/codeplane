@@ -9,9 +9,11 @@ import { describe, it, expect, vi } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
 import {
   StructuredToolContent,
+  abbreviatePath,
   ToolDetail,
   ToolStep,
   hasStructuredRenderer,
+  pathTooltip,
 } from "../ToolRenderers";
 import { classifyTool } from "../CuratedFeedLogic";
 import type { TranscriptEntry } from "../../store";
@@ -124,7 +126,7 @@ describe("StructuredToolContent — PowerShell", () => {
     render(<StructuredToolContent entry={entry} />);
 
     // Output should contain directory listing
-    expect(screen.getByText(/Directory: C:\\project/)).toBeInTheDocument();
+    expect(screen.getByText(/Directory: project/)).toBeInTheDocument();
   });
 
   it("shows command text for pwsh tool", () => {
@@ -237,5 +239,20 @@ describe("ToolStep — collapsed/expanded", () => {
 
     // Collapsed shows toolDisplay
     expect(screen.getByText("$ Get-ChildItem -Recurse")).toBeInTheDocument();
+  });
+});
+
+describe("pathTooltip", () => {
+  it("shows the repository-relative path, or only the name for paths outside the workspace", () => {
+    expect(pathTooltip("/workspace/src/app.ts", "/workspace")).toBe("src/app.ts");
+    expect(pathTooltip("/home/me/.config/settings.json", "/workspace")).toBe("settings.json, outside the workspace");
+    expect(pathTooltip(undefined, "/workspace")).toBeUndefined();
+    expect(pathTooltip("/home/me/notes.md", null)).toBe("notes.md");
+  });
+
+  it("labels paths by name when outside the workspace or when the workspace is unknown", () => {
+    expect(abbreviatePath("/home/me/.config/settings.json", "/workspace")).toBe("settings.json");
+    expect(abbreviatePath("/home/me/repo/notes.md", null)).toBe("notes.md");
+    expect(abbreviatePath("src/app.ts", null)).toBe("src/app.ts");
   });
 });

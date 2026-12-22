@@ -11,6 +11,7 @@ import { scopedPath, useScope, type ScopedView } from "../hooks/useScope";
 import { CreateProjectDialog } from "./CreateProjectDialog";
 import { Spinner } from "./ui/spinner";
 import { Tooltip } from "./ui/tooltip";
+import { pathBasename } from "../lib/paths";
 
 const VIEWS: { key: ScopedView; label: string; icon: typeof Columns3; hotkey?: string }[] = [
   { key: "board", label: "Board", icon: Columns3, hotkey: "Alt+J" },
@@ -109,7 +110,7 @@ export function ScopeNav({ collapsed, onNavigate, inboxCounts, coordinatorProjec
                 className="flex flex-1 items-center gap-2 min-w-0 text-left"
                 aria-current={active ? "page" : undefined}
                 onClick={followed}
-                title={collapsed ? p.name : p.repoPaths.join(", ")}
+                title={collapsed ? p.name : p.repoPaths.length > 0 ? `Repositories: ${p.repoPaths.map(pathBasename).join(", ")}` : undefined}
                 aria-label={collapsed ? p.name : undefined}
               >
                 <span className="relative shrink-0">

@@ -7,6 +7,7 @@ import { Spinner } from "./ui/spinner";
 import { ViewTabBar } from "./ViewTabBar";
 import { RecipeAttemptMessage } from "./RecipeAttemptMessage";
 import { RecipeGateDecision } from "./RecipeGateDecision";
+import { pathBasename } from "../lib/paths";
 
 function Fact({ label, children }: { label: string; children: ReactNode }) {
   return <div className="grid min-w-0 gap-2 py-[11px] sm:grid-cols-[155px_minmax(0,1fr)] sm:gap-[18px]"><dt className="text-[0.8125rem] leading-relaxed text-muted-foreground">{label}</dt><dd className="min-w-0 break-words text-[0.8125rem] leading-relaxed">{children}</dd></div>;
@@ -218,7 +219,7 @@ function SelectedRecipeStepInspector({ jobId, runId, stepId, initialAttemptId }:
         <Fact label="Capabilities">{(attempt?.attempt.capabilities ?? definition.capabilities)?.join(", ") || "None"}</Fact>
         <Fact label="Workspace policy">{definition.workspace?.mode ?? "snapshot"}</Fact>
         <Fact label="Attempt bound">{definition.retry?.maxAttempts ?? 1} total</Fact>
-        {attempt && <><Fact label="Actual workspace">{attempt.attempt.workspace.path}</Fact><Fact label="Pinned input code">{attempt.attempt.workspace.codeRef}</Fact></>}
+        {attempt && <><Fact label="Actual workspace">{pathBasename(attempt.attempt.workspace.path)}</Fact><Fact label="Pinned input code">{attempt.attempt.workspace.codeRef}</Fact></>}
         {runner.kind === "agent" && <><Fact label="Execution provider">{runner.provider ?? "Launch default"}</Fact><Fact label="Requested model">{runner.model ?? "Provider default (not a served-model claim)"}</Fact><Fact label="Conversation policy">{runner.session ?? "new"}</Fact></>}
         {runner.kind === "block" && <Fact label="Pinned block">{runner.revisionId}</Fact>}
         {runner.kind === "map" && <><Fact label="Items">{typeof runner.items === "string" ? `Array input "${runner.items}"` : `${runner.items.length} literal item${runner.items.length === 1 ? "" : "s"}`}</Fact><Fact label="Iteration label field">{runner.itemKey ?? "Item position"}</Fact><Fact label="Nested step">{runner.step.title}</Fact><Fact label="Iteration limit">{runner.maxIterations}</Fact></>}

@@ -1,6 +1,6 @@
 /* eslint-disable react-refresh/only-export-components -- intentionally exports helpers alongside components */
 import { useState } from "react";
-import { ChevronDown, Network, Brain } from "lucide-react";
+import { ChevronDown, Network, Brain, FilePlus, Globe } from "lucide-react";
 import { cn } from "../lib/utils";
 import { Codicon } from "./ui/codicon";
 import { resolveToolIcon, type ToolIconDef } from "../lib/toolIcons";
@@ -10,7 +10,8 @@ import { stripAnsi } from "../lib/ansi";
 import { RunningToolIndicator } from "./RunningToolIndicator";
 import type { TranscriptEntry } from "../store";
 import { isFailedTool, isRunningTool, isToolOutcome, transcriptReactKey } from "../lib/transcriptIdentity";
-import { repositoryRelativePath, trimWorktreeRoot } from "../lib/pathDisplay";
+import { displayPath, hideAbsolutePaths, hideWorktreeRoot, repositoryRelativePath } from "../lib/pathDisplay";
+import { splitShellStatements } from "../lib/shellCommand";
 import { useStore } from "../store";
 
 // ---------------------------------------------------------------------------
@@ -50,12 +51,20 @@ export function countLines(text?: string): number | undefined {
   return text.split("\n").filter((l) => l.trim()).length;
 }
 
+/** Repository-relative path when inside the workspace, otherwise only the file name. */
 export function abbreviatePath(path: string, worktreeRoot?: string | null): string {
-  return repositoryRelativePath(path, worktreeRoot) ?? "(outside workspace)";
+  return repositoryRelativePath(path, worktreeRoot) ?? displayPath(path);
 }
 
-export function trimWorktreePaths(text: string, worktreeRoot?: string | null): string {
-  return trimWorktreeRoot(text, worktreeRoot);
+/**
+ * Tooltip for an abbreviated path: the relative path, or the file name noting it is
+ * outside the workspace. Without a known workspace, the location is not claimed.
+ */
+export function pathTooltip(path: string | undefined, worktreeRoot?: string | null): string | undefined {
+  if (!path) return undefined;
+  const relative = repositoryRelativePath(path, worktreeRoot);
+  if (relative != null) return relative;
+  return worktreeRoot ? `${displayPath(path)}, outside the workspace` : displayPath(path);
 }
 
 // ---------------------------------------------------------------------------
@@ -86,6 +95,7 @@ export function TruncatedPayload({ content, maxLength = 500 }: { content: string
 
 export function ReasoningBlock({ entry }: { entry: TranscriptEntry }) {
   const [open, setOpen] = useState(false);
+  const worktreeRoot = useStore((state) => state.jobs[entry.jobId]?.worktreePath);
   return (
     <div className="rounded-lg border border-border/50 bg-muted/30 overflow-hidden mb-1">
       <button
@@ -101,7 +111,7 @@ export function ReasoningBlock({ entry }: { entry: TranscriptEntry }) {
       </button>
       {open && (
         <div className="px-3 pb-2 text-xs text-muted-foreground whitespace-pre-wrap leading-relaxed border-t border-border/50 pt-2 font-mono">
-          {entry.content}
+          {hideAbsolutePaths(entry.content, worktreeRoot)}
         </div>
       )}
     </div>
@@ -112,10 +122,49 @@ export function ReasoningBlock({ entry }: { entry: TranscriptEntry }) {
 // StructuredToolContent — per-tool-type renderers
 // ---------------------------------------------------------------------------
 
-export function StructuredToolContent({ entry }: { entry: TranscriptEntry }) {
+/** One top-level shell statement per line, with the joining operator dimmed in front. */
+export function ShellCommandLines({ command }: { command: string }) {
+  const statements = splitShellStatements(command);
+  return (
+    <div className="space-y-0.5">
+      {statements.map((statement, index) => (
+        <div key={index} className="flex gap-1.5">
+          <span className="shrink-0 select-none text-muted-foreground">
+            {index === 0 ? "$" : statement.operator}
+          </span>
+          <span className="min-w-0 text-foreground/90 whitespace-pre-wrap break-all">{statement.text}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function splitUrl(raw: string): { host: string; rest: string } | null {
+  try {
+    const url = new URL(raw);
+    return { host: url.host, rest: `${url.pathname === "/" ? "" : url.pathname}${url.search}` };
+  } catch {
+    return null;
+  }
+}
+
+export interface StructuredToolContentProps {
+  entry: TranscriptEntry;
+  /** The call has not run yet because it is waiting for a human decision. */
+  pending?: boolean;
+}
+
+export function StructuredToolContent({ entry, pending = false }: StructuredToolContentProps) {
   const toolName = stripMcpPrefix(entry.toolName ?? "");
   const args = parseArgs(entry.arguments);
   const worktreeRoot = useStore((state) => state.jobs[entry.jobId]?.worktreePath);
+  // Tool output is machine text, so every absolute path in it is rewritten. File
+  // content keeps paths outside the worktree verbatim because they are part of the file.
+  const output = entry.result ? hideAbsolutePaths(entry.result, worktreeRoot) : entry.result;
+  const fileContent = (text: string) => hideWorktreeRoot(text, worktreeRoot);
+  const outcome = (doneLabel: string) => pending
+    ? "awaiting approval"
+    : isFailedTool(entry) ? "→ failed" : isToolOutcome(entry.kind) ? doneLabel : "Outcome unrecorded";
 
   switch (toolName) {
     case "Bash":
@@ -123,8 +172,8 @@ export function StructuredToolContent({ entry }: { entry: TranscriptEntry }) {
     case "powershell":
     case "pwsh":
     case "run_in_terminal": {
-      const command = trimWorktreePaths((args.command as string) ?? "", worktreeRoot);
-      const description = (args.description as string) ?? "";
+      const command = hideAbsolutePaths((args.command as string) ?? "", worktreeRoot);
+      const description = hideAbsolutePaths((args.description as string) ?? "", worktreeRoot);
       const lang = toolName === "powershell" || toolName === "pwsh" ? "powershell" : "bash";
       return (
         <div className="font-mono text-xs">
@@ -135,14 +184,13 @@ export function StructuredToolContent({ entry }: { entry: TranscriptEntry }) {
           )}
           <div className={cn(
             "px-3 py-1.5",
-            (entry.result || description) && "border-b border-border/30",
+            entry.result && "border-b border-border/30",
             isFailedTool(entry) ? "bg-red-950/30" : "bg-zinc-950/50",
           )}>
-            <span className="text-muted-foreground">$ </span>
-            <span className="text-foreground/90 whitespace-pre-wrap">{command}</span>
+            <ShellCommandLines command={command} />
           </div>
           {entry.result && (
-            <SyntaxBlock content={stripAnsi(entry.result)} language={lang} maxLength={600} />
+            <SyntaxBlock content={stripAnsi(output!)} language={lang} maxLength={600} />
           )}
         </div>
       );
@@ -159,13 +207,13 @@ export function StructuredToolContent({ entry }: { entry: TranscriptEntry }) {
         <div className="font-mono text-xs">
           <div className={cn("px-3 py-1.5 flex items-center gap-2", entry.result && "border-b border-border/30")}>
             <Codicon name="file-code" size={11} className="text-blue-400 shrink-0" />
-            <span className="text-foreground/80" title={filePath}>{shortPath}</span>
+            <span className="text-foreground/80" title={pathTooltip(filePath, worktreeRoot)}>{shortPath}</span>
             {range && <span className="text-muted-foreground">{range}</span>}
             {lines != null && <span className="text-muted-foreground/60">({lines} lines)</span>}
           </div>
           {entry.result && (
             <div className="px-3 py-1.5">
-              <TruncatedPayload content={entry.result} maxLength={800} />
+              <TruncatedPayload content={fileContent(entry.result)} maxLength={800} />
             </div>
           )}
         </div>
@@ -185,15 +233,15 @@ export function StructuredToolContent({ entry }: { entry: TranscriptEntry }) {
         <div className="px-3 py-1.5 text-xs">
           <div className="flex items-center gap-2">
             <Codicon name="edit" size={11} className="text-amber-400 shrink-0" />
-            <span className="font-mono text-foreground/80" title={filePath}>{shortPath}</span>
+            <span className="font-mono text-foreground/80" title={pathTooltip(filePath, worktreeRoot)}>{shortPath}</span>
             <span className="text-muted-foreground">
-              {isFailedTool(entry) ? "→ failed" : isToolOutcome(entry.kind) ? "→ applied" : "Outcome unrecorded"}
+              {outcome("→ applied")}
             </span>
           </div>
           {typeof oldStr === "string" && typeof newStr === "string" && (
             <div className="mt-1.5 font-mono text-[0.75rem] leading-relaxed pl-5">
-              <div className="text-red-400/80">- {oldStr.slice(0, 80)}{oldStr.length > 80 ? "…" : ""}</div>
-              <div className="text-green-400/80">+ {newStr.slice(0, 80)}{newStr.length > 80 ? "…" : ""}</div>
+              <div className="text-red-400/80">- {fileContent(oldStr).slice(0, 80)}{oldStr.length > 80 ? "…" : ""}</div>
+              <div className="text-green-400/80">+ {fileContent(newStr).slice(0, 80)}{newStr.length > 80 ? "…" : ""}</div>
             </div>
           )}
         </div>
@@ -217,7 +265,7 @@ export function StructuredToolContent({ entry }: { entry: TranscriptEntry }) {
             <Codicon name="edit" size={11} className="text-amber-400 shrink-0" />
             <span className="font-mono text-foreground/80">{label}</span>
             <span className="text-muted-foreground">
-              {isFailedTool(entry) ? "→ failed" : isToolOutcome(entry.kind) ? "→ applied" : "Outcome unrecorded"}
+              {outcome("→ applied")}
             </span>
           </div>
           {edits.slice(0, 3).map((e, i) => {
@@ -227,11 +275,11 @@ export function StructuredToolContent({ entry }: { entry: TranscriptEntry }) {
             const newStr = (e.new_string ?? e.new_str ?? e.newString) as string | undefined;
             return (
               <div key={i} className="mt-1.5 pl-5">
-                {paths.length > 1 && <div className="text-muted-foreground/60 font-mono text-[0.6875rem]" title={rawPath}>{p}</div>}
+                {paths.length > 1 && <div className="text-muted-foreground/60 font-mono text-[0.6875rem]" title={pathTooltip(rawPath, worktreeRoot)}>{p}</div>}
                 {typeof oldStr === "string" && typeof newStr === "string" && (
                   <div className="font-mono text-[0.75rem] leading-relaxed">
-                    <div className="text-red-400/80">- {oldStr.slice(0, 80)}{oldStr.length > 80 ? "…" : ""}</div>
-                    <div className="text-green-400/80">+ {newStr.slice(0, 80)}{newStr.length > 80 ? "…" : ""}</div>
+                    <div className="text-red-400/80">- {fileContent(oldStr).slice(0, 80)}{oldStr.length > 80 ? "…" : ""}</div>
+                    <div className="text-green-400/80">+ {fileContent(newStr).slice(0, 80)}{newStr.length > 80 ? "…" : ""}</div>
                   </div>
                 )}
               </div>
@@ -254,24 +302,68 @@ export function StructuredToolContent({ entry }: { entry: TranscriptEntry }) {
         <div className="font-mono text-xs">
           <div className={cn("px-3 py-1.5 flex items-center gap-2", entry.result && "border-b border-border/30")}>
             <Codicon name="search" size={11} className="text-blue-400 shrink-0" />
-            <span className="text-foreground/80">&ldquo;{query}&rdquo;</span>
+            <span className="text-foreground/80">&ldquo;{hideAbsolutePaths(query, worktreeRoot)}&rdquo;</span>
             {lines != null && <span className="text-muted-foreground">→ {lines} matches</span>}
           </div>
           {entry.result && (
-            <SyntaxBlock content={entry.result} maxLength={800} />
+            <SyntaxBlock content={output!} maxLength={800} />
           )}
         </div>
       );
     }
     case "Write":
     case "create_file":
+    case "create":
     case "write": {
       const filePath = (args.filePath ?? args.file_path ?? args.path ?? "") as string;
+      const fileText = (args.file_text ?? args.content) as string | undefined;
+      const verb = toolName === "write" || toolName === "Write" ? "written" : "created";
       return (
-        <div className="px-3 py-1.5 flex items-center gap-2 text-xs">
-          <Codicon name="edit" size={11} className="text-green-400 shrink-0" />
-          <span className="font-mono text-foreground/80" title={filePath}>{abbreviatePath(filePath, worktreeRoot)}</span>
-          <span className="text-muted-foreground">→ {toolName === "write" || toolName === "Write" ? "written" : "created"}</span>
+        <div className="text-xs">
+          <div className={cn("px-3 py-1.5 flex items-center gap-2", typeof fileText === "string" && "border-b border-border/30")}>
+            <FilePlus size={11} className="text-green-400 shrink-0" />
+            <span className="font-mono text-foreground/80" title={pathTooltip(filePath, worktreeRoot)}>{abbreviatePath(filePath, worktreeRoot)}</span>
+            <span className="text-muted-foreground">{pending ? `to be ${verb}, awaiting approval` : `→ ${verb}`}</span>
+          </div>
+          {typeof fileText === "string" && (
+            <SyntaxBlock content={fileContent(fileText)} language={detectLanguage(filePath)} maxLength={600} />
+          )}
+        </div>
+      );
+    }
+    case "web_fetch":
+    case "fetch_webpage":
+    case "fetch":
+    case "WebFetch": {
+      const rawUrl = String(args.url ?? (Array.isArray(args.urls) ? args.urls[0] : "") ?? "");
+      const method = String(args.method ?? "GET").toUpperCase();
+      const query = (args.prompt ?? args.query) as string | undefined;
+      const parts = splitUrl(rawUrl);
+      return (
+        <div className="font-mono text-xs">
+          <div className={cn("px-3 py-1.5 flex items-center gap-2 min-w-0", (query || entry.result) && "border-b border-border/30")}>
+            <Globe size={11} className="text-sky-400 shrink-0" />
+            <span className="shrink-0 rounded bg-sky-500/10 px-1 text-[0.6875rem] font-semibold text-sky-300">{method}</span>
+            <span className="min-w-0 truncate" title={rawUrl}>
+              {parts ? (
+                <>
+                  <span className="font-semibold text-foreground/90">{parts.host}</span>
+                  <span className="text-muted-foreground">{parts.rest}</span>
+                </>
+              ) : (
+                <span className="text-foreground/90">{rawUrl}</span>
+              )}
+            </span>
+            {pending && <span className="shrink-0 text-muted-foreground">awaiting approval</span>}
+          </div>
+          {query && (
+            <div className={cn("px-3 py-1 font-sans text-muted-foreground", entry.result && "border-b border-border/30")}>
+              {hideAbsolutePaths(query, worktreeRoot)}
+            </div>
+          )}
+          {entry.result && (
+            <SyntaxBlock content={output!} maxLength={600} />
+          )}
         </div>
       );
     }
@@ -287,13 +379,13 @@ export function StructuredToolContent({ entry }: { entry: TranscriptEntry }) {
         <div className="font-mono text-xs">
           <div className={cn("px-3 py-1.5 flex items-center gap-2", entry.result && "border-b border-border/30")}>
             <Codicon name="file-code" size={11} className="text-blue-400 shrink-0" />
-            <span className="text-foreground/80" title={path}>{abbreviatePath(path, worktreeRoot)}</span>
+            <span className="text-foreground/80" title={pathTooltip(path, worktreeRoot)}>{abbreviatePath(path, worktreeRoot)}</span>
             {range && <span className="text-muted-foreground">{range}</span>}
             {lines != null && <span className="text-muted-foreground/60">({lines} lines)</span>}
           </div>
           {entry.result && (
             <SyntaxBlock
-              content={entry.result}
+              content={fileContent(entry.result)}
               language={lang}
               maxLength={800}
               showLineNumbers={!!viewRange}
@@ -312,12 +404,12 @@ export function StructuredToolContent({ entry }: { entry: TranscriptEntry }) {
         <div className="font-mono text-xs">
           <div className={cn("px-3 py-1.5 flex items-center gap-2", entry.result && "border-b border-border/30")}>
             <Codicon name="search" size={11} className="text-blue-400 shrink-0" />
-            <span className="text-foreground/80">{pattern}</span>
-            {searchPath && <span className="text-muted-foreground/60" title={searchPath}>in {abbreviatePath(searchPath, worktreeRoot)}</span>}
+            <span className="text-foreground/80">{hideAbsolutePaths(pattern, worktreeRoot)}</span>
+            {searchPath && <span className="text-muted-foreground/60" title={pathTooltip(searchPath, worktreeRoot)}>in {abbreviatePath(searchPath, worktreeRoot)}</span>}
             {lines != null && <span className="text-muted-foreground">→ {lines} files</span>}
           </div>
           {entry.result && (
-            <SyntaxBlock content={entry.result} maxLength={800} />
+            <SyntaxBlock content={output!} maxLength={800} />
           )}
         </div>
       );
@@ -332,14 +424,14 @@ export function StructuredToolContent({ entry }: { entry: TranscriptEntry }) {
         <div className="font-mono text-xs">
           <div className={cn("px-3 py-1.5 flex items-center gap-2", entry.result && "border-b border-border/30")}>
             <Codicon name="search" size={11} className="text-blue-400 shrink-0" />
-            <span className="text-foreground/80">&ldquo;{pattern}&rdquo;</span>
+            <span className="text-foreground/80">&ldquo;{hideAbsolutePaths(pattern, worktreeRoot)}&rdquo;</span>
             {(globFilter || searchPath) && (
-              <span className="text-muted-foreground/60" title={globFilter ? undefined : searchPath}>in {globFilter || abbreviatePath(searchPath, worktreeRoot)}</span>
+              <span className="text-muted-foreground/60" title={globFilter ? undefined : pathTooltip(searchPath, worktreeRoot)}>in {globFilter || abbreviatePath(searchPath, worktreeRoot)}</span>
             )}
             {lines != null && <span className="text-muted-foreground">→ {lines} matches</span>}
           </div>
           {entry.result && (
-            <SyntaxBlock content={entry.result} maxLength={800} />
+            <SyntaxBlock content={output!} maxLength={800} />
           )}
         </div>
       );
@@ -352,11 +444,11 @@ export function StructuredToolContent({ entry }: { entry: TranscriptEntry }) {
         <div className="font-mono text-xs">
           <div className={cn("px-3 py-1.5 flex items-center gap-2", entry.result && "border-b border-border/30")}>
             <Codicon name="file-code" size={11} className="text-blue-400 shrink-0" />
-            <span className="text-foreground/80" title={path}>{abbreviatePath(path, worktreeRoot) || "."}</span>
+            <span className="text-foreground/80" title={pathTooltip(path, worktreeRoot)}>{abbreviatePath(path, worktreeRoot) || "."}</span>
             {lines != null && <span className="text-muted-foreground/60">({lines} entries)</span>}
           </div>
           {entry.result && (
-            <SyntaxBlock content={entry.result} maxLength={600} />
+            <SyntaxBlock content={output!} maxLength={600} />
           )}
         </div>
       );
@@ -374,14 +466,14 @@ export function StructuredToolContent({ entry }: { entry: TranscriptEntry }) {
           )}>
             <Codicon name="robot" size={11} className="text-purple-400 shrink-0" />
             <span className="text-foreground/80">{displayName}</span>
-            {entry.result && (
+            {(entry.result || pending) && (
               <span className="text-muted-foreground">
-                {isFailedTool(entry) ? "→ failed" : isToolOutcome(entry.kind) ? "→ done" : "Outcome unrecorded"}
+                {outcome("→ done")}
               </span>
             )}
           </div>
           {entry.result && (
-            <SyntaxBlock content={entry.result} maxLength={400} />
+            <SyntaxBlock content={output!} maxLength={400} />
           )}
         </div>
       );
@@ -399,7 +491,8 @@ export function hasStructuredRenderer(toolName?: string): boolean {
     "read_file", "Read",
     "replace_string_in_file", "multi_replace_string_in_file", "str_replace_based_edit_tool",
     "str_replace_editor", "edit", "Edit", "insert_edit_into_file", "MultiEdit",
-    "create_file", "write", "Write",
+    "create_file", "create", "write", "Write",
+    "web_fetch", "fetch_webpage", "fetch", "WebFetch",
     "view",
     "glob", "Glob",
     "grep", "Grep",
@@ -414,11 +507,12 @@ export function hasStructuredRenderer(toolName?: string): boolean {
 // ---------------------------------------------------------------------------
 
 export function ToolDetail({ entry }: { entry: TranscriptEntry }) {
+  const worktreeRoot = useStore((state) => state.jobs[entry.jobId]?.worktreePath);
   return (
     <div className="ml-0 mt-1 mb-2 rounded border border-border/40 bg-muted/20 text-[0.8125rem] sm:text-xs overflow-hidden">
       {isFailedTool(entry) && entry.toolIssue && (
         <div className="px-3 py-1.5 bg-red-500/5 border-b border-border/30">
-          <span className="text-red-400 font-medium">{entry.toolIssue}</span>
+          <span className="text-red-400 font-medium">{hideAbsolutePaths(entry.toolIssue, worktreeRoot)}</span>
         </div>
       )}
       <StructuredToolContent entry={entry} />
@@ -427,13 +521,13 @@ export function ToolDetail({ entry }: { entry: TranscriptEntry }) {
           {entry.arguments && (
             <div className="px-3 py-1.5 border-b border-border/30">
               <span className="text-muted-foreground font-medium text-[0.6875rem] uppercase">Input</span>
-              <pre className="mt-0.5 whitespace-pre-wrap break-all text-xs">{prettifyJson(entry.arguments)}</pre>
+              <pre className="mt-0.5 whitespace-pre-wrap break-all text-xs">{hideAbsolutePaths(prettifyJson(entry.arguments), worktreeRoot)}</pre>
             </div>
           )}
           {entry.result && (
             <div className="px-3 py-1.5">
               <span className="text-muted-foreground font-medium text-[0.6875rem] uppercase">Output</span>
-              <SyntaxBlock content={entry.result} maxLength={500} />
+              <SyntaxBlock content={hideAbsolutePaths(entry.result, worktreeRoot)} maxLength={500} />
             </div>
           )}
         </>
@@ -516,8 +610,9 @@ export function groupToolCalls(calls: TranscriptEntry[]): ToolSegment[] {
   return segments;
 }
 
-function SubAgentResult({ result }: { result: string }) {
+function SubAgentResult({ result, jobId }: { result: string; jobId: string }) {
   const [open, setOpen] = useState(false);
+  const worktreeRoot = useStore((state) => state.jobs[jobId]?.worktreePath);
   return (
     <div className="rounded border border-border/30 bg-muted/10 overflow-hidden mt-1">
       <button
@@ -533,7 +628,7 @@ function SubAgentResult({ result }: { result: string }) {
       </button>
       {open && (
         <div className="px-2.5 pb-2 pt-1 border-t border-border/20 text-xs">
-          <SyntaxBlock content={result} maxLength={600} />
+          <SyntaxBlock content={hideAbsolutePaths(result, worktreeRoot)} maxLength={600} />
         </div>
       )}
     </div>
@@ -561,7 +656,8 @@ export function SubAgentSection({
     ?? (typeof args.query === "string" ? args.query : null)
     ?? (typeof args.skill === "string" ? args.skill : null)
     ?? "";
-  const description = rawLabel.replace(/^(?:Task|Subagent|Search agent|Skill):\s*/i, "").trim()
+  const worktreeRoot = useStore((state) => state.jobs[entry.jobId]?.worktreePath);
+  const description = hideAbsolutePaths(rawLabel, worktreeRoot).replace(/^(?:Task|Subagent|Search agent|Skill):\s*/i, "").trim()
     || "Launching Subagent";
   const label = `Task: ${description}`;
 
@@ -599,7 +695,7 @@ export function SubAgentSection({
           )}
           {failed && entry.toolIssue && (
             <span className="text-[0.6875rem] text-red-400 truncate max-w-[200px] shrink-0">
-              {entry.toolIssue}
+              {hideAbsolutePaths(entry.toolIssue, worktreeRoot)}
             </span>
           )}
           {hasContent && (
@@ -640,7 +736,7 @@ export function SubAgentSection({
           )}
 
           {!isRunning && entry.result && (
-            <SubAgentResult result={entry.result} />
+            <SubAgentResult result={entry.result} jobId={entry.jobId} />
           )}
         </div>
       )}
@@ -659,8 +755,9 @@ export function ToolStep({ entry, isActive }: {
   const [expanded, setExpanded] = useState(false);
   const failed = isFailedTool(entry);
   const isRunning = isRunningTool(entry);
-  const label = entry.toolIntent || entry.toolTitle || entry.toolDisplayFull || entry.toolDisplay
-    || entry.toolName || entry.content || (failed ? "Tool failed" : "Tool call");
+  const worktreeRoot = useStore((state) => state.jobs[entry.jobId]?.worktreePath);
+  const label = hideAbsolutePaths(entry.toolIntent || entry.toolTitle || entry.toolDisplayFull || entry.toolDisplay
+    || entry.toolName || entry.content || (failed ? "Tool failed" : "Tool call"), worktreeRoot);
   const icon = resolveToolIcon(entry.toolName);
 
   return (
@@ -700,7 +797,7 @@ export function ToolStep({ entry, isActive }: {
           )}
           {failed && entry.toolIssue && (
             <span className="text-[0.6875rem] text-red-400 truncate max-w-[200px] shrink-0">
-              {entry.toolIssue}
+              {hideAbsolutePaths(entry.toolIssue, worktreeRoot)}
             </span>
           )}
         </div>

@@ -139,7 +139,7 @@ export function MetadataChipStrip({ job, hasMergeConflict, className, onCostClic
 
   return (
     <div className={cn("flex items-center gap-1.5 overflow-x-auto scrollbar-none", className)}>
-      <Tooltip content={job.repo ? `Repository: ${job.repo}` : "Not tied to a local repository"}>
+      <Tooltip content={job.repo ? `Repository: ${repoName}` : "Not tied to a local repository"}>
         <Chip
           className={job.repo && !job.observationOnly ? "cursor-pointer hover:bg-muted/80" : undefined}
           onClick={job.repo && !job.observationOnly ? (e: React.MouseEvent) => {

@@ -8,6 +8,8 @@ import { Tooltip } from "./ui/tooltip";
 import { cn } from "../lib/utils";
 import { SDK_COST_CONFIG } from "./metricsCostConfig";
 import { sumKnown } from "../lib/currency";
+import { displayPath } from "../lib/pathDisplay";
+import { pathBasename } from "../lib/paths";
 import type {
   TelemetryData, FileAccessData, LLMCall, SortField, SortDir, SidecarSession,
 } from "./MetricsPanelTypes";
@@ -129,7 +131,7 @@ export function SortHeader({
 // FileAccessSection
 // ---------------------------------------------------------------------------
 
-export function FileAccessSection({ fileAccess }: { fileAccess: FileAccessData }) {
+export function FileAccessSection({ fileAccess, worktreeRoot }: { fileAccess: FileAccessData; worktreeRoot?: string | null }) {
   const [expanded, setExpanded] = useState(false);
   const [sortField, setSortField] = useState<"accessCount" | "readCount" | "writeCount">("accessCount");
   const sorted = useMemo(
@@ -178,8 +180,8 @@ export function FileAccessSection({ fileAccess }: { fileAccess: FileAccessData }
               <tbody className="divide-y divide-border/50">
                 {sorted.map((f, i) => (
                   <tr key={i} className="hover:bg-accent/30">
-                    <td className="px-2 py-1 font-mono truncate max-w-[200px]" title={f.filePath}>
-                      {f.filePath.split("/").pop()}
+                    <td className="px-2 py-1 font-mono truncate max-w-[200px]" title={displayPath(f.filePath, worktreeRoot)}>
+                      {pathBasename(f.filePath)}
                     </td>
                     <td className="px-2 py-1 text-right tabular-nums">{f.accessCount}</td>
                     <td className="px-2 py-1 text-right tabular-nums">{f.readCount}</td>

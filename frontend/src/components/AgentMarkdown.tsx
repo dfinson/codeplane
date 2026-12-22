@@ -1,8 +1,12 @@
-import { memo, Component, Children, isValidElement, cloneElement, type ReactNode, type ReactElement } from "react";
+import { memo, Component, Children, isValidElement, cloneElement, useContext, useMemo, type ReactNode, type ReactElement } from "react";
+import { WorktreeRootContext } from "../lib/worktreeRootContext";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import SyntaxHighlighter from "react-syntax-highlighter/dist/esm/prism-async-light";
 import { oneDark } from "react-syntax-highlighter/dist/esm/styles/prism";
+import { hideAbsolutePaths } from "../lib/pathDisplay";
+
+/** Job worktree used to show agent-written paths relative to the repository. */
 
 /** Error boundary for markdown rendering — shows raw text on crash. */
 class MarkdownErrorBoundary extends Component<{ fallback: string; children: ReactNode }, { hasError: boolean }> {
@@ -89,6 +93,8 @@ export const AgentMarkdown = memo(function AgentMarkdown({ content, highlight, h
   highlight?: string;
   headingOffset?: number;
 }) {
+  const worktreeRoot = useContext(WorktreeRootContext);
+  const safeContent = useMemo(() => hideAbsolutePaths(content, worktreeRoot), [content, worktreeRoot]);
   // Build a text processing pipeline: file path linkification → search highlight
   const processText = (children: ReactNode) => {
     let result = mapChildren(children, linkifyFilePaths);
@@ -102,7 +108,7 @@ export const AgentMarkdown = memo(function AgentMarkdown({ content, highlight, h
     return <Tag className={HEADING_CLASSES[level - 1]}>{level <= 3 ? processText(children) : children}</Tag>;
   };
   return (
-    <MarkdownErrorBoundary fallback={content}>
+    <MarkdownErrorBoundary fallback={safeContent}>
     <ReactMarkdown
       remarkPlugins={[remarkGfm]}
       components={{
@@ -169,7 +175,7 @@ export const AgentMarkdown = memo(function AgentMarkdown({ content, highlight, h
         ),
       }}
     >
-      {content}
+      {safeContent}
     </ReactMarkdown>
     </MarkdownErrorBoundary>
   );

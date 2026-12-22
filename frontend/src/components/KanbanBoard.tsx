@@ -31,7 +31,7 @@ export function RepoFilter({ repoPaths, repo, onChange, className }: {
   if (repoPaths.length < 2) {
     if (!repo) return null;
     return (
-      <Tooltip content={`Clear repository filter (${repo})`}>
+      <Tooltip content={`Clear the ${label} repository filter`}>
         <Button variant="outline" size="sm" className={className ?? "h-8 gap-1.5 text-xs"} onClick={() => onChange(null)} aria-label={`Clear repository filter ${label}`}>
           <FolderGit2 size={12} />
           <span className="max-w-[10rem] truncate">{label}</span>
@@ -42,7 +42,7 @@ export function RepoFilter({ repoPaths, repo, onChange, className }: {
   }
   return (
     <DropdownMenu>
-      <Tooltip content={repo ? `Filter by repository (${repo})` : "Filter by repository"}>
+      <Tooltip content={repo ? `Filtered to ${label}. Choose another repository` : "Filter by repository"}>
         <DropdownMenuTrigger asChild>
           <Button variant="outline" size="sm" className={className ?? "h-8 gap-1.5 text-xs"} aria-label={`Repository: ${label}`}>
             <FolderGit2 size={12} />
@@ -55,7 +55,7 @@ export function RepoFilter({ repoPaths, repo, onChange, className }: {
         <DropdownMenuRadioGroup value={repo ?? ALL_REPOS} onValueChange={(v) => onChange(v === ALL_REPOS ? null : v)}>
           <DropdownMenuRadioItem value={ALL_REPOS}>All repos</DropdownMenuRadioItem>
           {repoPaths.map((path) => (
-            <DropdownMenuRadioItem key={path} value={path} title={path}>{pathBasename(path) || path}</DropdownMenuRadioItem>
+            <DropdownMenuRadioItem key={path} value={path}>{pathBasename(path)}</DropdownMenuRadioItem>
           ))}
         </DropdownMenuRadioGroup>
       </DropdownMenuContent>

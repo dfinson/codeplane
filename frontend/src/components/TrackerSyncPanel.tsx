@@ -26,6 +26,7 @@ import {
 } from "../store";
 import { Button } from "./ui/button";
 import { Spinner } from "./ui/spinner";
+import { pathBasename } from "../lib/paths";
 
 interface ProjectLinks {
   project: ProjectResponse;
@@ -249,7 +250,7 @@ export function TrackerSyncPanel() {
                                       onChange={(event) => setAssignment({ ...assignment, repoPath: event.target.value })}
                                     >
                                       <option value="">Select repository…</option>
-                                      {project.repoPaths.map((repoPath) => <option key={repoPath} value={repoPath}>{repoPath}</option>)}
+                                      {project.repoPaths.map((repoPath) => <option key={repoPath} value={repoPath}>{pathBasename(repoPath)}</option>)}
                                     </select>
                                   </label>
                                   <label className="flex items-center gap-2 text-[0.75rem] text-muted-foreground">

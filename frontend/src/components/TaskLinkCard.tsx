@@ -148,7 +148,7 @@ export const TaskLinkCard = memo(function TaskLinkCard({
       </dl>
 
       <div className="mt-2 flex items-center justify-between gap-2">
-        <span className="font-mono text-xs text-muted-foreground truncate" title={taskLink.repoPath}>{repoName}</span>
+        <span className="font-mono text-xs text-muted-foreground truncate" title={`Repository: ${repoName}`}>{repoName}</span>
         <Button size="sm" variant="outline" onClick={(event) => {
           event.stopPropagation();
           navigate({ pathname: `/projects/id/${encodeURIComponent(taskLink.projectId)}/board/task/${encodeURIComponent(taskLink.id)}`, search });

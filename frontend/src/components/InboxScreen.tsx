@@ -12,6 +12,7 @@ import { useOpenJob } from "../hooks/useOpenJob";
 import { InlineApprovalCard } from "./CuratedFeed";
 import { ProposedAction } from "./ProposedAction";
 import { approvalTitle } from "../lib/policyAction";
+import { hideAbsolutePaths } from "../lib/pathDisplay";
 import { Button } from "./ui/button";
 import { Spinner } from "./ui/spinner";
 import { timeAgo, formatDateTime } from "../lib/time";
@@ -153,9 +154,9 @@ function InboxRow({ item, showProject }: { item: InboxItem; showProject: boolean
             <time dateTime={item.createdAt} title={formatDateTime(item.createdAt)}>{timeAgo(item.createdAt)}</time>
           </p>
           {item.detail && !approval && (item.kind === "decision"
-            ? <div className="mt-1"><ProposedAction text={item.detail} /></div>
-            : <p className="text-xs text-muted-foreground/80">{item.detail}</p>)}
-          {item.recommendation && <p className="text-xs"><span className="text-muted-foreground">Recommended: </span>{item.recommendation}</p>}
+            ? <div className="mt-1"><ProposedAction text={item.detail} jobId={item.jobId} /></div>
+            : <p className="text-xs text-muted-foreground/80">{hideAbsolutePaths(item.detail)}</p>)}
+          {item.recommendation && <p className="text-xs"><span className="text-muted-foreground">Recommended: </span>{hideAbsolutePaths(item.recommendation)}</p>}
         </div>
         {hasActions && (
         <div className="flex flex-wrap gap-2 sm:shrink-0">

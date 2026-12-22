@@ -5,6 +5,7 @@ import type { TaskLinkResponse } from "../api/types";
 import { useStore } from "../store";
 import { selectTaskLinkVersion } from "../store/selectors";
 import { Button } from "./ui/button";
+import { pathBasename } from "../lib/paths";
 
 function taskLabel(task: Pick<TaskLinkResponse, "id" | "storyNodeId" | "trackerTicketRef">): string {
   return task.storyNodeId ?? task.trackerTicketRef ?? task.id;
@@ -162,7 +163,7 @@ function SelectedTaskInspector({ projectId, taskId }: { projectId: string; taskI
         {inspection.dependencies.length === 0 && <p className="text-sm text-muted-foreground">No predecessor conditions.</p>}
         {inspection.dependencies.map((dependency) => <div key={dependency.taskLinkId} className="rounded-md border border-border p-3 text-sm">
           <p className="break-all font-medium">{dependency.storyNodeId ?? dependency.trackerTicketRef ?? dependency.taskLinkId}</p>
-          <p className="break-all text-xs text-muted-foreground">{dependency.repoPath}</p>
+          <p className="break-all text-xs text-muted-foreground">{pathBasename(dependency.repoPath)}</p>
           <p>{dependency.satisfied ? "Satisfied" : "Not satisfied"} / {dependency.jobState ?? "No Job"} / {dependency.resolution ?? "No delivery resolution"}</p>
           <div className="flex flex-wrap gap-3">
             <Link className="text-primary underline" to={`/projects/id/${encodeURIComponent(projectId)}/board/task/${encodeURIComponent(dependency.taskLinkId)}`}>Inspect predecessor task</Link>

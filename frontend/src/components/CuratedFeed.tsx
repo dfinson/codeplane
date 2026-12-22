@@ -26,6 +26,8 @@ import { useStore, selectJobTranscript, selectApprovals, selectBatchApprovals, s
 import type { TranscriptEntry, ApprovalRequest, BatchApproval, PlanStep } from "../store";
 import { sendOperatorMessage, continueJob, pauseJob, resolveApproval, resolveBatch, trustJob, ApiError } from "../api/client";
 import { AgentMarkdown } from "./AgentMarkdown";
+import { WorktreeRootContext } from "../lib/worktreeRootContext";
+import { hideAbsolutePaths } from "../lib/pathDisplay";
 import { SdkIcon } from "./SdkBadge";
 import { MicButton } from "./VoiceButton";
 import { Button } from "./ui/button";
@@ -33,7 +35,6 @@ import { Tooltip } from "./ui/tooltip";
 import { Spinner } from "./ui/spinner";
 import { cn } from "../lib/utils";
 import { isToolOutcome } from "../lib/transcriptIdentity";
-import { trimWorktreePaths } from "./ToolRenderers";
 import { ProposedAction } from "./ProposedAction";
 import { approvalTitle } from "../lib/policyAction";
 import type { ActionCluster, AgentTurn, FeedItem } from "./CuratedFeedLogic";
@@ -197,6 +198,7 @@ function ReasoningHint({ content, streamingText }: { content: string; streamingT
   const [expanded, setExpanded] = useState(false);
   const isLiveStreaming = !!streamingText && !content;
   const displayContent = streamingText || content;
+  const worktreeRoot = useContext(WorktreeRootContext);
   const scrollRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -219,7 +221,7 @@ function ReasoningHint({ content, streamingText }: { content: string; streamingT
         <Brain size={12} className="shrink-0 text-primary/50" />
         {showExpanded ? (
           <div ref={scrollRef} className="whitespace-pre-wrap max-h-48 overflow-y-auto flex-1 min-w-0 italic text-left">
-            {trimWorktreePaths(displayContent)}
+            {hideAbsolutePaths(displayContent, worktreeRoot)}
             {isLiveStreaming && (
               <span className="inline-block w-1 h-3 bg-primary/60 animate-pulse ml-0.5 align-text-bottom" />
             )}
@@ -309,7 +311,7 @@ export function InlineApprovalCard({ approval, onOpenSession, showTitle = true }
               ))}
             </ol>
           ) : approval.proposedAction && !isPlanApproval ? (
-            <ProposedAction text={approval.proposedAction} />
+            <ProposedAction text={approval.proposedAction} jobId={approval.jobId} />
           ) : null}
           {isResolved ? (
             <div className="flex items-center gap-1.5 text-xs text-muted-foreground/50">
@@ -898,6 +900,7 @@ export function CuratedFeed({
 
   const matchCount = matchingIndices !== null ? matchingIndices.size : null;
   const activeHighlight = debouncedQuery.trim().toLowerCase();
+  const worktreeRoot = useStore((s) => s.jobs[jobId]?.worktreePath ?? null);
 
   const EMPTY_MATCH_LIST: number[] = [];
   const matchList = useMemo(() => {
@@ -1058,6 +1061,7 @@ export function CuratedFeed({
                 "px-3 sm:px-4 overflow-x-hidden transition-colors",
                 visibleStepTurnId && (item.type === "turn" || item.type === "condensed") && item.turn.turnId === visibleStepTurnId && "border-l-2 border-primary/30 pl-2 sm:pl-3",
               )}>
+                  <WorktreeRootContext.Provider value={worktreeRoot}>
                   <SearchHighlightCtx.Provider value={activeHighlight}>
                     <FeedItemRenderer
                       item={item}
@@ -1069,6 +1073,7 @@ export function CuratedFeed({
                       onViewStepChanges={onViewStepChanges}
                     />
                   </SearchHighlightCtx.Provider>
+                  </WorktreeRootContext.Provider>
                 </div>
               </div>
             );
