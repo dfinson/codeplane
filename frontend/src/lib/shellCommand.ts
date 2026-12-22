@@ -38,7 +38,7 @@ export function splitShellStatements(command: string): ShellStatement[] {
     }
     if (ch === "\\") { i++; continue; }
     if (ch === "'" || ch === '"') { quote = ch; continue; }
-    if (ch === "#" && (i === 0 || /[\s;&|(){}]/.test(source[i - 1]))) break;
+    if (ch === "#" && (i === 0 || /[\s;&|(){}]/.test(source.charAt(i - 1)))) break;
     if (ch === "(" || ch === "{" || ch === "[") { depth++; continue; }
     if (ch === ")" || ch === "}" || ch === "]") { depth = Math.max(0, depth - 1); continue; }
     if (depth > 0) continue;
