@@ -159,6 +159,15 @@ describe("ProposedAction", () => {
     expect(screen.getByText("lines 10-40")).toBeInTheDocument();
   });
 
+  it("uses the given workspace root when the job is not loaded", () => {
+    const read = policy({
+      context: "Native tool: view; permission kind: read",
+      arguments: JSON.stringify({ path: "/w/j1/src/format.ts" }),
+    });
+    render(<ProposedAction text={read} jobId="not-loaded" worktreeRoot="/w/j1" />);
+    expect(screen.getByText("src/format.ts")).toBeInTheDocument();
+  });
+
   it("falls back to the verbatim text", () => {
     render(<ProposedAction text="rm -rf build" />);
     expect(screen.getByText("rm -rf build")).toBeInTheDocument();

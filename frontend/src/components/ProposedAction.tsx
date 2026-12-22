@@ -166,8 +166,20 @@ const STATUS: Record<string, { label: string; className: string }> = {
   withdrawn: { label: "withdrawn", className: "text-muted-foreground/70" },
 };
 
-export function ProposedAction({ text, jobId, resolution }: { text: string; jobId?: string | null; resolution?: string | null }) {
-  const root = useStore((s) => (jobId ? s.jobs[jobId]?.worktreePath ?? null : null));
+export function ProposedAction({
+  text,
+  jobId,
+  resolution,
+  worktreeRoot,
+}: {
+  text: string;
+  jobId?: string | null;
+  resolution?: string | null;
+  /** Used when the job is not loaded in the store, for example on the Inbox. */
+  worktreeRoot?: string | null;
+}) {
+  const storedRoot = useStore((s) => (jobId ? s.jobs[jobId]?.worktreePath ?? null : null));
+  const root = storedRoot ?? worktreeRoot ?? null;
   const action = parsePolicyAction(text);
   if (!action) {
     // Paths are shortened on screen; the exact request, with its real target, is in the tooltip.

@@ -157,7 +157,7 @@ export function InboxRow({ item, showProject }: { item: InboxItem; showProject: 
             <time dateTime={item.createdAt} title={formatDateTime(item.createdAt)}>{timeAgo(item.createdAt)}</time>
           </p>
           {item.detail && !approval && (item.kind === "decision"
-            ? <div className="mt-1"><ProposedAction text={item.detail} jobId={item.jobId} /></div>
+            ? <div className="mt-1"><ProposedAction text={item.detail} jobId={item.jobId} worktreeRoot={worktreeRoot} /></div>
             : <p className="text-xs text-muted-foreground/80">{hideAbsolutePaths(item.detail, worktreeRoot)}</p>)}
           {item.why && <p className="text-xs"><span className="text-muted-foreground">Why: </span>{hideAbsolutePaths(item.why, worktreeRoot)}</p>}
           {item.recommendation && <p className="text-xs"><span className="text-muted-foreground">Recommended: </span>{hideAbsolutePaths(item.recommendation, worktreeRoot)}</p>}
