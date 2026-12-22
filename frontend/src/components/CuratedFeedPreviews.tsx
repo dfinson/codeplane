@@ -20,7 +20,7 @@ import { SdkIcon } from "./SdkBadge";
 import { Tooltip } from "./ui/tooltip";
 import { cn } from "../lib/utils";
 import { pathBasename } from "../lib/paths";
-import { hideAbsolutePaths, hideWorktreeRoot } from "../lib/pathDisplay";
+import { hideAbsolutePaths } from "../lib/pathDisplay";
 import { isFailedTool, isRunningTool, isToolOutcome, toolOutputKey } from "../lib/transcriptIdentity";
 import {
   formatDuration,
@@ -491,8 +491,6 @@ export function DiffLines({ oldStr, newStr }: { oldStr: string; newStr: string }
 // ---------------------------------------------------------------------------
 
 function EditPreview({ entries }: { entries: TranscriptEntry[]; filePath?: string }) {
-  const worktreeRoot = useWorktreeRoot(entries[0]?.jobId);
-  const fileText = (text: string) => hideWorktreeRoot(text, worktreeRoot);
   return (
     <div className="text-[0.8125rem] sm:text-xs space-y-0">
       {entries.map((entry, i) => {
@@ -513,7 +511,7 @@ function EditPreview({ entries }: { entries: TranscriptEntry[]; filePath?: strin
                 const newStr = (e.new_string ?? e.new_str ?? e.newString) as string | undefined;
                 return oldStr && newStr ? (
                   <div key={j} className={cn(j > 0 && "border-t border-border/10 pt-1.5")}>
-                    <DiffLines oldStr={fileText(oldStr)} newStr={fileText(newStr)} />
+                    <DiffLines oldStr={oldStr} newStr={newStr} />
                   </div>
                 ) : null;
               })}
@@ -536,7 +534,7 @@ function EditPreview({ entries }: { entries: TranscriptEntry[]; filePath?: strin
               )}
             </div>
             {typeof oldStr === "string" && typeof newStr === "string" && (
-              <DiffLines oldStr={fileText(oldStr)} newStr={fileText(newStr)} />
+              <DiffLines oldStr={oldStr} newStr={newStr} />
             )}
           </div>
         );
@@ -556,7 +554,6 @@ function ReadPreview({ entries, filePath }: { entries: TranscriptEntry[]; filePa
   const endLine = (args.endLine ?? args.end_line) as number | undefined;
   const range = startLine && endLine ? `lines ${startLine}–${endLine}` : null;
   const lang = detectLanguage(filePath);
-  const worktreeRoot = useWorktreeRoot(entry.jobId);
 
   return (
     <div className="text-[0.8125rem] sm:text-xs">
@@ -565,7 +562,7 @@ function ReadPreview({ entries, filePath }: { entries: TranscriptEntry[]; filePa
       )}
       {entry.result && (
         <SyntaxBlock
-          content={hideWorktreeRoot(entry.result, worktreeRoot)}
+          content={entry.result}
           language={lang}
           maxLength={800}
           showLineNumbers={!!startLine}
@@ -598,7 +595,7 @@ function CreatePreview({ entries, filePath }: { entries: TranscriptEntry[]; file
       </div>
       {fileContent ? (
         <div className="mt-1 border-l-2 border-green-500/30">
-          <SyntaxBlock content={hideWorktreeRoot(fileContent, worktreeRoot)} language={lang} maxLength={800} />
+          <SyntaxBlock content={fileContent} language={lang} maxLength={800} />
         </div>
       ) : entry.result ? (
         <div className="mt-1 font-mono">

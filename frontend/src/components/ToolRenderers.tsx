@@ -10,7 +10,7 @@ import { stripAnsi } from "../lib/ansi";
 import { RunningToolIndicator } from "./RunningToolIndicator";
 import type { TranscriptEntry } from "../store";
 import { isFailedTool, isRunningTool, isToolOutcome, transcriptReactKey } from "../lib/transcriptIdentity";
-import { displayPath, hideAbsolutePaths, hideWorktreeRoot, repositoryRelativePath } from "../lib/pathDisplay";
+import { displayPath, hideAbsolutePaths, repositoryRelativePath } from "../lib/pathDisplay";
 import { splitShellStatements } from "../lib/shellCommand";
 import { useStore } from "../store";
 
@@ -159,9 +159,8 @@ export function StructuredToolContent({ entry, pending = false }: StructuredTool
   const args = parseArgs(entry.arguments);
   const worktreeRoot = useStore((state) => state.jobs[entry.jobId]?.worktreePath);
   // Tool output is machine text, so every absolute path in it is rewritten. File
-  // content keeps paths outside the worktree verbatim because they are part of the file.
+  // contents and edit operands stay verbatim so copied code matches what the agent saw.
   const output = entry.result ? hideAbsolutePaths(entry.result, worktreeRoot) : entry.result;
-  const fileContent = (text: string) => hideWorktreeRoot(text, worktreeRoot);
   const outcome = (doneLabel: string) => pending
     ? "awaiting approval"
     : isFailedTool(entry) ? "→ failed" : isToolOutcome(entry.kind) ? doneLabel : "Outcome unrecorded";
@@ -214,7 +213,7 @@ export function StructuredToolContent({ entry, pending = false }: StructuredTool
           </div>
           {entry.result && (
             <div className="px-3 py-1.5">
-              <TruncatedPayload content={fileContent(entry.result)} maxLength={800} />
+              <TruncatedPayload content={entry.result} maxLength={800} />
             </div>
           )}
         </div>
@@ -241,8 +240,8 @@ export function StructuredToolContent({ entry, pending = false }: StructuredTool
           </div>
           {typeof oldStr === "string" && typeof newStr === "string" && (
             <div className="mt-1.5 font-mono text-[0.75rem] leading-relaxed pl-5">
-              <div className="text-red-400/80">- {fileContent(oldStr).slice(0, 80)}{oldStr.length > 80 ? "…" : ""}</div>
-              <div className="text-green-400/80">+ {fileContent(newStr).slice(0, 80)}{newStr.length > 80 ? "…" : ""}</div>
+              <div className="text-red-400/80">- {oldStr.slice(0, 80)}{oldStr.length > 80 ? "…" : ""}</div>
+              <div className="text-green-400/80">+ {newStr.slice(0, 80)}{newStr.length > 80 ? "…" : ""}</div>
             </div>
           )}
         </div>
@@ -279,8 +278,8 @@ export function StructuredToolContent({ entry, pending = false }: StructuredTool
                 {paths.length > 1 && <div className="text-muted-foreground/60 font-mono text-[0.6875rem]" title={pathTooltip(rawPath, worktreeRoot)}>{p}</div>}
                 {typeof oldStr === "string" && typeof newStr === "string" && (
                   <div className="font-mono text-[0.75rem] leading-relaxed">
-                    <div className="text-red-400/80">- {fileContent(oldStr).slice(0, 80)}{oldStr.length > 80 ? "…" : ""}</div>
-                    <div className="text-green-400/80">+ {fileContent(newStr).slice(0, 80)}{newStr.length > 80 ? "…" : ""}</div>
+                    <div className="text-red-400/80">- {oldStr.slice(0, 80)}{oldStr.length > 80 ? "…" : ""}</div>
+                    <div className="text-green-400/80">+ {newStr.slice(0, 80)}{newStr.length > 80 ? "…" : ""}</div>
                   </div>
                 )}
               </div>
@@ -327,7 +326,7 @@ export function StructuredToolContent({ entry, pending = false }: StructuredTool
             <span className="text-muted-foreground">{pending ? `to be ${verb}, awaiting approval` : `→ ${verb}`}</span>
           </div>
           {typeof fileText === "string" && (
-            <SyntaxBlock content={fileContent(fileText)} language={detectLanguage(filePath)} maxLength={600} />
+            <SyntaxBlock content={fileText} language={detectLanguage(filePath)} maxLength={600} />
           )}
         </div>
       );
@@ -386,7 +385,7 @@ export function StructuredToolContent({ entry, pending = false }: StructuredTool
           </div>
           {entry.result && (
             <SyntaxBlock
-              content={fileContent(entry.result)}
+              content={entry.result}
               language={lang}
               maxLength={800}
               showLineNumbers={!!viewRange}

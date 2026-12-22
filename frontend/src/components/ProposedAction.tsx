@@ -1,6 +1,6 @@
 import { FileText, Folder, Pencil, FilePlus, Terminal, Globe, Bot, Search } from "lucide-react";
 import { actionCommand, actionKind, isFolder, parsePolicyAction, toolWords, type ActionKind } from "../lib/policyAction";
-import { hideAbsolutePaths, hideAbsolutePathsDeep, hideWorktreeRoot } from "../lib/pathDisplay";
+import { hideAbsolutePaths, hideAbsolutePathsDeep } from "../lib/pathDisplay";
 import { detectLanguage } from "../lib/detectLanguage";
 import { cn } from "../lib/utils";
 import { useStore } from "../store";
@@ -92,7 +92,7 @@ function ActionBody({ kind, args, command, root }: { kind: ActionKind; args: Rec
           {path && <PathLine path={path} root={root} />}
           {oldStr != null && newStr != null && (
             <div className="max-h-60 overflow-auto border-t border-border/20 px-3 py-1.5">
-              <DiffLines oldStr={hideWorktreeRoot(oldStr, root)} newStr={hideWorktreeRoot(newStr, root)} />
+              <DiffLines oldStr={oldStr} newStr={newStr} />
             </div>
           )}
         </>
@@ -105,7 +105,7 @@ function ActionBody({ kind, args, command, root }: { kind: ActionKind; args: Rec
           {path && <PathLine path={path} root={root} extra={content ? `${content.split("\n").length} lines` : null} />}
           {content && (
             <div className="border-t border-border/20 border-l-2 border-l-green-500/30">
-              <SyntaxBlock content={hideWorktreeRoot(content, root)} language={detectLanguage(path)} maxLength={600} />
+              <SyntaxBlock content={content} language={detectLanguage(path)} maxLength={600} />
             </div>
           )}
         </>
