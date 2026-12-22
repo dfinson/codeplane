@@ -149,7 +149,7 @@ export function InboxRow({ item, showProject }: { item: InboxItem; showProject: 
               </span>
             )}
             {item.jobId && !headingNamesJob ? (
-              <button type="button" onClick={() => openJob(item.jobId!)} className="underline-offset-2 hover:text-foreground hover:underline">
+              <button type="button" onClick={() => openJob(item.jobId!)} className="text-left underline-offset-2 hover:text-foreground hover:underline">
                 {jobLabel}
               </button>
             ) : null}

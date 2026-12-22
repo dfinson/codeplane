@@ -186,7 +186,7 @@ export function ProposedAction({ text, jobId, resolution }: { text: string; jobI
           <Icon size={12} className={cn("shrink-0", KIND_ICON_COLORS[cluster])} />
           <span className="shrink-0 font-medium text-foreground/80">{heading}</span>
           {description && (
-            <span className="order-last basis-full italic text-muted-foreground/70 sm:order-none sm:min-w-0 sm:flex-1 sm:basis-0 sm:truncate" title={hideAbsolutePaths(description, root)}>
+            <span className="order-last basis-full italic text-muted-foreground/70" title={hideAbsolutePaths(description, root)}>
               {hideAbsolutePaths(description, root)}
             </span>
           )}
