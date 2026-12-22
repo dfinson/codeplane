@@ -79,7 +79,10 @@ import type {
   SuggestNamesResponse,
   TaskLinkResponse,
   InboxResponse,
+  ExecutionProfile,
   ExecutionProfileListResponse,
+  CreateExecutionProfileRequest,
+  UpdateExecutionProfileRequest,
   StartCoordinatorRequest,
   StartCoordinatorResponse,
 } from "./types";
@@ -100,6 +103,18 @@ export function fetchInbox(projectId?: string | null, signal?: AbortSignal): Pro
 
 export function fetchExecutionProfiles(signal?: AbortSignal): Promise<ExecutionProfileListResponse> {
   return request("/execution-profiles", { signal });
+}
+
+export function createExecutionProfile(body: CreateExecutionProfileRequest): Promise<ExecutionProfile> {
+  return request("/execution-profiles", { method: "POST", body: JSON.stringify(body) });
+}
+
+export function updateExecutionProfile(profileId: string, body: UpdateExecutionProfileRequest): Promise<ExecutionProfile> {
+  return request(`/execution-profiles/${encodeURIComponent(profileId)}`, { method: "PUT", body: JSON.stringify(body) });
+}
+
+export function deleteExecutionProfile(profileId: string): Promise<void> {
+  return request(`/execution-profiles/${encodeURIComponent(profileId)}`, { method: "DELETE" });
 }
 
 export function startProjectCoordinator(projectId: string, body: Partial<StartCoordinatorRequest> = {}): Promise<StartCoordinatorResponse> {

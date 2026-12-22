@@ -1,0 +1,77 @@
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
+import type { ApprovalRequest } from "../../store";
+
+vi.mock("../../api/client", () => ({
+  resolveApproval: vi.fn().mockResolvedValue({}),
+  sendOperatorMessage: vi.fn().mockResolvedValue({ seq: 1, timestamp: "" }),
+  continueJob: vi.fn(),
+  pauseJob: vi.fn(),
+  resolveBatch: vi.fn(),
+  trustJob: vi.fn(),
+  ApiError: class extends Error {},
+}));
+
+import { resolveApproval, sendOperatorMessage } from "../../api/client";
+import { InlineApprovalCard } from "../CuratedFeed";
+
+const approval: ApprovalRequest = {
+  id: "dec1",
+  jobId: "job-1",
+  description: "Merge the release branch?",
+  proposedAction: "Merge release/2.0 into main",
+  requestedAt: "2025-01-01T00:00:00Z",
+  resolvedAt: null,
+  resolution: null,
+  requiresExplicitApproval: true,
+  notes: null,
+};
+
+function renderCard(onOpenSession?: () => void) {
+  render(<MemoryRouter><InlineApprovalCard approval={approval} onOpenSession={onOpenSession} /></MemoryRouter>);
+}
+
+beforeEach(() => {
+  vi.mocked(resolveApproval).mockClear();
+  vi.mocked(sendOperatorMessage).mockClear();
+});
+
+describe("InlineApprovalCard", () => {
+  it("approves without messaging the session", async () => {
+    renderCard();
+    fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    await waitFor(() => expect(resolveApproval).toHaveBeenCalledWith("dec1", "approved", undefined));
+    expect(sendOperatorMessage).not.toHaveBeenCalled();
+  });
+
+  it("rejects with a note that reaches the agent", async () => {
+    renderCard();
+    fireEvent.click(screen.getByRole("button", { name: "Reject" }));
+    fireEvent.change(screen.getByLabelText("What the agent should do instead"), { target: { value: "Open a PR instead" } });
+    fireEvent.click(screen.getByRole("button", { name: "Reject" }));
+    await waitFor(() => expect(sendOperatorMessage).toHaveBeenCalledWith("job-1", "Open a PR instead"));
+    expect(resolveApproval).toHaveBeenCalledWith("dec1", "rejected", "Open a PR instead");
+  });
+
+  it("asks a question by holding the action and sending it to the agent", async () => {
+    renderCard();
+    fireEvent.click(screen.getByRole("button", { name: "Ask a question" }));
+    const send = screen.getByRole("button", { name: "Send question" });
+    expect(send).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("Your question for the agent"), { target: { value: "Did CI pass?" } });
+    fireEvent.click(send);
+    await waitFor(() => expect(sendOperatorMessage).toHaveBeenCalled());
+    const message = vi.mocked(sendOperatorMessage).mock.calls[0]?.[1] ?? "";
+    expect(message).toContain("Did CI pass?");
+    expect(message).toContain("Merge the release branch?");
+    expect(resolveApproval).toHaveBeenCalledWith("dec1", "rejected", message);
+  });
+
+  it("offers the session only as a fallback when asked to", () => {
+    const open = vi.fn();
+    renderCard(open);
+    fireEvent.click(screen.getByRole("button", { name: "Open session" }));
+    expect(open).toHaveBeenCalled();
+  });
+});

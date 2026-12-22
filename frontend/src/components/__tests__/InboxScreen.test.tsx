@@ -34,9 +34,10 @@ describe("InboxScreen", () => {
       items: [
         item({ id: "d2", title: "Newer decision", createdAt: "2025-02-01T00:00:00Z" }),
         item({ id: "d1", title: "Older decision", createdAt: "2025-01-01T00:00:00Z" }),
-        item({ id: "f", title: "Foreman asks", fromCoordinator: true }),
+        item({ id: "f", title: "Orchestrator asks", fromCoordinator: true }),
         item({ id: "pr", kind: "checks_failed", title: "Checks failed", prUrl: "https://example.test/pr/1" }),
         item({ id: "x", kind: "interrupted", title: "Interrupted run" }),
+        item({ id: "o", kind: "failed", title: "Failed: Coordinator", fromCoordinator: true }),
       ],
     } as never);
     renderAt("/projects/id/p1/inbox");
@@ -45,10 +46,11 @@ describe("InboxScreen", () => {
     expect(fetchInbox).toHaveBeenCalledWith("p1");
     const decisions = screen.getAllByRole("heading", { level: 4 }).map((h) => h.textContent);
     expect(decisions.indexOf("Older decision")).toBeLessThan(decisions.indexOf("Newer decision"));
-    expect(screen.getByText("Foreman requests (1)")).toBeInTheDocument();
+    expect(screen.getByText("Orchestrator requests (1)")).toBeInTheDocument();
     expect(screen.getByText("Pull requests (1)")).toBeInTheDocument();
-    expect(screen.getByText("Failed and interrupted (1)")).toBeInTheDocument();
-    expect(screen.getByText("5 items, oldest first within each group")).toBeInTheDocument();
+    expect(screen.getByText("Failed and interrupted (2)")).toBeInTheDocument();
+    expect(screen.getByText("Orchestrator")).toBeInTheDocument();
+    expect(screen.getByText("6 items, oldest first within each group")).toBeInTheDocument();
   });
 
   it("answers a decision in place when the store holds it", async () => {
@@ -57,7 +59,48 @@ describe("InboxScreen", () => {
     renderAt("/inbox");
 
     expect(await screen.findByText("approval card")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Review in session" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Open session" })).not.toBeInTheDocument();
+  });
+
+  it("answers a policy decision in place without loading the session", async () => {
+    const detail = JSON.stringify({
+      kind: "policy_action",
+      reason_code: "incomplete_evidence",
+      reason_text: "The safety check could not gather enough evidence to clear this action on its own.",
+      fields: { command: "git push", context: "Native tool: powershell; permission kind: shell" },
+    });
+    vi.mocked(fetchInbox).mockResolvedValue({
+      items: [item({ id: "d", decisionId: "dec2", jobId: "job-1", title: "The safety check could not gather enough evidence to clear this action on its own.", detail })],
+    } as never);
+    renderAt("/inbox");
+
+    expect(await screen.findByRole("heading", { name: "Allow shell command?" })).toBeInTheDocument();
+    expect(screen.getByText("approval card")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Open session" })).not.toBeInTheDocument();
+  });
+
+  it("answers any decision in place, not only policy actions", async () => {
+    vi.mocked(fetchInbox).mockResolvedValue({
+      items: [item({ id: "d", decisionId: "dec3", jobId: "job-1", title: "Merge the release branch?", detail: "Merge release/2.0 into main" })],
+    } as never);
+    renderAt("/inbox");
+
+    expect(await screen.findByText("approval card")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Open session" })).not.toBeInTheDocument();
+  });
+
+  it("names the job once when the heading already names it", async () => {
+    vi.mocked(fetchInbox).mockResolvedValue({
+      items: [
+        item({ id: "f", kind: "failed", jobId: "job-1", jobTitle: "Fix Money.split", title: "Failed: Fix Money.split" }),
+        item({ id: "t", kind: "tracker_delivery", jobId: "job-2", jobTitle: "Sync ledger", title: "Tracker comment on LED-4: failed" }),
+      ],
+    } as never);
+    renderAt("/inbox");
+
+    expect(await screen.findByRole("heading", { name: "Failed: Fix Money.split" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Fix Money.split" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Sync ledger" })).toBeInTheDocument();
   });
 
   it("shows an empty state, and a failure with Retry", async () => {

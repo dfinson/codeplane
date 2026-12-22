@@ -10,6 +10,7 @@ import { useProjects, useUpsertProject } from "../hooks/useProjects";
 import { scopedPath, useScope, type ScopedView } from "../hooks/useScope";
 import { CreateProjectDialog } from "./CreateProjectDialog";
 import { Spinner } from "./ui/spinner";
+import { Tooltip } from "./ui/tooltip";
 
 const VIEWS: { key: ScopedView; label: string; icon: typeof Columns3; hotkey?: string }[] = [
   { key: "board", label: "Board", icon: Columns3, hotkey: "Alt+J" },
@@ -54,32 +55,29 @@ export function ScopeNav({ collapsed, onNavigate, inboxCounts, coordinatorProjec
     <div className="flex flex-col gap-4">
       <nav aria-label="Views" className="flex flex-col gap-0.5">
         {VIEWS.map(({ key, label, icon: Icon, hotkey }) => (
-          <Link
-            key={key}
-            to={scopedPath(scope.projectId, key)}
-            className={rowClass(scope.view === key)}
-            aria-current={scope.view === key ? "page" : undefined}
-            onClick={followed}
-            title={collapsed ? label : hotkey}
-          >
-            <Icon size={15} className="shrink-0" />
-            {!collapsed && <span className="flex-1">{label}</span>}
-            {!collapsed && key === "inbox" && inboxCount > 0 && (
-              <span className="rounded-full bg-amber-500/20 px-1.5 text-[0.6875rem] font-semibold text-amber-400">{inboxCount}</span>
-            )}
-          </Link>
+          <Tooltip key={key} content={hotkey ? `${label} (${hotkey})` : label} side="right">
+            <Link
+              to={scopedPath(scope.projectId, key)}
+              className={rowClass(scope.view === key)}
+              aria-current={scope.view === key ? "page" : undefined}
+              aria-label={collapsed ? label : undefined}
+              onClick={followed}
+            >
+              <Icon size={15} className="shrink-0" />
+              {!collapsed && <span className="flex-1">{label}</span>}
+              {!collapsed && key === "inbox" && inboxCount > 0 && (
+                <Tooltip content={`${inboxCount} open ${inboxCount === 1 ? "decision" : "decisions"} waiting for you`}>
+                  <span className="rounded-full bg-primary/15 px-1.5 text-[0.6875rem] font-semibold tabular-nums text-primary">{inboxCount}</span>
+                </Tooltip>
+              )}
+            </Link>
+          </Tooltip>
         ))}
       </nav>
 
       <div className="flex flex-col gap-0.5" aria-label="Projects" role="group">
         {!collapsed && (
-          <div className="flex items-center justify-between px-2 pb-1">
-            <span className="text-[0.6875rem] font-semibold uppercase tracking-wide text-muted-foreground/70">Projects</span>
-            <button type="button" onClick={() => setCreateOpen(true)} aria-label="New Project" title="New Project"
-              className="rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground">
-              <Plus size={14} />
-            </button>
-          </div>
+          <span className="px-2 pb-1 text-[0.6875rem] font-semibold uppercase tracking-wide text-muted-foreground/70">Projects</span>
         )}
         <Link
           to={scopedPath(null, view)}
@@ -87,11 +85,14 @@ export function ScopeNav({ collapsed, onNavigate, inboxCounts, coordinatorProjec
           aria-current={!scope.projectId && scope.view !== null ? "page" : undefined}
           onClick={followed}
           title={collapsed ? "All projects" : undefined}
+          aria-label={collapsed ? "All projects" : undefined}
         >
           <Globe size={14} className="shrink-0" />
           {!collapsed && <span className="flex-1">All projects</span>}
           {!collapsed && (inboxCounts?.[""] ?? 0) > 0 && scope.projectId && (
-            <span className="text-[0.6875rem] text-amber-400/80">{inboxCounts?.[""]}</span>
+            <Tooltip content="Open decisions across all projects">
+              <span className="text-[0.6875rem] tabular-nums text-muted-foreground">{inboxCounts?.[""]}</span>
+            </Tooltip>
           )}
         </Link>
         {isLoading ? (
@@ -114,7 +115,9 @@ export function ScopeNav({ collapsed, onNavigate, inboxCounts, coordinatorProjec
                 <span className="relative shrink-0">
                   <FolderGit2 size={14} />
                   {coordinatorProjects?.has(p.id) && (
-                    <span title="Coordinator running" className="absolute -right-1 -top-1 h-2 w-2 rounded-full border border-card bg-emerald-400" />
+                    <Tooltip content="Coordinator running">
+                      <span role="img" aria-label="Coordinator running" className="absolute -right-1 -top-1 h-2 w-2 rounded-full border border-card bg-emerald-400" />
+                    </Tooltip>
                   )}
                 </span>
                 {!collapsed && (
@@ -127,39 +130,59 @@ export function ScopeNav({ collapsed, onNavigate, inboxCounts, coordinatorProjec
                 )}
               </Link>
               {!collapsed && count > 0 && (
-                <span className="text-[0.6875rem] text-amber-400/80">{count}</span>
+                <Tooltip content={`${count} open ${count === 1 ? "decision" : "decisions"} in ${p.name}`}>
+                  <span className="text-[0.6875rem] tabular-nums text-muted-foreground">{count}</span>
+                </Tooltip>
               )}
               {!collapsed && (
-                <Link
-                  to={`/projects/id/${encodeURIComponent(p.id)}/settings`}
-                  aria-label={`${p.name} settings`}
-                  className="rounded p-1 text-muted-foreground/60 hover:text-foreground md:opacity-0 md:group-hover:opacity-100 focus-visible:opacity-100"
-                  onClick={followed}
-                >
-                  <Settings size={13} />
-                </Link>
+                <Tooltip content="Project settings">
+                  <Link
+                    to={`/projects/id/${encodeURIComponent(p.id)}/settings`}
+                    aria-label={`${p.name} settings`}
+                    className="rounded p-1 text-muted-foreground/60 hover:text-foreground md:opacity-0 md:group-hover:opacity-100 focus-visible:opacity-100"
+                    onClick={followed}
+                  >
+                    <Settings size={13} />
+                  </Link>
+                </Tooltip>
               )}
             </div>
           );
         })}
+        {!collapsed && (
+          <Tooltip content="Group one or more repositories into a project" side="right">
+            <button type="button" onClick={() => setCreateOpen(true)} className={cn(rowClass(false), "text-muted-foreground/80")}>
+              <Plus size={14} className="shrink-0" />
+              <span className="flex-1">New project</span>
+            </button>
+          </Tooltip>
+        )}
       </div>
 
       {!collapsed && (
         <div className="flex flex-col gap-0.5 border-t border-border pt-3">
-          <button type="button" className={rowClass(terminalDrawerOpen)} onClick={() => { toggleTerminalDrawer(); followed(); }} title={`${modKey}+\``}>
-            <TerminalSquare size={14} className="shrink-0" />
-            <span className="flex-1">Terminal</span>
-            {sessionCount > 0 && <span className="rounded bg-muted px-1.5 text-xs text-muted-foreground">{sessionCount}</span>}
-          </button>
+          <Tooltip content={`Toggle terminal (${modKey}+\`)`} side="right">
+            <button type="button" className={rowClass(terminalDrawerOpen)} onClick={() => { toggleTerminalDrawer(); followed(); }}>
+              <TerminalSquare size={14} className="shrink-0" />
+              <span className="flex-1">Terminal</span>
+              {sessionCount > 0 && (
+                <Tooltip content={`${sessionCount} terminal ${sessionCount === 1 ? "session" : "sessions"} open`}>
+                  <span className="rounded bg-muted px-1.5 text-xs text-muted-foreground">{sessionCount}</span>
+                </Tooltip>
+              )}
+            </button>
+          </Tooltip>
           <Link to="/settings/profiles" className={rowClass(isActive("/settings/profiles"))} onClick={followed}>
             <Layers size={14} className="shrink-0" />Profiles
           </Link>
           <Link to="/workflows" className={rowClass(isActive("/workflows"))} onClick={followed}>
             <Workflow size={14} className="shrink-0" />Workflows
           </Link>
-          <Link to="/settings" className={rowClass(pathname === "/settings")} onClick={followed} title={`${modKey}+,`}>
-            <Settings size={14} className="shrink-0" />Settings
-          </Link>
+          <Tooltip content={`Settings (${modKey}+,)`} side="right">
+            <Link to="/settings" className={rowClass(pathname === "/settings")} onClick={followed}>
+              <Settings size={14} className="shrink-0" />Settings
+            </Link>
+          </Tooltip>
           <a href="https://dfinson.github.io/codeplane" target="_blank" rel="noreferrer" className={rowClass(false)}
             aria-label="Documentation (opens in new tab)" onClick={followed}>
             <BookOpen size={14} className="shrink-0" />Documentation

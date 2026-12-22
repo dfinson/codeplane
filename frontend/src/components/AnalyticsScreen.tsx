@@ -5,6 +5,7 @@ import {
 import { useBoardFilters } from "../hooks/useBoardFilters";
 import { RepoFilter } from "./KanbanBoard";
 import { RepoCost } from "./RepoCost";
+import { Tooltip } from "./ui/tooltip";
 import { pathBasename } from "../lib/paths";
 import {
   fetchScorecard,
@@ -72,13 +73,15 @@ function ExportDropdown({ period }: { period: number }) {
 
   return (
     <div className="relative" ref={ref}>
-      <button
-        onClick={() => setOpen(!open)}
-        className="inline-flex items-center gap-1.5 rounded-md border border-border bg-background px-3 py-1.5 text-sm text-foreground hover:bg-accent/50 transition-colors"
-      >
-        <Download size={14} />
-        Export
-      </button>
+      <Tooltip content="Download cost drivers for this period">
+        <button
+          onClick={() => setOpen(!open)}
+          className="inline-flex items-center gap-1.5 rounded-md border border-border bg-background px-3 py-1.5 text-sm text-foreground hover:bg-accent/50 transition-colors"
+        >
+          <Download size={14} />
+          Export
+        </button>
+      </Tooltip>
       {open && (
         <div className="absolute right-0 mt-1 w-32 rounded-md border border-border bg-card shadow-lg z-10">
           <a

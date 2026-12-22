@@ -4,9 +4,9 @@ import { useStore } from "../../store";
 import { makeJob } from "../../test/factories";
 import { JobCard } from "../JobCard";
 
-function LiveCard({ onOpen = () => {} }: { onOpen?: (id: string) => void }) {
+function LiveCard({ onOpen = () => {}, decision }: { onOpen?: (id: string) => void; decision?: string }) {
   const job = useStore((s) => s.jobs["job-1"]);
-  return job ? <JobCard job={job} onOpen={onOpen} /> : null;
+  return job ? <JobCard job={job} onOpen={onOpen} decision={decision} /> : null;
 }
 
 const dispatch = (kind: string, payload: Record<string, unknown>) =>
@@ -32,10 +32,17 @@ describe("JobCard decision banner", () => {
   it("clears a stale REST count once the decision resolves", () => {
     useStore.setState({ jobs: { "job-1": makeJob({ state: "waiting_for_approval", openDecisionCount: 1 }) } });
     render(<LiveCard />);
-    expect(screen.getByText(/open the session to answer/)).toBeInTheDocument();
+    expect(screen.getByText("Needs your decision")).toBeInTheDocument();
+    expect(screen.queryByText(/open the session/)).not.toBeInTheDocument();
 
     dispatch("permission.resolved", { approvalId: "a-9", jobId: "job-1", resolution: "approved", timestamp: "2025-01-01T00:01:00Z" });
     expect(screen.queryByText(/Needs your decision/)).not.toBeInTheDocument();
+  });
+
+  it("names the inbox decision after a reload, before the session's events arrive", () => {
+    useStore.setState({ jobs: { "job-1": makeJob({ state: "waiting_for_approval", openDecisionCount: 1 }) } });
+    render(<LiveCard decision="Allow shell command? npm install --save-dev vitest" />);
+    expect(screen.getByText(/Allow shell command\? npm install --save-dev vitest/)).toBeInTheDocument();
   });
 
   it("opens the job through the hoisted callback", () => {
@@ -43,6 +50,24 @@ describe("JobCard decision banner", () => {
     render(<LiveCard onOpen={onOpen} />);
     fireEvent.click(screen.getByRole("button", { name: /Job: Fix the build/ }));
     expect(onOpen).toHaveBeenCalledWith("job-1");
+  });
+});
+
+describe("JobCard progress headline", () => {
+  const preview = { progressHeadline: "Locate Money.split", progressSummary: "Reading the allocation code" };
+
+  it.each(["running", "waiting_for_approval"] as const)("shows the current step while %s", (state) => {
+    useStore.setState({ jobs: { "job-1": makeJob({ state, ...preview }) } });
+    render(<LiveCard />);
+    expect(screen.getByText("Locate Money.split")).toBeInTheDocument();
+    expect(screen.getByText("Reading the allocation code")).toBeInTheDocument();
+  });
+
+  it.each(["review", "failed", "completed", "canceled"] as const)("hides the last step once %s", (state) => {
+    useStore.setState({ jobs: { "job-1": makeJob({ state, ...preview }) } });
+    render(<LiveCard />);
+    expect(screen.queryByText("Locate Money.split")).not.toBeInTheDocument();
+    expect(screen.queryByText("Reading the allocation code")).not.toBeInTheDocument();
   });
 });
 

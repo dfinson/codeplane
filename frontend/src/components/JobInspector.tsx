@@ -33,7 +33,7 @@ export function JobInspector() {
     <Sheet
       open
       onClose={close}
-      title={<span className="block max-w-[40rem] truncate">{title || jobId}</span>}
+      title={<span className="block max-w-[40rem] truncate" title={title || jobId}>{title || jobId}</span>}
       className="w-[min(72rem,94vw)] sm:w-[min(72rem,94vw)]"
       bodyClassName="p-0 overflow-y-auto md:overflow-hidden md:flex md:flex-col"
       headerActions={(

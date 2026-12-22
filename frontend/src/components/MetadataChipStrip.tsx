@@ -7,7 +7,7 @@ import { Tooltip } from "./ui/tooltip";
 import { cn, isActiveSetupStep, setupStepLabel } from "../lib/utils";
 import { pathBasename } from "../lib/paths";
 import { jobCostLabel, jobCostWithTokens } from "../lib/jobCost";
-import { timeAgo } from "../lib/time";
+import { timeAgo, formatDateTime } from "../lib/time";
 
 interface MetadataChipStripProps {
   job: JobSummary;
@@ -16,10 +16,10 @@ interface MetadataChipStripProps {
   onCostClick?: () => void;
 }
 
-const Chip = forwardRef<HTMLSpanElement, { children: React.ReactNode; className?: string; onClick?: (e: React.MouseEvent) => void }>(
-  function Chip({ children, className, onClick }, ref) {
+const Chip = forwardRef<HTMLSpanElement, React.HTMLAttributes<HTMLSpanElement>>(
+  function Chip({ children, className, ...props }, ref) {
     return (
-      <span ref={ref} onClick={onClick} className={cn("inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium bg-muted text-muted-foreground whitespace-nowrap", className)}>
+      <span ref={ref} {...props} className={cn("inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium bg-muted text-muted-foreground whitespace-nowrap", className)}>
         {children}
       </span>
     );
@@ -139,18 +139,28 @@ export function MetadataChipStrip({ job, hasMergeConflict, className, onCostClic
 
   return (
     <div className={cn("flex items-center gap-1.5 overflow-x-auto scrollbar-none", className)}>
-      <Chip
-        className={job.repo && !job.observationOnly ? "cursor-pointer hover:bg-muted/80" : undefined}
-        onClick={job.repo && !job.observationOnly ? (e: React.MouseEvent) => {
-          e.stopPropagation();
-          if (job.repo) navigate(`/projects/${encodeURIComponent(job.repo)}`);
-        } : undefined}
-      ><FolderGit2 size={10} />{repoName}</Chip>
+      <Tooltip content={job.repo ? `Repository: ${job.repo}` : "Not tied to a local repository"}>
+        <Chip
+          className={job.repo && !job.observationOnly ? "cursor-pointer hover:bg-muted/80" : undefined}
+          onClick={job.repo && !job.observationOnly ? (e: React.MouseEvent) => {
+            e.stopPropagation();
+            if (job.repo) navigate(`/projects/${encodeURIComponent(job.repo)}`);
+          } : undefined}
+        ><FolderGit2 size={10} />{repoName}</Chip>
+      </Tooltip>
       {job.branch && !job.observationOnly && (
-        <Chip>{job.branch} → {job.baseRef}</Chip>
+        <Tooltip content={`Working branch ${job.branch}, merges into ${job.baseRef}`}>
+          <Chip>{job.branch} → {job.baseRef}</Chip>
+        </Tooltip>
       )}
-      {job.model && <Chip>{job.model}</Chip>}
-      <Chip>{timeAgo(job.createdAt)}</Chip>
+      {job.model && (
+        <Tooltip content="Model the agent is using">
+          <Chip>{job.model}</Chip>
+        </Tooltip>
+      )}
+      <Tooltip content={`Created ${formatDateTime(job.createdAt)}`}>
+        <Chip>{timeAgo(job.createdAt)}</Chip>
+      </Tooltip>
       {job.prUrl && (
         <Tooltip content="Open the pull request on GitHub">
           <a href={job.prUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[0.75rem] font-medium bg-muted text-primary hover:underline whitespace-nowrap">

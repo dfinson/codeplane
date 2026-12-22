@@ -35,15 +35,19 @@ function filterForTab(state: AppState, tab: KanbanColumn): JobSummary[] {
 
 export function MobileJobList({ inProgressPrepend, inProgressPrependCount = 0 }: { inProgressPrepend?: ReactNode; inProgressPrependCount?: number } = {}) {
   const navigate = useNavigate();
-  const [tab, setTab] = useState<KanbanColumn>(KANBAN_COLUMNS.IN_PROGRESS);
+  const [chosenTab, setTab] = useState<KanbanColumn | null>(null);
   const filters = useBoardFilters();
   const { query, process, inScopeOnly, scope, repo } = filters;
-  const { onOpen, projectNameOf } = useJobCardProps(scope.projectId);
+  const { onOpen, projectNameOf, decisionOf } = useJobCardProps(scope.projectId);
   const jobs = useStore(selectJobs);
-  const awaitingCount = useMemo(
-    () => inScopeOnly(filterForTab({ jobs } as AppState, KANBAN_COLUMNS.AWAITING_INPUT)).length,
+  const counts = useMemo(
+    () => new Map(TABS.map((t) => [t, inScopeOnly(filterForTab({ jobs } as AppState, t)).length])),
     [jobs, inScopeOnly],
   );
+  const tabCount = (t: KanbanColumn) =>
+    (counts.get(t) ?? 0) + (t === KANBAN_COLUMNS.IN_PROGRESS ? inProgressPrependCount : 0);
+  // Until the user picks a tab, open on the first one that has something to show.
+  const tab = chosenTab ?? TABS.find((t) => tabCount(t) > 0) ?? KANBAN_COLUMNS.IN_PROGRESS;
 
   const tabJobs = useMemo(() => inScopeOnly(filterForTab({ jobs } as AppState, tab)), [jobs, tab, inScopeOnly]);
   const filterHidesJobs = !!query.trim() && tabJobs.length > 0;
@@ -68,10 +72,8 @@ export function MobileJobList({ inProgressPrepend, inProgressPrependCount = 0 }:
       </div>
       <div className="flex rounded-lg bg-muted p-1 mb-4 gap-0.5" role="group" aria-label="Job status">
         {TABS.map((t) => {
-          const label =
-            t === KANBAN_COLUMNS.AWAITING_INPUT && awaitingCount > 0
-              ? `${KANBAN_COLUMNS.AWAITING_INPUT} (${awaitingCount})`
-              : t;
+          const count = tabCount(t);
+          const label = count > 0 ? `${t} (${count})` : t;
           return (
             <button
               key={t}
@@ -143,7 +145,7 @@ export function MobileJobList({ inProgressPrepend, inProgressPrependCount = 0 }:
             return null;
           })()
         ) : (
-          filtered.map((job) => <JobCard key={job.id} job={job} onOpen={onOpen} projectName={projectNameOf(job)} />)
+          filtered.map((job) => <JobCard key={job.id} job={job} onOpen={onOpen} projectName={projectNameOf(job)} decision={decisionOf(job)} />)
         )}
       </div>
     </div>

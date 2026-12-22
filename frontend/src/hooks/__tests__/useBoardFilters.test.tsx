@@ -45,6 +45,15 @@ describe("useBoardFilters", () => {
     expect(result.current.process(jobs).map((j) => j.id)).toEqual(["a-old"]);
   });
 
+  it("keeps the orchestrator off the board in every scope", async () => {
+    const withForeman = [...jobs, makeJob({ id: "foreman", repo: "/repos/a", title: "Foreman", role: "coordinator" })];
+    for (const path of ["/", "/projects/id/p1/board"]) {
+      const { result } = renderHook(() => useBoardFilters(), { wrapper: wrapperAt(path) });
+      await waitFor(() => expect(result.current.scope.status).toBe("ready"));
+      expect(result.current.process(withForeman).map((j) => j.id)).not.toContain("foreman");
+    }
+  });
+
   it("writes filters to the URL without dropping the others", async () => {
     const { result } = renderHook(() => ({ filters: useBoardFilters(), location: useLocation() }), {
       wrapper: wrapperAt("/?q=fix&inspect=job-1"),

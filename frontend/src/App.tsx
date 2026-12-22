@@ -14,6 +14,7 @@ import { newJobPath, scopedPath, useScope } from "./hooks/useScope";
 import { useShellIndicators } from "./hooks/useShellIndicators";
 import { ConnectionStatusIndicator } from "./components/ConnectionStatusIndicator";
 import { Spinner } from "./components/ui/spinner";
+import { Tooltip } from "./components/ui/tooltip";
 import { lazyRetry } from "./lib/lazyRetry";
 
 const JobDetailScreen = lazyRetry(() =>
@@ -204,25 +205,27 @@ export function App() {
     <div className="flex flex-col h-[100dvh] overflow-x-hidden">
       <header className={`flex items-center justify-between px-4 h-12 shrink-0 border-b border-border bg-card ${isJobDetail ? "hidden" : ""}`}>
         <div className="flex items-center gap-2 min-w-0">
-          <button
-            type="button"
-            onClick={toggleSidebar}
-            aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
-            aria-expanded={!sidebarCollapsed}
-            className="hidden md:flex rounded-md p-1.5 text-muted-foreground hover:text-foreground hover:bg-accent transition-colors"
-          >
-            {sidebarCollapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
-          </button>
-          <Link to="/" className="no-underline flex items-center gap-3.5 hover:opacity-80 transition-opacity">
+          <Tooltip content={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"} side="bottom">
+            <button
+              type="button"
+              onClick={toggleSidebar}
+              aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+              aria-expanded={!sidebarCollapsed}
+              className="hidden md:flex rounded-md p-1.5 text-muted-foreground hover:text-foreground hover:bg-accent transition-colors"
+            >
+              {sidebarCollapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
+            </button>
+          </Tooltip>
+          <Link to="/" aria-label="CodePlane home" className="no-underline flex shrink-0 items-center gap-3.5 hover:opacity-80 transition-opacity">
             <img src="/mark.png" alt="" className="h-8 w-8 object-contain brightness-110 drop-shadow-[0_0_3px_rgba(255,255,255,0.08)]" />
-            <span className="font-semibold text-white/95 tracking-tight leading-none">
+            {/* On a phone the project name takes the wordmark's place. */}
+            <span className={`font-semibold text-white/95 tracking-tight leading-none ${scope.projectId ? "hidden md:inline" : ""}`}>
               CodePlane
             </span>
           </Link>
           {scope.projectId && (
-            <span className="md:hidden flex items-center gap-1.5 min-w-0 text-sm text-muted-foreground">
-              <span className="text-muted-foreground/60">/</span>
-              <span className="truncate max-w-[9rem] text-foreground/90">{scope.project?.name ?? "Project"}</span>
+            <span className="md:hidden min-w-0 truncate text-sm font-medium text-foreground/90" title={scope.project?.name}>
+              {scope.project?.name ?? "Project"}
             </span>
           )}
         </div>
@@ -230,7 +233,7 @@ export function App() {
         {isJobDetail && jobTitle ? (
           <div className="hidden md:flex items-center gap-2 flex-1 min-w-0 mx-4">
             <span className="text-muted-foreground/60">/</span>
-            <span className="text-sm font-medium text-foreground/90 truncate max-w-[20rem]">{jobTitle}</span>
+            <span className="text-sm font-medium text-foreground/90 truncate max-w-[20rem]" title={jobTitle}>{jobTitle}</span>
           </div>
         ) : (
           <button

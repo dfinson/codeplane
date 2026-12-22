@@ -6,6 +6,7 @@ import { StateBadge, stateLabel } from "./StateBadge";
 import { SdkBadge } from "./SdkBadge";
 import { Tooltip } from "./ui/tooltip";
 import { jobCostWithTokens } from "../lib/jobCost";
+import { pathBasename } from "../lib/paths";
 
 function elapsed(createdAt: string): string {
   const ms = Date.now() - new Date(createdAt).getTime();
@@ -82,14 +83,20 @@ export interface JobCardProps {
   onOpen: (jobId: string) => void;
   /** Owning project's name, shown only outside a project scope. */
   projectName?: string;
+  /** Summary of the job's first pending decision from the inbox, used until the session's own events arrive. */
+  decision?: string;
 }
 
-export const JobCard = memo(function JobCard({ job, onOpen, projectName }: JobCardProps) {
-  const pendingDecision = useStore(selectPendingDecision(job.id));
+export const JobCard = memo(function JobCard({ job, onOpen, projectName, decision }: JobCardProps) {
+  const pendingDecision = useStore(selectPendingDecision(job.id)) ?? decision;
+  const decisionCount = job.openDecisionCount ?? 0;
   const repoPath = job.repo ?? "";
-  const repoName = repoPath.split("/").pop() || repoPath;
-  const previewHeadline = job.progressHeadline ?? null;
-  const previewSummary = job.progressSummary ?? "";
+  const repoName = pathBasename(repoPath) || repoPath;
+  // A progress headline names the current step. Once the session stops it is
+  // only the last step reached, so it would misdescribe a finished job.
+  const isLive = job.state === "running" || job.state === "waiting_for_approval";
+  const previewHeadline = isLive ? job.progressHeadline ?? null : null;
+  const previewSummary = isLive ? job.progressSummary ?? "" : "";
 
   const isFailed = job.state === "failed";
   const costLabel = jobCostWithTokens(job);
@@ -114,23 +121,27 @@ export const JobCard = memo(function JobCard({ job, onOpen, projectName }: JobCa
       <div className="flex items-center gap-1 mb-1 min-w-0">
         <FolderGit2 size={11} className="text-muted-foreground/60 shrink-0" />
         {projectName && (
-          <span className="shrink-0 rounded border border-border bg-muted/50 px-1 text-[0.6875rem] text-foreground/80">{projectName}</span>
+          <Tooltip content={`Project: ${projectName}`}>
+            <span className="shrink-0 rounded border border-border bg-muted/50 px-1 text-[0.6875rem] text-foreground/80">{projectName}</span>
+          </Tooltip>
         )}
         <span className="text-xs text-muted-foreground/80 font-mono truncate" title={repoPath || undefined}>{repoName}</span>
       </div>
 
       <div className="flex items-center gap-2 mb-1">
-        <div className="flex items-center gap-1 min-w-0">
-          <GitBranch size={12} className="text-muted-foreground shrink-0" />
-          <span className="text-xs text-muted-foreground truncate" title={job.branch ?? (repoPath || undefined)}>
-            {job.branch ?? repoName}
-          </span>
-        </div>
+        {job.branch && (
+          <div className="flex items-center gap-1 min-w-0">
+            <GitBranch size={12} className="text-muted-foreground shrink-0" />
+            <span className="text-xs text-muted-foreground truncate" title={job.branch}>{job.branch}</span>
+          </div>
+        )}
         <SdkBadge sdk={job.sdk} size="sm" />
         {job.profileName && job.profileName !== "Direct" && (
-          <span className="inline-flex items-center gap-0.5 rounded-full border border-sky-500/30 bg-sky-500/10 px-1.5 py-0.5 text-[0.6875rem] font-medium text-sky-400">
-            <Layers size={9} />{job.profileName}
-          </span>
+          <Tooltip content={`Agent profile: ${job.profileName}`}>
+            <span className="inline-flex items-center gap-0.5 rounded-full border border-sky-500/30 bg-sky-500/10 px-1.5 py-0.5 text-[0.6875rem] font-medium text-sky-400">
+              <Layers size={9} />{job.profileName}
+            </span>
+          </Tooltip>
         )}
       </div>
 
@@ -145,12 +156,15 @@ export const JobCard = memo(function JobCard({ job, onOpen, projectName }: JobCa
         </div>
       ) : null}
 
-      {(job.openDecisionCount ?? 0) > 0 && (
-        <div className="flex items-start gap-1.5 text-xs text-amber-500 mb-2 rounded bg-amber-500/10 border border-amber-500/30 px-2 py-1.5">
+      {decisionCount > 0 && (
+        <div
+          className="flex items-start gap-1.5 text-xs text-amber-500 mb-2 rounded bg-amber-500/10 border border-amber-500/30 px-2 py-1.5"
+          title="Open to approve, reject or ask the agent a question"
+        >
           <ShieldQuestion size={12} className="shrink-0 mt-0.5" />
           <span className="line-clamp-2">
-            <span className="font-medium">Needs your decision{(job.openDecisionCount ?? 0) > 1 ? ` (${job.openDecisionCount})` : ""}:</span>{" "}
-            {pendingDecision ?? "open the session to answer"}
+            <span className="font-medium">Needs your decision{decisionCount > 1 ? ` (${decisionCount})` : ""}{pendingDecision ? ":" : ""}</span>
+            {pendingDecision ? <> {pendingDecision}</> : null}
           </span>
         </div>
       )}
@@ -195,12 +209,14 @@ export const JobCard = memo(function JobCard({ job, onOpen, projectName }: JobCa
       )}
 
       <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
-        <span className="flex items-center gap-1.5 min-w-0">{elapsed(job.createdAt)}<PrBadge job={job} /></span>
+        <span className="flex items-center gap-1.5 min-w-0"><Tooltip content="Time since the job was created"><span>{elapsed(job.createdAt)}</span></Tooltip><PrBadge job={job} /></span>
         {costLabel && (
-          <span className="inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 bg-emerald-500/15 text-emerald-400 font-medium">
-            <Coins size={10} />
-            {costLabel}
-          </span>
+          <Tooltip content="Estimated cost and tokens used">
+            <span className="inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 bg-emerald-500/15 text-emerald-400 font-medium">
+              <Coins size={10} />
+              {costLabel}
+            </span>
+          </Tooltip>
         )}
       </div>
 

@@ -29,6 +29,12 @@ const RESOLUTION_FILTERS = [
   { value: "canceled", label: "Canceled" },
 ] as const;
 
+const RESOLUTION_HINTS: Record<string, string> = {
+  merged: "changes merged into the base branch",
+  pr_created: "pull request opened for review",
+  discarded: "changes discarded",
+};
+
 export function HistoryScreen() {
   const navigate = useNavigate();
   const allArchived = useStore(useShallow(selectArchivedJobs));
@@ -255,14 +261,18 @@ function HistoryRow({ job, onNavigate }: { job: JobSummary; onNavigate: () => vo
           <span className="text-sm font-semibold truncate">{job.title ?? job.id}</span>
           <StateBadge state={job.state} />
           {job.resolution && (
-            <span className={`text-xs font-medium ${resolutionColor[job.resolution] ?? "text-muted-foreground"}`}>
-              {job.resolution}
-            </span>
+            <Tooltip content={`How the job was resolved: ${RESOLUTION_HINTS[job.resolution] ?? job.resolution}`}>
+              <span className={`text-xs font-medium ${resolutionColor[job.resolution] ?? "text-muted-foreground"}`}>
+                {job.resolution}
+              </span>
+            </Tooltip>
           )}
         </div>
         <div className="flex items-center gap-3 text-xs text-muted-foreground">
-          <span>{repoName}</span>
-          <span className="font-mono">{job.id}</span>
+          <span title={job.repo ?? undefined}>{repoName}</span>
+          <Tooltip content="Job ID">
+            <span className="font-mono">{job.id}</span>
+          </Tooltip>
           {job.completedAt && <span>{new Date(job.completedAt).toLocaleDateString()}</span>}
         </div>
         <Tooltip content={job.prompt}>

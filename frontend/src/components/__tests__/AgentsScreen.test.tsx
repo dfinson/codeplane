@@ -39,7 +39,7 @@ describe("AgentsScreen", () => {
       items: [
         makeJob({ id: "done", title: "Finished", state: "completed", updatedAt: "2025-03-01T00:00:00Z" }),
         makeJob({ id: "live", title: "Working", state: "running", updatedAt: "2025-01-01T00:00:00Z" }),
-        makeJob({ id: "boss", title: "Foreman", role: "coordinator", state: "running" }),
+        makeJob({ id: "boss", title: "Foreman", role: "coordinator", state: "running", projectId: "p1" }),
         makeJob({ id: "child", title: "Child", parentJobId: "live" }),
         makeJob({ id: "other", title: "Elsewhere", repo: "/repos/zzz" }),
       ],
@@ -54,7 +54,7 @@ describe("AgentsScreen", () => {
     expect(titles.map((t) => t.match(/^(Foreman|Working|Finished)/)?.[0])).toEqual(["Foreman", "Working", "Finished"]);
     expect(screen.queryByText("Child")).not.toBeInTheDocument();
     expect(screen.queryByText("Elsewhere")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Open Foreman/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Orchestrator (running)" })).toBeInTheDocument();
   });
 
   it("shows a load failure with Retry", async () => {

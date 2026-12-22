@@ -4,30 +4,30 @@ import { toast } from "sonner";
 import { useQueryClient } from "@tanstack/react-query";
 import { useStore } from "../store";
 import { resumeJob } from "../api/client";
-import type { InboxItem } from "../api/types";
+import type { ApprovalRequest, InboxItem } from "../api/types";
 import { useScope } from "../hooks/useScope";
 import { useInbox } from "../hooks/useInbox";
 import { INBOX_QUERY_KEY } from "../lib/queryKeys";
 import { useOpenJob } from "../hooks/useOpenJob";
 import { InlineApprovalCard } from "./CuratedFeed";
+import { ProposedAction } from "./ProposedAction";
+import { approvalTitle } from "../lib/policyAction";
 import { Button } from "./ui/button";
 import { Spinner } from "./ui/spinner";
-import { cn } from "../lib/utils";
 import { timeAgo, formatDateTime } from "../lib/time";
 
-type Group = "decisions" | "foreman" | "prs" | "deliveries" | "executions";
+type Group = "decisions" | "orchestrator" | "prs" | "deliveries" | "executions";
 
 const GROUPS: { key: Group; label: string; icon: typeof ShieldQuestion }[] = [
   { key: "decisions", label: "Decisions", icon: ShieldQuestion },
-  { key: "foreman", label: "Foreman requests", icon: Crown },
+  { key: "orchestrator", label: "Orchestrator requests", icon: Crown },
   { key: "prs", label: "Pull requests", icon: GitPullRequest },
   { key: "deliveries", label: "Tracker updates", icon: Send },
   { key: "executions", label: "Failed and interrupted", icon: AlertTriangle },
 ];
 
 function groupOf(item: InboxItem): Group {
-  if (item.fromCoordinator) return "foreman";
-  if (item.kind === "decision") return "decisions";
+  if (item.kind === "decision") return item.fromCoordinator ? "orchestrator" : "decisions";
   if (item.kind === "pr_attention" || item.kind === "checks_failed" || item.kind === "review_finding") return "prs";
   if (item.kind === "tracker_delivery") return "deliveries";
   return "executions";
@@ -89,7 +89,25 @@ export function InboxScreen() {
 
 function InboxRow({ item, showProject }: { item: InboxItem; showProject: boolean }) {
   const openJob = useOpenJob();
-  const approval = useStore((state) => (item.decisionId ? state.approvals[item.decisionId] : undefined));
+  const stored = useStore((state) => (item.decisionId ? state.approvals[item.decisionId] : undefined));
+  // The inbox row carries the decision itself, so it can be answered here
+  // without first loading the session that raised it.
+  const approval = useMemo<ApprovalRequest | undefined>(
+    () => stored ?? (item.kind === "decision" && item.decisionId && item.jobId
+      ? {
+          id: item.decisionId,
+          jobId: item.jobId,
+          description: item.title,
+          proposedAction: item.detail ?? null,
+          requestedAt: item.createdAt,
+          resolvedAt: null,
+          resolution: null,
+          requiresExplicitApproval: true,
+          notes: null,
+        }
+      : undefined),
+    [stored, item],
+  );
   const client = useQueryClient();
   const [resuming, setResuming] = useState(false);
 
@@ -107,29 +125,41 @@ function InboxRow({ item, showProject }: { item: InboxItem; showProject: boolean
     }
   }
 
+  const resumable = item.kind === "interrupted" && item.resumable;
+  const opensSession = !!item.jobId && !approval;
+  const hasActions = resumable || !!item.prUrl || opensSession;
+  const jobLabel = item.jobTitle || item.jobId;
+  const headingNamesJob = !!jobLabel && item.kind !== "decision" && item.title.includes(jobLabel);
+
   return (
     <article className="space-y-2 rounded-md border border-border p-3 text-sm">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0 flex-1 space-y-1">
-          <h4 className="font-medium">{item.title}</h4>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div className="min-w-0 space-y-1 sm:flex-1">
+          <h4 className="font-medium">{item.kind === "decision" ? approvalTitle(item.title, item.detail) : item.title}</h4>
           <p className="flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
             {showProject && item.projectName && (
               <span className="rounded border border-border bg-muted/50 px-1 text-[0.6875rem] text-foreground/80">{item.projectName}</span>
             )}
-            {item.jobId ? (
+            {item.fromCoordinator && item.kind !== "decision" && (
+              <span title="This is the project's orchestrator session." className="inline-flex items-center gap-0.5 rounded border border-border bg-muted/50 px-1 text-[0.6875rem] text-foreground/80">
+                <Crown size={10} aria-hidden="true" />Orchestrator
+              </span>
+            )}
+            {item.jobId && !headingNamesJob ? (
               <button type="button" onClick={() => openJob(item.jobId!)} className="underline-offset-2 hover:text-foreground hover:underline">
-                {item.jobTitle || item.jobId}
+                {jobLabel}
               </button>
             ) : null}
             <time dateTime={item.createdAt} title={formatDateTime(item.createdAt)}>{timeAgo(item.createdAt)}</time>
           </p>
           {item.detail && !approval && (item.kind === "decision"
-            ? <pre className="mt-1 max-h-24 overflow-auto whitespace-pre-wrap break-words rounded bg-muted/50 p-2 font-mono text-xs">{item.detail}</pre>
+            ? <div className="mt-1"><ProposedAction text={item.detail} /></div>
             : <p className="text-xs text-muted-foreground/80">{item.detail}</p>)}
           {item.recommendation && <p className="text-xs"><span className="text-muted-foreground">Recommended: </span>{item.recommendation}</p>}
         </div>
-        <div className="flex flex-wrap gap-2">
-          {item.kind === "interrupted" && item.resumable && (
+        {hasActions && (
+        <div className="flex flex-wrap gap-2 sm:shrink-0">
+          {resumable && (
             <Button size="sm" onClick={() => void resume()} loading={resuming} className="min-h-[44px] sm:min-h-0">
               <RotateCcw size={12} /> Resume
             </Button>
@@ -139,14 +169,15 @@ function InboxRow({ item, showProject }: { item: InboxItem; showProject: boolean
               <a href={item.prUrl} target="_blank" rel="noreferrer"><ExternalLink size={12} /> Pull request</a>
             </Button>
           )}
-          {item.jobId && !approval && (
-            <Button size="sm" variant={item.kind === "decision" ? "default" : "outline"} className={cn("min-h-[44px] sm:min-h-0")} onClick={() => openJob(item.jobId!)}>
-              {item.kind === "decision" ? "Review in session" : "Open session"}
+          {opensSession && (
+            <Button size="sm" variant="outline" className="min-h-[44px] sm:min-h-0" onClick={() => openJob(item.jobId!)}>
+              Open session
             </Button>
           )}
         </div>
+        )}
       </div>
-      {approval && <InlineApprovalCard approval={approval} />}
+      {approval && <InlineApprovalCard approval={approval} showTitle={false} onOpenSession={() => openJob(approval.jobId)} />}
     </article>
   );
 }

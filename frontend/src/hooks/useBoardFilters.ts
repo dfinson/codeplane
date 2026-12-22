@@ -1,6 +1,7 @@
 import { useCallback, useMemo } from "react";
 import { useSearchParams } from "react-router-dom";
 import type { JobSummary } from "../store";
+import { isCoordinator } from "../lib/jobRole";
 import { inScope, useScope } from "./useScope";
 
 export type SortKey = "newest" | "oldest" | "updated" | "alpha";
@@ -61,13 +62,14 @@ export function useBoardFilters() {
     }, { replace: true });
   }, [setParams]);
 
-  const process = useCallback(<T extends JobSummary>(jobs: T[]): T[] => sortJobs(
-    jobs.filter((j) => inScope(j.repo, scope) && (!repo || j.repo === repo) && matchesQuery(j, query)),
-    sort,
-  ), [scope, repo, query, sort]);
-
+  // Coordinators orchestrate the work on the board; they live in Agents, not in a board column.
   const inScopeOnly = useCallback(<T extends JobSummary>(jobs: T[]): T[] =>
-    jobs.filter((j) => inScope(j.repo, scope) && (!repo || j.repo === repo)), [scope, repo]);
+    jobs.filter((j) => !isCoordinator(j) && inScope(j.repo, scope) && (!repo || j.repo === repo)), [scope, repo]);
+
+  const process = useCallback(<T extends JobSummary>(jobs: T[]): T[] => sortJobs(
+    inScopeOnly(jobs).filter((j) => matchesQuery(j, query)),
+    sort,
+  ), [inScopeOnly, query, sort]);
 
   return useMemo(() => ({
     scope,

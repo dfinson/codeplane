@@ -155,7 +155,7 @@ async function finishFixtureCommands(
       });
       expect(action.execution.execution_token).toBeTruthy();
       expect(action.reason_code).toBe(expected.permissionReason ?? (expected.hardGate ? "hard_gate" : "incomplete_evidence"));
-      expect(item.approval.description).toBe(`Policy approval required: ${action.reason_code}`);
+      expect(item.approval.description).toBe(action.reason_text);
       expect(JSON.parse(action.fields.arguments)).toEqual({ argv });
       expect(action.fields.command).toBe(argv[0] === "sh" ? argv[2] : "");
       const permissions = page.getByRole("region", { name: "Pending Job decisions" });

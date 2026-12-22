@@ -7,6 +7,7 @@ import { KanbanColumn } from "./KanbanColumn";
 import { KANBAN_COLUMNS } from "../constants/kanban";
 import { Input } from "./ui/input";
 import { Button } from "./ui/button";
+import { Tooltip } from "./ui/tooltip";
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger,
 } from "./ui/dropdown-menu";
@@ -30,21 +31,25 @@ export function RepoFilter({ repoPaths, repo, onChange, className }: {
   if (repoPaths.length < 2) {
     if (!repo) return null;
     return (
-      <Button variant="outline" size="sm" className={className ?? "h-8 gap-1.5 text-xs"} onClick={() => onChange(null)} aria-label={`Clear repository filter ${label}`} title={repo}>
-        <FolderGit2 size={12} />
-        <span className="max-w-[10rem] truncate">{label}</span>
-        <X size={12} />
-      </Button>
+      <Tooltip content={`Clear repository filter (${repo})`}>
+        <Button variant="outline" size="sm" className={className ?? "h-8 gap-1.5 text-xs"} onClick={() => onChange(null)} aria-label={`Clear repository filter ${label}`}>
+          <FolderGit2 size={12} />
+          <span className="max-w-[10rem] truncate">{label}</span>
+          <X size={12} />
+        </Button>
+      </Tooltip>
     );
   }
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button variant="outline" size="sm" className={className ?? "h-8 gap-1.5 text-xs"} aria-label={`Repository: ${label}`}>
-          <FolderGit2 size={12} />
-          <span className="max-w-[10rem] truncate">{label}</span>
-        </Button>
-      </DropdownMenuTrigger>
+      <Tooltip content={repo ? `Filter by repository (${repo})` : "Filter by repository"}>
+        <DropdownMenuTrigger asChild>
+          <Button variant="outline" size="sm" className={className ?? "h-8 gap-1.5 text-xs"} aria-label={`Repository: ${label}`}>
+            <FolderGit2 size={12} />
+            <span className="max-w-[10rem] truncate">{label}</span>
+          </Button>
+        </DropdownMenuTrigger>
+      </Tooltip>
       <DropdownMenuContent align="end">
         <DropdownMenuLabel>Repository</DropdownMenuLabel>
         <DropdownMenuRadioGroup value={repo ?? ALL_REPOS} onValueChange={(v) => onChange(v === ALL_REPOS ? null : v)}>
@@ -70,7 +75,7 @@ export function KanbanBoard({ inProgressPrepend, inProgressPrependCount = 0 }: K
   const attentionJobs = useStore(useShallow(selectAttentionJobs));
   const filters = useBoardFilters();
   const { query, sort, repo, process, inScopeOnly, scope } = filters;
-  const { onOpen, projectNameOf } = useJobCardProps(scope.projectId);
+  const { onOpen, projectNameOf, decisionOf } = useJobCardProps(scope.projectId);
   const filterInputRef = useRef<HTMLInputElement>(null);
 
   // "/" focuses the filter input (skip when already inside an input/textarea)
@@ -118,12 +123,14 @@ export function KanbanBoard({ inProgressPrepend, inProgressPrependCount = 0 }: K
         </div>
         <RepoFilter repoPaths={scope.repoPaths} repo={repo} onChange={filters.setRepo} />
         <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button variant="outline" size="sm" className="h-8 gap-1.5 text-xs" aria-label={`Sort by: ${currentSortLabel}`}>
-              <ArrowDownUp size={12} />
-              {currentSortLabel}
-            </Button>
-          </DropdownMenuTrigger>
+          <Tooltip content="Sort jobs">
+            <DropdownMenuTrigger asChild>
+              <Button variant="outline" size="sm" className="h-8 gap-1.5 text-xs" aria-label={`Sort by: ${currentSortLabel}`}>
+                <ArrowDownUp size={12} />
+                {currentSortLabel}
+              </Button>
+            </DropdownMenuTrigger>
+          </Tooltip>
           <DropdownMenuContent align="end" aria-label="Sort options">
             <DropdownMenuRadioGroup value={sort} onValueChange={(v) => filters.setSort(v as SortKey)}>
               {SORT_OPTIONS.map((opt) => (
@@ -140,13 +147,13 @@ export function KanbanBoard({ inProgressPrepend, inProgressPrependCount = 0 }: K
           title={KANBAN_COLUMNS.IN_PROGRESS}
           jobs={filteredActive}
           onOpen={onOpen}
-          projectNameOf={projectNameOf}
+          projectNameOf={projectNameOf} decisionOf={decisionOf}
           filtered={hasQuery && scopedActive > 0}
           prepend={inProgressPrepend}
           prependCount={inProgressPrependCount}
         />
-        <KanbanColumn title={KANBAN_COLUMNS.AWAITING_INPUT} jobs={filteredSignoff} onOpen={onOpen} projectNameOf={projectNameOf} filtered={hasQuery && scopedSignoff > 0} />
-        <KanbanColumn title={KANBAN_COLUMNS.FAILED} jobs={filteredAttention} onOpen={onOpen} projectNameOf={projectNameOf} filtered={hasQuery && scopedAttention > 0} />
+        <KanbanColumn title={KANBAN_COLUMNS.AWAITING_INPUT} jobs={filteredSignoff} onOpen={onOpen} projectNameOf={projectNameOf} decisionOf={decisionOf} filtered={hasQuery && scopedSignoff > 0} />
+        <KanbanColumn title={KANBAN_COLUMNS.FAILED} jobs={filteredAttention} onOpen={onOpen} projectNameOf={projectNameOf} decisionOf={decisionOf} filtered={hasQuery && scopedAttention > 0} />
       </div>
     </div>
   );

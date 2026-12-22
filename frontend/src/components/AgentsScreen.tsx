@@ -1,30 +1,27 @@
-import { Suspense, useMemo, useState } from "react";
+import { Suspense, useMemo } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { AlertTriangle, ArrowLeft, Bot, Crown, Maximize2, Plus } from "lucide-react";
-import { toast } from "sonner";
 import { useShallow } from "zustand/react/shallow";
 import { useStore } from "../store";
 import type { JobSummary } from "../store";
-import { startProjectCoordinator } from "../api/client";
 import { useScope, inScope, newJobPath, scopedPath } from "../hooks/useScope";
 import { useBoardJobs } from "../hooks/useBoardJobs";
 import { useProjects } from "../hooks/useProjects";
 import { StateBadge } from "./StateBadge";
 import { Button } from "./ui/button";
 import { Spinner } from "./ui/spinner";
+import { Tooltip } from "./ui/tooltip";
+import { OrchestratorButton } from "./OrchestratorButton";
 import { cn } from "../lib/utils";
 import { timeAgo, formatDateTime } from "../lib/time";
 import { pathBasename } from "../lib/paths";
 import { lazyRetry } from "../lib/lazyRetry";
 import { LIVE_STATES } from "../lib/jobStates";
+import { isCoordinator } from "../lib/jobRole";
 
 const JobDetailScreen = lazyRetry(() =>
   import("./JobDetailScreen").then((module) => ({ default: module.JobDetailScreen })),
 );
-
-function isCoordinator(job: JobSummary): boolean {
-  return job.role === "coordinator";
-}
 
 /** Coordinators first, then sessions that are live, then the rest by recency. */
 function rank(job: JobSummary): number {
@@ -43,7 +40,6 @@ export function AgentsScreen() {
   const navigate = useNavigate();
   const { loading, error, retry } = useBoardJobs();
   const { data: projects } = useProjects();
-  const [starting, setStarting] = useState(false);
 
   const jobs = useStore(useShallow((state) =>
     Object.values(state.jobs).filter((job) =>
@@ -55,26 +51,8 @@ export function AgentsScreen() {
     [jobs],
   );
   const projectNames = useMemo(() => new Map((projects ?? []).map((p) => [p.id, p.name])), [projects]);
-  const foreman = scope.projectId ? sessions.find(isCoordinator) : undefined;
   const base = scopedPath(scope.projectId, "agents");
   const sessionUrl = (id: string) => `${base}/${encodeURIComponent(id)}`;
-
-  async function openForeman() {
-    if (!scope.projectId) return;
-    if (foreman) {
-      navigate(sessionUrl(foreman.id));
-      return;
-    }
-    setStarting(true);
-    try {
-      const { jobId } = await startProjectCoordinator(scope.projectId);
-      navigate(sessionUrl(jobId));
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : String(error));
-    } finally {
-      setStarting(false);
-    }
-  }
 
   const title = scope.projectId ? `${scope.project?.name ?? "Project"} agents` : "Agents";
 
@@ -82,24 +60,20 @@ export function AgentsScreen() {
     // The floor keeps the session pane usable on short screens; the page
     // scrolls instead of squeezing the conversation to nothing.
     <div className="flex h-full min-h-[34rem] flex-col gap-4">
-      <div className={cn("shrink-0 items-center justify-between gap-3", jobId ? "hidden md:flex" : "flex")}>
-        <h1 className="truncate text-xl font-semibold">{title}</h1>
+      <div className={cn("shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-2", jobId ? "hidden md:flex" : "flex")}>
+        <h1 className="w-full truncate text-xl font-semibold sm:w-auto sm:min-w-0 sm:flex-1">{title}</h1>
         <div className="flex items-center gap-2">
-          {scope.projectId && (
-            <Button size="sm" variant="secondary" onClick={() => void openForeman()} loading={starting}>
-              <Crown size={14} /> {foreman ? "Open Foreman" : "Start Foreman"}
-            </Button>
-          )}
+          {scope.projectId && <OrchestratorButton projectId={scope.projectId} />}
           <Button size="sm" onClick={() => navigate(newJobPath(scope))}>
             <Plus size={14} /> New session
           </Button>
         </div>
       </div>
 
-      <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)] gap-4 md:grid-cols-[18rem_minmax(0,1fr)] xl:grid-cols-[20rem_minmax(0,1fr)]">
+      <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)] gap-4 md:grid-cols-[18rem_minmax(0,1fr)] xl:grid-cols-[20rem_minmax(0,1fr)]">
         <aside
           aria-label="Agent sessions"
-          className={cn("min-h-0 flex-col gap-2 rounded-lg border border-border bg-card p-2", jobId ? "hidden md:flex" : "flex")}
+          className={cn("min-h-0 min-w-0 flex-col gap-2 rounded-lg border border-border bg-card p-2", jobId ? "hidden md:flex" : "flex")}
         >
           {error && (
             <div role="alert" className="flex items-center gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs">
@@ -126,9 +100,9 @@ export function AgentsScreen() {
               >
                 <span className="flex items-center gap-1.5">
                   {isCoordinator(job)
-                    ? <Crown size={13} className="shrink-0 text-amber-400" aria-label="Foreman" />
+                    ? <Tooltip content="Orchestrator for this project"><span className="inline-flex shrink-0"><Crown size={13} className="text-amber-400" aria-label="Orchestrator" /></span></Tooltip>
                     : <Bot size={13} className="shrink-0 text-muted-foreground" aria-hidden="true" />}
-                  <span className="min-w-0 flex-1 truncate font-medium">{job.title || job.id}</span>
+                  <span className="min-w-0 flex-1 truncate font-medium" title={job.title || job.id}>{job.title || job.id}</span>
                   <StateBadge state={job.state} />
                 </span>
                 <span className="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
@@ -136,7 +110,9 @@ export function AgentsScreen() {
                     <span className="truncate">{projectNames.get(job.projectId) ?? "Project"}</span>
                   )}
                   <span className="truncate">{pathBasename(job.repo ?? "")}</span>
-                  {job.profileName && job.profileName !== "Direct" && <span className="truncate">{job.profileName}</span>}
+                  {job.profileName && job.profileName !== "Direct" && (
+                    <Tooltip content={`Agent profile: ${job.profileName}`}><span className="truncate">{job.profileName}</span></Tooltip>
+                  )}
                   <time dateTime={job.updatedAt} title={formatDateTime(job.updatedAt)} className="ml-auto shrink-0">
                     {timeAgo(job.updatedAt)}
                   </time>
