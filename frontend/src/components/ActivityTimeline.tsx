@@ -174,7 +174,11 @@ function ProgressSectionRow({
             touch ? "py-3" : "py-1.5",
           )}
         >
-          <SectionStatusIcon status={section.status} />
+          {section.unplanned ? (
+            <ListTree size={14} className="text-muted-foreground/60 shrink-0" />
+          ) : (
+            <SectionStatusIcon status={section.status} />
+          )}
           <span
             className={cn(
               "text-sm leading-snug truncate flex-1",

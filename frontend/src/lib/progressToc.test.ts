@@ -56,9 +56,24 @@ describe("buildProgressToc", () => {
   it("keeps a successful job's whole plan when no turn was ever filed against it", () => {
     const unfiled = [activity([turn("t1", "Open parser"), turn("t2", "Edit parser")])];
     const review = buildProgressToc(plan, unfiled, "review");
-    expect(review.sections.map((s) => s.status)).toEqual(["done", "done", "done"]);
+    expect(review.sections.filter((s) => !s.unplanned).map((s) => s.status)).toEqual(["done", "done", "done"]);
     expect([review.done, review.total]).toEqual([3, 3]);
-    expect(buildProgressToc(plan, unfiled, "failed").sections.map((s) => s.status)).toEqual(["done", "failed"]);
+    expect(buildProgressToc(plan, unfiled, "failed").sections.map((s) => s.status)).toEqual(["done", "failed", "done"]);
+  });
+
+  it("lists a finished job's never-filed turns apart instead of crediting the first step", () => {
+    const unfiled = [activity([turn("t1", "Open parser"), turn("t2", "Run tests")])];
+    const review = buildProgressToc(plan, unfiled, "review");
+    expect(review.sections.map((s) => [s.id, s.turnIds])).toEqual([
+      ["p1", []],
+      ["p2", []],
+      ["p3", []],
+      ["unplanned", ["t1", "t2"]],
+    ]);
+    expect([review.done, review.total]).toEqual([3, 3]);
+    expect(review.current?.id).toBe("p3");
+    const running = buildProgressToc(plan, unfiled, "running");
+    expect(running.sections.map((s) => s.turnIds)).toEqual([[], ["t1", "t2"], []]);
   });
 
   it("counts a pending section that received turns as done once the job finishes", () => {

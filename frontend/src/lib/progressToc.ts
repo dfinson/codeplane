@@ -17,7 +17,11 @@ export interface ProgressSection {
   turnIds: string[];
   /** Turns worth listing beneath the heading (repeats of the heading are dropped). */
   turns: ProgressTurn[];
+  /** Work that never belonged to a plan step; not counted in done/total. */
+  unplanned?: boolean;
 }
+
+export const UNPLANNED_SECTION_ID = "unplanned";
 
 export interface ProgressToc {
   sections: ProgressSection[];
@@ -62,10 +66,16 @@ function fromPlan(planSteps: PlanStep[], activities: ActivityTimelineActivity[],
   const byId = new Map<string, ActivityTimelineStep[]>();
   for (const step of ordered) byId.set(step.planStepId ?? step.label, []);
 
+  const succeeded = !!jobState && SUCCEEDED_STATES.has(jobState);
+  const finished = succeeded || (!!jobState && STOPPED_STATES.has(jobState));
+
   // Turns the sidecar has not filed yet stay with the turn before them, so
   // nothing disappears from the table of contents while classification runs.
+  // Once the job has finished, turns that no filed turn precedes are listed
+  // apart instead of being credited to whichever step happened to be first.
   const fallbackId =
     ordered.find((s) => s.status === "active")?.planStepId ?? ordered[0]?.planStepId ?? ordered[0]?.label;
+  const unplanned: ActivityTimelineStep[] = [];
   let previousId: string | undefined;
   let classified = false;
   for (const activity of activities) {
@@ -73,15 +83,19 @@ function fromPlan(planSteps: PlanStep[], activities: ActivityTimelineActivity[],
       const own = turn.planItemId ?? activity.planItemId ?? undefined;
       const filed = !!own && byId.has(own);
       classified ||= filed;
-      const id = filed ? own : previousId ?? fallbackId;
-      if (!id) continue;
-      byId.get(id)?.push(turn);
-      previousId = id;
+      if (filed) {
+        byId.get(own)!.push(turn);
+        previousId = own;
+      } else if (previousId) {
+        byId.get(previousId)!.push(turn);
+      } else if (finished) {
+        unplanned.push(turn);
+      } else if (fallbackId) {
+        byId.get(fallbackId)?.push(turn);
+      }
     }
   }
 
-  const succeeded = !!jobState && SUCCEEDED_STATES.has(jobState);
-  const finished = succeeded || (!!jobState && STOPPED_STATES.has(jobState));
   const sections = ordered.map((step) => {
     const id = step.planStepId ?? step.label;
     const turns = byId.get(id) ?? [];
@@ -98,7 +112,18 @@ function fromPlan(planSteps: PlanStep[], activities: ActivityTimelineActivity[],
       turns: listedTurns(step.label, turns),
     };
   });
-  return finished ? sections.filter((s) => s.status !== "pending") : sections;
+  const kept = finished ? sections.filter((s) => s.status !== "pending") : sections;
+  if (unplanned.length > 0) {
+    kept.push({
+      id: UNPLANNED_SECTION_ID,
+      label: "Other work",
+      status: "done",
+      turnIds: unplanned.map((t) => t.turnId),
+      turns: listedTurns("", unplanned),
+      unplanned: true,
+    });
+  }
+  return kept;
 }
 
 function fromActivities(
@@ -137,11 +162,12 @@ export function buildProgressToc(
   const sections = hasPlan
     ? fromPlan(planSteps, activities, jobState)
     : fromActivities(activities, jobState, fallbackLabel);
-  const done = sections.filter((s) => s.status === "done").length;
+  const counted = sections.filter((s) => !s.unplanned);
+  const done = counted.filter((s) => s.status === "done").length;
   const current =
-    sections.find((s) => s.status === "active") ??
-    [...sections].reverse().find((s) => s.status === "done" || s.status === "failed") ??
-    sections[0] ??
+    counted.find((s) => s.status === "active") ??
+    [...counted].reverse().find((s) => s.status === "done" || s.status === "failed") ??
+    counted[0] ??
     null;
-  return { sections, done, total: sections.length, current };
+  return { sections, done, total: counted.length, current };
 }
