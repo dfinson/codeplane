@@ -24,8 +24,17 @@ function str(value: unknown): string | undefined {
   return typeof value === "string" && value ? value : undefined;
 }
 
+/** Like {@link str} but keeps empty strings, which are meaningful edit operands (a deletion has an empty replacement). */
+function operand(...values: unknown[]): string | undefined {
+  return values.find((value): value is string => typeof value === "string");
+}
+
+function verbatim(value: unknown): string {
+  return typeof value === "string" ? value : JSON.stringify(value, null, 2);
+}
+
 function display(value: unknown, root: string | null): string {
-  return hideAbsolutePaths(typeof value === "string" ? value : JSON.stringify(value, null, 2), root);
+  return hideAbsolutePaths(verbatim(value), root);
 }
 
 function splitUrl(raw: string): { host: string; rest: string } | null {
@@ -70,14 +79,14 @@ function ActionBody({ kind, args, command, root }: { kind: ActionKind; args: Rec
       const within = str(args.glob) ?? (path ? abbreviatePath(path, root) : undefined);
       return (
         <div className="px-3 py-1.5 flex items-center gap-2 min-w-0 font-mono">
-          <span className="min-w-0 break-words text-foreground/85">{hideAbsolutePaths(pattern, root)}</span>
+          <span className="min-w-0 break-words text-foreground/85" title={pattern}>{hideAbsolutePaths(pattern, root)}</span>
           {within && <span className="shrink-0 text-muted-foreground/60" title={path ? pathTooltip(path, root) : undefined}>in {within}</span>}
         </div>
       );
     }
     case "edit": {
-      const oldStr = str(args.old_str) ?? str(args.old_string) ?? str(args.oldString);
-      const newStr = str(args.new_str) ?? str(args.new_string) ?? str(args.newString);
+      const oldStr = operand(args.old_str, args.old_string, args.oldString);
+      const newStr = operand(args.new_str, args.new_string, args.newString);
       return (
         <>
           {path && <PathLine path={path} root={root} />}
@@ -129,7 +138,7 @@ function ActionBody({ kind, args, command, root }: { kind: ActionKind; args: Rec
           {entries.map(([key, value]) => (
             <div key={key} className="contents">
               <dt className="text-muted-foreground">{key}</dt>
-              <dd className="min-w-0 font-mono text-foreground/85">
+              <dd className="min-w-0 font-mono text-foreground/85" title={verbatim(value)}>
                 {value !== null && typeof value === "object" ? (
                   <pre className="max-h-32 overflow-auto whitespace-pre-wrap break-all">{display(value, root)}</pre>
                 ) : (
@@ -199,7 +208,7 @@ export function ProposedAction({ text, jobId, resolution }: { text: string; jobI
           <Icon size={12} className={cn("shrink-0", KIND_ICON_COLORS[cluster])} />
           <span className="shrink-0 font-medium text-foreground/80">{heading}</span>
           {description && (
-            <span className="order-last basis-full italic text-muted-foreground/70" title={hideAbsolutePaths(description, root)}>
+            <span className="order-last basis-full italic text-muted-foreground/70" title={description}>
               {hideAbsolutePaths(description, root)}
             </span>
           )}

@@ -328,7 +328,7 @@ export function InlineApprovalCard({ approval, onOpenSession, showTitle = true }
       <div className="flex items-start gap-2.5">
         <ShieldQuestion size={15} className={cn("shrink-0 mt-0.5", isResolved ? "text-muted-foreground/40" : isPlanApproval ? "text-blue-400" : "text-amber-400")} />
         <div className="flex-1 min-w-0 space-y-2">
-          {showTitle && <p className="text-sm text-foreground/80">{approvalTitle(approval.description, approval.proposedAction, worktreeRoot)}</p>}
+          {showTitle && <p className="text-sm text-foreground/80" title={parsePolicyAction(approval.proposedAction ?? "") ? undefined : approval.description}>{approvalTitle(approval.description, approval.proposedAction, worktreeRoot)}</p>}
           {isPlanApproval && planSteps.length > 0 ? (
             <ol className="text-[0.75rem] text-muted-foreground/80 bg-black/20 rounded px-3 py-2 space-y-1 list-decimal list-inside max-h-48 overflow-auto">
               {planSteps.map((step: PlanStep, i: number) => (

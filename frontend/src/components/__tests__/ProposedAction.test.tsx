@@ -210,6 +210,19 @@ describe("ProposedAction", () => {
     expect(shortened.closest("[title]")).toHaveAttribute("title", String.raw`Remove-Item C:\Users\me\repo\build -Recurse`);
     expect(details.textContent).toContain(JSON.stringify(String.raw`Remove-Item C:\Users\me\repo\build -Recurse`));
     expect(details.textContent).toContain("/home/me/repo");
+    expect(screen.getByText("Delete build")).toHaveAttribute("title", String.raw`Delete C:\Users\me\repo\build`);
+  });
+
+  it("shows a deletion edit whose replacement text is empty", () => {
+    const deletion = policy({
+      context: "Native tool: edit; permission kind: write",
+      arguments: JSON.stringify({ path: "src/app.ts", old_str: "const unused = 1;", new_str: "" }),
+    });
+    const { container } = render(<ProposedAction text={deletion} />);
+    expect(screen.getByText("Edit file")).toBeInTheDocument();
+    const preview = container.firstElementChild!.cloneNode(true) as HTMLElement;
+    preview.querySelector("details")?.remove();
+    expect(preview.textContent).toContain("const unused = 1;");
   });
 
   it("keeps the exact text of an unparsed action available for inspection", () => {
