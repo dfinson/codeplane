@@ -96,7 +96,7 @@ function fromPlan(planSteps: PlanStep[], activities: ActivityTimelineActivity[],
     }
   }
 
-  const sections = ordered.map((step) => {
+  const sections: ProgressSection[] = ordered.map((step) => {
     const id = step.planStepId ?? step.label;
     const turns = byId.get(id) ?? [];
     // A finished job's sections that saw work count as done. When no turn was
