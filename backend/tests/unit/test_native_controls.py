@@ -101,6 +101,10 @@ async def test_stop_permit_requires_runtime_intent_and_cannot_reopen_normal_work
     assert any(
         event.kind == "execution.native.stop_result" and event.payload["status"] == "acknowledged" for event in events
     )
+    if cancel == "owner":
+        # Native jobs are never resumed on startup, so an owner cancel must end the job.
+        refreshed = await host._get_job(job.id)
+        assert refreshed is not None and refreshed.state == "canceled"
 
 
 async def test_stop_is_reserved_before_pin_await_and_final_drain_fences_new_admission(composed_runtime, monkeypatch):

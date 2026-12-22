@@ -274,10 +274,12 @@ class NativeExecutions:
                         await host._publish_state_event(job_id, JobState.running, JobState.review)
                         return result
                     except asyncio.CancelledError:
-                        if host._is_operator_cancel(job_id):
-                            await host._cancel_safety_net(job_id)
-                        else:
+                        # recover_on_startup only resumes managed jobs, so any cancel
+                        # outside shutdown must end a native job rather than strand it.
+                        if host._shutting_down:
                             host._mark_interrupted(job_id)
+                        else:
+                            await host._cancel_safety_net(job_id)
                         raise
                     except Exception:
                         log.exception("native_job_failed", job_id=job_id, family=family)

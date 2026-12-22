@@ -2382,6 +2382,25 @@ class TestConcurrencyGuards:
         assert refreshed.state == JobState.running
         assert job.id not in runtime._interrupted_jobs
 
+    async def test_operator_cancel_still_ends_job_canceled(
+        self, runtime: RuntimeService, session_factory: async_sessionmaker[AsyncSession], config: CPLConfig
+    ) -> None:
+        runtime._adapter_registry._fake = FakeAgentAdapter(delay=0.3)
+        job = _make_job(repo=config.repos[0])
+        await _create_db_job(session_factory, job)
+
+        await runtime.start_or_enqueue(job)
+        await _wait_until(lambda: runtime.running_count == 1, msg="job did not start")
+        await asyncio.sleep(0.2)
+
+        await runtime.cancel(job.id)
+        await _wait_until(lambda: runtime.running_count == 0, msg="job task did not stop")
+
+        refreshed = await runtime._get_job(job.id)
+        assert refreshed is not None
+        assert refreshed.state == JobState.canceled
+        assert job.id not in runtime._operator_cancels
+
 
 class TestRecoveryCapacity:
     async def test_recover_respects_capacity(

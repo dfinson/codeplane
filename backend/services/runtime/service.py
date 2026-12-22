@@ -1597,7 +1597,8 @@ class RuntimeService:
         'review' is intentionally excluded — it is a valid resting state
         where the agent has finished and the job awaits operator action.
 
-        During server shutdown, jobs are intentionally left as-is so that
+        During server shutdown, and after a task cancellation nobody requested
+        (see ``_mark_interrupted``), jobs are intentionally left as-is so that
         ``recover_on_startup`` can resume them on the next launch.
         """
         if self._preserve_for_recovery(job_id):

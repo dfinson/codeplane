@@ -1306,10 +1306,12 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     # Shutdown in reverse initialisation order.
     # Wrap the entire sequence so individual teardown failures don't produce
     # cascading tracebacks visible to the operator (they still get logged).
-    # Stop the live dashboard first so subsequent log output prints cleanly.
+    # Flag shutdown before anything can raise, so teardown cancellations preserve
+    # running jobs for recovery instead of recording them as canceled.
+    services.runtime_service.begin_shutdown()
+    # Stop the live dashboard next so subsequent log output prints cleanly.
     if dashboard is not None:
         dashboard.stop()
-    services.runtime_service.begin_shutdown()
 
     async def _quiet_shutdown() -> None:
         """Run teardown steps, suppressing noisy exceptions."""
