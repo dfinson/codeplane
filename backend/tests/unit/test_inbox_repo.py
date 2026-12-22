@@ -10,7 +10,16 @@ from sqlalchemy import event as sa_event
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from structlog.testing import capture_logs
 
-from backend.models.db import Base, DecisionRow, JobRow, ProjectRow, TrackerOperationRow
+from backend.models.db import (
+    Base,
+    DecisionRow,
+    JobRow,
+    ProjectRow,
+    RecipeDefinitionRow,
+    RecipeRevisionRow,
+    RecipeRunRow,
+    TrackerOperationRow,
+)
 from backend.models.domain import RESTART_MANUAL_RECOVERY_REASON, RESTART_PLAN_APPROVAL_LOST_REASON
 from backend.persistence import inbox_repo
 from backend.persistence.database import _set_sqlite_pragmas
@@ -238,7 +247,37 @@ async def test_resume_offered_only_for_managed_jobs_not_superseded(session: Asyn
             _job("j-old-orch", "p1", **lost, role="coordinator"),
             _job("j-new-orch", "p1", role="coordinator"),
             _job("j-lone-orch", "p2", **lost, role="coordinator"),
+            _job("j-recipe", **lost),
         ]
+    )
+    await session.flush()
+    session.add(RecipeDefinitionRow(id="def", definition_json="{}", version=1, created_at=NOW, updated_at=NOW))
+    await session.flush()
+    session.add(
+        RecipeRevisionRow(
+            id="rev",
+            definition_id="def",
+            revision=1,
+            definition_json="{}",
+            blocks_json="[]",
+            checksum="0" * 64,
+            published_at=NOW,
+        )
+    )
+    await session.flush()
+    session.add(
+        RecipeRunRow(
+            id="run",
+            job_id="j-recipe",
+            start_request_key="k",
+            revision_id="rev",
+            snapshot_json="{}",
+            snapshot_checksum="0" * 64,
+            inputs_json="{}",
+            state="failed",
+            created_at=NOW,
+            updated_at=NOW,
+        )
     )
     await session.flush()
 
@@ -249,4 +288,5 @@ async def test_resume_offered_only_for_managed_jobs_not_superseded(session: Asyn
         "job:j-cli": False,
         "job:j-old-orch": False,
         "job:j-lone-orch": True,
+        "job:j-recipe": False,
     }

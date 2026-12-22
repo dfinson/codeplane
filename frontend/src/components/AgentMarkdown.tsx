@@ -30,12 +30,14 @@ function rehypeHideAbsolutePaths(worktreeRoot: string | null | undefined) {
       const el = node as HastElement;
       if (el.tagName === "pre") return;
       if (el.tagName === "code") {
-        const only = el.children.length === 1 && el.children[0].type === "text" ? (el.children[0] as HastText) : null;
+        const first = el.children.length === 1 ? el.children[0] : undefined;
+        const only = first?.type === "text" ? (first as HastText) : null;
         if (!only) return;
         const segments = splitAbsolutePaths(only.value.trim(), worktreeRoot);
-        if (segments.length === 1 && segments[0].raw) {
-          only.value = segments[0].text;
-          el.properties = { ...el.properties, title: segments[0].raw, dataRawPath: "" };
+        const lone = segments.length === 1 ? segments[0] : undefined;
+        if (lone?.raw) {
+          only.value = lone.text;
+          el.properties = { ...el.properties, title: lone.raw, dataRawPath: "" };
         }
         return;
       }

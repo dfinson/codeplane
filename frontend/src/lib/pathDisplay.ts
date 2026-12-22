@@ -158,7 +158,8 @@ export function splitAbsolutePaths(text: string, worktreeRoot?: string | null): 
   // Private-use code points mark where each shortened path sits in the rewritten text.
   for (const part of marked.split(/(\uE000\d+\uE001)/)) {
     const ref = /^\uE000(\d+)\uE001$/.exec(part);
-    if (ref) segments.push(found[Number(ref[1])]);
+    const hit = ref ? found[Number(ref[1])] : undefined;
+    if (hit) segments.push(hit);
     else if (part) segments.push({ text: part });
   }
   return segments;

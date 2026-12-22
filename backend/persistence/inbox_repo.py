@@ -6,9 +6,9 @@ import json
 from typing import TYPE_CHECKING, Any
 
 import structlog
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, exists, or_, select
 
-from backend.models.db import DecisionRow, JobRow, ProjectRow, TrackerOperationRow
+from backend.models.db import DecisionRow, JobRow, ProjectRow, RecipeRunRow, TrackerOperationRow
 from backend.models.domain import (
     RESTART_INTERRUPTION_REASONS,
     PullRequestChecks,
@@ -123,8 +123,10 @@ class InboxRepository(BaseRepository):
         ]
 
     async def _failed(self, project_id: str | None) -> list[InboxItem]:
+        # Recipe-run jobs continue through their run admission, so resume_job refuses them.
+        in_recipe = exists(select(RecipeRunRow.id).where(RecipeRunRow.job_id == JobRow.id)).label("in_recipe")
         query = (
-            select(JobRow, ProjectRow.name)
+            select(JobRow, ProjectRow.name, in_recipe)
             .outerjoin(ProjectRow, ProjectRow.id == JobRow.project_id)
             .where(JobRow.state == "failed", JobRow.archived_at.is_(None))
             .order_by(JobRow.updated_at)
@@ -141,7 +143,7 @@ class InboxRepository(BaseRepository):
             ).scalars()
         )
         items: list[InboxItem] = []
-        for job, project_name in await self._rows(_scoped(query, project_id), "failed"):
+        for job, project_name, recipe_owned in await self._rows(_scoped(query, project_id), "failed"):
             reason = job.failure_reason or ""
             interrupted = reason in RESTART_INTERRUPTION_REASONS
             superseded = job.role == "coordinator" and job.project_id in orchestrated_projects
@@ -155,7 +157,10 @@ class InboxRepository(BaseRepository):
                     project_name=project_name,
                     title=f"{'Interrupted' if interrupted else 'Failed'}: {job.title or job.id}",
                     detail=present_failure_reason(reason) or None,
-                    resumable=job.source == "managed" and not job.observation_only and not superseded,
+                    resumable=job.source == "managed"
+                    and not job.observation_only
+                    and not superseded
+                    and not recipe_owned,
                     from_coordinator=job.role == "coordinator",
                     created_at=job.updated_at,
                 )
