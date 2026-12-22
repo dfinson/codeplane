@@ -546,18 +546,39 @@ class TestPlanEdits:
 
 class TestFinalize:
     @pytest.mark.asyncio
-    async def test_unstarted_sections_are_skipped_even_on_success(
+    async def test_unstarted_sections_are_skipped_once_turns_were_classified(
         self, manager: PlanManager, job_state: dict[str, TrailJobState]
     ) -> None:
         steps = [
             PlanStep(plan_step_id="ps-1", label="A", status="active", order=0),
             PlanStep(plan_step_id="ps-2", label="B", status="pending", order=1),
         ]
-        job_state["j1"] = _state(plan_steps=steps, active_idx=0)
+        job_state["j1"] = _state(plan_steps=steps, active_idx=0, plan_classified=True)
 
         await manager.finalize("j1", succeeded=True)
 
         assert [s.status for s in steps] == ["done", "skipped"]
+
+    @pytest.mark.asyncio
+    async def test_unclassified_plan_completes_on_success_and_stays_visible_on_failure(
+        self, manager: PlanManager, job_state: dict[str, TrailJobState]
+    ) -> None:
+        done = [
+            PlanStep(plan_step_id="ps-1", label="A", status="active", order=0),
+            PlanStep(plan_step_id="ps-2", label="B", status="pending", order=1),
+        ]
+        failed = [
+            PlanStep(plan_step_id="ps-3", label="A", status="active", order=0),
+            PlanStep(plan_step_id="ps-4", label="B", status="pending", order=1),
+        ]
+        job_state["j1"] = _state(plan_steps=done, active_idx=0)
+        job_state["j2"] = _state(plan_steps=failed, active_idx=0)
+
+        await manager.finalize("j1", succeeded=True)
+        await manager.finalize("j2", succeeded=False)
+
+        assert [s.status for s in done] == ["done", "done"]
+        assert [s.status for s in failed] == ["failed", "pending"]
 
 
 # ---------------------------------------------------------------------------

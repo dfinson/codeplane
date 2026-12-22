@@ -203,6 +203,8 @@ class TrailJobState:
     activities: list[Activity] = field(default_factory=list)
     activity_steps: list[ActivityStep] = field(default_factory=list)
     last_classified_plan_item: str = ""
+    # True once the sidecar has filed at least one turn under the plan.
+    plan_classified: bool = False
 
     # Sidecar session circuit breaker
     sidecar_consecutive_failures: int = 0
@@ -227,6 +229,7 @@ class TrailJobState:
             "tool_call_count": self.tool_call_count,
             "last_classified_plan_item": self.last_classified_plan_item,
             "sidecar_consecutive_failures": self.sidecar_consecutive_failures,
+            "plan_classified": self.plan_classified,
             "plan_steps": [
                 {
                     "plan_step_id": s.plan_step_id,
@@ -280,6 +283,7 @@ class TrailJobState:
         state.tool_call_count = data.get("tool_call_count", 0)
         state.last_classified_plan_item = data.get("last_classified_plan_item", "")
         state.sidecar_consecutive_failures = data.get("sidecar_consecutive_failures", 0)
+        state.plan_classified = data.get("plan_classified", False)
         state.plan_steps = [
             PlanStep(
                 plan_step_id=s["plan_step_id"],

@@ -67,23 +67,29 @@ function fromPlan(planSteps: PlanStep[], activities: ActivityTimelineActivity[],
   const fallbackId =
     ordered.find((s) => s.status === "active")?.planStepId ?? ordered[0]?.planStepId ?? ordered[0]?.label;
   let previousId: string | undefined;
+  let classified = false;
   for (const activity of activities) {
     for (const turn of activity.steps) {
       const own = turn.planItemId ?? activity.planItemId ?? undefined;
-      const id = own && byId.has(own) ? own : previousId ?? fallbackId;
+      const filed = !!own && byId.has(own);
+      classified ||= filed;
+      const id = filed ? own : previousId ?? fallbackId;
       if (!id) continue;
       byId.get(id)?.push(turn);
       previousId = id;
     }
   }
 
-  const finished = !!jobState && (SUCCEEDED_STATES.has(jobState) || STOPPED_STATES.has(jobState));
+  const succeeded = !!jobState && SUCCEEDED_STATES.has(jobState);
+  const finished = succeeded || (!!jobState && STOPPED_STATES.has(jobState));
   const sections = ordered.map((step) => {
     const id = step.planStepId ?? step.label;
     const turns = byId.get(id) ?? [];
-    // A finished job's sections that saw work count as done; ones that never
-    // started drop out, matching how the server finalizes the plan.
-    const status = finished && step.status === "pending" && turns.length > 0 ? "done" : step.status;
+    // A finished job's sections that saw work count as done. When no turn was
+    // ever filed against the plan there is no evidence of what was skipped, so
+    // a successful job keeps its whole plan as done.
+    const ran = turns.length > 0 || (succeeded && !classified);
+    const status = finished && step.status === "pending" && ran ? "done" : step.status;
     return {
       id,
       label: step.label,

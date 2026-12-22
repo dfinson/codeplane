@@ -45,11 +45,20 @@ describe("buildProgressToc", () => {
   });
 
   it("settles a finished job: active takes the outcome, unstarted sections drop out", () => {
-    const review = buildProgressToc(plan, [], "review");
+    const filed = [activity([turn("t1", "Open parser", "p1")])];
+    const review = buildProgressToc(plan, filed, "review");
     expect(review.sections.map((s) => s.status)).toEqual(["done", "done"]);
     expect([review.done, review.total]).toEqual([2, 2]);
-    const failed = buildProgressToc(plan, [], "failed");
+    const failed = buildProgressToc(plan, filed, "failed");
     expect(failed.sections.map((s) => s.status)).toEqual(["done", "failed"]);
+  });
+
+  it("keeps a successful job's whole plan when no turn was ever filed against it", () => {
+    const unfiled = [activity([turn("t1", "Open parser"), turn("t2", "Edit parser")])];
+    const review = buildProgressToc(plan, unfiled, "review");
+    expect(review.sections.map((s) => s.status)).toEqual(["done", "done", "done"]);
+    expect([review.done, review.total]).toEqual([3, 3]);
+    expect(buildProgressToc(plan, unfiled, "failed").sections.map((s) => s.status)).toEqual(["done", "failed"]);
   });
 
   it("counts a pending section that received turns as done once the job finishes", () => {

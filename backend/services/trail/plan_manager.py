@@ -237,6 +237,7 @@ class PlanManager:
                 if steps[candidate].status != "skipped" or candidate == active_idx:
                     target_idx = candidate
             state.sidecar_consecutive_failures = 0
+            state.plan_classified = True
         except (OSError, ValueError, KeyError):
             state.sidecar_consecutive_failures += 1
             log.warning("turn_classification_failed", job_id=job_id, exc_info=True)
@@ -533,13 +534,16 @@ class PlanManager:
             return
 
         now = datetime.now(UTC)
+        # Without a single classified turn there is no evidence of which
+        # sections ran, so a pending section is not proof that it was skipped.
+        evidence = state.plan_classified or state.native_plan_active
         for ps in steps:
-            if ps.status == "active":
+            if ps.status == "active" or (ps.status == "pending" and succeeded and not evidence):
                 ps.status = "done" if succeeded else "failed"
                 if ps.status == "done":
                     ps.completed_at = now
                 await self._emit_plan_step(job_id, ps)
-            elif ps.status == "pending":
+            elif ps.status == "pending" and evidence:
                 # Sections that never started did not happen; they drop out of
                 # the table of contents instead of being reported as finished.
                 ps.status = "skipped"
