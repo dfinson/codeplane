@@ -886,6 +886,15 @@ class TestCreationPhasePreservation:
 
 
 class TestStartCoordinator:
+    @pytest.fixture(autouse=True)
+    def _agents_installed(self):
+        # Profile availability depends on host agent files; these tests exercise coordinator logic only.
+        with patch(
+            "backend.services.profiles.profile_service.agent_file",
+            side_effect=lambda sdk, name: Path(f"/agents/{name}.agent.md"),
+        ):
+            yield
+
     @staticmethod
     async def _foreman(session):
         from backend.persistence.execution_profile_repo import ExecutionProfileRepository

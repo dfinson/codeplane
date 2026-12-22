@@ -299,7 +299,7 @@ async def test_native_peer_rejection_is_distinct_from_uncertain_transport(routed
 
 async def test_stalled_peer_enqueue_expires_and_releases_both_execution_fences(routed_peers, monkeypatch):
     source_job, target_job, runtime, adapter, source, target, service = routed_peers
-    monkeypatch.setattr("backend.services.runtime.service._PEER_SEND_TIMEOUT_SECONDS", 0.25)
+    monkeypatch.setattr("backend.services.runtime.service._PEER_SEND_TIMEOUT_SECONDS", 2.0)
     enqueued = asyncio.Event()
 
     async def stalled_send(*args, **kwargs):
