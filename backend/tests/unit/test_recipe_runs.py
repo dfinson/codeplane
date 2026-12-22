@@ -161,6 +161,17 @@ def test_command_arguments_preserve_exact_values_without_shell_interpolation():
         resolve_command_arguments(runner, inputs)
 
 
+def test_human_result_retained_before_the_decisions_rename_still_reads():
+    stored = RecipeHumanResult(decision_id="d1", decision="approved", input_checksum="x").model_dump()
+    stored["approval_id"] = stored.pop("decision_id")
+
+    result = RecipeAttemptResult.model_validate(
+        {"outcome": "approved", "evidence": stored, "reason": None, "completed_at": datetime.now(UTC)}
+    )
+
+    assert result.evidence == RecipeHumanResult(decision_id="d1", decision="approved", input_checksum="x")
+
+
 async def test_cancellation_before_claim_prevents_dispatch_identity(sessions):
     run = await create_run(sessions, RecipeDefinition(name="Cancel", entry_steps=["work"], steps=[agent("work")]))
     async with sessions() as session:

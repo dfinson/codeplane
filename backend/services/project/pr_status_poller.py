@@ -27,7 +27,7 @@ MAX_BACKOFF_CYCLES = 32
 
 
 class PRStatusPoller:
-    """Refresh open PR state each cycle, with bounded concurrency and per-job backoff.
+    """Refresh unmerged PR state each cycle, with bounded concurrency and per-job backoff.
 
     Jobs whose platform cannot report PR status are skipped for the life of the
     process. Jobs whose status read fails are retried after 1, 2, 4 ... cycles,
@@ -72,7 +72,7 @@ class PRStatusPoller:
             await asyncio.sleep(self._interval)
 
     async def poll_once(self) -> int:
-        """Refresh every due open PR once; returns how many changed."""
+        """Refresh every due unmerged PR once; returns how many changed."""
         async with self._session_factory() as session:
             targets = await PRStatusRepository(session).targets()
         self._forget_finished({t.job_id for t in targets})
@@ -126,13 +126,16 @@ class PRStatusPoller:
         if unchanged:
             return 0
         async with serialized_write(self._session_factory) as session:
-            await PRStatusRepository(session).record(
+            recorded = await PRStatusRepository(session).record(
                 target.job_id,
+                pr_url=target.pr_url,
                 state=status.state,
                 checks=status.checks,
                 review_decision=status.review_decision,
                 checked_at=datetime.now(UTC),
             )
+        if not recorded:
+            return 0
         await self._event_bus.publish(
             new_event(
                 session_id=target.job_id,

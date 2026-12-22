@@ -1746,6 +1746,18 @@ class TestCreateSession:
         assert len(adapter._clients) == 0
         assert len(adapter._queues) == 0
 
+    async def test_missing_agent_fails_before_allocating_session_state(self, adapter: ClaudeAdapter) -> None:
+        with (
+            patch("backend.services.profiles.agents.agent_instructions", return_value=None),
+            patch("backend.services.claude_adapter._adapter.tempfile.mkstemp") as mkstemp,
+            pytest.raises(RuntimeError, match="not installed for Claude"),
+        ):
+            await adapter.create_session(_make_config(agent="reviewer"))
+
+        mkstemp.assert_not_called()
+        assert not adapter._queues and not adapter._session_to_job
+        assert not adapter._stderr_files and not adapter._stderr_file_objects
+
 
 # ---------------------------------------------------------------------------
 # Tests: tool result telemetry with job_id

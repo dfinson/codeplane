@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from sqlalchemy import select, update
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from backend.models.db import ExecutionProfileRevisionRow, ExecutionProfileRow
@@ -122,9 +122,13 @@ class ExecutionProfileRepository(BaseRepository):
         await self._session.flush()
 
     async def rename(self, profile_id: str, name: str, now: datetime) -> None:
-        await self._session.execute(
-            update(ExecutionProfileRow).where(ExecutionProfileRow.id == profile_id).values(name=name, updated_at=now)
-        )
+        # A tracked mutation, not a bulk UPDATE: the request session commits only after an ORM flush.
+        row = await self._session.get(ExecutionProfileRow, profile_id)
+        if row is None:
+            raise KeyError(profile_id)
+        row.name = name
+        row.updated_at = now
+        await self._session.flush()
 
     async def in_use(self, profile_id: str) -> bool:
         from backend.models.db import JobRow

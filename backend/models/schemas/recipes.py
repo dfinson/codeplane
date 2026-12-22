@@ -6,9 +6,9 @@ Recipe nodes are not transcript turns or independently managed TaskLinks.
 from __future__ import annotations
 
 from datetime import datetime  # noqa: TC003
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import ConfigDict, Field, JsonValue
+from pydantic import ConfigDict, Field, JsonValue, model_validator
 
 from backend.models.schemas.base import CamelModel
 
@@ -336,6 +336,19 @@ class RecipeHumanResult(RecipeModel):
     decision_id: str | None
     decision: str | None
     input_checksum: str
+
+    @model_validator(mode="before")
+    @classmethod
+    def _accept_legacy_approval_id(cls, data: Any) -> Any:
+        """Read evidence retained before migration 0099 renamed approvals to decisions."""
+        if isinstance(data, dict):
+            for legacy in ("approval_id", "approvalId"):
+                if legacy in data:
+                    data = dict(data)
+                    legacy_value = data.pop(legacy)
+                    if "decision_id" not in data and "decisionId" not in data:
+                        data["decision_id"] = legacy_value
+        return data
 
 
 class RecipeGateProposal(RecipeModel):
