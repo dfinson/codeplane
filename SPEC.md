@@ -355,6 +355,25 @@ live epochs and tokens are recorded separately and may change on recovery.
 The trusted root catalog distinguishes implementations still available for old
 pins from the selected contract for new admission. Conflicts or unavailable
 pinned implementations require reconciliation rather than silent migration.
+An implementation is unavailable only when a versioned component id differs.
+The activity grouping id is excluded: grouping is a display projection, each
+turn summary records its `grouping_version`, and snapshots regroup older
+summaries from the transcript, so a grouping upgrade never blocks a Job.
+A rebuild that changes only source digests (any local code edit) keeps every
+versioned id, so recovery continues on the original pin and records one
+idempotent `execution.contract.rebuild_resumed` event naming the pinned and
+running contracts. Later fresh admissions pin the rebuilt contract. Server
+restarts therefore resume interrupted sessions automatically instead of
+failing them. A Job that an earlier startup could not continue is retried once
+on each later startup, so an upgrade that restores its implementation resumes
+it without user action. This includes a plan-mode Job whose plan review was
+lost by an earlier startup. Jobs needing manual recovery are not retried. A
+plan-mode Job that was awaiting plan approval when the server
+stopped resumes its planning session and presents a new plan review; the
+stale approval is retired rather than failing the Job. The preflight context
+scout runs only for a Job's first session. Resumed and recovered sessions
+already carry their context, so recovery never waits on a scout or raises
+scout tool approvals.
 
 Non-recipe creation records an internal admission declaration
 (`declare_initial_admission`) in the same transaction as the Job. The explicit `recipe_admission` creation flag suppresses

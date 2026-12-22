@@ -35,6 +35,26 @@ class ExecutionContract(BaseModel):
             raise ValueError("Implementation identities must be unique within a contract")
         return tuple(sorted(values, key=lambda value: value.id))
 
+    def implementation_identity(self) -> tuple[object, ...]:
+        """Versioned implementation identities, excluding source build fingerprints.
+
+        Activity grouping is a display projection: every turn summary records its
+        ``grouping_version`` and snapshots regroup older summaries from the
+        transcript, so a grouping upgrade never needs to block a Job.
+        """
+        return (
+            self.id,
+            self.policy.id,
+            self.parser.id,
+            self.title.id,
+            tuple(value.id for value in self.grammars),
+            tuple(value.id for value in self.mappings),
+        )
+
+    def same_implementation(self, other: ExecutionContract) -> bool:
+        """True when only build fingerprints differ, so a rebuild may continue the Job."""
+        return self == other or self.implementation_identity() == other.implementation_identity()
+
 
 class ExecutionContractPin(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")

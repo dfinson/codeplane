@@ -98,6 +98,20 @@ async def test_replay_restores_state_without_reannouncing() -> None:
 
 
 @pytest.mark.asyncio
+async def test_checkpoint_saved_before_file_titles_existed_still_restores() -> None:
+    projection = ActivityProjection(_RecordingBus())  # type: ignore[arg-type]
+    await projection.push(_event(EventKind.message_user, {"content": "Fix the flaky login test"}))
+    saved = projection.snapshot()
+    for entry in saved:
+        del entry["files"]
+
+    restored = ActivityProjection(_RecordingBus())  # type: ignore[arg-type]
+    restored.restore(saved)
+
+    assert [entry["files"] for entry in restored.snapshot()] == [{}]
+
+
+@pytest.mark.asyncio
 async def test_turn_titles_name_the_specific_work_without_absolute_paths() -> None:
     bus = _RecordingBus()
     projection = ActivityProjection(bus)  # type: ignore[arg-type]

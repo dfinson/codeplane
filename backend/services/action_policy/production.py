@@ -76,7 +76,8 @@ class StandaloneGovernance:
         await self._ledger._io(self._providers.initialize)
         available = {contract.id: contract}
         selected = await self._ledger._io(self._providers.selected, contract)
-        if available.get(selected.id) != selected:
+        current = available.get(selected.id)
+        if current is None or not current.same_implementation(selected):
             raise StateConflictError("Selected governance implementation is unavailable or changed")
 
         async def select_for_job(

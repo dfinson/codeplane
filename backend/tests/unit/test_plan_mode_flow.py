@@ -475,18 +475,52 @@ async def test_plan_mode_max_rejections_fails_job(
 
 
 @pytest.mark.asyncio
-async def test_plan_mode_recovery_fails_gracefully_when_awaiting_approval(
+async def test_plan_mode_recovery_re_presents_plan_when_awaiting_approval(
     runtime: RuntimeService,
     session_factory: async_sessionmaker[AsyncSession],
+    event_bus: EventBus,
+    decision_service: DecisionService,
 ) -> None:
-    """Recovery of a plan-mode job in waiting_for_approval should fail it cleanly."""
+    """A restart while a plan awaits approval resumes planning and asks for approval again."""
+    from backend.models.domain import DecisionKind
     from backend.services.runtime.resume import recover_active_job
 
     job = _make_plan_job(job_id="recover-plan-1")
     job.state = JobState.waiting_for_approval
+    job.sdk_session_id = "sdk-planning-1"
     await _create_db_job(session_factory, job)
+    stale = await decision_service.create_request(
+        job_id=job.id,
+        description="Agent proposed a 3-step plan.",
+        proposed_action="execute_plan",
+        requires_explicit_approval=True,
+        kind=DecisionKind.plan_review,
+    )
 
-    # Simulate server restart recovery
+    requested: list[SessionEvent] = []
+
+    async def _capture(e: SessionEvent) -> None:
+        if e.kind == EventKind.approval_requested:
+            requested.append(e)
+
+    event_bus.subscribe(_capture)
+
     recovered = await recover_active_job(runtime, job.id)
-    assert recovered.state == JobState.failed
-    assert "Server restarted" in (recovered.failure_reason or "")
+    assert recovered.state != JobState.failed
+
+    retired = await decision_service.get(stale.id)
+    assert retired is not None
+    assert retired.resolution == DecisionResolution.rejected
+
+    await _wait_for_state(session_factory, job.id, JobState.waiting_for_approval)
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + 10.0
+    while not requested:
+        assert loop.time() < deadline, "plan approval was not raised again"
+        await asyncio.sleep(0.05)
+    assert requested[0].payload["approval_id"] != stale.id
+    async with session_factory() as session:
+        final = await JobRepository(session).get(job.id)
+    assert final is not None
+    assert final.mode == JobMode.plan
+    assert final.failure_reason is None

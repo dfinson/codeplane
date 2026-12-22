@@ -30,6 +30,7 @@ from sqlalchemy.exc import DBAPIError, OperationalError
 from backend.config import build_session_config
 from backend.models.domain import (
     RESTART_MANUAL_RECOVERY_REASON,
+    RESTART_PLAN_APPROVAL_LOST_REASON,
     RESTART_RECOVERY_FAILED_REASON,
     TERMINAL_STATES,
     CurrentExecutionContext,
@@ -868,17 +869,16 @@ class RuntimeService:
                         self._handoffs[job.id] = restored_handoff
 
             # Plan mode: wrap the prompt for the planning session
-            if (
-                recipe_run is None
-                and job.mode == JobMode.plan
-                and override_prompt is None
-                and resume_sdk_session_id is None
-            ):
+            if recipe_run is None and job.mode == JobMode.plan:
                 from backend.services.runtime.plan_mode import build_planning_prompt
 
-                session_config = dataclass_replace(
-                    session_config, prompt=build_planning_prompt(job), session_kind="planning"
-                )
+                if override_prompt is None and resume_sdk_session_id is None:
+                    session_config = dataclass_replace(
+                        session_config, prompt=build_planning_prompt(job), session_kind="planning"
+                    )
+                else:
+                    # A resumed planning session is still planning, never implementation.
+                    session_config = dataclass_replace(session_config, session_kind="planning")
 
             # --- Wire action policy router (mandatory) ---
             # Must run BEFORE any sessions (preflight, sidecar, main) so that
@@ -896,8 +896,11 @@ class RuntimeService:
             async with self._recipe_runner_slots:
                 await self._activate_job_sidecars(job)
 
-            await self._emit_setup_progress(job.id, "exploring_codebase")
-            if recipe_run is None and self._preflight_curator is not None:
+            # The scout briefs a job's first session. Resumed and continued sessions already carry
+            # their context, and scouting again would delay restart recovery by minutes per job.
+            first_session = job.session_count <= 1 and session_config.resume_sdk_session_id is None
+            if recipe_run is None and self._preflight_curator is not None and first_session:
+                await self._emit_setup_progress(job.id, "exploring_codebase")
                 async with self._session_factory() as session:
                     before_scout = await JobRepository(session).get(job.id)
                 if before_scout and before_scout.state in TERMINAL_STATES:
@@ -3881,6 +3884,15 @@ class RuntimeService:
             preparing = await svc.list_all_jobs(state=JobState.preparing)
             preparing_jobs.extend(preparing)
 
+            # Jobs an earlier startup could not continue get another automatic attempt on every restart.
+            stranded_jobs = [
+                job
+                for job in await svc.list_all_jobs(state=JobState.failed)
+                if job.source == JobSource.managed
+                and job.archived_at is None
+                and job.failure_reason in {RESTART_RECOVERY_FAILED_REASON, RESTART_PLAN_APPROVAL_LOST_REASON}
+            ]
+
             profiles = ExecutionProfileService(ExecutionProfileRepository(session), self._config)
             manual_recovery: set[str] = set()
             unreadable_profiles: dict[str, str] = {}
@@ -3938,6 +3950,14 @@ class RuntimeService:
                 except Exception:
                     log.error("orphaned_job_recovery_failed", job_id=job.id, exc_info=True)
                     await self._fail_job(job.id, RESTART_RECOVERY_FAILED_REASON)
+
+        for job in stranded_jobs:
+            try:
+                await self.resume_job(job.id, _SERVER_RESTART_RECOVERY_INSTRUCTION)
+                log.info("stranded_job_resumed", job_id=job.id)
+            except Exception:
+                # resume_job restores the interrupted state, so the inbox still offers a manual resume.
+                log.warning("stranded_job_resume_failed", job_id=job.id, exc_info=True)
 
         await self._artifact_finalizer.recover_eligible()
 

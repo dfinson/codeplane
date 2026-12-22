@@ -534,6 +534,28 @@ async def test_scout_brief_reaches_primary_without_structural_service(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("continuation", ["sdk_resume", "later_session"])
+async def test_scout_only_briefs_a_jobs_first_session(
+    runtime: RuntimeService,
+    session_factory: async_sessionmaker[AsyncSession],
+    config: CPLConfig,
+    continuation: str,
+) -> None:
+    job = await _prepare_scout_job(runtime, session_factory, config)
+    curator = MagicMock(curate=AsyncMock())
+    runtime.set_preflight_curator(curator)
+    if continuation == "sdk_resume":
+        await runtime._start_job(job, override_prompt="Continue", resume_sdk_session_id="sdk-1")
+    else:
+        job.session_count = 2
+        await runtime._start_job(job, override_prompt="Continue")
+    await runtime._tasks[job.id]
+
+    curator.curate.assert_not_called()
+    runtime._run_job_guarded.assert_awaited_once()
+
+
+@pytest.mark.asyncio
 async def test_scout_missing_worktree_fails_visibly_without_repo_fallback(
     runtime: RuntimeService,
     session_factory: async_sessionmaker[AsyncSession],
@@ -1830,6 +1852,48 @@ class TestRecovery:
         assert row is not None and row.state == JobState.failed
         assert row.failure_reason == RESTART_RECOVERY_FAILED_REASON
         assert row.failure_reason in RESTART_INTERRUPTION_REASONS
+
+    async def test_recover_retries_jobs_an_earlier_startup_could_not_continue(
+        self,
+        runtime: RuntimeService,
+        session_factory: async_sessionmaker[AsyncSession],
+        config: CPLConfig,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        from backend.models.domain import (
+            RESTART_MANUAL_RECOVERY_REASON,
+            RESTART_PLAN_APPROVAL_LOST_REASON,
+            RESTART_RECOVERY_FAILED_REASON,
+        )
+
+        resumed: list[tuple[str, str | None]] = []
+
+        async def record(job_id: str, instruction: str | None = None) -> None:
+            resumed.append((job_id, instruction))
+            if job_id == "broken":
+                raise StateConflictError("still unavailable")
+
+        monkeypatch.setattr(runtime, "resume_job", record)
+        jobs = {
+            "stranded": RESTART_RECOVERY_FAILED_REASON,
+            "broken": RESTART_RECOVERY_FAILED_REASON,
+            "plan-lost": RESTART_PLAN_APPROVAL_LOST_REASON,
+            "manual": RESTART_MANUAL_RECOVERY_REASON,
+            "work-failed": "Tests failed",
+        }
+        for job_id, reason in jobs.items():
+            job = _make_job(job_id=job_id, repo=config.repos[0], state=JobState.failed)
+            job.failure_reason = reason
+            await _create_db_job(session_factory, job)
+        archived = _make_job(job_id="archived", repo=config.repos[0], state=JobState.failed)
+        archived.failure_reason = RESTART_RECOVERY_FAILED_REASON
+        archived.archived_at = datetime.now(UTC)
+        await _create_db_job(session_factory, archived)
+
+        await runtime.recover_on_startup()
+
+        assert sorted(job_id for job_id, _ in resumed) == ["broken", "plan-lost", "stranded"]
+        assert all(instruction and "server restarted" in instruction for _, instruction in resumed)
 
     async def test_recover_commits_running_state_before_publishing_resume_event(
         self,

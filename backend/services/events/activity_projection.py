@@ -242,7 +242,8 @@ class ActivityProjection:
                 if not (isinstance(value, list) and len(value) == 2 and isinstance(value[0], str)):
                     raise ValueError("Invalid activity turn checkpoint")
                 turns[str(turn_id)] = (value[0], int(value[1]))
-            files_raw = entry.get("files")
+            # Checkpoints written before per-turn file titles existed have no file state.
+            files_raw = entry.get("files", {})
             if not isinstance(files_raw, dict):
                 raise ValueError("Invalid activity file checkpoint")
             files: dict[str, tuple[str, int, list[str]]] = {}

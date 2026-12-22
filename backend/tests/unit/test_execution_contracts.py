@@ -52,6 +52,65 @@ async def test_restart_reuses_admission_pin_while_live_epoch_and_token_change(se
     assert all(event.payload["budget_id"] == "job-1" for event in handles)
 
 
+def _rebuilt(contract, digest="c"):
+    """The same versioned implementations, built from different source."""
+    component = contract.policy.model_copy(update={"sha256": digest * 64})
+    return contract.model_copy(
+        update={
+            "policy": component,
+            "parser": component,
+            "grouping": component,
+            "title": component,
+            "grammars": tuple(g.model_copy(update={"sha256": digest * 64}) for g in contract.grammars),
+        }
+    )
+
+
+async def test_rebuild_of_same_versions_resumes_original_pin_and_records_it_once(session_factory):
+    repository = ExecutionContractRepository(session_factory)
+    original = _contract("old")
+    pin = await ExecutionContracts(repository, available={"old": original}, selected_for_new="old").fresh(
+        "job-1", "run"
+    )
+    rebuilt = _rebuilt(original)
+    restarted = ExecutionContracts(repository, available={"old": rebuilt}, selected_for_new="old")
+    assert await restarted.recover("job-1", "run") == pin
+    assert await restarted.recover("job-1", "run") == pin
+    async with session_factory() as session:
+        events = [item.event for item in await EventRepository(session).list_after(0, job_id="job-1")]
+    rebuilds = [event for event in events if event.kind == "execution.contract.rebuild_resumed"]
+    assert len(rebuilds) == 1
+    assert rebuilds[0].payload["pinned"] == original.model_dump(mode="json")
+    assert rebuilds[0].payload["resumed_on"] == rebuilt.model_dump(mode="json")
+    continuation = await restarted.fresh("job-1", "next-run")
+    assert continuation.contract == rebuilt
+    assert await repository.previous_contract("job-1") == rebuilt
+
+
+async def test_rebuild_with_a_changed_version_still_requires_reconciliation(session_factory):
+    repository = ExecutionContractRepository(session_factory)
+    original = _contract("old")
+    await ExecutionContracts(repository, available={"old": original}, selected_for_new="old").fresh("job-1", "run")
+    renamed = _rebuilt(original).model_copy(update={"parser": ImplementationPin(id="test-old-v2", sha256="c" * 64)})
+    changed = ExecutionContracts(repository, available={"old": renamed}, selected_for_new="old")
+    with pytest.raises(StateConflictError, match="unavailable or changed"):
+        await changed.recover("job-1", "run")
+
+
+async def test_activity_grouping_upgrade_does_not_block_recovery(session_factory):
+    repository = ExecutionContractRepository(session_factory)
+    original = _contract("old")
+    pin = await ExecutionContracts(repository, available={"old": original}, selected_for_new="old").fresh(
+        "job-1", "run"
+    )
+    regrouped = _rebuilt(original).model_copy(
+        update={"grouping": ImplementationPin(id="test-segments-v4", sha256="c" * 64)}
+    )
+    upgraded = ExecutionContracts(repository, available={"old": regrouped}, selected_for_new="old")
+    assert await upgraded.recover("job-1", "run") == pin
+    assert (await upgraded.fresh("job-1", "next-run")).contract == regrouped
+
+
 async def test_missing_recovery_never_mints_pin_and_new_continuation_retains_job_budget(session_factory):
     repository = ExecutionContractRepository(session_factory)
     old, new = _contract("old"), _contract("new")

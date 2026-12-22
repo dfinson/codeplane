@@ -43,7 +43,8 @@ class GovernanceProviderRepository:
     def _prior_contract(app: sqlite3.Connection, job_id: str) -> ExecutionContract | None:
         pins = []
         for event in app.execute(
-            "SELECT event_id,payload,event_metadata FROM events WHERE job_id=? AND kind='execution.contract.pinned'",
+            "SELECT event_id,payload,event_metadata FROM events"
+            " WHERE job_id=? AND kind='execution.contract.pinned' ORDER BY id",
             (job_id,),
         ):
             metadata = json.loads(event["event_metadata"])
@@ -61,9 +62,9 @@ class GovernanceProviderRepository:
             ):
                 raise StateConflictError("Existing Job pin ownership requires reconciliation")
             pins.append(pin.contract)
-        if pins and any(pin != pins[0] for pin in pins):
+        if pins and any(not pin.same_implementation(pins[0]) for pin in pins):
             raise StateConflictError("Existing Job has conflicting implementation pins")
-        return pins[0] if pins else None
+        return pins[-1] if pins else None
 
     def for_job(
         self,
@@ -84,8 +85,15 @@ class GovernanceProviderRepository:
                 raise StateConflictError("New governance admission is blocked for provider transition")
             if retained is not None:
                 contract = ExecutionContract.model_validate_json(retained[0])
-                if prior is not None and contract != prior:
+                if prior is not None and not contract.same_implementation(prior):
                     raise StateConflictError("An existing Job cannot change its registered governance provider")
+                if prior is not None and contract != prior and persist:
+                    # Same provider and versions, newer build: keep the registration on the build in use.
+                    connection.execute(
+                        "UPDATE cp_provider_jobs SET contract_json=? WHERE job_id=?",
+                        (prior.model_dump_json(), job_id),
+                    )
+                    contract = prior
             elif prior is not None:
                 contract = prior
             else:
@@ -146,7 +154,9 @@ class GovernanceProviderRepository:
                 ).fetchone()
                 prior = self._prior_contract(app, job["id"])
                 if retained is not None:
-                    if prior is not None and ExecutionContract.model_validate_json(retained[0]) != prior:
+                    if prior is not None and not ExecutionContract.model_validate_json(retained[0]).same_implementation(
+                        prior
+                    ):
                         raise StateConflictError("Registered Job and existing implementation pins disagree")
                     continue
                 preserved = prior or previous_contract

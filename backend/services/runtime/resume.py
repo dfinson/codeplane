@@ -18,7 +18,6 @@ from typing import TYPE_CHECKING
 import structlog
 
 from backend.models.domain import (
-    RESTART_PLAN_APPROVAL_LOST_REASON,
     TERMINAL_STATES,
     GitMergeOutcome,
     Job,
@@ -35,6 +34,7 @@ from backend.persistence.execution_admission_repo import ExecutionAdmissionRepos
 from backend.persistence.job_repo import JobRepository
 from backend.services.profiles.profile_service import inherited_profile
 from backend.services.runtime.handoff import PendingHandoff
+from backend.services.runtime.plan_mode import build_planning_prompt
 
 if TYPE_CHECKING:
     from backend.models.domain import SessionConfig
@@ -57,6 +57,11 @@ _PLAN_IMPLEMENTING_RECOVERY_INSTRUCTION = (
     "You were executing an approved plan. Resume implementation from where you left off — "
     "check the worktree for completed work and continue with the remaining plan items. "
     "Do not re-plan or start over."
+)
+
+_PLAN_REVIEW_RECOVERY_INSTRUCTION = (
+    "The CodePlane server restarted while your plan was waiting for operator approval. "
+    "The operator has not approved it yet. Submit the plan again so it can be reviewed."
 )
 
 _DEFAULT_RESUME_INSTRUCTION = "Continue the current task from where you left off and finish it."
@@ -178,24 +183,17 @@ async def recover_active_job(
         if job.state not in (JobState.running, JobState.waiting_for_approval):
             raise StateConflictError(f"Job {job_id} is not active and cannot be recovered (current: {job.state}).")
 
-        # Plan-mode jobs in waiting_for_approval were mid-approval when the server
-        # crashed. The in-memory plan context is lost and we cannot reconstruct the
-        # approval gate listener. Fail gracefully instead of silently corrupting state.
+        # A plan awaiting approval lost the in-memory gate that would start
+        # implementation. Retire the stale request and resume the planning session
+        # so it re-presents its plan and the approval is raised again.
         if job.mode == JobMode.plan and job.state == JobState.waiting_for_approval:
-            log.warning("plan_mode.approval_lost_on_restart", job_id=job_id)
-            now = datetime.now(UTC)
-            await job_repo.update_state(
-                job_id,
-                new_state=JobState.failed,
-                updated_at=now,
-                completed_at=now,
-                failure_reason=RESTART_PLAN_APPROVAL_LOST_REASON,
-            )
-            await session.commit()
-            reloaded = await job_repo.get(job_id)
-            if reloaded is None:
-                raise JobNotFoundError(f"Job {job_id} not found after marking failed")
-            return reloaded
+            log.info("plan_mode.approval_re_presented_after_restart", job_id=job_id)
+            if host._decision_service is not None:
+                await host._decision_service.retire_execution_requests(
+                    job_id, "Superseded by plan re-presentation after server restart"
+                )
+            if instruction == _SERVER_RESTART_RECOVERY_INSTRUCTION:
+                instruction = f"{_PLAN_REVIEW_RECOVERY_INSTRUCTION}\n\n{build_planning_prompt(job)}"
 
         snapshot = RecoverySnapshot(
             state=job.state,

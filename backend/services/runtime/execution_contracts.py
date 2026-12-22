@@ -32,17 +32,20 @@ class ExecutionContracts:
         self._selected = selected_for_new
         self._select_for_job = select_for_job
 
-    def require_available(self, pin: ExecutionContractPin) -> None:
-        if self._available.get(pin.contract.id) != pin.contract:
+    def _current(self, contract: ExecutionContract) -> ExecutionContract:
+        """The available build of a pinned implementation; version changes still need reconciliation."""
+        current = self._available.get(contract.id)
+        if current is None or not current.same_implementation(contract):
             raise StateConflictError(
                 "Pinned implementation is unavailable or changed; explicit reconciliation is required"
             )
+        return current
+
+    def require_available(self, pin: ExecutionContractPin) -> None:
+        self._current(pin.contract)
 
     def _require_policy(self, contract: ExecutionContract, required_policy: str | None) -> None:
-        if self._available.get(contract.id) != contract:
-            raise StateConflictError(
-                "Pinned implementation is unavailable or changed; explicit reconciliation is required"
-            )
+        self._current(contract)
         if required_policy is not None and contract.policy.id != required_policy:
             raise StateConflictError(
                 f"Execution kind requires {required_policy}; the selected Job provider is incompatible"
@@ -72,8 +75,10 @@ class ExecutionContracts:
             selected = await self._select_for_job(
                 job_id, await self._repository.previous_contract(job_id), required_policy, True
             )
-            if self._available.get(selected.id) != selected:
+            current = self._available.get(selected.id)
+            if current is None or not current.same_implementation(selected):
                 raise StateConflictError("The Job's retained implementation requires explicit reconciliation")
+            selected = current.model_copy(deep=True)
         self._require_policy(selected, required_policy)
         pin = ExecutionContractPin(
             job_id=job_id,
@@ -86,12 +91,19 @@ class ExecutionContracts:
     async def recover(
         self, job_id: str, admission_id: str, *, required_policy: str | None = None
     ) -> ExecutionContractPin | None:
-        """Missing provenance stays unrecorded; recovery never creates or upgrades a pin."""
+        """Missing provenance stays unrecorded; recovery never creates or replaces a pin.
+
+        A rebuild of the same versioned implementations continues under the original
+        pin and records which build resumed it.
+        """
         pin = await self._repository.get(job_id, admission_id)
         if pin is not None:
             self._require_policy(pin.contract, required_policy)
             if self._select_for_job is not None:
                 await self._select_for_job(job_id, pin.contract, required_policy, True)
+            current = self._current(pin.contract)
+            if current != pin.contract:
+                await self._repository.record_rebuild(pin, current)
         return pin
 
     async def bind_handle(
