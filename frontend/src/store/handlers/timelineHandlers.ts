@@ -3,6 +3,7 @@
  */
 
 import type { PlanStep, ActivityTimelineActivity, ActivityTimelineStep } from "../types";
+import { PLAN_STEP_STATUSES } from "../types";
 import type { SSEHandler, AppState } from "./types";
 
 // ---------------------------------------------------------------------------
@@ -67,9 +68,8 @@ export function handlePlanStepUpdated(state: AppState, payload: Record<string, u
   const planStepId = payload.planStepId as string;
   const label = payload.label as string;
   if (!jobId || !planStepId || !label) return null;
-  const validStatuses = ["done", "active", "pending", "skipped"] as const;
   const rawStatus = payload.status as string;
-  const status: PlanStep["status"] = (validStatuses as readonly string[]).includes(rawStatus)
+  const status: PlanStep["status"] = (PLAN_STEP_STATUSES as readonly string[]).includes(rawStatus)
     ? (rawStatus as PlanStep["status"])
     : "pending";
   const summary = payload.summary as string | undefined;
@@ -84,6 +84,7 @@ export function handlePlanStepUpdated(state: AppState, payload: Record<string, u
     planStepId,
     label,
     status,
+    order,
     summary,
     toolCount,
     filesWritten,
@@ -92,7 +93,6 @@ export function handlePlanStepUpdated(state: AppState, payload: Record<string, u
 
   let newPlan: PlanStep[];
   if (idx >= 0) {
-    // Update existing step in place
     newPlan = [...existing];
     newPlan[idx] = updated;
   } else if (order === 0 && existing.length > 0) {
@@ -102,6 +102,11 @@ export function handlePlanStepUpdated(state: AppState, payload: Record<string, u
   } else {
     newPlan = [...existing, updated];
   }
+  // Sections can be inserted mid-run, so keep the list in plan order.
+  newPlan = newPlan
+    .map((s, i) => ({ s, i }))
+    .sort((a, b) => (a.s.order ?? a.i) - (b.s.order ?? b.i) || a.i - b.i)
+    .map(({ s }) => s);
   return {
     plans: { ...state.plans, [jobId]: newPlan },
   };

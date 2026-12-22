@@ -19,6 +19,8 @@ from backend.services.trail.models import (
     make_plan_step_id,
 )
 from backend.services.trail.prompts import (
+    CLASSIFY_EDIT_RULES,
+    CLASSIFY_NO_EDIT_RULES,
     CLASSIFY_PROMPT,
     INFER_PLAN_PROMPT,
     strip_code_fences,
@@ -33,6 +35,9 @@ from backend.models.domain import SIDECAR_PLANNER
 log = structlog.get_logger()
 
 _MAX_PLAN_ITEMS = 30
+# Structural edits to an inferred plan are allowed at most once per this many
+# classified turns, so the table of contents settles instead of churning.
+_MIN_BEATS_BETWEEN_PLAN_EDITS = 3
 
 
 class PlanManager:
@@ -187,6 +192,9 @@ class PlanManager:
             return None
 
         active_idx = max(0, min(state.active_idx, len(steps) - 1))
+        # The turn's transcript entries were stamped with the active step when
+        # they streamed, so any other final home needs a reassignment event.
+        stamped_step_id = steps[active_idx].plan_step_id
 
         plan_block = "\n".join(
             f"  {i + 1}. [{s.status}] {s.label}" + (f" -- {s.summary}" if s.summary else "")
@@ -200,11 +208,13 @@ class PlanManager:
             agent_msg=agent_msg or "(no message)",
             tools=tools or "(none)",
             intents=intents or "(none)",
+            edit_rules=CLASSIFY_NO_EDIT_RULES if state.native_plan_active else CLASSIFY_EDIT_RULES,
         )
 
         summary = ""
         new_status = "active"
         updated_label: str | None = None
+        edit: Any = None
         target_idx = active_idx
         try:
             raw = await sidecar.complete(prompt)
@@ -215,8 +225,11 @@ class PlanManager:
             if new_status not in ("active", "done"):
                 new_status = "active"
             ul = parsed.get("updated_label")
-            if isinstance(ul, str) and ul.strip():
+            # The agent's own plan wins: its labels and structure are never rewritten.
+            if isinstance(ul, str) and ul.strip() and not state.native_plan_active:
                 updated_label = ul.strip()
+            if not state.native_plan_active:
+                edit = parsed.get("edit")
 
             raw_assign = parsed.get("assign_to")
             if isinstance(raw_assign, int) and 1 <= raw_assign <= len(steps):
@@ -229,11 +242,17 @@ class PlanManager:
             log.warning("turn_classification_failed", job_id=job_id, exc_info=True)
 
         now = datetime.now(UTC)
+        state.beats_since_plan_edit += 1
+        if isinstance(edit, dict) and state.beats_since_plan_edit >= _MIN_BEATS_BETWEEN_PLAN_EDITS:
+            edited_target = await self._apply_plan_edit(job_id, state, steps, edit, target_idx)
+            if edited_target is not None:
+                target_idx = edited_target
+                state.beats_since_plan_edit = 0
+                active_idx = max(0, min(state.active_idx, len(steps) - 1))
         ps = steps[target_idx]
 
         # Emit reassignment if classifier moved turn to different plan item
-        stamped_step_id = steps[active_idx].plan_step_id
-        if target_idx != active_idx and turn_id and ps.plan_step_id != stamped_step_id:
+        if turn_id and ps.plan_step_id != stamped_step_id:
             await self._event_bus.publish(
                 new_event(
                     session_id=job_id,
@@ -246,6 +265,8 @@ class PlanManager:
                     },
                 )
             )
+        if turn_id and turn_id not in ps.turn_ids:
+            ps.turn_ids.append(turn_id)
 
         # Accumulate metrics
         ps.tool_count += tool_count
@@ -295,6 +316,99 @@ class PlanManager:
         await self._emit_card_headline(job_id, ps)
 
         return ps.plan_step_id
+
+    async def _apply_plan_edit(
+        self,
+        job_id: str,
+        state: TrailJobState,
+        steps: list[PlanStep],
+        edit: dict[str, Any],
+        target_idx: int,
+    ) -> int | None:
+        """Apply one sidecar-proposed structural edit to an inferred plan.
+
+        Returns the index this beat's work belongs to afterwards, or ``None``
+        when the edit is invalid and nothing changed.  Step ids never change,
+        so the frontend keeps every section's identity across edits.
+        """
+        op = edit.get("op")
+
+        def _idx(key: str) -> int | None:
+            raw = edit.get(key)
+            if isinstance(raw, int) and 1 <= raw <= len(steps) and steps[raw - 1].status != "skipped":
+                return raw - 1
+            return None
+
+        def _label() -> str | None:
+            raw = edit.get("label")
+            return raw.strip()[:120] if isinstance(raw, str) and raw.strip() else None
+
+        result: int | None = None
+        if op in ("insert", "split"):
+            label = _label()
+            anchor = target_idx if op == "insert" else _idx("index")
+            live = sum(1 for s in steps if s.status != "skipped")
+            if label is None or anchor is None or live >= _MAX_PLAN_ITEMS:
+                return None
+            pos = anchor + 1
+            steps.insert(pos, PlanStep(plan_step_id=make_plan_step_id(), label=label, status="pending", order=pos))
+            if state.active_idx >= pos:
+                state.active_idx += 1
+            await self._renumber(job_id, steps)
+            result = pos
+        elif op == "drop":
+            idx = _idx("index")
+            if idx is None or idx == target_idx or steps[idx].status != "pending" or steps[idx].turn_ids:
+                return None
+            steps[idx].status = "skipped"
+            await self._emit_plan_step(job_id, steps[idx])
+            result = target_idx
+        elif op == "merge":
+            src, dst = _idx("index"), _idx("into")
+            if src is None or dst is None or src == dst or steps[src].status == "done":
+                return None
+            source, dest = steps[src], steps[dst]
+            now = datetime.now(UTC)
+            for moved in source.turn_ids:
+                await self._event_bus.publish(
+                    new_event(
+                        session_id=job_id,
+                        timestamp=now,
+                        kind=EventKind.step_entries_reassigned,
+                        payload={
+                            "turn_id": moved,
+                            "old_step_id": source.plan_step_id,
+                            "new_step_id": dest.plan_step_id,
+                        },
+                    )
+                )
+                if moved not in dest.turn_ids:
+                    dest.turn_ids.append(moved)
+            dest.tool_count += source.tool_count
+            dest.duration_ms += source.duration_ms
+            dest.files_written.extend(f for f in source.files_written if f not in dest.files_written)
+            if source.status == "active" and dest.status != "active":
+                dest.status = "active"
+                dest.completed_at = None
+                dest.started_at = dest.started_at or source.started_at
+            source.turn_ids = []
+            source.status = "skipped"
+            await self._emit_plan_step(job_id, source)
+            await self._emit_plan_step(job_id, dest)
+            if state.active_idx == src:
+                state.active_idx = dst
+            result = dst if target_idx == src else target_idx
+        else:
+            return None
+
+        log.info("plan_toc_edit", job_id=job_id, op=op, edit=edit)
+        return result
+
+    async def _renumber(self, job_id: str, steps: list[PlanStep]) -> None:
+        for i, s in enumerate(steps):
+            if s.order != i:
+                s.order = i
+                await self._emit_plan_step(job_id, s)
 
     # ------------------------------------------------------------------
     # Native plan (manage_todo_list)
@@ -426,9 +540,9 @@ class PlanManager:
                     ps.completed_at = now
                 await self._emit_plan_step(job_id, ps)
             elif ps.status == "pending":
-                ps.status = "done" if succeeded else "skipped"
-                if ps.status == "done":
-                    ps.completed_at = now
+                # Sections that never started did not happen; they drop out of
+                # the table of contents instead of being reported as finished.
+                ps.status = "skipped"
                 await self._emit_plan_step(job_id, ps)
 
         if state.activities and state.activities[-1].status == "active":

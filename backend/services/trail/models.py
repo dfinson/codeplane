@@ -129,6 +129,7 @@ class PlanStep:
     start_sha: str | None = None
     end_sha: str | None = None
     native_id: str | None = None  # stable ID from agent's manage_todo_list
+    turn_ids: list[str] = field(default_factory=list)
 
     def to_event_payload(self) -> dict[str, Any]:
         return {
@@ -206,6 +207,8 @@ class TrailJobState:
     # Sidecar session circuit breaker
     sidecar_consecutive_failures: int = 0
     _inferring_plan: bool = False
+    # Beats since the sidecar last restructured an inferred plan; damps churn.
+    beats_since_plan_edit: int = 0
 
     def to_snapshot(self) -> dict[str, Any]:
         """Serialize transient state for persistence (§13.5)."""
@@ -237,6 +240,7 @@ class TrailJobState:
                     "start_sha": s.start_sha,
                     "end_sha": s.end_sha,
                     "native_id": s.native_id,
+                    "turn_ids": list(s.turn_ids),
                 }
                 for s in self.plan_steps
             ],
@@ -289,6 +293,7 @@ class TrailJobState:
                 start_sha=s.get("start_sha"),
                 end_sha=s.get("end_sha"),
                 native_id=s.get("native_id"),
+                turn_ids=s.get("turn_ids", []),
             )
             for s in data.get("plan_steps", [])
         ]

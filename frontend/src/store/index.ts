@@ -64,7 +64,6 @@ export {
   selectJobTimeline,
   selectJobPlan,
   selectActivityTimeline,
-  selectHoveredPlanItemId,
   selectSecondarySessions,
   selectContextHandoffs,
   selectOrchestrationEvents,
@@ -83,6 +82,7 @@ import type {
   ContextHandoff,
   OrchestrationEntry,
 } from "./types";
+import { PLAN_STEP_STATUSES } from "./types";
 
 function pickDefaultModelId(models: Array<{ value: string; isDefault: boolean }>): string | null {
   const flagged = models.find((m) => m.isDefault);
@@ -167,7 +167,8 @@ function planStepsFromSnapshot(steps: HydratedJobSnapshot["steps"]): PlanStep[] 
     .map((p) => ({
       planStepId: p.planStepId,
       label: p.label,
-      status: (["done", "active", "pending", "skipped"].includes(p.status) ? p.status as PlanStep["status"] : "pending"),
+      status: ((PLAN_STEP_STATUSES as readonly string[]).includes(p.status) ? p.status as PlanStep["status"] : "pending"),
+      order: p.order,
       summary: p.summary,
       toolCount: p.toolCount,
       filesWritten: p.filesWritten,
@@ -412,7 +413,6 @@ export const useStore = create<AppState>((set, get) => ({
   taskLinkVersions: {},
   connectionStatus: "reconnecting",
   reconnectAttempt: 0,
-  hoveredPlanItemId: null,
   policySettingsVersion: 0,
   jobHeartbeats: {},
 
@@ -790,7 +790,6 @@ export const useStore = create<AppState>((set, get) => ({
     }
   },
 
-  setHoveredPlanItemId: (id) => set({ hoveredPlanItemId: id }),
 
   setStory: (jobId, story) => set((state) => ({
     stories: { ...state.stories, [jobId]: story },

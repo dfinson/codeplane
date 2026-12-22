@@ -23,6 +23,7 @@ import { cn } from "../lib/utils";
 import type { StepFilter } from "./DiffViewer";
 import type { ReviewSubView } from "./review/ReviewSubTabs";
 import { ActivityPanel } from "./ActivityPanel";
+import { ProgressPeekBar } from "./ProgressPanel";
 import { ViewTabBar } from "./ViewTabBar";
 import type { ProjectResponse, TaskLinkResponse } from "../api/types";
 import { pathBasename } from "../lib/paths";
@@ -645,34 +646,37 @@ export function JobDetailScreen({ embeddedJobId }: JobDetailScreenProps = {}) {
           {/* Activity overlay — slides in from left (mobile only) */}
           {mobileActivityOpen && (
             <div className="md:hidden absolute inset-0 z-30 flex">
-              <div className="w-[85%] max-w-xs h-full bg-card border-r border-border shadow-xl animate-slide-left overflow-hidden">
-                <button
-                  onClick={() => setMobileActivityOpen(false)}
-                  className="flex items-center gap-2 px-4 py-2.5 w-full text-left border-b border-border hover:bg-accent/50 transition-colors"
-                >
-                  <PanelLeftClose size={13} className="text-muted-foreground shrink-0" />
-                  <span className="text-sm font-semibold text-muted-foreground">Activity</span>
-                </button>
-                <div className="flex-1 overflow-hidden" style={{ height: 'calc(100% - 41px)' }}>
-                  <ActivityTimeline
-                    jobId={jobId}
-                    jobState={job.state}
-                    onStepClick={(turnId) => {
-                      setMobileActivityOpen(false);
-                      setScrollToTurnId(turnId);
-                      setSelectedTurnId(turnId);
-                    }}
-                    selectedTurnId={selectedTurnId}
-                    searchActive={searchActive}
-                    visibleStepTurnId={visibleStepTurnId}
-                  />
-                </div>
+              <div className="w-[85%] max-w-xs h-full bg-card border-r border-border shadow-xl animate-slide-left overflow-hidden pt-1">
+                <ActivityTimeline
+                  jobId={jobId}
+                  jobState={job.state}
+                  touch
+                  onStepClick={(turnId) => {
+                    setMobileActivityOpen(false);
+                    setScrollToTurnId(turnId);
+                    setSelectedTurnId(turnId);
+                  }}
+                  selectedTurnId={selectedTurnId}
+                  searchActive={searchActive}
+                  visibleStepTurnId={visibleStepTurnId}
+                  headerLeading={
+                    <button
+                      onClick={() => setMobileActivityOpen(false)}
+                      aria-label="Close progress"
+                      className="p-1 -m-1 text-muted-foreground hover:text-foreground shrink-0"
+                    >
+                      <PanelLeftClose size={15} />
+                    </button>
+                  }
+                />
               </div>
               <div className="flex-1 bg-black/40" onClick={() => setMobileActivityOpen(false)} />
             </div>
           )}
           <div className="flex flex-col gap-4 flex-1 min-w-0">
-            <div className="h-[calc(100dvh-92px)] md:h-full min-h-[22rem]">
+            <div className="h-[calc(100dvh-92px)] md:h-full min-h-[22rem] flex flex-col">
+              <ProgressPeekBar jobId={jobId} jobState={job.state} onOpen={() => setMobileActivityOpen(true)} />
+              <div className="flex-1 min-h-0">
               <CuratedFeed
                 jobId={jobId}
                 sdk={job.sdk}
@@ -692,6 +696,7 @@ export function JobDetailScreen({ embeddedJobId }: JobDetailScreenProps = {}) {
                 scrollToTurnId={scrollToTurnId}
                 stepTurnIds={stepTurnIds}
               />
+              </div>
             </div>
           </div>
         </div>

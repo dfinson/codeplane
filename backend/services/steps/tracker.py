@@ -679,7 +679,7 @@ def hydrate_plan_steps(
             step_order.append(sid)
 
     result: list[dict[str, Any]] = []
-    for sid in step_order:
+    for sid in sorted(step_order, key=lambda s: (step_latest[s].get("order", 0), step_order.index(s))):
         p = step_latest[sid]
         if exclude_pending and p.get("status") == "pending":
             continue

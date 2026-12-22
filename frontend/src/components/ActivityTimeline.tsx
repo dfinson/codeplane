@@ -1,21 +1,15 @@
-import { useState, useEffect, useRef, useCallback } from "react";
-import { ChevronDown, ChevronRight, CheckCircle2, Loader2, Circle, ListTree, ChevronsDownUp, ChevronsUpDown } from "lucide-react";
-import { useStore, selectActivityTimeline, selectJobPlan, selectHoveredPlanItemId } from "../store";
-import type { ActivityTimelineActivity } from "../store";
-import { PlanPanel } from "./PlanPanel";
+import { useState, useEffect, useRef, useCallback, type ReactNode } from "react";
+import { ChevronDown, ChevronRight, CheckCircle2, Loader2, Circle, XCircle, ListTree, ListChecks, ChevronsDownUp, ChevronsUpDown } from "lucide-react";
 import { Tooltip } from "./ui/tooltip";
 import { cn } from "../lib/utils";
-import { activityHeading, distinctSteps } from "../lib/activityTimeline";
+import type { ProgressSection, ProgressSectionStatus } from "../lib/progressToc";
+import { ProgressBar, useProgressToc } from "./ProgressPanel";
 
-/** Terminal job states where the agent is no longer working. */
-const TERMINAL_STATES = new Set([
-  "review", "completed", "failed", "canceled", "archived",
-]);
-
-function ActivityStatusIcon({ status }: { status: string }) {
+function SectionStatusIcon({ status }: { status: ProgressSectionStatus }) {
   if (status === "done") return <CheckCircle2 size={14} className="text-emerald-400 shrink-0" />;
   if (status === "active") return <Loader2 size={14} className="text-blue-400 animate-spin shrink-0" />;
-  return <Circle size={14} className="text-muted-foreground/60 shrink-0" />;
+  if (status === "failed") return <XCircle size={14} className="text-red-400 shrink-0" />;
+  return <Circle size={14} className="text-muted-foreground/40 shrink-0" />;
 }
 
 function StepDot({ active }: { active: boolean }) {
@@ -104,31 +98,25 @@ function StepButton({
 }
 
 
-function ActivitySection({
-  activity,
-  isLast,
+function ProgressSectionRow({
+  section,
   selectedTurnId,
   visibleStepTurnId,
   onStepClick,
   searchActive,
-  highlightPlanItemId,
   expandSignal,
-  fallbackLabel,
+  touch,
 }: {
-  activity: ActivityTimelineActivity;
-  isLast: boolean;
+  section: ProgressSection;
   selectedTurnId: string | null;
   visibleStepTurnId?: string | null;
   onStepClick: (turnId: string) => void;
   searchActive?: boolean;
-  highlightPlanItemId?: string | null;
   expandSignal: { gen: number; expand: boolean };
-  /** Heading for work no operator request or agent plan has named yet. */
-  fallbackLabel?: string;
+  touch?: boolean;
 }) {
-  const [expanded, setExpanded] = useState(activity.status === "active");
+  const [expanded, setExpanded] = useState(section.status === "active");
 
-  // Respond to expand-all / collapse-all signal from parent
   const expandGen = useRef(expandSignal.gen);
   useEffect(() => {
     if (expandSignal.gen !== expandGen.current) {
@@ -137,92 +125,117 @@ function ActivitySection({
     }
   }, [expandSignal]);
 
-  // Highlight when the hovered plan item matches this activity's plan link
-  const isLinkedToHoveredPlan = !!highlightPlanItemId && activity.planItemId === highlightPlanItemId;
-
-  // When search is driving the sidebar, auto-expand the activity containing
-  // the matched step and collapse everything else.
-  const containsSelected = !!selectedTurnId && activity.steps.some((s) => s.turnId === selectedTurnId);
+  // Search drives the list: open the section holding the match, close the rest.
+  const containsSelected = !!selectedTurnId && section.turnIds.includes(selectedTurnId);
   useEffect(() => {
-    if (!searchActive) return; // only react when search is active
+    if (!searchActive) return;
     setExpanded(containsSelected);
   }, [searchActive, containsSelected]);
 
-  // Phase 4: Auto-expand when the user scrolls to content belonging to this activity
-  const containsVisible = !!visibleStepTurnId && activity.steps.some((s) => s.turnId === visibleStepTurnId);
+  // Follow the reader: open the section whose turn is on screen, never close others.
+  const containsVisible = !!visibleStepTurnId && section.turnIds.includes(visibleStepTurnId);
   useEffect(() => {
-    if (containsVisible) setExpanded(true); // expand only — don't collapse others
+    if (containsVisible) setExpanded(true);
   }, [containsVisible]);
 
-  const label = activityHeading(activity, fallbackLabel);
-  const steps = distinctSteps({ ...activity, label });
-  const firstTurnId = activity.steps[0]?.turnId;
-  // A heading with nothing distinct beneath it is itself the link to its work.
-  const isLeaf = steps.length === 0;
-  // When the step in view is not listed (it repeats the heading), the heading carries the highlight.
-  const leafHighlighted =
+  const firstTurnId = section.turnIds[0];
+  const hasTurns = section.turns.length > 0;
+  const hasWork = section.turnIds.length > 0;
+  // The turn in view is not listed (it repeats the heading), so the heading carries the highlight.
+  const headingHighlighted =
     (containsSelected || containsVisible) &&
-    !steps.some((s) => s.turnId === selectedTurnId || s.turnId === visibleStepTurnId);
+    !section.turns.some((t) => t.turnId === selectedTurnId || t.turnId === visibleStepTurnId);
+
+  const jump = () => {
+    if (firstTurnId) onStepClick(firstTurnId);
+  };
+  const onRowClick = () => {
+    if (touch && hasWork) jump();
+    else if (hasTurns) setExpanded((e) => !e);
+    else jump();
+  };
+  const Chevron = expanded ? ChevronDown : ChevronRight;
 
   return (
     <div>
-      <button
-        onClick={() => {
-          if (isLeaf) {
-            if (firstTurnId) onStepClick(firstTurnId);
-          } else {
-            setExpanded((e) => !e);
-          }
-        }}
-        aria-expanded={isLeaf ? undefined : expanded}
+      <div
         className={cn(
-          "flex items-center gap-1.5 w-full text-left py-1.5 hover:bg-accent/50 rounded-sm transition-colors group",
-          isLinkedToHoveredPlan && "bg-primary/5 ring-1 ring-primary/30",
-          leafHighlighted && "bg-primary/10",
+          "flex items-center gap-2 w-full rounded-sm transition-colors",
+          headingHighlighted && "bg-primary/10",
         )}
       >
-        {isLeaf ? (
-          <span className="w-[13px] shrink-0" aria-hidden />
-        ) : expanded ? (
-          <ChevronDown size={13} className="text-muted-foreground shrink-0" />
-        ) : (
-          <ChevronRight size={13} className="text-muted-foreground shrink-0" />
-        )}
-        <span
+        <button
+          type="button"
+          onClick={onRowClick}
+          disabled={!hasWork}
+          aria-expanded={!touch && hasTurns ? expanded : undefined}
           className={cn(
-            "text-sm font-semibold leading-snug truncate flex-1",
-            activity.status === "active" ? "text-foreground" : "text-muted-foreground",
+            "flex items-center gap-2 flex-1 min-w-0 text-left px-1 rounded-sm hover:bg-accent/50 transition-colors disabled:hover:bg-transparent disabled:cursor-default",
+            touch ? "py-3" : "py-1.5",
           )}
-          title={label}
         >
-          {label}
-        </span>
-        <ActivityStatusIcon status={activity.status} />
-      </button>
-      {expanded && !isLeaf && (
-        <div className="ml-3 pl-2 border-l-2 border-border space-y-0.5 pb-1">
-          {steps.map((step, i) => {
-            const isActive = isLast && i === steps.length - 1 && activity.status === "active";
-            const isSelected = selectedTurnId === step.turnId;
-            const isVisible = !!visibleStepTurnId && visibleStepTurnId === step.turnId;
-            return (
-              <StepButton
-                key={step.turnId}
-                step={step}
-                isActive={isActive}
-                isSelected={isSelected}
-                isVisible={isVisible}
-                searchActive={searchActive}
-                onStepClick={onStepClick}
-              />
-            );
-          })}
+          <SectionStatusIcon status={section.status} />
+          <span
+            className={cn(
+              "text-sm leading-snug truncate flex-1",
+              section.status === "active" && "text-foreground font-semibold",
+              section.status === "done" && "text-muted-foreground",
+              section.status === "failed" && "text-foreground",
+              section.status === "pending" && "text-muted-foreground/70",
+            )}
+            title={section.label}
+          >
+            {section.label}
+          </span>
+          {hasWork && (
+            <span className="text-[0.75rem] text-muted-foreground/60 tabular-nums shrink-0">
+              {section.turnIds.length}
+            </span>
+          )}
+          {!touch && (hasTurns ? (
+            <Chevron size={13} className="text-muted-foreground shrink-0" />
+          ) : (
+            <span className="w-[13px] shrink-0" aria-hidden />
+          ))}
+        </button>
+        {touch && (hasTurns ? (
+          <button
+            type="button"
+            onClick={() => setExpanded((e) => !e)}
+            aria-expanded={expanded}
+            aria-label={expanded ? `Hide turns in ${section.label}` : `Show turns in ${section.label}`}
+            className="p-3 -my-1 text-muted-foreground hover:text-foreground"
+          >
+            <Chevron size={15} />
+          </button>
+        ) : (
+          <span className="w-[39px] shrink-0" aria-hidden />
+        ))}
+      </div>
+      {expanded && hasTurns && (
+        <div className="ml-[7px] pl-3 border-l border-border space-y-0.5 pb-1">
+          {section.turns.map((turn, i) => (
+            <StepButton
+              key={turn.turnId}
+              step={turn}
+              isActive={section.status === "active" && i === section.turns.length - 1}
+              isSelected={selectedTurnId === turn.turnId}
+              isVisible={!!visibleStepTurnId && visibleStepTurnId === turn.turnId}
+              searchActive={searchActive}
+              onStepClick={onStepClick}
+            />
+          ))}
         </div>
       )}
     </div>
   );
 }
 
+/**
+ * The job's Progress list: one table of contents whose sections come from the
+ * plan (or the activity groupings when there is no plan), with each turn filed
+ * under its section.
+ */
 export function ActivityTimeline({
   jobId,
   jobState,
@@ -230,6 +243,10 @@ export function ActivityTimeline({
   selectedTurnId,
   searchActive,
   visibleStepTurnId,
+  headerLeading,
+  collapsed,
+  onToggleCollapsed,
+  touch,
 }: {
   jobId: string;
   jobState?: string;
@@ -237,13 +254,16 @@ export function ActivityTimeline({
   selectedTurnId?: string | null;
   searchActive?: boolean;
   visibleStepTurnId?: string | null;
+  /** Control rendered at the start of the header, such as a panel close button. */
+  headerLeading?: ReactNode;
+  /** When set, the header toggles the list and only the header and bar show while collapsed. */
+  collapsed?: boolean;
+  onToggleCollapsed?: () => void;
+  /** Taller rows; tapping a section jumps to its first turn. */
+  touch?: boolean;
 }) {
-  const timeline = useStore(selectActivityTimeline(jobId));
-  const planSteps = useStore(selectJobPlan(jobId));
-  const hoveredPlanItemId = useStore(selectHoveredPlanItemId);
-  const jobTitle = useStore((s) => s.jobs[jobId]?.title ?? "");
+  const toc = useProgressToc(jobId, jobState);
 
-  // Expand-all / collapse-all toggle
   const [allExpanded, setAllExpanded] = useState(false);
   const [expandSignal, setExpandSignal] = useState({ gen: 0, expand: false });
   const toggleAll = useCallback(() => {
@@ -252,73 +272,83 @@ export function ActivityTimeline({
     setExpandSignal((prev) => ({ gen: prev.gen + 1, expand: next }));
   }, [allExpanded]);
 
-  // When the job has reached a terminal state, force all activities to "done"
-  // so the spinner stops.
-  const jobFinished = !!jobState && TERMINAL_STATES.has(jobState);
-  const activities = jobFinished
-    ? timeline.activities.map((a) => a.status === "active" ? { ...a, status: "done" as const } : a)
-    : timeline.activities;
-
-  if (activities.length === 0 && planSteps.length === 0) {
-    return (
-      <div className="flex flex-col items-center gap-3 px-4 py-6">
-        <ListTree size={20} className="text-muted-foreground" />
-        <span className="text-xs text-muted-foreground text-center leading-relaxed">Activity will appear here as the agent works</span>
-      </div>
-    );
-  }
+  const complete = toc.total > 0 && toc.done === toc.total;
+  const title = (
+    <>
+      <ListChecks size={13} className={cn("shrink-0", complete ? "text-emerald-400" : "text-muted-foreground")} />
+      <span className="text-[0.75rem] font-semibold text-muted-foreground uppercase tracking-wide">Progress</span>
+    </>
+  );
 
   return (
     <div className="flex flex-col h-full">
-      {/* Plan panel — pinned at top of sidebar */}
-      {planSteps.length > 0 && <PlanPanel jobId={jobId} jobState={jobState} />}
-      {/* Activity log section header — only when plan is visible to separate them */}
-      {planSteps.length > 0 && activities.length > 0 && (
-        <div className="flex items-center gap-2 px-3 py-2 border-b border-border">
-          <ListTree size={12} className="text-muted-foreground shrink-0" />
-          <span className="text-xs font-semibold text-muted-foreground">Activity Log</span>
-          {activities.length > 1 && (
-            <Tooltip content={allExpanded ? "Collapse all activities" : "Expand all activities"}>
+      <div className="shrink-0 px-3 pt-2 pb-2 space-y-1.5">
+        <div className="flex items-center gap-2">
+          {headerLeading}
+          {onToggleCollapsed ? (
+            <button
+              type="button"
+              onClick={onToggleCollapsed}
+              aria-expanded={!collapsed}
+              className="flex items-center gap-1.5 min-w-0 hover:text-foreground"
+            >
+              {collapsed ? (
+                <ChevronRight size={12} className="text-muted-foreground shrink-0" />
+              ) : (
+                <ChevronDown size={12} className="text-muted-foreground shrink-0" />
+              )}
+              {title}
+            </button>
+          ) : (
+            <div className="flex items-center gap-1.5 min-w-0">{title}</div>
+          )}
+          {!collapsed && toc.sections.some((s) => s.turns.length > 0) && (
+            <Tooltip content={allExpanded ? "Collapse all sections" : "Expand all sections"}>
               <button
+                type="button"
                 onClick={toggleAll}
+                aria-label={allExpanded ? "Collapse all sections" : "Expand all sections"}
                 className="ml-auto text-muted-foreground/60 hover:text-muted-foreground transition-colors"
               >
                 {allExpanded ? <ChevronsDownUp size={13} /> : <ChevronsUpDown size={13} />}
               </button>
             </Tooltip>
           )}
-          <span className={cn("text-[0.75rem] text-muted-foreground/50 tabular-nums shrink-0", activities.length <= 1 && "ml-auto")}>{activities.length}</span>
-        </div>
-      )}
-      {/* Minimal toggle header when no plan panel but multiple activities */}
-      {planSteps.length === 0 && activities.length > 1 && (
-        <div className="flex items-center justify-end px-3 py-1.5">
-          <Tooltip content={allExpanded ? "Collapse all activities" : "Expand all activities"}>
-            <button
-              onClick={toggleAll}
-              className="text-muted-foreground/60 hover:text-muted-foreground transition-colors"
+          {toc.total > 0 && (
+            <span
+              className={cn(
+                "text-[0.75rem] text-muted-foreground/60 tabular-nums shrink-0",
+                (collapsed || !toc.sections.some((s) => s.turns.length > 0)) && "ml-auto",
+              )}
             >
-              {allExpanded ? <ChevronsDownUp size={13} /> : <ChevronsUpDown size={13} />}
-            </button>
-          </Tooltip>
+              {toc.done}/{toc.total}
+            </span>
+          )}
         </div>
-      )}
-      <div className="flex-1 overflow-y-auto px-3 py-2 space-y-1">
-        {activities.map((activity, i) => (
-          <ActivitySection
-            key={activity.activityId}
-            activity={activity}
-            isLast={i === activities.length - 1}
-            selectedTurnId={selectedTurnId ?? null}
-            visibleStepTurnId={visibleStepTurnId}
-            onStepClick={onStepClick}
-            searchActive={searchActive}
-            highlightPlanItemId={hoveredPlanItemId}
-            expandSignal={expandSignal}
-            fallbackLabel={i === 0 ? jobTitle : undefined}
-          />
-        ))}
+        {toc.total > 0 && <ProgressBar done={toc.done} total={toc.total} />}
       </div>
+
+      {!collapsed && (toc.total === 0 ? (
+        <div className="flex flex-col items-center gap-3 px-4 py-6">
+          <ListTree size={20} className="text-muted-foreground" />
+          <span className="text-xs text-muted-foreground text-center leading-relaxed">Activity will appear here as the agent works</span>
+        </div>
+      ) : (
+        <div className="flex-1 overflow-y-auto px-2 pb-2 space-y-0.5">
+          {toc.sections.map((section) => (
+            <ProgressSectionRow
+              key={section.id}
+              section={section}
+              selectedTurnId={selectedTurnId ?? null}
+              visibleStepTurnId={visibleStepTurnId}
+              onStepClick={onStepClick}
+              searchActive={searchActive}
+              expandSignal={expandSignal}
+              touch={touch}
+            />
+          ))}
+        </div>
+      ))}
     </div>
   );
 }

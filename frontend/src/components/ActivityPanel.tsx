@@ -63,36 +63,35 @@ export function ActivityPanel({
         style={collapsed ? undefined : { width }}
       >
         {collapsed ? (
-          <Tooltip content="Show activity">
+          <Tooltip content="Show progress">
             <button
               onClick={() => setCollapsed(false)}
+              aria-label="Show progress"
               className="flex items-center justify-center h-full text-muted-foreground hover:text-foreground hover:bg-accent/50 transition-colors"
             >
               <PanelLeftOpen size={18} />
             </button>
           </Tooltip>
         ) : (
-          <>
-            <Tooltip content="Collapse activity">
-              <button
-                onClick={() => setCollapsed(true)}
-                className="flex items-center gap-2 px-3 py-1.5 w-full text-left hover:bg-accent/50 transition-colors shrink-0 border-b border-border"
-              >
-                <PanelLeftClose size={13} className="text-muted-foreground shrink-0" />
-                <span className="text-[0.75rem] font-semibold text-muted-foreground uppercase tracking-wide">Activity</span>
-              </button>
-            </Tooltip>
-            <div className="flex-1 overflow-hidden">
-              <ActivityTimeline
-                jobId={jobId}
-                jobState={jobState}
-                onStepClick={onStepClick}
-                selectedTurnId={selectedTurnId}
-                searchActive={searchActive}
-                visibleStepTurnId={visibleStepTurnId}
-              />
-            </div>
-          </>
+          <ActivityTimeline
+            jobId={jobId}
+            jobState={jobState}
+            onStepClick={onStepClick}
+            selectedTurnId={selectedTurnId}
+            searchActive={searchActive}
+            visibleStepTurnId={visibleStepTurnId}
+            headerLeading={
+              <Tooltip content="Collapse progress">
+                <button
+                  onClick={() => setCollapsed(true)}
+                  aria-label="Collapse progress"
+                  className="text-muted-foreground hover:text-foreground transition-colors shrink-0"
+                >
+                  <PanelLeftClose size={13} />
+                </button>
+              </Tooltip>
+            }
+          />
         )}
       </div>
       {/* Drag handle for resizing */}

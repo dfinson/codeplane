@@ -184,7 +184,6 @@ export const selectJobPlan = (jobId: string) => (state: AppState) =>
 const EMPTY_ACTIVITY_TIMELINE: ActivityTimelineState = { activities: [] };
 export const selectActivityTimeline = (jobId: string) => (state: AppState) =>
   state.activityTimelines[jobId] ?? EMPTY_ACTIVITY_TIMELINE;
-export const selectHoveredPlanItemId = (state: AppState) => state.hoveredPlanItemId;
 
 const EMPTY_SECONDARY_SESSIONS: Record<string, import("./types").SecondarySession> = {};
 export const selectSecondarySessions = (jobId: string) => (state: AppState) =>

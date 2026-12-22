@@ -199,27 +199,51 @@ def _build_transcript(
     return result
 
 
-def _apply_reassignments(
-    transcript: list[TranscriptPayload],
-    reassign_events: list[Any],
-) -> None:
-    if not reassign_events:
-        return
-    reassign_map: dict[str, tuple[str, str]] = {}
-    for ev in reassign_events:
+def _reassignment_chains(reassign_events: list[Any]) -> dict[str, list[tuple[str, str]]]:
+    """Group step reassignments by turn, in the order they happened.
+
+    A turn can move more than once (classified to another section, then that
+    section merged), so each move is replayed rather than keeping only the last.
+    """
+    chains: dict[str, list[tuple[str, str]]] = {}
+    for ev in reassign_events or []:
         tid = ev.payload.get("turn_id", "")
         old_sid = ev.payload.get("old_step_id", "")
         new_sid = ev.payload.get("new_step_id", "")
         if tid and old_sid and new_sid:
-            reassign_map[tid] = (old_sid, new_sid)
-    if not reassign_map:
+            chains.setdefault(tid, []).append((old_sid, new_sid))
+    return chains
+
+
+def _replay(step_id: str | None, chain: list[tuple[str, str]]) -> str | None:
+    for old_sid, new_sid in chain:
+        if step_id == old_sid:
+            step_id = new_sid
+    return step_id
+
+
+def _apply_reassignments(
+    transcript: list[TranscriptPayload],
+    reassign_events: list[Any],
+) -> None:
+    chains = _reassignment_chains(reassign_events)
+    if not chains:
         return
     for entry in transcript:
-        key = entry.turn_id or ""
-        if key in reassign_map:
-            old_sid, new_sid = reassign_map[key]
-            if entry.step_id == old_sid:
-                entry.step_id = new_sid
+        chain = chains.get(entry.turn_id or "")
+        if chain:
+            entry.step_id = _replay(entry.step_id, chain)
+
+
+def _apply_turn_summary_reassignments(
+    turn_summaries: list[TurnSummaryPayload],
+    reassign_events: list[Any],
+) -> None:
+    chains = _reassignment_chains(reassign_events)
+    for summary in turn_summaries:
+        chain = chains.get(summary.turn_id)
+        if chain:
+            summary.plan_item_id = _replay(summary.plan_item_id, chain)
 
 
 def _build_timeline(timeline_events: list[Any]) -> list[ProgressHeadlinePayload]:
@@ -472,6 +496,7 @@ async def assemble_snapshot(
         job_id,
         deduplicate=deduplicate_turn_summaries,
     )
+    _apply_turn_summary_reassignments(turn_summaries, reassign_events)
 
     # Secondary sessions (preflight, sidecars, monitors)
     secondary_sessions: list[SecondarySessionResponse] = []

@@ -386,26 +386,19 @@ export function JobDetailSidebar({
 
             <div className="h-px bg-border mx-2" />
 
-            {/* ── Activity timeline — collapsible, takes remaining space ── */}
-            <button
-              onClick={() => setActivityExpanded((e) => !e)}
-              className="flex items-center gap-1.5 px-3 py-1.5 w-full text-left hover:bg-accent/50 transition-colors shrink-0"
-            >
-              {activityExpanded ? <ChevronDown size={12} className="text-muted-foreground shrink-0" /> : <ChevronRight size={12} className="text-muted-foreground shrink-0" />}
-              <span className="text-[0.75rem] font-semibold text-muted-foreground uppercase tracking-wide">Activity</span>
-            </button>
-            {activityExpanded && (
-              <div className="flex-1 overflow-hidden">
-                <ActivityTimeline
-                  jobId={jobId}
-                  jobState={job.state}
-                  onStepClick={onStepClick}
-                  selectedTurnId={selectedTurnId}
-                  searchActive={searchActive}
-                  visibleStepTurnId={visibleStepTurnId}
-                />
-              </div>
-            )}
+            {/* Progress: collapsible, takes remaining space */}
+            <div className={cn("overflow-hidden", activityExpanded ? "flex-1" : "shrink-0")}>
+              <ActivityTimeline
+                jobId={jobId}
+                jobState={job.state}
+                onStepClick={onStepClick}
+                selectedTurnId={selectedTurnId}
+                searchActive={searchActive}
+                visibleStepTurnId={visibleStepTurnId}
+                collapsed={!activityExpanded}
+                onToggleCollapsed={() => setActivityExpanded((e) => !e)}
+              />
+            </div>
           </>
         )}
       </div>

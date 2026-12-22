@@ -118,12 +118,17 @@ export interface TranscriptEntry extends Pick<TranscriptPayload,
 export interface PlanStep {
   planStepId?: string;
   label: string;
-  status: "done" | "active" | "pending" | "skipped";
+  status: PlanStepStatus;
+  /** Position in the plan; the sidecar can insert sections mid-run. */
+  order?: number;
   summary?: string;
   toolCount?: number;
   filesWritten?: string[];
   durationMs?: number;
 }
+
+export type PlanStepStatus = "done" | "active" | "pending" | "skipped" | "failed";
+export const PLAN_STEP_STATUSES: readonly PlanStepStatus[] = ["done", "active", "pending", "skipped", "failed"];
 
 export interface TimelineEntry {
   headline: string;
@@ -313,7 +318,6 @@ export interface AppState {
   connectionStatus: ConnectionStatus;
   reconnectAttempt: number;
   /** Plan item ID being hovered — used to highlight linked activities. */
-  hoveredPlanItemId: string | null;
   /** Incremented when policy settings change via SSE — triggers re-fetch. */
   policySettingsVersion: number;
   /** Per-job heartbeat info — last activity timestamp and active tool. */
@@ -368,7 +372,6 @@ export interface AppState {
   addTerminalSession: (session: TerminalSession) => void;
   removeTerminalSession: (id: string) => void;
   createTerminalSession: (opts?: { cwd?: string; jobId?: string; label?: string }) => void;
-  setHoveredPlanItemId: (id: string | null) => void;
   setStory: (jobId: string, story: StoryResponse) => void;
 
 }
