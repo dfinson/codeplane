@@ -163,9 +163,14 @@ test.describe("Reject Action", () => {
     await page.goto("/jobs/job-1");
     await expect(page.getByText("Agent wants to run: npm install lodash")).toBeVisible({ timeout: 8_000 });
     await page.locator("button", { hasText: "Reject" }).first().click();
+    // Reject opens a note composer first; nothing is sent until the user confirms.
+    const note = page.getByRole("textbox", { name: "What the agent should do instead" });
+    await expect(note).toBeVisible();
+    expect(resolveApiCalled).toBe(false);
+    await note.fill("Use the existing helper instead");
+    await page.locator("button", { hasText: "Reject" }).first().click();
 
-    await page.waitForTimeout(500);
-    expect(resolveApiCalled).toBe(true);
+    await expect.poll(() => resolveApiCalled).toBe(true);
   });
 });
 
