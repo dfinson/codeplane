@@ -1,15 +1,13 @@
 import { useEffect, useState, useCallback, useRef, useMemo, Suspense, Component, Fragment, type ReactNode } from "react";
 import { Link, Navigate, useParams, useNavigate, useSearchParams } from "react-router-dom";
 import { orchestratorPath } from "../lib/jobRole";
-import { ArrowLeft, PanelLeftClose } from "lucide-react";
+import { ArrowLeft } from "lucide-react";
 import { toast } from "sonner";
 import { useStore, selectJobs, enrichJob, selectJobDiffs, beginJobRead } from "../store";
 import type { JobSummary } from "../store";
 import { useJobHydration } from "../hooks/useJobHydration";
 import { formatJobTerminalLabel } from "../lib/terminalLabels";
 import { fetchJob, cancelJob, fetchJobDiff, resolveJob, fetchArtifacts, resumeJob, archiveJob, fetchProject, fetchProjectTaskLinks } from "../api/client";
-import { CuratedFeed } from "./CuratedFeed";
-import { ActivityTimeline } from "./ActivityTimeline";
 import { lazyRetry } from "../lib/lazyRetry";
 
 import { MetricsPanel } from "./MetricsPanel";
@@ -22,8 +20,7 @@ import { CancelCascadePreview } from "./CancelCascadePreview";
 import { cn } from "../lib/utils";
 import type { StepFilter } from "./DiffViewer";
 import type { ReviewSubView } from "./review/ReviewSubTabs";
-import { ActivityPanel } from "./ActivityPanel";
-import { ProgressPeekBar } from "./ProgressPanel";
+import { SessionChat, type SessionChatNavigation } from "./SessionChat";
 import { ViewTabBar } from "./ViewTabBar";
 import type { ProjectResponse, TaskLinkResponse } from "../api/types";
 import { pathBasename } from "../lib/paths";
@@ -90,15 +87,10 @@ export function JobDetailScreen({ embeddedJobId }: JobDetailScreenProps = {}) {
   const [tab, setTab] = useState("live");
   const [stepFilter, setStepFilter] = useState<StepFilter | null>(null);
   const [requestedReviewSubView, setRequestedReviewSubView] = useState<ReviewSubView | null>(null);
-  const [scrollToSeq, setScrollToSeq] = useState<number | null>(null);
-  const [scrollToTurnId, setScrollToTurnId] = useState<string | null>(null);
-  const [selectedTurnId, setSelectedTurnId] = useState<string | null>(null);
-  const [searchActive, setSearchActive] = useState(false);
-  const [visibleTurnId, setVisibleTurnId] = useState<string | null>(null);
+  const [chatNavigation, setChatNavigation] = useState<SessionChatNavigation | null>(null);
   const [owningProject, setOwningProject] = useState<ProjectResponse | null>(null);
   const [taskLink, setTaskLink] = useState<TaskLinkResponse | null>(null);
-  // Reset selectedTurnId when navigating to a different job
-  useEffect(() => { setSelectedTurnId(null); setSearchActive(false); setVisibleTurnId(null); }, [jobId]);
+  useEffect(() => { setChatNavigation(null); }, [jobId]);
   // Update document title to show job identity in browser tabs
   useEffect(() => {
     const label = job?.title || jobId || "";
@@ -162,46 +154,10 @@ export function JobDetailScreen({ embeddedJobId }: JobDetailScreenProps = {}) {
   }, [parentJobId, storedParentTitle]);
   const parentJobLabel = storedParentTitle || fetchedParentTitle || parentJobId;
 
-  // Map a transcript turnId to the nearest activity-timeline step turnId.
-  // Many transcript turns have no corresponding step in the activity timeline;
-  // walking backward through the transcript finds the closest preceding step.
-  const activityTimeline = useStore((s) => jobId ? s.activityTimelines[jobId] : undefined);
-  const transcript = useStore((s) => jobId ? s.transcript[jobId] : undefined);
-  const stepTurnIds = useMemo(() => {
-    if (!activityTimeline) return [] as string[];
-    return activityTimeline.activities.flatMap((a) => a.steps.map((s) => s.turnId));
-  }, [activityTimeline]);
-  const stepTurnIdSet = useMemo(() => new Set(stepTurnIds), [stepTurnIds]);
-
-  const mapToStepTurnId = useCallback((turnId: string | null): string | null => {
-    if (!turnId || stepTurnIdSet.size === 0) return turnId;
-    if (stepTurnIdSet.has(turnId)) return turnId;
-    if (!transcript) return turnId;
-    // Find the position of this turnId in the transcript, then walk backward
-    const idx = transcript.findIndex((e) => e.turnId === turnId);
-    if (idx < 0) return turnId;
-    for (let i = idx - 1; i >= 0; i--) {
-      const tid = transcript[i]?.turnId;
-      if (tid && stepTurnIdSet.has(tid)) return tid;
-    }
-    // Fallback: walk forward
-    for (let i = idx + 1; i < transcript.length; i++) {
-      const tid = transcript[i]?.turnId;
-      if (tid && stepTurnIdSet.has(tid)) return tid;
-    }
-    return turnId;
-  }, [stepTurnIdSet, transcript]);
-
-  // Map visible turnId from feed scroll position to the nearest activity step
-  const visibleStepTurnId = useMemo(
-    () => mapToStepTurnId(visibleTurnId),
-    [visibleTurnId, mapToStepTurnId],
-  );
-
   const handleTabChange = useCallback((v: string) => {
     setTab(v);
     if (v !== "review") setStepFilter(null);
-    if (v !== "live") setScrollToSeq(null);
+    if (v !== "live") setChatNavigation(null);
   }, []);
 
   // ── Mobile swipe-to-switch-tab ──
@@ -287,13 +243,9 @@ export function JobDetailScreen({ embeddedJobId }: JobDetailScreenProps = {}) {
   }, []);
 
   const handleNavigateToStep = useCallback((seq: number, turnId?: string) => {
-    setScrollToSeq(seq);
+    setChatNavigation({ seq, turnId });
     setTab("live");
-    if (turnId) {
-      setSelectedTurnId(mapToStepTurnId(turnId));
-      setSearchActive(true);
-    }
-  }, [mapToStepTurnId]);
+  }, []);
 
   useEffect(() => {
     if (!jobId) return;
@@ -630,76 +582,19 @@ export function JobDetailScreen({ embeddedJobId }: JobDetailScreenProps = {}) {
         <RecipeRunPanel jobId={jobId} requestedRunId={searchParams.get("run") ?? undefined} requestedStepId={searchParams.get("step") ?? undefined} requestedAttemptId={searchParams.get("attempt") ?? undefined} />
       </div>
       {tab === "live" && recipeRun === null && (
-        <div className="flex flex-row relative md:h-full md:min-h-0">
-          {/* ── Activity panel — part of the Live view ── */}
-          <ActivityPanel
-            jobId={jobId}
-            jobState={job.state}
-            selectedTurnId={selectedTurnId}
-            searchActive={searchActive}
-            visibleStepTurnId={visibleStepTurnId}
-            onStepClick={(turnId) => {
-              setScrollToTurnId(turnId);
-              setSelectedTurnId(turnId);
-            }}
-          />
-          {/* Activity overlay — slides in from left (mobile only) */}
-          {mobileActivityOpen && (
-            <div className="md:hidden absolute inset-0 z-30 flex">
-              <div className="w-[85%] max-w-xs h-full bg-card border-r border-border shadow-xl animate-slide-left overflow-hidden pt-1">
-                <ActivityTimeline
-                  jobId={jobId}
-                  jobState={job.state}
-                  touch
-                  onStepClick={(turnId) => {
-                    setMobileActivityOpen(false);
-                    setScrollToTurnId(turnId);
-                    setSelectedTurnId(turnId);
-                  }}
-                  selectedTurnId={selectedTurnId}
-                  searchActive={searchActive}
-                  visibleStepTurnId={visibleStepTurnId}
-                  headerLeading={
-                    <button
-                      onClick={() => setMobileActivityOpen(false)}
-                      aria-label="Close progress"
-                      className="p-1 -m-1 text-muted-foreground hover:text-foreground shrink-0"
-                    >
-                      <PanelLeftClose size={15} />
-                    </button>
-                  }
-                />
-              </div>
-              <div className="flex-1 bg-black/40" onClick={() => setMobileActivityOpen(false)} />
-            </div>
-          )}
-          <div className="flex flex-col gap-4 flex-1 min-w-0">
-            <div className="h-[calc(100dvh-92px)] md:h-full min-h-[22rem] flex flex-col">
-              <ProgressPeekBar jobId={jobId} jobState={job.state} onOpen={() => setMobileActivityOpen(true)} />
-              <div className="flex-1 min-h-0">
-              <CuratedFeed
-                jobId={jobId}
-                sdk={job.sdk}
-                interactive={!job.observationOnly}
-                jobState={job.state}
-                pausable={isRunning}
-                prompt={job.prompt}
-                promptTimestamp={job.createdAt}
-                onViewStepChanges={handleViewStepChanges}
-                onSearchHighlight={(turnId) => {
-                  setSelectedTurnId(turnId ? mapToStepTurnId(turnId) : null);
-                  setSearchActive(turnId !== null);
-                }}
-                onVisibleTurnId={setVisibleTurnId}
-                visibleStepTurnId={visibleStepTurnId}
-                scrollToSeq={scrollToSeq}
-                scrollToTurnId={scrollToTurnId}
-                stepTurnIds={stepTurnIds}
-              />
-              </div>
-            </div>
-          </div>
-        </div>
+        <SessionChat
+          jobId={jobId}
+          jobState={job.state}
+          sdk={job.sdk}
+          prompt={job.prompt}
+          promptTimestamp={job.createdAt}
+          interactive={!job.observationOnly}
+          pausable={isRunning}
+          mobileProgressOpen={mobileActivityOpen}
+          onMobileProgressOpenChange={setMobileActivityOpen}
+          navigation={chatNavigation}
+          onViewStepChanges={handleViewStepChanges}
+        />
       )}
 
 

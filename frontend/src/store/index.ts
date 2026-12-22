@@ -73,6 +73,7 @@ export {
 
 import type {
   AppState,
+  JobSummary,
   PlanStep,
   TimelineEntry,
   ActivityTimelineState,

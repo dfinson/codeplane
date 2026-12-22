@@ -15,7 +15,7 @@ import { coordinatorPresence, isCoordinator } from "../lib/jobRole";
 import { LIVE_STATES } from "../lib/jobStates";
 import { timeAgo, formatDateTime } from "../lib/time";
 import { cn } from "../lib/utils";
-import { CuratedFeed } from "./CuratedFeed";
+import { SessionChat } from "./SessionChat";
 import { InboxRow } from "./InboxScreen";
 import { PresenceBadge, StateBadge } from "./StateBadge";
 import { Button } from "./ui/button";
@@ -32,6 +32,7 @@ export function OrchestratorView({ jobId }: { jobId: string }) {
   const { loading, loadError } = useJobHydration(jobId);
   const job = useStore((s) => s.jobs[jobId]);
   const [pane, setPane] = useState<"chat" | "context">("chat");
+  const [mobileProgressOpen, setMobileProgressOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const projectId = job?.projectId ?? null;
   const { data: projects } = useProjects();
@@ -81,15 +82,11 @@ export function OrchestratorView({ jobId }: { jobId: string }) {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <header className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-border px-4 py-2.5">
-        <Crown size={16} className="shrink-0 text-amber-400" aria-hidden="true" />
-        <div className="min-w-0 flex-1">
-          <h2 className="truncate text-sm font-semibold" title={job.title || undefined}>{projectName ? `${projectName} orchestrator` : job.title || "Orchestrator"}</h2>
-          <p className="text-xs text-muted-foreground">
-            Coordinates this project's sessions and brings their decisions to you.{" "}
-            <time dateTime={job.updatedAt} title={formatDateTime(job.updatedAt)}>Active {timeAgo(job.updatedAt)}</time>
-          </p>
-        </div>
+      <header className="flex shrink-0 items-center gap-2.5 border-b border-border px-4 py-2">
+        <Crown size={15} className="shrink-0 text-amber-400" aria-hidden="true" />
+        <h2 className="min-w-0 truncate text-sm font-semibold" title={job.title || undefined}>{projectName ? `${projectName} orchestrator` : job.title || "Orchestrator"}</h2>
+        <time className="hidden shrink-0 text-xs text-muted-foreground sm:inline" dateTime={job.updatedAt} title={formatDateTime(job.updatedAt)}>Active {timeAgo(job.updatedAt)}</time>
+        <span className="flex-1" />
         <PresenceBadge state={job.state} />
         {live && (
           <Tooltip content="Stop the orchestrator. Its sessions keep running, and a message resumes it later.">
@@ -130,8 +127,8 @@ export function OrchestratorView({ jobId }: { jobId: string }) {
       </div>
 
       <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] md:grid-cols-[minmax(0,1fr)_19rem] xl:grid-cols-[minmax(0,1fr)_22rem]">
-        <div className={cn("min-h-0 min-w-0 h-[calc(100dvh-140px)] md:h-auto", pane === "chat" ? "block" : "hidden md:block")}>
-          <CuratedFeed
+        <div className={cn("min-h-0 min-w-0 md:h-full", pane === "chat" ? "block" : "hidden md:block")}>
+          <SessionChat
             jobId={jobId}
             sdk={job.sdk}
             interactive
@@ -140,6 +137,9 @@ export function OrchestratorView({ jobId }: { jobId: string }) {
             pausable={job.state === "running"}
             prompt={job.prompt}
             promptTimestamp={job.createdAt}
+            mobileProgressOpen={mobileProgressOpen}
+            onMobileProgressOpenChange={setMobileProgressOpen}
+            mobileHeightClass="h-[calc(100dvh-130px)]"
           />
         </div>
         <aside
