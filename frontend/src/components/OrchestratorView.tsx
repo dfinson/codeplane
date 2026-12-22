@@ -104,8 +104,8 @@ export function OrchestratorView({ jobId }: { jobId: string }) {
         )}
       </header>
 
-      {/* Phones get one pane at a time; the switch carries the attention count. */}
-      <div role="tablist" aria-label="Orchestrator view" className="flex shrink-0 border-b border-border md:hidden">
+      {/* Below 2xl the rail would squeeze the chat and its Progress TOC, so the panes switch; the switch carries the attention count. */}
+      <div role="tablist" aria-label="Orchestrator view" className="flex shrink-0 border-b border-border 2xl:hidden">
         {([["chat", "Conversation", MessageCircle], ["context", "Project", ListChecks]] as const).map(([key, label, Icon]) => (
           <button
             key={key}
@@ -126,8 +126,8 @@ export function OrchestratorView({ jobId }: { jobId: string }) {
         ))}
       </div>
 
-      <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] md:grid-cols-[minmax(0,1fr)_19rem] xl:grid-cols-[minmax(0,1fr)_22rem]">
-        <div className={cn("min-h-0 min-w-0 md:h-full", pane === "chat" ? "block" : "hidden md:block")}>
+      <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] 2xl:grid-cols-[minmax(0,1fr)_22rem]">
+        <div className={cn("min-h-0 min-w-0 md:h-full", pane === "chat" ? "block" : "hidden 2xl:block")}>
           <SessionChat
             jobId={jobId}
             sdk={job.sdk}
@@ -139,12 +139,12 @@ export function OrchestratorView({ jobId }: { jobId: string }) {
             promptTimestamp={job.createdAt}
             mobileProgressOpen={mobileProgressOpen}
             onMobileProgressOpenChange={setMobileProgressOpen}
-            mobileHeightClass="h-[calc(100dvh-130px)]"
+            mobileHeightClass="h-[calc(100dvh-196px)]"
           />
         </div>
         <aside
           aria-label="Project context"
-          className={cn("min-h-0 space-y-5 overflow-y-auto border-border p-3 md:border-l", pane === "context" ? "block" : "hidden md:block")}
+          className={cn("min-h-0 space-y-5 overflow-y-auto border-border p-3 2xl:border-l", pane === "context" ? "block" : "hidden 2xl:block")}
         >
           <section aria-label="Needs you" className="space-y-2">
             <h3 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
