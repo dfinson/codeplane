@@ -12,18 +12,19 @@ import { mergeTranscriptEntries } from "../lib/transcriptIdentity";
  */
 export function useJobHydration(jobId: string | undefined): { loading: boolean; loadError: string | null } {
   const hasJob = useStore((s) => (jobId ? !!s.jobs[jobId] : false));
-  const [loading, setLoading] = useState(!hasJob);
+  // The job whose initial read has finished. Tracking the id, not a boolean,
+  // keeps a switch to an uncached job in the loading state from its first render.
+  const [settledJobId, setSettledJobId] = useState<string | undefined>(undefined);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const loading = !!jobId && !hasJob && settledJobId !== jobId;
 
   // Job-scoped stream: the backend sends transcript deltas and logs only here,
   // and the store dedups events the global stream also delivers.
   useSSE(jobId);
 
   useEffect(() => {
-    if (!jobId) { setLoading(false); return; }
+    if (!jobId) return;
     let cancelled = false;
-    const existing = useStore.getState().jobs[jobId];
-    if (existing) setLoading(false);
     const readSeq = beginJobRead();
     setLoadError(null);
     fetchJob(jobId)
@@ -37,7 +38,7 @@ export function useJobHydration(jobId: string | undefined): { loading: boolean; 
         setLoadError(err instanceof Error ? err.message : String(err));
       })
       .finally(() => {
-        if (!cancelled && !existing) setLoading(false);
+        if (!cancelled) setSettledJobId(jobId);
       });
     return () => { cancelled = true; };
   }, [jobId]);

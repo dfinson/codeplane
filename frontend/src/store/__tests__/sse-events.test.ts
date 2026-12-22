@@ -1136,6 +1136,28 @@ describe("open decision count", () => {
     expect(useStore.getState().approvals["a-1"]).toBeUndefined();
     expect(count()).toBe(0);
   });
+
+  it("replaces the delta with the server count when a REST read already counted the decision", async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn(async () => new Response(
+      JSON.stringify(makeJob({ id: "job-1", state: "waiting_for_approval", openDecisionCount: 1 })),
+      { status: 200, headers: { "Content-Type": "application/json" } },
+    ));
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      // A list read that started before the request already includes it.
+      useStore.getState().upsertJobs([makeJob({ id: "job-1", state: "waiting_for_approval", openDecisionCount: 1 })], beginJobRead());
+      requested("a-1");
+      requested("a-1");
+      expect(count()).toBe(2);
+      await vi.advanceTimersByTimeAsync(500);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(count()).toBe(1);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  });
 });
 
 // ---- Empty selector sentinels ---------------------------------------------

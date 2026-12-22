@@ -6,7 +6,7 @@
  */
 
 import { create } from "zustand";
-import { fetchSDKs, fetchModels, fetchTrackerOperations, createTerminalSession as apiCreateTerminalSession, deleteTerminalSession as apiDeleteTerminalSession } from "../api/client";
+import { fetchJob, fetchSDKs, fetchModels, fetchTrackerOperations, createTerminalSession as apiCreateTerminalSession, deleteTerminalSession as apiDeleteTerminalSession } from "../api/client";
 import { sseHandlers, enrichJob, mergeTrackerOperations } from "./sseHandlers";
 export { enrichJob } from "./sseHandlers";
 import { deepSnakeToCamel, deriveJobStateFrame } from "./sseNormalize";
@@ -218,6 +218,24 @@ function scheduleInboxRefresh(): void {
   }, INBOX_REFRESH_DELAY_MS);
 }
 
+// Decision events shift openDecisionCount by a delta for immediate feedback,
+// but a REST read that already counted the decision can land just before the
+// event. Re-reading the job afterwards makes the server count authoritative.
+const DECISION_COUNT_REFRESH_DELAY_MS = 500;
+const _decisionCountRefreshTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+function scheduleDecisionCountRefresh(jobId: string): void {
+  if (_decisionCountRefreshTimers.has(jobId)) return;
+  _decisionCountRefreshTimers.set(jobId, setTimeout(() => {
+    _decisionCountRefreshTimers.delete(jobId);
+    if (!useStore.getState().jobs[jobId]) return;
+    const readSeq = beginJobRead();
+    fetchJob(jobId)
+      .then((job) => useStore.getState().upsertJobs([job as JobSummary], readSeq))
+      .catch(() => { /* best-effort: the delta count stands until the next read */ });
+  }, DECISION_COUNT_REFRESH_DELAY_MS));
+}
+
 let _jobOrderClock = 0;
 const _jobAppliedSeq = new Map<string, number>();
 
@@ -230,6 +248,8 @@ export function beginJobRead(): number {
 export function resetJobReadOrder(): void {
   _jobOrderClock = 0;
   _jobAppliedSeq.clear();
+  for (const timer of _decisionCountRefreshTimers.values()) clearTimeout(timer);
+  _decisionCountRefreshTimers.clear();
 }
 
 function markJobEventApplied(jobId: string): void {
@@ -674,6 +694,9 @@ export const useStore = create<AppState>((set, get) => ({
       set((state) => ({ projectBoardVersion: state.projectBoardVersion + 1 }));
     }
     if (INBOX_EVENT.test(eventType)) scheduleInboxRefresh();
+    if ((eventType === "permission.requested" || eventType === "permission.resolved") && typeof payload.jobId === "string") {
+      scheduleDecisionCountRefresh(payload.jobId);
+    }
 
     // `snapshot` is a passthrough camelCase frame (not a traceforge event) and
     // never drives a derived state transition.
