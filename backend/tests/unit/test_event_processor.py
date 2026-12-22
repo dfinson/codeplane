@@ -174,7 +174,7 @@ class TestProcessEvent:
         tracker = AsyncMock()
         tracker.current_step = MagicMock(return_value=MagicMock(step_number=7))
         trail = MagicMock()
-        trail.get_active_plan_step_id = MagicMock(return_value="ps-abc")
+        trail.get_active_plan_step = MagicMock(return_value=("ps-abc", "Add the retry budget"))
         proc = EventProcessor(bus, step_tracker=tracker, trail_service=trail)
 
         result = await proc.process_event("j1", _tf(EventKind.tool_call_completed, {"tool_name": "grep"}))
@@ -182,6 +182,8 @@ class TestProcessEvent:
         tracker.on_transcript_event.assert_awaited_once()
         assert result.payload["step_number"] == 7
         assert result.payload["step_id"] == "ps-abc"
+        assert result.payload["plan_step_id"] == "ps-abc"
+        assert result.payload["plan_label"] == "Add the retry budget"
 
     @pytest.mark.asyncio
     async def test_streaming_kind_skips_step_tracking(self) -> None:

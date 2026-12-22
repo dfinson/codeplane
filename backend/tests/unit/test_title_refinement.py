@@ -134,7 +134,7 @@ async def test_title_account_deletion_fails_closed_and_worker_processes_next_acc
                 records = await EventRepository(session).list_after(0, job_id=job_id)
                 records = [record for record in records if record.event.kind == EventKind.turn_summary]
                 assert len(records) == 1
-                assert records[0].event.payload["title"] == "Inspect native execution ownership"
+                assert records[0].event.payload["activity_label"] == "Inspect native execution ownership"
     finally:
         await titles.close()
         await assessments.shutdown()
@@ -200,19 +200,52 @@ async def test_title_claim_is_once_and_uses_only_closed_activity_context(session
         updates = [record for record in records if record.kind == EventKind.turn_summary]
         assert bool(updates) is refined
         if refined:
-            assert updates[0].payload["title"] == "Inspect worker cancellation ownership"
+            assert updates[0].payload["activity_label"] == "Inspect worker cancellation ownership"
         await titles.close()
         restarted = TitleRefinement(host, assessments)
         # A durable claim remains consumed even after failure or process replacement.
         close = new_event(
             "job-1",
             EventKind.turn_summary,
-            {"activity_status": "closed", "activity_id": records[0].payload["activity_id"]},
+            {"activity_status": "done", "activity_id": records[0].payload["activity_id"]},
             metadata=metadata,
         )
         await restarted.observe(close)
         assert restarted._queue.empty()
         provider.complete.assert_awaited_once()
+    finally:
+        await titles.close()
+        await assessments.shutdown()
+
+
+async def test_plan_labelled_activity_is_not_retitled(session_factory):
+    provider = SimpleNamespace(complete=AsyncMock())
+    registry = MagicMock()
+    registry.get_completion_provider.return_value = provider
+    pin = ExecutionContractPin(job_id="job-1", admission_id="run", budget_id="job-1", contract=_contract("test"))
+    host = SimpleNamespace(
+        _event_bus=EventBus(),
+        _session_factory=session_factory,
+        _adapter_registry=registry,
+        _config=CPLConfig(),
+        _recipe_contract_pins={},
+        _job_contract_pins={"job-1": pin},
+        execution_epoch="epoch",
+    )
+    assessments = AssessmentService()
+    titles = TitleRefinement(host, assessments)
+    try:
+        close = new_event(
+            "job-1",
+            EventKind.turn_summary,
+            {"activity_status": "done", "activity_id": "a-1", "label_source": "plan"},
+            metadata=EventMetadata(execution_epoch="epoch"),
+        )
+        await titles.observe(close)
+        assert titles._queue.empty()
+        async with session_factory() as session:
+            records = await EventRepository(session).list_after(0, job_id="job-1")
+        assert not [row for row in records if row.event.kind == "activity.title.claimed"]
     finally:
         await titles.close()
         await assessments.shutdown()

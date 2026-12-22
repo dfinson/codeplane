@@ -163,6 +163,115 @@ class TestInferPlan:
         assert job_state["j1"].plan_established is True
         assert job_state["j1"].plan_steps[0].label == "Step A"
 
+    @pytest.mark.asyncio
+    async def test_concurrent_triggers_infer_once(
+        self, manager: PlanManager, job_state: dict[str, TrailJobState]
+    ) -> None:
+        import asyncio
+
+        job_state["j1"] = _state(job_prompt="Task", recent_messages=["First msg"])
+        release = asyncio.Event()
+
+        async def complete(_prompt: str) -> str:
+            await release.wait()
+            return json.dumps({"items": ["Step A"]})
+
+        sidecar = AsyncMock()
+        sidecar.complete.side_effect = complete
+
+        first = asyncio.create_task(manager.infer_plan("j1", sidecar))
+        await asyncio.sleep(0)
+        await manager.infer_plan("j1", sidecar)
+        release.set()
+        await first
+
+        assert sidecar.complete.await_count == 1
+        assert [s.label for s in job_state["j1"].plan_steps] == ["Step A"]
+        assert job_state["j1"]._inferring_plan is False
+
+    @pytest.mark.asyncio
+    async def test_native_plan_published_during_inference_wins(
+        self, manager: PlanManager, job_state: dict[str, TrailJobState]
+    ) -> None:
+        import asyncio
+
+        job_state["j1"] = _state(job_prompt="Task", recent_messages=["First msg"])
+        release = asyncio.Event()
+
+        async def complete(_prompt: str) -> str:
+            await release.wait()
+            return json.dumps({"items": ["Guessed step"]})
+
+        sidecar = AsyncMock()
+        sidecar.complete.side_effect = complete
+
+        inference = asyncio.create_task(manager.infer_plan("j1", sidecar))
+        await asyncio.sleep(0)
+        await manager.feed_native_plan("j1", [{"id": 1, "title": "Agent step", "status": "in-progress"}])
+        release.set()
+        await inference
+
+        assert [s.label for s in job_state["j1"].plan_steps] == ["Agent step"]
+
+
+# ---------------------------------------------------------------------------
+# progress.headline publication
+# ---------------------------------------------------------------------------
+
+
+class TestCardHeadline:
+    @staticmethod
+    def _record(event_bus: EventBus) -> list[SessionEvent]:
+        headlines: list[SessionEvent] = []
+
+        async def _handler(e: SessionEvent) -> None:
+            if e.kind == EventKind.progress_headline:
+                headlines.append(e)
+
+        event_bus.subscribe(_handler)
+        return headlines
+
+    @pytest.mark.asyncio
+    async def test_inferred_plan_never_names_the_work(
+        self, manager: PlanManager, job_state: dict[str, TrailJobState], event_bus: EventBus
+    ) -> None:
+        steps = [PlanStep(plan_step_id="ps-1", label="Explore ledger-web", status="active", order=0)]
+        job_state["j1"] = _state(plan_steps=steps, active_idx=0, plan_established=True)
+        headlines = self._record(event_bus)
+        sidecar = AsyncMock()
+        sidecar.complete.return_value = json.dumps({"assign_to": 1, "summary": "Read files", "status": "active"})
+
+        await manager.classify_and_update_plan(
+            "j1",
+            sidecar,
+            steps,
+            agent_msg="Looking around",
+            tool_count=1,
+            files_written=[],
+            duration_ms=10,
+            start_sha=None,
+            end_sha=None,
+        )
+
+        assert headlines == []
+
+    @pytest.mark.asyncio
+    async def test_native_plan_names_the_active_step(
+        self, manager: PlanManager, job_state: dict[str, TrailJobState], event_bus: EventBus
+    ) -> None:
+        job_state["j1"] = _state()
+        headlines = self._record(event_bus)
+
+        await manager.feed_native_plan(
+            "j1",
+            [
+                {"id": 1, "title": "Read the ledger", "status": "completed"},
+                {"id": 2, "title": "Format balances", "status": "in-progress"},
+            ],
+        )
+
+        assert [e.payload["headline"] for e in headlines] == ["Format balances"]
+
 
 # ---------------------------------------------------------------------------
 # classify_and_update_plan

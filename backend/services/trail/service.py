@@ -268,8 +268,8 @@ class TrailService:
     # Plan queries (delegate to plan manager)
     # ==================================================================
 
-    def get_active_plan_step_id(self, job_id: str) -> str | None:
-        return self._plan_manager.get_active_plan_step_id(job_id)
+    def get_active_plan_step(self, job_id: str) -> tuple[str, str] | None:
+        return self._plan_manager.get_active_plan_step(job_id)
 
     def get_plan_steps(self, job_id: str) -> list[dict[str, str]]:
         return self._plan_manager.get_plan_steps(job_id)

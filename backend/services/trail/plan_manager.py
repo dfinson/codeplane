@@ -107,9 +107,14 @@ class PlanManager:
     # ------------------------------------------------------------------
 
     async def infer_plan(self, job_id: str, sidecar: SidecarSession) -> None:
-        """Infer plan steps from the job prompt and first agent message."""
+        """Infer plan steps from the job prompt and first agent message.
+
+        At most one inference runs per job. The first agent message and the
+        third tool call can both trigger it before the first result returns,
+        and two results would publish two competing plans.
+        """
         state = self._job_state.get(job_id)
-        if not state:
+        if not state or state.plan_established or state._inferring_plan:
             return
 
         task = state.job_prompt
@@ -120,8 +125,12 @@ class PlanManager:
 
         prompt = INFER_PLAN_PROMPT.format(task=task, first_msg=first_msg)
 
+        state._inferring_plan = True
         try:
             raw = await sidecar.complete(prompt)
+            if state.plan_established:
+                # The agent published its own plan while the guess was in flight.
+                return
             raw = strip_code_fences(raw)
             parsed = json.loads(raw)
             labels = parsed.get("items", [])
@@ -151,6 +160,8 @@ class PlanManager:
                     await self._emit_plan_step(job_id, ps)
         except (OSError, ValueError, KeyError):
             log.warning("plan_inference_failed", job_id=job_id, exc_info=True)
+        finally:
+            state._inferring_plan = False
 
     # ------------------------------------------------------------------
     # Turn classification
@@ -429,18 +440,26 @@ class PlanManager:
             return []
         return [{"label": s.label, "status": s.status} for s in state.plan_steps]
 
-    def get_active_plan_step_id(self, job_id: str) -> str | None:
+    def get_active_plan_step(self, job_id: str) -> tuple[str, str] | None:
+        """Return ``(plan_step_id, label)`` for the step the agent is working on.
+
+        The label is empty unless the agent authored the plan itself. An inferred
+        plan's progress is a guess that can stall on one step for the whole job,
+        so it may group turns but must not name the work.
+        """
         state = self._job_state.get(job_id)
         if not state:
             return None
         steps = state.plan_steps
         idx = state.active_idx
+        step = None
         if 0 <= idx < len(steps):
-            return steps[idx].plan_step_id
-        for s in reversed(steps):
-            if s.status != "pending":
-                return s.plan_step_id
-        return steps[0].plan_step_id if steps else None
+            step = steps[idx]
+        else:
+            step = next((s for s in reversed(steps) if s.status != "pending"), steps[0] if steps else None)
+        if step is None:
+            return None
+        return (step.plan_step_id, step.label if state.native_plan_active else "")
 
     # ------------------------------------------------------------------
     # Orchestration helpers (used by node_builder fire-and-forget)
@@ -467,15 +486,12 @@ class PlanManager:
 
         # Infer plan if needed
         if sidecar and not state.plan_established and not state._inferring_plan:
-            state._inferring_plan = True
             try:
                 await self.infer_plan(job_id, sidecar)
                 state.sidecar_consecutive_failures = 0
             except (OSError, ValueError, KeyError):
                 state.sidecar_consecutive_failures += 1
                 log.warning("plan_inference_failed_circuit", job_id=job_id, failures=state.sidecar_consecutive_failures)
-            finally:
-                state._inferring_plan = False
 
         agent_msg = payload.get("agent_message", "") or ""
         files_written = payload.get("files_written") or []
@@ -545,6 +561,11 @@ class PlanManager:
         )
 
     async def _emit_card_headline(self, job_id: str, ps: PlanStep) -> None:
+        # Same rule as get_active_plan_step: an inferred step label is a guess
+        # and must not be shown as what the agent is doing.
+        state = self._job_state.get(job_id)
+        if state is None or not state.native_plan_active:
+            return
         await self._event_bus.publish(
             new_event(
                 session_id=job_id,
