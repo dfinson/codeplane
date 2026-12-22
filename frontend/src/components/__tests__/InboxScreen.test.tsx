@@ -92,6 +92,18 @@ describe("InboxScreen", () => {
     expect(screen.queryByRole("button", { name: "Open session" })).not.toBeInTheDocument();
   });
 
+  it("sends a workflow gate to its session instead of answering it in place", async () => {
+    useStore.setState({ approvals: { gate1: { id: "gate1" } as never } });
+    vi.mocked(fetchInbox).mockResolvedValue({
+      items: [item({ id: "g", decisionId: "gate1", jobId: "job-1", decisionKind: "workflow_gate", title: "Approve the spec?" })],
+    } as never);
+    renderAt("/inbox");
+
+    expect(await screen.findByRole("button", { name: "Open session" })).toBeInTheDocument();
+    expect(screen.queryByText("approval card")).not.toBeInTheDocument();
+    expect(screen.getByText(/Workflow gate: open the session/)).toBeInTheDocument();
+  });
+
   it("names the job once when the heading already names it", async () => {
     vi.mocked(fetchInbox).mockResolvedValue({
       items: [
