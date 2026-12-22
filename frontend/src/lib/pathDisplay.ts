@@ -97,32 +97,70 @@ function pathRewriter(worktreeRoot?: string | null) {
   };
 }
 
-/**
- * Rewrite only paths under the job's worktree, leaving every other path alone.
- * Use for file contents, where other absolute paths (a `#!/usr/bin/env` line,
- * a configured install location) are part of the file and must stay verbatim.
- */
-export function hideWorktreeRoot(text: string, worktreeRoot?: string | null): string {
+type PathReplacer = (match: string) => string;
+
+function replaceWorktreePaths(text: string, worktreeRoot: string | null | undefined, replacer: (rewrite: PathReplacer) => PathReplacer): string {
   if (!text || !worktreeRoot) return text;
   const root = normalizePath(worktreeRoot);
   if (!root.absolute || root.escaped) return text;
-  const rewrite = pathRewriter(worktreeRoot);
+  const rewrite = replacer(pathRewriter(worktreeRoot));
   const variants = root.windows ? [root.value, root.value.replace(/\//g, "\\"), root.value.replace(/\//g, "\\\\")] : [root.value];
   let result = text;
   for (const variant of variants) {
     const escaped = variant.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    // The leading boundary keeps a matching substring inside a URL or longer path untouched.
     result = result.replace(
-      new RegExp(`${escaped}(?![\\w.-])(?:[\\\\/][^\\s"'\`<>|*?,;]*)?`, root.windows ? "gi" : "g"),
+      new RegExp(`(?<![\\w.~:/\\\\-])${escaped}(?![\\w.-])(?:[\\\\/][^\\s"'\`<>|*?,;]*)?`, root.windows ? "gi" : "g"),
       rewrite,
     );
   }
   return result;
 }
 
+/**
+ * Rewrite only paths under the job's worktree, leaving every other path alone.
+ * Use for file contents, where other absolute paths (a `#!/usr/bin/env` line,
+ * a configured install location) are part of the file and must stay verbatim.
+ */
+export function hideWorktreeRoot(text: string, worktreeRoot?: string | null): string {
+  return replaceWorktreePaths(text, worktreeRoot, (rewrite) => rewrite);
+}
+
 /** Rewrite every absolute path inside free text with {@link displayPath}. Use for tool output and prose. */
 export function hideAbsolutePaths(text: string, worktreeRoot?: string | null): string {
   if (!text) return text;
   return hideWorktreeRoot(text, worktreeRoot).replace(ABSOLUTE_PATH, pathRewriter(worktreeRoot));
+}
+
+export interface TextSegment {
+  text: string;
+  /** The verbatim path when this segment is a shortened absolute path. */
+  raw?: string;
+}
+
+/**
+ * Split free text into plain runs and shortened absolute paths, keeping each
+ * original path so the UI can offer it in a tooltip.
+ */
+export function splitAbsolutePaths(text: string, worktreeRoot?: string | null): TextSegment[] {
+  if (!text) return [{ text }];
+  const found: TextSegment[] = [];
+  const collect = (rewrite: PathReplacer): PathReplacer => (match) => {
+    const display = rewrite(match);
+    if (display === match) return match;
+    const trailing = /[.)\]}:]+$/.exec(match)?.[0] ?? "";
+    found.push({ text: display.slice(0, display.length - trailing.length), raw: match.slice(0, match.length - trailing.length) });
+    return `\u0000${found.length - 1}\u0001${trailing}`;
+  };
+  const marked = replaceWorktreePaths(text, worktreeRoot, collect).replace(ABSOLUTE_PATH, collect(pathRewriter(worktreeRoot)));
+  if (found.length === 0) return [{ text }];
+  const segments: TextSegment[] = [];
+  for (const part of marked.split(/(\u0000\d+\u0001)/)) {
+    const ref = /^\u0000(\d+)\u0001$/.exec(part);
+    if (ref) segments.push(found[Number(ref[1])]);
+    else if (part) segments.push({ text: part });
+  }
+  return segments;
 }
 
 /** Deep-copy a JSON value with {@link hideAbsolutePaths} applied to every string. */

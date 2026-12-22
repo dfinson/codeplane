@@ -43,6 +43,8 @@ export interface ApprovalRequest {
   resolution: string | null;
   requiresExplicitApproval: boolean;
   notes: string | null;
+  /** "runtime" when CodePlane retired the request itself rather than a person deciding it. */
+  resolvedBy?: string | null;
 }
 
 /** TraceForge governance verdict — surfaced natively (replaces the retired CP tier). */

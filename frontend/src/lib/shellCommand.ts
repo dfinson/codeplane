@@ -8,11 +8,13 @@ export interface ShellStatement {
  * Split a one-line shell command into its top-level statements, so a chain such as
  * `cd app; npm ci && npm test` reads as one step per line. Separators inside quotes,
  * subshells, script blocks and substitutions are left alone. Commands that already
- * span several lines are returned whole, since their author chose the layout.
+ * span several lines are returned whole, since their author chose the layout, and so
+ * are commands containing a backtick, which is a substitution in Bash but an escape in
+ * PowerShell.
  */
 export function splitShellStatements(command: string): ShellStatement[] {
   const source = command.trim();
-  if (!source || source.includes("\n")) return source ? [{ operator: "", text: source }] : [];
+  if (!source || source.includes("\n") || source.includes("`")) return source ? [{ operator: "", text: source }] : [];
   const statements: ShellStatement[] = [];
   let operator: ShellStatement["operator"] = "";
   let start = 0;
@@ -31,7 +33,7 @@ export function splitShellStatements(command: string): ShellStatement[] {
       else if (ch === quote) quote = null;
       continue;
     }
-    if (ch === "\\" || ch === "`") { i++; continue; }
+    if (ch === "\\") { i++; continue; }
     if (ch === "'" || ch === '"') { quote = ch; continue; }
     if (ch === "(" || ch === "{" || ch === "[") { depth++; continue; }
     if (ch === ")" || ch === "}" || ch === "]") { depth = Math.max(0, depth - 1); continue; }

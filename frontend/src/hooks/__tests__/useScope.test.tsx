@@ -63,9 +63,16 @@ describe("newJobPath and inScope", () => {
   });
 
   it("limits a project scope to its repositories", () => {
-    expect(inScope("/x", { projectId: null, repoPaths: [] })).toBe(true);
-    expect(inScope("/a", { projectId: "p1", repoPaths: ["/a"] })).toBe(true);
-    expect(inScope("/x", { projectId: "p1", repoPaths: ["/a"] })).toBe(false);
-    expect(inScope(null, { projectId: "p1", repoPaths: ["/a"] })).toBe(false);
+    expect(inScope({ repo: "/x" }, { projectId: null, repoPaths: [] })).toBe(true);
+    expect(inScope({ repo: "/a" }, { projectId: "p1", repoPaths: ["/a"] })).toBe(true);
+    expect(inScope({ repo: "/x" }, { projectId: "p1", repoPaths: ["/a"] })).toBe(false);
+    expect(inScope({ repo: null }, { projectId: "p1", repoPaths: ["/a"] })).toBe(false);
+  });
+
+  it("uses the job's persisted project, not current repository membership", () => {
+    // Repository removed from p1: the job still belongs to p1.
+    expect(inScope({ projectId: "p1", repo: "/gone" }, { projectId: "p1", repoPaths: ["/a"] })).toBe(true);
+    // Repository moved to p2: the old p1 job must not appear on p2.
+    expect(inScope({ projectId: "p1", repo: "/a" }, { projectId: "p2", repoPaths: ["/a"] })).toBe(false);
   });
 });

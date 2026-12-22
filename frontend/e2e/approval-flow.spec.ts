@@ -246,6 +246,8 @@ test.describe("SSE-Driven Approval Events", () => {
     });
 
     await page.goto("/jobs/job-1");
-    await expect(page.getByText("Agent wants to execute: rm -rf /tmp/cache")).toBeVisible({ timeout: 8_000 });
+    // Absolute paths are shortened in the UI; the verbatim command stays in the preview's tooltip.
+    await expect(page.getByText("Agent wants to execute: rm -rf cache")).toBeVisible({ timeout: 8_000 });
+    await expect(page.getByTitle("rm -rf /tmp/cache")).toBeVisible();
   });
 });

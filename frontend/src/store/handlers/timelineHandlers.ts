@@ -228,6 +228,7 @@ export function applyTurnSummary(
     if (
       next.steps === current.steps &&
       next.label === current.label &&
+      next.labelVersion === current.labelVersion &&
       next.status === current.status &&
       next.planItemId === current.planItemId
     ) {

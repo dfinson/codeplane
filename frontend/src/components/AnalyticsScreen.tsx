@@ -117,6 +117,16 @@ export function AnalyticsScreen() {
       />
     );
   }
+  if (repo) {
+    // A repository filter in fleet scope is a bookmarkable repository view.
+    return (
+      <ProjectAnalytics
+        name={pathBasename(repo) || repo}
+        repos={[repo]}
+        filter={<RepoFilter repoPaths={[repo]} repo={repo} onChange={setRepo} />}
+      />
+    );
+  }
   return <FleetAnalytics />;
 }
 

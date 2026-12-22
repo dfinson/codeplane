@@ -32,6 +32,16 @@ describe("applyTurnSummary", () => {
     expect(result[0]!.steps.map((s) => s.turnId)).toEqual(["t1", "t2"]);
   });
 
+  it("records a raised label version even when nothing visible changes", () => {
+    const result = fold([
+      { turnId: "t1", title: "Run tests", activityId: "a1", activityLabel: "Verify fix", isNewActivity: true, version: 1 },
+      { turnId: "t1", title: "Run tests", activityId: "a1", activityLabel: "Verify fix", version: 3 },
+      { turnId: "t1", title: "Run tests", activityId: "a1", activityLabel: "Older label", version: 2 },
+    ]);
+    expect(result[0]!.labelVersion).toBe(3);
+    expect(result[0]!.label).toBe("Verify fix");
+  });
+
   it("closes the previous activity when a new one opens", () => {
     const result = fold([
       { turnId: "t1", title: "Read", activityId: "a1", activityLabel: "Investigate", isNewActivity: true },

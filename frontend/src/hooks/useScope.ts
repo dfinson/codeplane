@@ -68,8 +68,17 @@ export function newJobPath(scope: Pick<Scope, "projectId" | "repoPaths">, repo?:
   return `/jobs/new?${params.toString()}`;
 }
 
-/** True when a job's repository belongs to the scope (always true globally). */
-export function inScope(repo: string | null | undefined, scope: Pick<Scope, "projectId" | "repoPaths">): boolean {
+/**
+ * True when a job belongs to the scope (always true globally). Ownership is the
+ * job's persisted `projectId`, so a job stays with its project after its
+ * repository is removed or moved. Current repository membership is used only
+ * for a job snapshot that does not carry a `projectId`.
+ */
+export function inScope(
+  job: { projectId?: string | null; repo?: string | null },
+  scope: Pick<Scope, "projectId" | "repoPaths">,
+): boolean {
   if (!scope.projectId) return true;
-  return !!repo && scope.repoPaths.includes(repo);
+  if (job.projectId) return job.projectId === scope.projectId;
+  return !!job.repo && scope.repoPaths.includes(job.repo);
 }

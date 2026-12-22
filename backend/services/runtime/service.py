@@ -1639,6 +1639,7 @@ class RuntimeService:
 
         decision_id = str(domain_event.payload.get("approval_id", ""))
         resolution = await self._decision_service.wait_for_resolution(decision_id)
+        resolved = await self._decision_service.get(decision_id)
 
         await self._event_bus.publish(
             new_event(
@@ -1649,6 +1650,8 @@ class RuntimeService:
                     "approval_id": decision_id,
                     "resolution": resolution,
                     "timestamp": datetime.now(UTC).isoformat(),
+                    "resolved_by": resolved.resolved_by if resolved else None,
+                    "notes": resolved.notes if resolved else None,
                 },
             )
         )
@@ -3942,7 +3945,9 @@ class RuntimeService:
                     IntegrationPolicy(self._config).require_enabled(job.sdk)
                     if self._decision_service is not None:
                         await self._decision_service.retire_execution_requests(
-                            job.id, "Superseded by execution recovery after server restart"
+                            job.id,
+                            "Withdrawn when the session resumed after a server restart. "
+                            "The agent asks again if it still needs this.",
                         )
                     await self._recover_active_job(job.id)
                 except IntegrationDisabledError as exc:
@@ -4114,6 +4119,8 @@ class RuntimeService:
                     "approval_id": approval.id,
                     "resolution": resolution,
                     "timestamp": datetime.now(UTC).isoformat(),
+                    "resolved_by": resolved_approval.resolved_by if resolved_approval else None,
+                    "notes": resolved_approval.notes if resolved_approval else None,
                 },
             )
         )
@@ -4218,6 +4225,8 @@ class RuntimeService:
                             "approval_id": approval.id,
                             "resolution": resolution,
                             "timestamp": datetime.now(UTC).isoformat(),
+                            "resolved_by": resolved_approval.resolved_by if resolved_approval else None,
+                            "notes": resolved_approval.notes if resolved_approval else None,
                         },
                     )
                 )

@@ -164,6 +164,17 @@ describe("StructuredToolContent — PowerShell", () => {
     expect(cmdSpan!.textContent).toBe(multilineCmd);
   });
 
+  it("shortens paths in the command but keeps the exact command in the tooltip", () => {
+    const entry = mkEntry({
+      toolName: "bash",
+      arguments: JSON.stringify({ command: "rm -rf /home/me/important/build" }),
+    });
+    render(<StructuredToolContent entry={entry} />);
+
+    const shown = screen.getByText("rm -rf build");
+    expect(shown.closest("[title]")).toHaveAttribute("title", "rm -rf /home/me/important/build");
+  });
+
   it("shows error styling for failed commands", () => {
     const entry = mkEntry({
       toolName: "powershell",

@@ -143,7 +143,9 @@ it.each([
     },
     metadata: { attempt_id: "attempt", recipe_run_id: "run", execution_epoch: "epoch" },
   }));
-  expect(useStore.getState().jobs[job.id]).toBe(job);
+  const { openDecisionCount: _count, ...rest } = useStore.getState().jobs[job.id]!;
+  const { openDecisionCount: _before, ...expected } = job;
+  expect(rest).toEqual(expected);
   expect(useStore.getState().approvals.sibling).toBe(sibling);
 });
 
@@ -1063,6 +1065,22 @@ describe("open decision count", () => {
   it("never drops below zero", () => {
     resolved("unknown");
     expect(count()).toBe(0);
+  });
+
+  it("counts workflow-gate decisions without changing the job state", () => {
+    useStore.setState({ jobs: { "job-1": makeJob({ id: "job-1", state: "running" }) } });
+    requested("gate-1", { attemptId: "attempt-1" });
+    expect(count()).toBe(1);
+    expect(useStore.getState().jobs["job-1"]?.state).toBe("running");
+    useStore.getState().dispatchSSEEvent("permission.resolved", {
+      approvalId: "gate-1",
+      jobId: "job-1",
+      attemptId: "attempt-1",
+      resolution: "rejected",
+      timestamp: "2025-01-01T00:01:00Z",
+    });
+    expect(count()).toBe(0);
+    expect(useStore.getState().jobs["job-1"]?.state).toBe("running");
   });
 
   it("derives counts from pending rows in a snapshot", () => {

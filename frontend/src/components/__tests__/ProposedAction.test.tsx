@@ -143,7 +143,9 @@ describe("ProposedAction", () => {
     expect(screen.getByText("Create file")).toBeInTheDocument();
     expect(screen.getByText("2 lines")).toBeInTheDocument();
     expect(container.textContent).toContain("hello");
-    expect(container.textContent).not.toMatch(/\/home\//);
+    const preview = container.firstElementChild!.cloneNode(true) as HTMLElement;
+    preview.querySelector("details")?.remove();
+    expect(preview.textContent).not.toMatch(/\/home\//);
   });
 
   it("names the file and line range a read wants", () => {
@@ -193,14 +195,28 @@ describe("ProposedAction", () => {
     expect(container.querySelector("dd pre")?.textContent).toBe(JSON.stringify({ state: "open" }, null, 2));
   });
 
-  it("never shows absolute paths from the command or arguments", () => {
+  it("shortens paths in the preview but keeps the exact request in the technical details", () => {
     const withPaths = policy({
       command: String.raw`Remove-Item C:\Users\me\repo\build -Recurse`,
       context: "Native tool: powershell; permission kind: shell",
       arguments: JSON.stringify({ command: "x", description: String.raw`Delete C:\Users\me\repo\build`, cwd: "/home/me/repo" }),
     });
     const { container } = render(<ProposedAction text={withPaths} />);
-    expect(container.textContent).not.toMatch(/C:\\|\/home\//);
-    expect(screen.getByText("Remove-Item build -Recurse")).toBeInTheDocument();
+    const details = container.querySelector("details")!;
+    const preview = container.firstElementChild!.cloneNode(true) as HTMLElement;
+    preview.querySelector("details")?.remove();
+    expect(preview.textContent).not.toMatch(/C:\\|\/home\//);
+    const shortened = screen.getByText("Remove-Item build -Recurse");
+    expect(shortened.closest("[title]")).toHaveAttribute("title", String.raw`Remove-Item C:\Users\me\repo\build -Recurse`);
+    expect(details.textContent).toContain(JSON.stringify(String.raw`Remove-Item C:\Users\me\repo\build -Recurse`));
+    expect(details.textContent).toContain("/home/me/repo");
+  });
+
+  it("keeps the exact text of an unparsed action available for inspection", () => {
+    const { container } = render(<ProposedAction text="rm -rf /home/me/important/build" />);
+    const pre = container.querySelector("pre")!;
+    expect(pre).toHaveAttribute("title", "rm -rf /home/me/important/build");
+    expect(pre.textContent).not.toContain("/home/");
+    expect(container.querySelector("details pre")?.textContent).toBe("rm -rf /home/me/important/build");
   });
 });

@@ -970,6 +970,8 @@ class ApprovalResolvedPayload(CamelModel):
     approval_id: str
     resolution: DecisionResolution
     timestamp: datetime
+    resolved_by: str | None = None
+    notes: str | None = None
 
 
 class DiffUpdatePayload(CamelModel):

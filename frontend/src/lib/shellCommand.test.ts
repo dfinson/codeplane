@@ -28,4 +28,10 @@ describe("splitShellStatements", () => {
     expect(splitShellStatements("set -e\nnpm ci; npm test")).toHaveLength(1);
     expect(splitShellStatements("   ")).toEqual([]);
   });
+
+  it("returns commands containing backticks whole", () => {
+    const command = "echo `printf one; printf two` && echo done";
+    expect(splitShellStatements(command)).toEqual([{ operator: "", text: command }]);
+    expect(splitShellStatements("Write-Host a`; b; Get-Date")).toHaveLength(1);
+  });
 });

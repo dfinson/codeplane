@@ -6,6 +6,7 @@ import type { ApprovalRequest } from "../../store";
 vi.mock("../../api/client", () => ({
   resolveApproval: vi.fn().mockResolvedValue({}),
   sendOperatorMessage: vi.fn().mockResolvedValue({ seq: 1, timestamp: "" }),
+  fetchJobSnapshot: vi.fn(),
   continueJob: vi.fn(),
   pauseJob: vi.fn(),
   resolveBatch: vi.fn(),
@@ -13,7 +14,8 @@ vi.mock("../../api/client", () => ({
   ApiError: class extends Error {},
 }));
 
-import { resolveApproval, sendOperatorMessage } from "../../api/client";
+import { resolveApproval, sendOperatorMessage, fetchJobSnapshot } from "../../api/client";
+import { useStore } from "../../store";
 import { InlineApprovalCard } from "../CuratedFeed";
 
 const approval: ApprovalRequest = {
@@ -86,10 +88,50 @@ describe("InlineApprovalCard", () => {
     expect(screen.getByText("Rejected")).toBeInTheDocument();
   });
 
+  it("shows a request CodePlane retired itself as withdrawn, not rejected", () => {
+    const proposedAction = JSON.stringify({
+      kind: "policy_action", reason_code: "incomplete_evidence", reason_text: "Stopped.", decision_id: "d1",
+      fields: { command: "npm install", context: "Native tool: powershell; permission kind: shell", arguments: JSON.stringify({ command: "npm install" }) },
+    });
+    const retired: ApprovalRequest = {
+      ...approval, proposedAction, resolvedAt: "2025-01-01T00:01:00Z", resolution: "rejected", resolvedBy: "runtime",
+      notes: "Withdrawn when the session resumed after a server restart.",
+    };
+    render(<MemoryRouter><InlineApprovalCard approval={retired} /></MemoryRouter>);
+    expect(screen.getByText("withdrawn")).toBeInTheDocument();
+    expect(screen.queryByText(/^rejected$/i)).not.toBeInTheDocument();
+  });
+
   it("offers the session only as a fallback when asked to", () => {
     const open = vi.fn();
     renderCard(open);
     fireEvent.click(screen.getByRole("button", { name: "Open session" }));
     expect(open).toHaveBeenCalled();
+  });
+
+  it("loads a plan before it can be approved", async () => {
+    useStore.setState({ plans: {} });
+    let deliver: (value: unknown) => void = () => {};
+    vi.mocked(fetchJobSnapshot).mockReturnValueOnce(new Promise((resolve) => { deliver = resolve; }) as never);
+    const plan: ApprovalRequest = { ...approval, id: "plan1", proposedAction: "execute_plan" };
+    render(<MemoryRouter><InlineApprovalCard approval={plan} /></MemoryRouter>);
+    expect(screen.getByRole("button", { name: "Approve plan" })).toBeDisabled();
+    expect(fetchJobSnapshot).toHaveBeenCalledWith("job-1");
+    deliver({
+      job: { id: "job-1", state: "waiting_for_approval", title: "Plan job" },
+      logs: [], transcript: [], diff: [], approvals: [], timeline: [],
+      steps: [{ planStepId: "s1", label: "Write the migration", status: "pending" }],
+    });
+    expect(await screen.findByText("Write the migration")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Approve plan" })).toBeEnabled();
+  });
+
+  it("keeps a plan unapprovable when it cannot be loaded", async () => {
+    useStore.setState({ plans: {} });
+    vi.mocked(fetchJobSnapshot).mockRejectedValueOnce(new Error("down"));
+    const plan: ApprovalRequest = { ...approval, id: "plan2", jobId: "job-2", proposedAction: "execute_plan" };
+    render(<MemoryRouter><InlineApprovalCard approval={plan} /></MemoryRouter>);
+    expect(await screen.findByText(/could not be loaded/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Approve plan" })).toBeDisabled();
   });
 });

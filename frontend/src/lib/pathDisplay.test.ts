@@ -5,6 +5,7 @@ import {
   hideAbsolutePathsDeep,
   repositoryRelativePath,
   hideWorktreeRoot,
+  splitAbsolutePaths,
 } from "./pathDisplay";
 
 describe("displayPath", () => {
@@ -102,5 +103,24 @@ describe("hideWorktreeRoot", () => {
     )).toBe(String.raw`Get-Content C:\repository\src\main.ts`);
     expect(hideWorktreeRoot("#!/usr/bin/env node\nimport '/home/me/repo/lib/a.js'", "/home/me/repo"))
       .toBe("#!/usr/bin/env node\nimport 'lib/a.js'");
+  });
+
+  it("leaves a matching substring inside a URL untouched", () => {
+    const text = "[source](https://example.com/workspace/repo/src/app.ts)";
+    expect(hideWorktreeRoot(text, "/workspace/repo")).toBe(text);
+    expect(hideAbsolutePaths(text, "/workspace/repo")).toBe(text);
+  });
+});
+
+describe("splitAbsolutePaths", () => {
+  it("returns shortened paths with their verbatim originals", () => {
+    expect(splitAbsolutePaths("read /work/job/src/a.ts and /etc/hosts.", "/work/job")).toEqual([
+      { text: "read " },
+      { text: "src/a.ts", raw: "/work/job/src/a.ts" },
+      { text: " and " },
+      { text: "hosts", raw: "/etc/hosts" },
+      { text: "." },
+    ]);
+    expect(splitAbsolutePaths("no paths here")).toEqual([{ text: "no paths here" }]);
   });
 });

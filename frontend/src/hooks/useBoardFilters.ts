@@ -64,7 +64,7 @@ export function useBoardFilters() {
 
   // Coordinators orchestrate the work on the board; they live in Agents, not in a board column.
   const inScopeOnly = useCallback(<T extends JobSummary>(jobs: T[]): T[] =>
-    jobs.filter((j) => !isCoordinator(j) && inScope(j.repo, scope) && (!repo || j.repo === repo)), [scope, repo]);
+    jobs.filter((j) => !isCoordinator(j) && inScope(j, scope) && (!repo || j.repo === repo)), [scope, repo]);
 
   const process = useCallback(<T extends JobSummary>(jobs: T[]): T[] => sortJobs(
     inScopeOnly(jobs).filter((j) => matchesQuery(j, query)),

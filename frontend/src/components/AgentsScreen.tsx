@@ -46,7 +46,7 @@ export function AgentsScreen() {
 
   const jobs = useStore(useShallow((state) =>
     Object.values(state.jobs).filter((job) =>
-      !job.archivedAt && !job.parentJobId && !job.observationOnly && inScope(job.repo, scope),
+      !job.archivedAt && !job.parentJobId && !job.observationOnly && inScope(job, scope),
     ),
   ));
   const sessions = useMemo(

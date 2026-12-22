@@ -1,6 +1,6 @@
 import { FileText, Folder, Pencil, FilePlus, Terminal, Globe, Bot, Search } from "lucide-react";
 import { actionCommand, actionKind, isFolder, parsePolicyAction, toolWords, type ActionKind } from "../lib/policyAction";
-import { hideAbsolutePaths, hideAbsolutePathsDeep, hideWorktreeRoot } from "../lib/pathDisplay";
+import { hideAbsolutePaths, hideWorktreeRoot } from "../lib/pathDisplay";
 import { detectLanguage } from "../lib/detectLanguage";
 import { cn } from "../lib/utils";
 import { useStore } from "../store";
@@ -59,7 +59,7 @@ function ActionBody({ kind, args, command, root }: { kind: ActionKind; args: Rec
   switch (kind) {
     case "execute":
       return (
-        <div className="max-h-48 overflow-auto bg-zinc-950/30 px-3 py-1.5 font-mono text-[0.8125rem] sm:text-xs">
+        <div className="max-h-48 overflow-auto bg-zinc-950/30 px-3 py-1.5 font-mono text-[0.8125rem] sm:text-xs" title={command ?? undefined}>
           <ShellCommandLines command={hideAbsolutePaths(command ?? "", root)} />
         </div>
       );
@@ -154,16 +154,29 @@ const STATUS: Record<string, { label: string; className: string }> = {
   pending: { label: "awaiting approval", className: "text-amber-400/90" },
   approved: { label: "approved", className: "text-emerald-400/90" },
   rejected: { label: "rejected", className: "text-red-400/90" },
+  withdrawn: { label: "withdrawn", className: "text-muted-foreground/70" },
 };
 
 export function ProposedAction({ text, jobId, resolution }: { text: string; jobId?: string | null; resolution?: string | null }) {
   const root = useStore((s) => (jobId ? s.jobs[jobId]?.worktreePath ?? null : null));
   const action = parsePolicyAction(text);
   if (!action) {
+    // The preview shortens paths; the exact request stays one click away so the operator can check the real target.
+    const shown = hideAbsolutePaths(text, root);
     return (
-      <pre className="max-h-24 overflow-auto whitespace-pre-wrap break-words rounded bg-black/20 px-2 py-1 text-[0.75rem] text-muted-foreground/80">
-        {hideAbsolutePaths(text, root)}
-      </pre>
+      <div className="space-y-1 text-xs">
+        <pre className="max-h-24 overflow-auto whitespace-pre-wrap break-words rounded bg-black/20 px-2 py-1 text-[0.75rem] text-muted-foreground/80" title={text}>
+          {shown}
+        </pre>
+        {shown !== text && (
+          <details className="group">
+            <summary className="cursor-pointer select-none py-1 text-muted-foreground/70 hover:text-foreground">Technical details</summary>
+            <pre className="mt-1 max-h-60 overflow-auto whitespace-pre-wrap break-all rounded bg-black/20 px-2 py-1.5 font-mono text-[0.6875rem] text-muted-foreground">
+              {text}
+            </pre>
+          </details>
+        )}
+      </div>
     );
   }
   const kind = actionKind(action);
@@ -203,7 +216,7 @@ export function ProposedAction({ text, jobId, resolution }: { text: string; jobI
       <details className="group">
         <summary className="cursor-pointer select-none py-1 text-muted-foreground/70 hover:text-foreground">Technical details</summary>
         <pre className="mt-1 max-h-60 overflow-auto whitespace-pre-wrap break-all rounded bg-black/20 px-2 py-1.5 font-mono text-[0.6875rem] text-muted-foreground">
-          {JSON.stringify(hideAbsolutePathsDeep(action.raw, root), null, 2)}
+          {JSON.stringify(action.raw, null, 2)}
         </pre>
       </details>
     </div>

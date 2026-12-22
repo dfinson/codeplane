@@ -172,7 +172,8 @@ export function StructuredToolContent({ entry, pending = false }: StructuredTool
     case "powershell":
     case "pwsh":
     case "run_in_terminal": {
-      const command = hideAbsolutePaths((args.command as string) ?? "", worktreeRoot);
+      const rawCommand = (args.command as string) ?? "";
+      const command = hideAbsolutePaths(rawCommand, worktreeRoot);
       const description = hideAbsolutePaths((args.description as string) ?? "", worktreeRoot);
       const lang = toolName === "powershell" || toolName === "pwsh" ? "powershell" : "bash";
       return (
@@ -186,7 +187,7 @@ export function StructuredToolContent({ entry, pending = false }: StructuredTool
             "px-3 py-1.5",
             entry.result && "border-b border-border/30",
             isFailedTool(entry) ? "bg-red-950/30" : "bg-zinc-950/50",
-          )}>
+          )} title={rawCommand || undefined}>
             <ShellCommandLines command={command} />
           </div>
           {entry.result && (

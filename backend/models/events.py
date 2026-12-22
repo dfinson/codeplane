@@ -278,6 +278,8 @@ class ApprovalResolvedPayloadDict(_BasePayload, total=False):
     approval_id: str
     resolution: DecisionResolution
     timestamp: str
+    resolved_by: str | None
+    notes: str | None
 
 
 class JobStatePayloadDict(_BasePayload, total=False):

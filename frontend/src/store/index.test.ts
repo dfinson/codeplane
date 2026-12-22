@@ -385,6 +385,36 @@ describe("AppStore", () => {
       expect(approval.resolvedAt).toBe("2025-01-01T01:00:00Z");
     });
 
+    it("keeps who resolved a live approval so runtime withdrawals stay distinguishable", () => {
+      useStore.setState({
+        approvals: {
+          "apr-1": {
+            id: "apr-1",
+            jobId: "job-1",
+            description: "Run tests?",
+            proposedAction: null,
+            requestedAt: "2025-01-01T00:00:00Z",
+            resolvedAt: null,
+            resolution: null,
+            requiresExplicitApproval: false,
+            notes: null,
+          },
+        },
+      });
+
+      useStore.getState().dispatchSSEEvent("permission.resolved", {
+        approvalId: "apr-1",
+        resolution: "rejected",
+        resolvedBy: "runtime",
+        notes: "Withdrawn after a server restart.",
+        timestamp: "2025-01-01T01:00:00Z",
+      });
+
+      const approval = selectApprovals(useStore.getState())["apr-1"]!;
+      expect(approval.resolvedBy).toBe("runtime");
+      expect(approval.notes).toBe("Withdrawn after a server restart.");
+    });
+
     it("ignores approval_resolved for unknown approval", () => {
       useStore.getState().dispatchSSEEvent("permission.resolved", {
         approvalId: "apr-999",

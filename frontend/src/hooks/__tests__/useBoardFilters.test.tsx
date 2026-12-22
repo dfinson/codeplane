@@ -45,6 +45,16 @@ describe("useBoardFilters", () => {
     expect(result.current.process(jobs).map((j) => j.id)).toEqual(["a-old"]);
   });
 
+  it("scopes jobs by their projectId, keeping jobs whose repository left the project", async () => {
+    const owned = [
+      makeJob({ id: "removed-repo", projectId: "p1", repo: "/repos/removed" }),
+      makeJob({ id: "moved-away", projectId: "p2", repo: "/repos/a" }),
+    ];
+    const { result } = renderHook(() => useBoardFilters(), { wrapper: wrapperAt("/projects/id/p1/history") });
+    await waitFor(() => expect(result.current.scope.status).toBe("ready"));
+    expect(result.current.inScopeOnly(owned).map((j) => j.id)).toEqual(["removed-repo"]);
+  });
+
   it("keeps the orchestrator off the board in every scope", async () => {
     const withForeman = [...jobs, makeJob({ id: "foreman", repo: "/repos/a", title: "Foreman", role: "coordinator" })];
     for (const path of ["/", "/projects/id/p1/board"]) {

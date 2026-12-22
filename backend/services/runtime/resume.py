@@ -190,7 +190,7 @@ async def recover_active_job(
             log.info("plan_mode.approval_re_presented_after_restart", job_id=job_id)
             if host._decision_service is not None:
                 await host._decision_service.retire_execution_requests(
-                    job_id, "Superseded by plan re-presentation after server restart"
+                    job_id, "Withdrawn after a server restart. The agent presents its plan again for review."
                 )
             if instruction == _SERVER_RESTART_RECOVERY_INSTRUCTION:
                 instruction = f"{_PLAN_REVIEW_RECOVERY_INSTRUCTION}\n\n{build_planning_prompt(job)}"

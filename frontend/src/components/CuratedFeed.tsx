@@ -22,9 +22,9 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { useStore, selectJobTranscript, selectApprovals, selectBatchApprovals, selectJobPlan, selectSecondarySessions, selectContextHandoffs, selectOrchestrationEvents } from "../store";
+import { useStore, beginJobRead, selectJobTranscript, selectApprovals, selectBatchApprovals, selectJobPlan, selectSecondarySessions, selectContextHandoffs, selectOrchestrationEvents } from "../store";
 import type { TranscriptEntry, ApprovalRequest, BatchApproval, PlanStep } from "../store";
-import { sendOperatorMessage, continueJob, resumeJob, pauseJob, resolveApproval, resolveBatch, trustJob, ApiError } from "../api/client";
+import { sendOperatorMessage, continueJob, resumeJob, pauseJob, resolveApproval, resolveBatch, trustJob, fetchJobSnapshot, ApiError } from "../api/client";
 import { AgentMarkdown } from "./AgentMarkdown";
 import { WorktreeRootContext } from "../lib/worktreeRootContext";
 import { hideAbsolutePaths } from "../lib/pathDisplay";
@@ -255,6 +255,30 @@ export function InlineApprovalCard({ approval, onOpenSession, showTitle = true }
   const isPlanApproval = approval.proposedAction === "execute_plan";
   const planSteps = useStore(selectJobPlan(approval.jobId));
   const worktreeRoot = useStore((s) => s.jobs[approval.jobId]?.worktreePath);
+  const isResolved = !!approval.resolvedAt;
+  // CodePlane retires stale requests itself (for example after a restart); that is not a person's rejection.
+  const outcome = approval.resolution === "rejected" && approval.resolvedBy === "runtime" ? "withdrawn" : approval.resolution;
+  // A plan cannot be approved unseen: load its steps when the store lacks them (for example on a fresh Inbox visit).
+  const needsPlan = isPlanApproval && !isResolved && planSteps.length === 0;
+  const [planLoad, setPlanLoad] = useState<"loading" | "failed" | null>(null);
+  useEffect(() => {
+    if (!needsPlan) return;
+    let cancelled = false;
+    setPlanLoad("loading");
+    const readSeq = beginJobRead();
+    fetchJobSnapshot(approval.jobId)
+      .then((snapshot) => {
+        if (cancelled) return;
+        useStore.getState().hydrateJob(snapshot, readSeq);
+        setPlanLoad((useStore.getState().plans[approval.jobId] ?? []).length > 0 ? null : "failed");
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        console.error("Failed to load the plan for review", err);
+        setPlanLoad("failed");
+      });
+    return () => { cancelled = true; };
+  }, [needsPlan, approval.jobId]);
 
   const close = () => { setMode(null); setText(""); };
 
@@ -291,7 +315,6 @@ export function InlineApprovalCard({ approval, onOpenSession, showTitle = true }
     }
   };
 
-  const isResolved = !!approval.resolvedAt;
   const hasAction = !!approval.proposedAction && !isPlanApproval;
   // Only structured tool actions render a status badge in ProposedAction.
   const hasActionBadge = hasAction && parsePolicyAction(approval.proposedAction ?? "") !== null;
@@ -315,17 +338,23 @@ export function InlineApprovalCard({ approval, onOpenSession, showTitle = true }
               ))}
             </ol>
           ) : hasAction && approval.proposedAction ? (
-            <ProposedAction text={approval.proposedAction} jobId={approval.jobId} resolution={isResolved ? approval.resolution : null} />
+            <ProposedAction text={approval.proposedAction} jobId={approval.jobId} resolution={isResolved ? outcome : null} />
+          ) : needsPlan ? (
+            <p className="text-xs text-muted-foreground/70">
+              {planLoad === "failed" ? "The plan could not be loaded. Open the session to review it before approving." : "Loading the plan..."}
+            </p>
           ) : null}
           {isResolved ? (
             hasActionBadge ? (
               // The action's status badge already states the outcome; only the decision note adds information.
-              approval.notes ? <p className="text-xs text-muted-foreground/60 break-words">Note: {approval.notes}</p> : null
+              approval.notes ? <p className="text-xs text-muted-foreground/60 break-words">{outcome === "withdrawn" ? approval.notes : `Note: ${approval.notes}`}</p> : null
             ) : (
               <div className="flex items-center gap-1.5 text-xs text-muted-foreground/50">
-                {approval.resolution === "approved"
+                {outcome === "approved"
                   ? <><CheckCircle2 size={12} className="text-emerald-400/60" /> Approved</>
-                  : <><XCircleIcon size={12} className="text-red-400/60" /> Rejected</>
+                  : outcome === "withdrawn"
+                    ? <>Withdrawn</>
+                    : <><XCircleIcon size={12} className="text-red-400/60" /> Rejected</>
                 }
                 {approval.notes && <span className="truncate" title={approval.notes}>: {approval.notes}</span>}
               </div>
@@ -363,12 +392,12 @@ export function InlineApprovalCard({ approval, onOpenSession, showTitle = true }
             </div>
           ) : (
             <div className="flex flex-wrap items-center gap-2">
-              <Tooltip content="Let the agent run this action now.">
+              <Tooltip content={needsPlan ? "Approve once the plan is shown above." : "Let the agent run this action now."}>
                 <Button
                   size="sm"
                   variant="outline"
                   onClick={() => void resolve("approved")}
-                  disabled={!!resolving}
+                  disabled={!!resolving || needsPlan}
                   className={cn(buttonSize, "border-emerald-700/40 text-emerald-400 hover:bg-emerald-950/30")}
                 >
                   {resolving === "approved" ? <Spinner className="w-3 h-3" /> : isPlanApproval ? "Approve plan" : "Approve"}
