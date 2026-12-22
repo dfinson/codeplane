@@ -68,6 +68,24 @@ describe("InlineApprovalCard", () => {
     expect(resolveApproval).toHaveBeenCalledWith("dec1", "rejected", message);
   });
 
+  it("states a structured action's outcome once and keeps the decision note", () => {
+    const proposedAction = JSON.stringify({
+      kind: "policy_action", reason_code: "incomplete_evidence", reason_text: "Stopped.", decision_id: "d1",
+      fields: { command: "git push origin main", context: "Native tool: powershell; permission kind: shell", arguments: JSON.stringify({ command: "git push origin main" }) },
+    });
+    const resolved: ApprovalRequest = { ...approval, proposedAction, resolvedAt: "2025-01-01T00:01:00Z", resolution: "approved", notes: "Ship it" };
+    render(<MemoryRouter><InlineApprovalCard approval={resolved} /></MemoryRouter>);
+    expect(screen.getAllByText(/^approved$/i)).toHaveLength(1);
+    expect(screen.getByText(/Ship it/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Approve" })).not.toBeInTheDocument();
+  });
+
+  it("keeps the outcome row for a free-text action that has no status badge", () => {
+    const resolved: ApprovalRequest = { ...approval, resolvedAt: "2025-01-01T00:01:00Z", resolution: "rejected" };
+    render(<MemoryRouter><InlineApprovalCard approval={resolved} /></MemoryRouter>);
+    expect(screen.getByText("Rejected")).toBeInTheDocument();
+  });
+
   it("offers the session only as a fallback when asked to", () => {
     const open = vi.fn();
     renderCard(open);

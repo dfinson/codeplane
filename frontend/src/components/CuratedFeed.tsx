@@ -36,7 +36,7 @@ import { Spinner } from "./ui/spinner";
 import { cn } from "../lib/utils";
 import { isToolOutcome } from "../lib/transcriptIdentity";
 import { ProposedAction } from "./ProposedAction";
-import { approvalTitle } from "../lib/policyAction";
+import { approvalTitle, parsePolicyAction } from "../lib/policyAction";
 import type { ActionCluster, AgentTurn, FeedItem } from "./CuratedFeedLogic";
 import { buildFeedItems, interleaveFeedExtras } from "./CuratedFeedLogic";
 import { PhaseBox, SubAgentBubble } from "./CuratedFeedPreviews";
@@ -292,6 +292,9 @@ export function InlineApprovalCard({ approval, onOpenSession, showTitle = true }
   };
 
   const isResolved = !!approval.resolvedAt;
+  const hasAction = !!approval.proposedAction && !isPlanApproval;
+  // Only structured tool actions render a status badge in ProposedAction.
+  const hasActionBadge = hasAction && parsePolicyAction(approval.proposedAction ?? "") !== null;
   const buttonSize = "text-xs h-7 sm:h-7 min-h-[44px] sm:min-h-0";
 
   return (
@@ -311,17 +314,22 @@ export function InlineApprovalCard({ approval, onOpenSession, showTitle = true }
                 </li>
               ))}
             </ol>
-          ) : approval.proposedAction && !isPlanApproval ? (
+          ) : hasAction && approval.proposedAction ? (
             <ProposedAction text={approval.proposedAction} jobId={approval.jobId} resolution={isResolved ? approval.resolution : null} />
           ) : null}
           {isResolved ? (
-            <div className="flex items-center gap-1.5 text-xs text-muted-foreground/50">
-              {approval.resolution === "approved"
-                ? <><CheckCircle2 size={12} className="text-emerald-400/60" /> Approved</>
-                : <><XCircleIcon size={12} className="text-red-400/60" /> Rejected</>
-              }
-              {approval.notes && <span className="truncate" title={approval.notes}>: {approval.notes}</span>}
-            </div>
+            hasActionBadge ? (
+              // The action's status badge already states the outcome; only the decision note adds information.
+              approval.notes ? <p className="text-xs text-muted-foreground/60 break-words">Note: {approval.notes}</p> : null
+            ) : (
+              <div className="flex items-center gap-1.5 text-xs text-muted-foreground/50">
+                {approval.resolution === "approved"
+                  ? <><CheckCircle2 size={12} className="text-emerald-400/60" /> Approved</>
+                  : <><XCircleIcon size={12} className="text-red-400/60" /> Rejected</>
+                }
+                {approval.notes && <span className="truncate" title={approval.notes}>: {approval.notes}</span>}
+              </div>
+            )
           ) : mode ? (
             <div className="space-y-2">
               <textarea
