@@ -615,32 +615,36 @@ def _detect_latest_generation(step_events: Sequence[SessionEvent]) -> set[str]:
     The step tracker replaces the in-memory plan when re-inferring, but old
     plan_step_updated events remain in the DB.  We detect generation
     boundaries: a batch of >=2 *new* step IDs appearing together (within
-    5 seconds) marks a new plan generation.  Returns only the latest
-    generation's IDs.
+    5 seconds) marks a new plan generation.  A second new step at order 0
+    inside the same window also starts one, since two plans published
+    back to back each begin at order 0.  Returns the latest generation's IDs
+    plus any steps added after it (single-step plan edits).
     """
     seen_ids: set[str] = set()
-    current_gen_ids: list[str] = []
-    current_gen_start: float = 0.0
+    batches: list[list[str]] = []
+    batch_start: float = 0.0
+    batch_has_first = False
 
     for ev in step_events:
         payload = ev.payload
         sid = payload.get("plan_step_id", "")
-        if not sid:
+        if not sid or sid in seen_ids:
             continue
+        seen_ids.add(sid)
         ts = ev.timestamp.timestamp() if hasattr(ev.timestamp, "timestamp") else 0.0
-        is_new = sid not in seen_ids
+        is_first = payload.get("order", 0) == 0
+        if not batches or ts - batch_start > 5.0 or (is_first and batch_has_first):
+            batches.append([sid])
+            batch_start = ts
+            batch_has_first = is_first
+        else:
+            batches[-1].append(sid)
+            batch_has_first = batch_has_first or is_first
 
-        if is_new:
-            if not current_gen_ids or (ts - current_gen_start > 5.0):
-                current_gen_ids = [sid]
-                current_gen_start = ts
-            else:
-                current_gen_ids.append(sid)
-            seen_ids.add(sid)
-
-    if len(current_gen_ids) >= 2:
-        return set(current_gen_ids)
-    return seen_ids
+    latest = next((i for i in range(len(batches) - 1, -1, -1) if len(batches[i]) >= 2), None)
+    if latest is None:
+        return seen_ids
+    return {sid for batch in batches[latest:] for sid in batch}
 
 
 def hydrate_plan_steps(

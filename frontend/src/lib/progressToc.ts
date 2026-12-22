@@ -77,17 +77,22 @@ function fromPlan(planSteps: PlanStep[], activities: ActivityTimelineActivity[],
     }
   }
 
-  return ordered.map((step) => {
+  const finished = !!jobState && (SUCCEEDED_STATES.has(jobState) || STOPPED_STATES.has(jobState));
+  const sections = ordered.map((step) => {
     const id = step.planStepId ?? step.label;
     const turns = byId.get(id) ?? [];
+    // A finished job's sections that saw work count as done; ones that never
+    // started drop out, matching how the server finalizes the plan.
+    const status = finished && step.status === "pending" && turns.length > 0 ? "done" : step.status;
     return {
       id,
       label: step.label,
-      status: settle(step.status === "skipped" ? "pending" : step.status, jobState),
+      status: settle(status === "skipped" ? "pending" : status, jobState),
       turnIds: turns.map((t) => t.turnId),
       turns: listedTurns(step.label, turns),
     };
   });
+  return finished ? sections.filter((s) => s.status !== "pending") : sections;
 }
 
 function fromActivities(

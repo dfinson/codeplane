@@ -44,11 +44,22 @@ describe("buildProgressToc", () => {
     expect(toc.total).toBe(3);
   });
 
-  it("settles the active section when the job stops but leaves pending ones alone", () => {
+  it("settles a finished job: active takes the outcome, unstarted sections drop out", () => {
     const review = buildProgressToc(plan, [], "review");
-    expect(review.sections.map((s) => s.status)).toEqual(["done", "done", "pending"]);
+    expect(review.sections.map((s) => s.status)).toEqual(["done", "done"]);
+    expect([review.done, review.total]).toEqual([2, 2]);
     const failed = buildProgressToc(plan, [], "failed");
-    expect(failed.sections.map((s) => s.status)).toEqual(["done", "failed", "pending"]);
+    expect(failed.sections.map((s) => s.status)).toEqual(["done", "failed"]);
+  });
+
+  it("counts a pending section that received turns as done once the job finishes", () => {
+    const turns = [activity([turn("t1", "Add test", "p3")])];
+    expect(buildProgressToc(plan, turns, "review").sections.map((s) => s.status)).toEqual(["done", "done", "done"]);
+    expect(buildProgressToc(plan, turns, "running").sections.map((s) => s.status)).toEqual([
+      "done",
+      "active",
+      "pending",
+    ]);
   });
 
   it("drops turns that repeat the section heading", () => {
