@@ -1,17 +1,55 @@
-import { test, expect, type APIRequestContext, type Locator, type Page } from "@playwright/test";
+import { test as playwrightTest, expect, type APIRequestContext, type Locator, type Page } from "@playwright/test";
 import { spawn, execFileSync, type ChildProcess } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { mkdtemp, mkdir, readFile, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import process from "node:process";
 import type { Job, JobPendingDecisionPage, RecipeAttemptControl, RecipeAttemptInspection, RecipeCurrentRun, RecipeStepInspection, RecipeStepList } from "../src/api/types";
 
+type UiStorageState = {
+  cookies: { name: string; value: string; domain: string; path: string; expires: number; httpOnly: boolean; secure: boolean; sameSite: "Strict" }[];
+  origins: [];
+};
+
 let server: ChildProcess;
 let directory = "";
 let repository = "";
 let home = "";
 let output = "";
+let launchToken = "";
+let uiStorage: UiStorageState = { cookies: [], origins: [] };
+let csrf = "";
 const base = "http://127.0.0.1:18769";
+
+// Human decisions require a UI session. Both the browser and the API context
+// start from the session a person gets by exchanging the launch token.
+const test = playwrightTest.extend({
+  // eslint-disable-next-line no-empty-pattern -- Playwright fixtures require an object pattern
+  storageState: async ({}, provide) => { await provide(uiStorage); },
+  request: async ({ playwright }, provide) => {
+    const context = await playwright.request.newContext({ baseURL: base, storageState: uiStorage, extraHTTPHeaders: { "X-CSRF-Token": csrf } });
+    await provide(context);
+    await context.dispose();
+  },
+});
+
+async function startUiSession() {
+  const response = await fetch(`${base}/api/auth/csrf?ui_token=${encodeURIComponent(launchToken)}`);
+  if (!response.ok) throw new Error(`Launch token was refused (status ${response.status})`);
+  csrf = ((await response.json()) as { csrfToken: string }).csrfToken;
+  const cookies = response.headers.getSetCookie().map((header) => {
+    const [pair, ...attributes] = header.split(";").map((part) => part.trim());
+    const separator = pair!.indexOf("=");
+    const flags = attributes.map((attribute) => attribute.toLowerCase());
+    return {
+      name: pair!.slice(0, separator), value: pair!.slice(separator + 1), domain: new URL(base).hostname, path: "/",
+      expires: -1, httpOnly: flags.includes("httponly"), secure: flags.includes("secure"), sameSite: "Strict" as const,
+    };
+  });
+  uiStorage = { cookies, origins: [] };
+}
+
 test.describe.configure({ mode: "serial" });
 test.beforeAll(async () => {
   directory = await mkdtemp(path.join(tmpdir(), "recipe-browser-"));
@@ -27,10 +65,15 @@ test.beforeAll(async () => {
   await mkdir(home);
   await writeFile(path.join(directory, "git-events.jsonl"), "");
   await writeFile(path.join(home, "config.yaml"), "server:\n  host: 127.0.0.1\n  port: 18769\nruntime:\n  max_concurrent_jobs: 1\n");
+  launchToken = randomBytes(32).toString("base64url");
+  await writeFile(path.join(home, "ui-launch-token"), launchToken);
   await startServer();
+  await startUiSession();
 });
 
 async function startServer() {
+  const occupied = await fetch(`${base}/api/health`).then(() => true, () => false);
+  if (occupied) throw new Error(`Port ${new URL(base).port} already serves CodePlane. Stop that leftover fixture server first.`);
   server = spawn("uv", ["run", "--no-sync", "python", "-m", "backend.tests.recipe_browser_server"], {
     cwd: path.resolve(".."),
     env: {
@@ -55,7 +98,9 @@ async function stopServer() {
     const timer = setTimeout(() => { server.kill("SIGKILL"); }, 15_000);
     server.once("exit", () => { clearTimeout(timer); resolve(); });
   });
-  server.kill("SIGTERM");
+  // On Windows, signalling the uv wrapper leaves its Python child holding the port.
+  if (process.platform === "win32" && server.pid) execFileSync("taskkill", ["/PID", String(server.pid), "/T", "/F"]);
+  else server.kill("SIGTERM");
   await stopped;
 }
 
@@ -84,17 +129,19 @@ async function finishFixtureCommands(
     permissionReason?: "hard_gate" | "incomplete_evidence";
   }>,
 ) {
-  const { run }: RecipeCurrentRun = await (await request.get(`/api/jobs/${jobId}/recipe/current`)).json();
+  const { run }: RecipeCurrentRun = await (await request.get(`/api/jobs/${jobId}/workflow/current`)).json();
   expect(run?.jobId).toBe(jobId);
-  const root = `/api/jobs/${jobId}/recipe/runs/${run!.id}`;
+  const root = `/api/jobs/${jobId}/workflow/runs/${run!.id}`;
   const approved = new Set<string>();
   const hardGates = new Map<string, string[]>();
   const mergeDispatches = async () => (await readFile(path.join(directory, "git-events.jsonl"), "utf8"))
     .trim().split("\n").filter(Boolean).map((line) => JSON.parse(line))
-    .filter((event) => event.event === "start" && event.argv?.[1] === "merge");
+    .filter((event) => event.event === "start" && event.argv?.[1] === "merge")
+    // Windows resolves the executable as git.exe.
+    .map((event) => ({ ...event, argv: [event.argv[0].replace(/\.exe$/i, ""), ...event.argv.slice(1)] }));
   const deadline = Date.now() + 90_000;
   while (Date.now() < deadline) {
-    const pending: JobPendingDecisionPage = await (await request.get(`/api/jobs/${jobId}/recipe/decisions`)).json();
+    const pending: JobPendingDecisionPage = await (await request.get(`/api/jobs/${jobId}/workflow/decisions`)).json();
     const steps: RecipeStepList = await (await request.get(`${root}/steps`)).json();
     expect(pending.nextCursor).toBeNull();
     for (const item of pending.items) {
@@ -139,7 +186,16 @@ async function finishFixtureCommands(
       if (expected.workspaceKey) {
         expect(path.dirname(attempt.workspace.path)).toBe(path.dirname(job.worktreePath!));
         const registered = execFileSync("git", ["-C", repository, "worktree", "list", "--porcelain"], { encoding: "utf8" });
-        const entry = registered.split("\n\n").find((value) => value.startsWith(`worktree ${attempt.workspace.path}\n`));
+        // git prints forward slashes on Windows, so compare resolved paths.
+        const samePath = (value: string) => {
+          const resolved = path.resolve(value);
+          return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+        };
+        const attemptPath = samePath(attempt.workspace.path);
+        const entry = registered.split("\n\n").find((value) => {
+          const listed = value.match(/^worktree (.+)$/m)?.[1];
+          return listed !== undefined && samePath(listed) === attemptPath;
+        });
         expect(entry).toContain(`branch refs/heads/codeplane/recipe/recipe-${step!.id}-v`);
         expect(attempt.workspace.path).not.toBe(job.worktreePath);
       } else {
@@ -161,16 +217,18 @@ async function finishFixtureCommands(
       const permissions = page.getByRole("region", { name: "Pending Job decisions" });
       await expect(permissions).toBeVisible();
       await permissions.getByRole("button", { name: "Refresh decisions" }).click();
-      const card = permissions.locator("div.rounded-lg").filter({
-        has: page.locator("pre", { hasText: item.approval.proposedAction! }),
+      // Each decision renders in its own direct child; the exact action is kept verbatim in the disclosure's title.
+      const card = permissions.locator(":scope > div").filter({
+        has: page.locator("pre", { hasText: `"decision_id": "${action.decision_id}"` }),
       });
       await expect(card).toHaveCount(1);
+      await expect(card.locator("pre")).toHaveAttribute("title", JSON.stringify(JSON.parse(item.approval.proposedAction!), null, 2));
       await expect(card.getByText(item.approval.description, { exact: true })).toBeVisible();
       if (expected.hardGate) expect(await mergeDispatches()).toEqual([]);
       // The exact owned command must still be unfinished when the operator decides.
       expect((await (await request.get(target)).json()).attempt.result).toBeNull();
       const [resolution] = await Promise.all([
-        page.waitForResponse((response) => response.url().endsWith(`/api/approvals/${item.approval.id}/resolve`) &&
+        page.waitForResponse((response) => response.url().endsWith(`/api/decisions/${item.approval.id}/resolve`) &&
           response.request().method() === "POST"),
         card.getByRole("button", { name: "Approve", exact: true }).click(),
       ]);
@@ -212,7 +270,7 @@ test("restarts at a human gate and accepts only its exact retained decision", as
   const projectResponse = await request.post("/api/settings/projects", { data: { name: "Recipe qualification", repoPaths: [repository] } });
   expect(projectResponse.ok()).toBeTruthy();
   const project = await projectResponse.json();
-  const draft = await (await request.post("/api/recipes", { data: {
+  const draft = await (await request.post("/api/workflows", { data: {
     name: "Restarted human gate", entrySteps: ["decision"], steps: [{
       id: "decision", title: "Approve exact evidence", runner: { kind: "human", proposedAction: "Accept this exact retained input snapshot." },
       capabilities: [], workspace: { mode: "none" },
@@ -220,19 +278,19 @@ test("restarts at a human gate and accepts only its exact retained decision", as
       outputs: {}, routes: { approved: { terminal: "succeeded" }, rejected: { terminal: "failed" } },
     }],
   } })).json();
-  const revision = await (await request.post(`/api/recipes/${draft.id}/publish`, { data: { expectedVersion: 1 } })).json();
+  const revision = await (await request.post(`/api/workflows/${draft.id}/publish`, { data: { expectedVersion: 1 } })).json();
   const create = await request.post("/api/jobs", { data: {
     projectId: project.id, repo: repository, prompt: "Decide the retained proposal",
     title: "Human restart gate", branch: "human-restart", worktreeName: "human-restart",
-    preset: "supervised", recipe: { revisionId: revision.id },
+    preset: "supervised", workflow: { revisionId: revision.id },
   } });
   expect(create.ok(), await create.text()).toBeTruthy();
   const job = await create.json();
-  const current = async () => (await (await request.get(`/api/jobs/${job.id}/recipe/current`)).json()).run;
+  const current = async () => (await (await request.get(`/api/jobs/${job.id}/workflow/current`)).json()).run;
   const run = await current();
   let step: { id: string; currentAttemptId: string; state: string };
   await expect.poll(async () => {
-    step = (await (await request.get(`/api/jobs/${job.id}/recipe/runs/${run.id}/steps`)).json()).items[0];
+    step = (await (await request.get(`/api/jobs/${job.id}/workflow/runs/${run.id}/steps`)).json()).items[0];
     return step.state;
   }).toBe("needs_decision");
   const originalAttempt = step!.currentAttemptId;
@@ -245,7 +303,7 @@ test("restarts at a human gate and accepts only its exact retained decision", as
   await gate.getByRole("checkbox").check();
   await gate.getByRole("button", { name: "Approve exact proposal" }).click();
   await expect.poll(async () => (await current()).state).toBe("succeeded");
-  const history = await (await request.get(`/api/jobs/${job.id}/recipe/runs/${run.id}/steps/${step!.id}`)).json();
+  const history = await (await request.get(`/api/jobs/${job.id}/workflow/runs/${run.id}/steps/${step!.id}`)).json();
   expect(history.attempts).toHaveLength(1);
   expect(history.attempts[0].id).toBe(originalAttempt);
   expect(history.attempts[0].outcome).toBe("approved");
@@ -253,7 +311,7 @@ test("restarts at a human gate and accepts only its exact retained decision", as
 
 test("publishes, executes a real command and inspects exact evidence and review rationale", async ({ page, request }) => {
   const project = (await (await request.get("/api/settings/projects")).json()).items[0];
-  const draftResponse = await request.post("/api/recipes", { data: {
+  const draftResponse = await request.post("/api/workflows", { data: {
     name: "Actual command browser journey", entrySteps: ["check"], steps: [{
       id: "check", title: "Actual Git check", instructions: "Inspect the pinned code.",
       runner: { kind: "command", argv: ["sh", "-c", "printf '\\nFixture review change\\n' >> README.md; git diff --check"], timeoutSeconds: 30 },
@@ -264,14 +322,15 @@ test("publishes, executes a real command and inspects exact evidence and review 
   } });
   expect(draftResponse.ok()).toBeTruthy();
   const draft = await draftResponse.json();
-  await page.goto(`/recipes/${draft.id}`);
+  await page.goto(`/workflows/${draft.id}`);
   await expect(page.getByRole("heading", { name: "Step definition" })).toBeVisible();
   await page.getByRole("button", { name: "Publish revision" }).click();
   await expect(page.getByLabel("Publication receipt")).toBeVisible();
-  const revisions = await (await request.get(`/api/recipes/${draft.id}/revisions`)).json();
+  const revisions = await (await request.get(`/api/workflows/${draft.id}/revisions`)).json();
   await page.goto(`/jobs/new?projectId=${project.id}`);
-  await page.getByLabel("Launch recipe definition").selectOption(draft.id);
-  await page.getByLabel("Launch recipe revision").selectOption(revisions.items[0].id);
+  await page.getByRole("button", { name: "Advanced options" }).click();
+  await page.getByLabel("Launch workflow definition").selectOption(draft.id);
+  await page.getByLabel("Launch workflow revision").selectOption(revisions.items[0].id);
   await page.locator("#prompt-input").fill("Run the actual Git check");
   await page.getByRole("button", { name: "Autonomous", exact: true }).click();
   const [create] = await Promise.all([
@@ -292,9 +351,9 @@ test("publishes, executes a real command and inspects exact evidence and review 
   await expect(page.getByText("Exact argv")).toBeVisible();
   await expect(page.getByText("Standard output", { exact: true })).toBeVisible();
   await expect(page.getByText(/historical run. Use explicit Job Resume/)).toBeVisible();
-  const run = (await (await request.get(`/api/jobs/${job.id}/recipe/current`)).json()).run;
-  const steps = (await (await request.get(`/api/jobs/${job.id}/recipe/runs/${run.id}/steps`)).json()).items;
-  const detail = await (await request.get(`/api/jobs/${job.id}/recipe/runs/${run.id}/steps/${steps[0].id}/attempts/${steps[0].currentAttemptId}`)).json();
+  const run = (await (await request.get(`/api/jobs/${job.id}/workflow/current`)).json()).run;
+  const steps = (await (await request.get(`/api/jobs/${job.id}/workflow/runs/${run.id}/steps`)).json()).items;
+  const detail = await (await request.get(`/api/jobs/${job.id}/workflow/runs/${run.id}/steps/${steps[0].id}/attempts/${steps[0].currentAttemptId}`)).json();
   expect(detail.attempt.result.evidence.exitStatus).toBe(0);
   expect(detail.attempt.executions).toEqual([]);
   await page.getByRole("button", { name: "Review", exact: true }).click();
@@ -309,23 +368,25 @@ test("publishes, executes a real command and inspects exact evidence and review 
   await expect(review.getByText(/Review rationale recorded as review-/)).toBeVisible();
   expect((await (await request.get(`/api/jobs/${job.id}`)).json()).state).toBe("review");
   expect((await (await request.get(`/api/jobs/${job.id}/reviews`)).json()).items).toHaveLength(1);
+  // The project board shows the reviewed Job waiting on its human verdict.
+  const { title } = await (await request.get(`/api/jobs/${job.id}`)).json();
+  expect(title).toBeTruthy();
   await page.goto(`/projects/id/${project.id}/board`);
-  await expect(page.getByLabel("Persisted Project totals")).toContainText("2 standalone Jobs");
-  await expect(page.getByRole("region", { name: "Needs a decision" })).toContainText("Actual command browser journey");
+  await expect(page.getByRole("region", { name: "Awaiting Input" }).getByRole("button", { name: `Job: ${title}, In Review` })).toBeVisible();
 });
 
 test("pins a reusable block, joins isolated command branches and rejects only the exact human proposal", async ({ page, request }) => {
   const project = (await (await request.get("/api/settings/projects")).json()).items[0];
   const capabilities = ["read", "shell", "write", "external_access"];
-  const child = await (await request.post("/api/recipes", { data: {
+  const child = await (await request.post("/api/workflows", { data: {
     name: "Pinned verification block", kind: "block", entrySteps: ["verify"], steps: [{
       id: "verify", title: "Verify pinned code", runner: { kind: "command", argv: ["git", "status", "--porcelain"] },
       capabilities, workspace: { mode: "mutable" },
       routes: { succeeded: { terminal: "succeeded" }, failed: { terminal: "failed" } },
     }],
   } })).json();
-  const childRevision = await (await request.post(`/api/recipes/${child.id}/publish`, { data: { expectedVersion: 1 } })).json();
-  const draftResponse = await request.post("/api/recipes", { data: {
+  const childRevision = await (await request.post(`/api/workflows/${child.id}/publish`, { data: { expectedVersion: 1 } })).json();
+  const draftResponse = await request.post("/api/workflows", { data: {
     name: "Block and fanout join", entrySteps: ["block"], steps: [
       {
         id: "block", title: "Pinned block", runner: { kind: "block", revisionId: childRevision.id },
@@ -357,17 +418,17 @@ test("pins a reusable block, joins isolated command branches and rejects only th
   } });
   expect(draftResponse.ok(), await draftResponse.text()).toBeTruthy();
   const draft = await draftResponse.json();
-  const published = await request.post(`/api/recipes/${draft.id}/publish`, { data: { expectedVersion: 1 } });
+  const published = await request.post(`/api/workflows/${draft.id}/publish`, { data: { expectedVersion: 1 } });
   expect(published.ok(), await published.text()).toBeTruthy();
   const revision = await published.json();
   const created = await request.post("/api/jobs", { data: {
     projectId: project.id, repo: repository, prompt: "Run block and joined checks",
     title: "Block fanout join", branch: "block-fanout", worktreeName: "block-fanout",
-    preset: "autonomous", recipe: { revisionId: revision.id },
+    preset: "autonomous", workflow: { revisionId: revision.id },
   } });
   expect(created.ok(), await created.text()).toBeTruthy();
   const job = await created.json();
-  const run = (await (await request.get(`/api/jobs/${job.id}/recipe/current`)).json()).run;
+  const run = (await (await request.get(`/api/jobs/${job.id}/workflow/current`)).json()).run;
   expect(run.snapshot.blocks[childRevision.id].revisionId).toBe(childRevision.id);
   await page.goto(`/jobs/${job.id}`);
   await finishFixtureCommands(page, request, job.id, {
@@ -393,12 +454,12 @@ test("pins a reusable block, joins isolated command branches and rejects only th
   let gate: { id: string; currentAttemptId: string; state: string } | undefined;
   try {
     await expect.poll(async () => {
-      const steps = (await (await request.get(`/api/jobs/${job.id}/recipe/runs/${run.id}/steps`)).json()).items;
+      const steps = (await (await request.get(`/api/jobs/${job.id}/workflow/runs/${run.id}/steps`)).json()).items;
       gate = steps.find((step: { stepPath: string }) => step.stepPath === "gate");
       return gate?.state;
     }, { timeout: 20_000 }).toBe("needs_decision");
   } catch (error) {
-    const steps = await (await request.get(`/api/jobs/${job.id}/recipe/runs/${run.id}/steps`)).json();
+    const steps = await (await request.get(`/api/jobs/${job.id}/workflow/runs/${run.id}/steps`)).json();
     const approvals = await (await request.get(`/api/jobs/${job.id}/approvals`)).json();
     throw new Error(`${String(error)}\nSteps:${JSON.stringify(steps)}\nApprovals:${JSON.stringify(approvals)}\nServer:${output.slice(-12000)}`);
   }
@@ -409,8 +470,8 @@ test("pins a reusable block, joins isolated command branches and rejects only th
   await expect(page.getByText("Producer outcome", { exact: true })).toBeVisible();
   await decision.getByRole("checkbox").check();
   await decision.getByRole("button", { name: "Reject exact proposal" }).click();
-  await expect.poll(async () => (await (await request.get(`/api/jobs/${job.id}/recipe/current`)).json()).run.state).toBe("failed");
-  const detail = await (await request.get(`/api/jobs/${job.id}/recipe/runs/${run.id}/steps/${gate!.id}/attempts/${gate!.currentAttemptId}`)).json();
+  await expect.poll(async () => (await (await request.get(`/api/jobs/${job.id}/workflow/current`)).json()).run.state).toBe("failed");
+  const detail = await (await request.get(`/api/jobs/${job.id}/workflow/runs/${run.id}/steps/${gate!.id}/attempts/${gate!.currentAttemptId}`)).json();
   expect(detail.attempt.result.evidence.decision).toBe("rejected");
   expect(detail.attempt.executions).toEqual([]);
 });
@@ -450,7 +511,7 @@ for (const reducedMotion of ["no-preference", "reduce"] as const) {
       "printf 'Check failed after repair %s\\n' \"$attempt\" >&2",
       "exit \"$((10 + attempt))\"",
     ].join("; ");
-    const draftResponse = await request.post("/api/recipes", { data: {
+    const draftResponse = await request.post("/api/workflows", { data: {
       name: title, entrySteps: ["repair"], steps: [
         {
           id: "repair", title: "Bounded repair check",
@@ -482,19 +543,19 @@ for (const reducedMotion of ["no-preference", "reduce"] as const) {
     } });
     expect(draftResponse.ok(), await draftResponse.text()).toBeTruthy();
     const draft = await draftResponse.json();
-    const published = await request.post(`/api/recipes/${draft.id}/publish`, { data: { expectedVersion: 1 } });
+    const published = await request.post(`/api/workflows/${draft.id}/publish`, { data: { expectedVersion: 1 } });
     expect(published.ok(), await published.text()).toBeTruthy();
     const revision = await published.json();
     const created = await request.post("/api/jobs", { data: {
       projectId: project.id, repo: repository, prompt: "Exhaust the published repair bound without hidden retry.",
       title, branch: `repair-${reducedMotion}`, worktreeName: `repair-${reducedMotion}`,
-      preset: "autonomous", recipe: { revisionId: revision.id },
+      preset: "autonomous", workflow: { revisionId: revision.id },
     } });
     expect(created.ok(), await created.text()).toBeTruthy();
     const job = await created.json();
-    const { run }: RecipeCurrentRun = await (await request.get(`/api/jobs/${job.id}/recipe/current`)).json();
+    const { run }: RecipeCurrentRun = await (await request.get(`/api/jobs/${job.id}/workflow/current`)).json();
     expect(run).not.toBeNull();
-    const root = `/api/jobs/${job.id}/recipe/runs/${run!.id}`;
+    const root = `/api/jobs/${job.id}/workflow/runs/${run!.id}`;
     await page.goto(`/jobs/${job.id}`);
     await finishFixtureCommands(page, request, job.id, {
       repair: { argv: ["sh", "-c", command], maxAttempts: 3, permissionReason: "hard_gate" },
@@ -586,7 +647,7 @@ for (const reducedMotion of ["no-preference", "reduce"] as const) {
     await expect(selector).toHaveValue(repair.currentAttemptId!);
     await tabTo(page, selector);
     const decision = await request.post(`${root}/steps/${gate.id}/attempts/${gate.currentAttemptId}/decision`, { data: {
-      expectedVersion: gate.version, approvalId: consumed.gate!.binding.approvalId,
+      expectedVersion: gate.version, decisionId: consumed.gate!.binding.decisionId,
       inputChecksum: consumed.gate!.binding.inputChecksum, decision: "rejected", outputs: {},
     } });
     expect(decision.ok(), await decision.text()).toBeTruthy();

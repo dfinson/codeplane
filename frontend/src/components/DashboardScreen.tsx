@@ -4,6 +4,7 @@ import { Plus, AlertTriangle } from "lucide-react";
 import { useStore } from "../store";
 import { fetchScorecard } from "../api/client";
 import { useBoardJobs } from "../hooks/useBoardJobs";
+import { useIsMobile } from "../hooks/useIsMobile";
 import { quotaUsedPercent } from "../lib/quota";
 import { KanbanBoard } from "./KanbanBoard";
 import { MobileJobList } from "./MobileJobList";
@@ -46,6 +47,7 @@ export function DashboardScreen({ plannedCards, plannedCount = 0 }: DashboardScr
   const newJob = newJobPath(scope, repo);
   const hasJobs = useStore((state) => Object.keys(state.jobs).length > 0);
   const { loading, error: loadError, retry } = useBoardJobs();
+  const isMobile = useIsMobile();
 
   if (loading && !hasJobs) return <KanbanSkeleton />;
 
@@ -70,8 +72,10 @@ export function DashboardScreen({ plannedCards, plannedCount = 0 }: DashboardScr
           </Button>
         </div>
       </div>
-      <KanbanBoard inProgressPrepend={plannedCards} inProgressPrependCount={plannedCount} />
-      <MobileJobList inProgressPrepend={plannedCards} inProgressPrependCount={plannedCount} />
+      {/* Mount one layout only, so each card (and its DOM id) exists once. */}
+      {isMobile
+        ? <MobileJobList inProgressPrepend={plannedCards} inProgressPrependCount={plannedCount} />
+        : <KanbanBoard inProgressPrepend={plannedCards} inProgressPrependCount={plannedCount} />}
       {/* Mobile FAB — thumb-zone primary action, hidden on tablet/desktop */}
       <Button
         size="icon"

@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { dirname, resolve } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
-import type { ProjectBoard, TaskLinkInspection } from "../src/api/types";
+import type { TaskLinkInspection } from "../src/api/types";
 
 const DEFAULT_BASE_URL = "http://127.0.0.1:18765";
 const JIRA_TOKEN = "local-e2e-token";
@@ -29,6 +29,7 @@ let trackerLinkId = "";
 let taskLinkId = "";
 let memberRepoPath = "";
 let addedRepoPath = "";
+let startedJobId = "";
 let backendSpawnError: Error | undefined;
 
 interface TrackerLinksResponse {
@@ -200,13 +201,16 @@ async function stopProcess(child: ChildProcess): Promise<void> {
   const exited = new Promise<void>((resolveExit) =>
     child.once("exit", () => resolveExit()),
   );
+  let taskkillOutput = "";
   if (process.platform === "win32") {
+    // taskkill /T exits non-zero when a child is already exiting, so the exit
+    // of the backend itself decides success.
     const result = spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], {
       windowsHide: true,
       encoding: "utf8",
     });
     if (result.status !== 0) {
-      throw new Error(`taskkill failed: ${result.stderr || result.stdout}`);
+      taskkillOutput = result.stderr || result.stdout;
     }
   } else {
     process.kill(-child.pid, "SIGTERM");
@@ -222,14 +226,42 @@ async function stopProcess(child: ChildProcess): Promise<void> {
     process.kill(-child.pid, "SIGKILL");
     await exited;
   } else if (!exitedPromptly) {
-    throw new Error(`CodePlane process ${child.pid} did not exit after taskkill`);
+    throw new Error(
+      `CodePlane process ${child.pid} did not exit after taskkill: ${taskkillOutput}`,
+    );
+  }
+}
+
+const SETTLED_JOB_STATES = new Set(["completed", "failed", "canceled", "review"]);
+
+// A started job owns an agent process tree. Let CodePlane end it through the
+// cancel route before the backend is killed, so no orphaned agent outlives the run.
+async function settleStartedJob(): Promise<void> {
+  if (!startedJobId || !backendBaseUrl) {
+    return;
+  }
+  const jobUrl = `${backendBaseUrl}/api/jobs/${startedJobId}`;
+  let job = await requestJson<{ state: string }>(jobUrl);
+  if (!SETTLED_JOB_STATES.has(job.state)) {
+    job = await requestJson<{ state: string }>(`${jobUrl}/cancel`, { method: "POST" });
+  }
+  const deadline = Date.now() + 30_000;
+  while (!SETTLED_JOB_STATES.has(job.state)) {
+    if (Date.now() > deadline) {
+      throw new Error(`Job ${startedJobId} stayed ${job.state} after cancel`);
+    }
+    await new Promise((resolveDelay) => setTimeout(resolveDelay, 500));
+    job = await requestJson<{ state: string }>(jobUrl);
   }
 }
 
 async function cleanup(): Promise<void> {
-  const results = await Promise.allSettled([
-    backend ? stopProcess(backend) : Promise.resolve(),
-  ]);
+  const results = await Promise.allSettled([settleStartedJob()]);
+  results.push(
+    ...(await Promise.allSettled([
+      backend ? stopProcess(backend) : Promise.resolve(),
+    ])),
+  );
   results.push(
     ...(await Promise.allSettled([
       closeJira ? closeJira() : Promise.resolve(),
@@ -242,9 +274,10 @@ async function cleanup(): Promise<void> {
     (result): result is PromiseRejectedResult => result.status === "rejected",
   );
   if (failures.length > 0) {
+    const reasons = failures.map((failure) => failure.reason);
     throw new AggregateError(
-      failures.map((failure) => failure.reason),
-      "Tracker E2E cleanup failed",
+      reasons,
+      `Tracker E2E cleanup failed: ${reasons.map((reason) => String(reason)).join("; ")}`,
     );
   }
 }
@@ -390,26 +423,32 @@ test("navigates project-first scope and manages membership and tracker attachmen
   await page.goto(`${backendBaseUrl}/projects`);
 
   await expect(page.getByRole("heading", { name: "Projects" })).toBeVisible();
-  await page.getByRole("button", { name: /Tracker E2E Project/ }).click();
-  await expect(page).toHaveURL(`${backendBaseUrl}/projects/id/${projectId}`);
-  const projectNav = page.getByRole("navigation", { name: "Project navigation" });
-
-  await projectNav.getByRole("button", { name: "Board", exact: true }).click();
+  await page.getByRole("button", { name: "Open Tracker E2E Project" }).click();
+  // A project opens on its board, the same board as the global scope filtered to its repositories.
   await expect(page).toHaveURL(
     `${backendBaseUrl}/projects/id/${projectId}/board`,
   );
   await expect(page.getByRole("region", { name: "In Progress" })).toBeVisible();
 
-  await projectNav.getByRole("button", { name: "Jobs", exact: true }).click();
+  const views = page.getByRole("navigation", { name: "Views" });
+  await views.getByRole("link", { name: "History", exact: true }).click();
   await expect(page).toHaveURL(
-    `${backendBaseUrl}/projects/id/${projectId}/repos/${encodeURIComponent(repoRoot)}/jobs`,
+    `${backendBaseUrl}/projects/id/${projectId}/history`,
   );
-  await page.getByLabel("Repository", { exact: true }).selectOption(memberRepoPath);
+  await views.getByRole("link", { name: "Board", exact: true }).click();
   await expect(page).toHaveURL(
-    `${backendBaseUrl}/projects/id/${projectId}/repos/${encodeURIComponent(memberRepoPath)}/jobs`,
+    `${backendBaseUrl}/projects/id/${projectId}/board`,
   );
 
-  await projectNav.getByRole("button", { name: "Settings", exact: true }).click();
+  // Repositories are a filter inside the project scope, kept in the URL.
+  await page.getByRole("button", { name: "Repository: All repos" }).click();
+  await page.getByRole("menuitemradio", { name: "member-repo" }).click();
+  await expect(page.getByRole("button", { name: "Repository: member-repo" })).toBeVisible();
+  expect(new URL(page.url()).searchParams.get("repo")).toBe(memberRepoPath);
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Repository: member-repo" })).toBeVisible();
+
+  await page.getByRole("link", { name: "Tracker E2E Project settings" }).click();
   await expect(page).toHaveURL(
     `${backendBaseUrl}/projects/id/${projectId}/settings`,
   );
@@ -423,7 +462,7 @@ test("navigates project-first scope and manages membership and tracker attachmen
   await expect(page.getByText("Project updated")).toBeVisible();
   await expect(page.getByText("3 total")).toBeVisible();
 
-  await page.getByRole("button", { name: `Remove ${addedRepoPath}` }).click();
+  await page.getByRole("button", { name: "Remove added-repo" }).click();
   await page.getByRole("button", { name: "Save project" }).click();
   await expect(
     page.getByRole("heading", {
@@ -482,31 +521,38 @@ test("retries provider refresh and assigns a tracker ticket through the UI", asy
   await page.getByRole("button", { name: "Create TaskLink" }).click();
   await expect(page.getByText("Assigned TEST-1 as a task.")).toBeVisible();
 
-  const taskLinks = await requestJson<TaskLinksResponse>(
-    `${backendBaseUrl}/api/settings/projects/${projectId}/task-links`,
-  );
-  const assigned = taskLinks.items.find(
-    (item) => item.trackerTicketRef === "TEST-1",
-  );
-  expect(assigned?.state).toBe("ready");
+  let assigned: TaskLinksResponse["items"][number] | undefined;
+  await expect
+    .poll(async () => {
+      const taskLinks = await requestJson<TaskLinksResponse>(
+        `${backendBaseUrl}/api/settings/projects/${projectId}/task-links`,
+      );
+      assigned = taskLinks.items.find((item) => item.trackerTicketRef === "TEST-1");
+      return assigned?.state;
+    })
+    .toBe("ready");
   taskLinkId = assigned?.id ?? "";
   expect(taskLinkId).not.toBe("");
 });
 
-test("starts the assigned TaskLink, preserves context, and returns through its chain chat", async ({
+test("starts the assigned TaskLink from the project board and returns through its breadcrumb", async ({
   page,
 }) => {
   await page.goto(`${backendBaseUrl}/projects/id/${projectId}/board`);
-  const taskCard = page.getByRole("article", { name: "Work item: TEST-1" });
-  await expect(taskCard).toContainText("Task TEST-1: ready");
-  await expect(taskCard.getByRole("link", { name: "Inspect task" })).toHaveAttribute(
-    "href", `/projects/id/${projectId}/board/task/${taskLinkId}`,
-  );
+  const taskCard = page.locator('[aria-label^="Task recipe: TEST-1"]');
+  await expect(taskCard).toHaveAttribute("aria-label", /ready$/);
+  // The card names the repository by its folder, never by its absolute path.
+  await expect(taskCard).toContainText("member-repo");
+  await expect(taskCard).not.toContainText(memberRepoPath);
+
   const inspectionResponsePromise = page.waitForResponse(
     (response) => response.url().endsWith(`/api/settings/projects/${projectId}/task-links/${taskLinkId}`) &&
       response.request().method() === "GET",
   );
-  await taskCard.getByRole("link", { name: "Inspect task" }).click();
+  await taskCard.getByRole("button", { name: "Inspect task" }).click();
+  await expect(page).toHaveURL(
+    `${backendBaseUrl}/projects/id/${projectId}/board/task/${taskLinkId}`,
+  );
   const inspectionResponse = await inspectionResponsePromise;
   expect(inspectionResponse.ok()).toBe(true);
   const inspection: TaskLinkInspection = await inspectionResponse.json();
@@ -529,29 +575,23 @@ test("starts the assigned TaskLink, preserves context, and returns through its c
     state: string;
     jobId: string | null;
   };
+  startedJobId = started.jobId ?? "";
   expect(started.state).toBe("running");
   expect(started.jobId).toBeTruthy();
-
   await expect(page).toHaveURL(`${backendBaseUrl}/jobs/${started.jobId}`);
-  const boardResponsePromise = page.waitForResponse(
-    (response) => response.url().endsWith(`/api/settings/projects/${projectId}/board`) &&
-      response.request().method() === "GET",
+
+  // A started task is no longer planned work: the board shows its Job instead of the task card.
+  const open = await requestJson<TaskLinksResponse>(
+    `${backendBaseUrl}/api/task-links?projectId=${encodeURIComponent(projectId)}`,
   );
+  expect(open.items.map((item) => item.id)).not.toContain(taskLinkId);
   await page.goto(`${backendBaseUrl}/projects/id/${projectId}/board`);
-  const boardResponse = await boardResponsePromise;
-  expect(boardResponse.ok()).toBe(true);
-  const board: ProjectBoard = await boardResponse.json();
-  const cards = Object.values(board.columns).flatMap((column) => column.items);
-  expect(cards).toHaveLength(1);
-  expect(cards[0].job?.id).toBe(started.jobId);
-  expect(board.totals).toMatchObject({ taskCount: 1, linkedJobCount: 1, standaloneJobCount: 0 });
-  for (const column of ["ready_blocked", "in_progress", "needs_decision", "failed"] as const) {
-    expect(board.columns[column]!.items).toHaveLength(board.totals.workCounts[column]!);
-  }
-  const linkedCard = page.getByRole("article", { name: "Work item: TEST-1" });
-  await expect(linkedCard).toContainText("Task TEST-1: running");
-  await expect(linkedCard).toContainText(memberRepoPath);
-  const openJob = linkedCard.getByRole("link", { name: "Open Job", exact: true });
+  await expect(page.locator('[aria-label^="Task recipe: TEST-1"]')).toHaveCount(0);
+
+  // The task stays inspectable by deep link and leads to the Job it started.
+  await page.goto(`${backendBaseUrl}/projects/id/${projectId}/board/task/${taskLinkId}`);
+  const startedInspector = page.getByRole("region", { name: "Task inspector" });
+  const openJob = startedInspector.getByRole("link", { name: "Open linked Job" });
   await expect(openJob).toHaveAttribute("href", `/jobs/${started.jobId}`);
   await openJob.click();
   await expect(page).toHaveURL(`${backendBaseUrl}/jobs/${started.jobId}`);
@@ -565,38 +605,13 @@ test("starts the assigned TaskLink, preserves context, and returns through its c
   ).toBeVisible();
   await expect(breadcrumb.getByRole("link", { name: "TEST-1" })).toBeVisible();
 
-  await breadcrumb.getByRole("link", { name: "Tracker E2E Project" }).click();
-  await expect(page).toHaveURL(
-    `${backendBaseUrl}/projects/id/${projectId}/board`,
-  );
-  await page.getByRole("button", { name: "Chats", exact: true }).click();
-
-  await page.getByPlaceholder("New chat title").fill("Supervise TEST-1");
-  // Inside a Project the chat is scoped to it, so no Project picker is shown.
-  await expect(page.getByLabel("Chat Project")).toHaveCount(0);
-  await page.getByRole("button", { name: "Start" }).click();
-  await expect(page).toHaveURL(
-    new RegExp(`/projects/id/${projectId}/chats/[^/]+$`),
-  );
-  const chatId = page.url().split("/").pop() ?? "";
-  expect(chatId).not.toBe("");
-
-  // Seed the real backend association so the linked-chain return path can be
-  // verified independently of the TaskLink start flow.
-  await requestJson(`${backendBaseUrl}/api/chats/${chatId}/attach-chain`, {
-    method: "POST",
-    body: JSON.stringify({ taskLinkId }),
-  });
-  await page.reload();
-  await expect(
-    page.getByRole("link", { name: "Supervising chain" }),
-  ).toBeVisible();
-  await page.getByRole("link", { name: "Supervising chain" }).click();
+  await breadcrumb.getByRole("link", { name: "TEST-1" }).click();
   await expect(page).toHaveURL(
     `${backendBaseUrl}/projects/id/${projectId}/board/task/${taskLinkId}`,
   );
-  await page.getByRole("button", { name: "Overview", exact: true }).click();
+  await page.goBack();
+  await breadcrumb.getByRole("link", { name: "Tracker E2E Project" }).click();
   await expect(page).toHaveURL(
-    `${backendBaseUrl}/projects/id/${projectId}`,
+    `${backendBaseUrl}/projects/id/${projectId}/board`,
   );
 });
