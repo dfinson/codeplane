@@ -5369,6 +5369,8 @@ export interface components {
             jobId?: string | null;
             /** Jobtitle */
             jobTitle?: string | null;
+            /** Worktreepath */
+            worktreePath?: string | null;
             /** Projectid */
             projectId?: string | null;
             /** Projectname */

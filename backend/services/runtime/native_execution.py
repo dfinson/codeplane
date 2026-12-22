@@ -274,8 +274,9 @@ class NativeExecutions:
                         await host._publish_state_event(job_id, JobState.running, JobState.review)
                         return result
                     except asyncio.CancelledError:
-                        # recover_on_startup only resumes managed jobs, so any cancel
-                        # outside shutdown must end a native job rather than strand it.
+                        # Only shutdown keeps the job running for startup recovery. Any other
+                        # cancel must end it, because the finally cleanup clears the interrupted
+                        # mark and nothing would revisit a job left running.
                         if host._shutting_down:
                             host._mark_interrupted(job_id)
                         else:

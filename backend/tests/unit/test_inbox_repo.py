@@ -100,7 +100,7 @@ async def _kinds(session: AsyncSession, project_id: str | None = None) -> dict[s
 
 @pytest.mark.asyncio
 async def test_open_decisions_only(session: AsyncSession) -> None:
-    session.add(_job("j1", role="coordinator"))
+    session.add(_job("j1", role="coordinator", worktree_path="/w/j1"))
     await session.flush()
     session.add_all(
         [
@@ -115,6 +115,7 @@ async def test_open_decisions_only(session: AsyncSession) -> None:
     assert [i.id for i in items] == ["decision:d-open"]
     assert items[0].alternatives == ["a", "b"]
     assert items[0].from_coordinator is True
+    assert items[0].worktree_path == "/w/j1"
 
 
 @pytest.mark.asyncio

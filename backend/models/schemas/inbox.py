@@ -20,6 +20,8 @@ class InboxItem(CamelModel):
     decision_id: str | None = None
     job_id: str | None = None
     job_title: str | None = None
+    # Lets the client show workspace-relative paths without loading the job.
+    worktree_path: str | None = None
     project_id: str | None = None
     project_name: str | None = None
     title: str

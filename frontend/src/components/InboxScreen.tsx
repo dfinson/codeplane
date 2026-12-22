@@ -92,7 +92,8 @@ export function InboxScreen() {
 export function InboxRow({ item, showProject }: { item: InboxItem; showProject: boolean }) {
   const openJob = useOpenJob();
   const stored = useStore((state) => (item.decisionId ? state.approvals[item.decisionId] : undefined));
-  const worktreeRoot = useStore((state) => (item.jobId ? state.jobs[item.jobId]?.worktreePath : null));
+  const storedRoot = useStore((state) => (item.jobId ? state.jobs[item.jobId]?.worktreePath : null));
+  const worktreeRoot = storedRoot ?? item.worktreePath ?? null;
   // The inbox row carries the decision itself, so it can be answered here
   // without first loading the session that raised it.
   const approval = useMemo<ApprovalRequest | undefined>(
