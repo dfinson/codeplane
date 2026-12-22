@@ -24,9 +24,13 @@ function adjustOpenDecisions(state: AppState, jobId: string | undefined, delta: 
 
 export function handleApprovalRequested(state: AppState, payload: Record<string, unknown>): Partial<AppState> | null {
   const approvalId = payload.approvalId as string;
+  const mark = state.decisionMarks[approvalId];
+  // A replayed request for a decision already resolved must not reopen it.
+  if (mark === "resolved") return null;
   // Batch-managed requests still create a decision row, so they count too.
-  const counted = state.approvals[approvalId] ? null : adjustOpenDecisions(state, payload.jobId as string, 1);
-  if (payload.batchManaged === true) return counted;
+  const counted = mark || state.approvals[approvalId] ? null : adjustOpenDecisions(state, payload.jobId as string, 1);
+  const marks = mark ? null : { decisionMarks: { ...state.decisionMarks, [approvalId]: "open" as const } };
+  if (payload.batchManaged === true) return counted || marks ? { ...counted, ...marks } : null;
   const approval: ApprovalRequest = {
     id: approvalId,
     jobId: payload.jobId as string,
@@ -40,6 +44,7 @@ export function handleApprovalRequested(state: AppState, payload: Record<string,
   };
   return {
     ...counted,
+    ...marks,
     approvals: { ...state.approvals, [approval.id]: approval },
   };
 }
@@ -47,11 +52,14 @@ export function handleApprovalRequested(state: AppState, payload: Record<string,
 export function handleApprovalResolved(state: AppState, payload: Record<string, unknown>): Partial<AppState> | null {
   const approvalId = payload.approvalId as string;
   const existing = state.approvals[approvalId];
-  if (existing?.resolution) return null;
+  if (existing?.resolution || state.decisionMarks[approvalId] === "resolved") return null;
   const counted = adjustOpenDecisions(state, (payload.jobId as string | undefined) ?? existing?.jobId, -1);
+  // Kept even when the approval was never cached, so a later list read cannot reinsert it as pending.
+  const decisionMarks = { ...state.decisionMarks, [approvalId]: "resolved" as const };
   if (existing) {
     return {
       ...counted,
+      decisionMarks,
       approvals: {
         ...state.approvals,
         [approvalId]: {
@@ -64,7 +72,7 @@ export function handleApprovalResolved(state: AppState, payload: Record<string, 
       },
     };
   }
-  return counted;
+  return { ...counted, decisionMarks };
 }
 
 export function handleBatchApprovalRequested(state: AppState, payload: Record<string, unknown>): Partial<AppState> | null {

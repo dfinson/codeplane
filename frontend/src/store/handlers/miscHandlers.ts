@@ -61,11 +61,16 @@ export function handleTrackerOperationUpdated(state: AppState, payload: Record<s
 export function handleSnapshot(_state: AppState, payload: Record<string, unknown>): Partial<AppState> | null {
   const jobs = (payload.jobs as JobSummary[]) ?? [];
   const rawApprovals =
-    (payload.pendingApprovals as ApprovalRequest[]) ?? [];
+    ((payload.pendingApprovals as ApprovalRequest[]) ?? []).filter((a) => _state.decisionMarks[a.id] !== "resolved");
   // Snapshot jobs carry no decision counts; derive them from the pending rows,
   // matching the REST list, so the board banner survives a reconnect.
   const openDecisions = new Map<string, number>();
-  for (const a of rawApprovals) openDecisions.set(a.jobId, (openDecisions.get(a.jobId) ?? 0) + 1);
+  const decisionMarks = { ..._state.decisionMarks };
+  for (const a of rawApprovals) {
+    openDecisions.set(a.jobId, (openDecisions.get(a.jobId) ?? 0) + 1);
+    // Counted even when filtered from display below, so a replayed request is not counted twice.
+    decisionMarks[a.id] = "open";
+  }
   const jobMap = Object.fromEntries(
     jobs.map((j) => [j.id, { ...enrichJob(j), openDecisionCount: openDecisions.get(j.id) ?? 0 }]),
   );
@@ -83,6 +88,7 @@ export function handleSnapshot(_state: AppState, payload: Record<string, unknown
   const mergedJobs = { ..._state.jobs, ...jobMap };
   return {
     jobs: mergedJobs,
+    decisionMarks,
     approvals: { ..._state.approvals, ...Object.fromEntries(approvals.map((a) => [a.id, a])) },
   };
 }

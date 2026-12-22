@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 
 from backend.models.db import Base, JobRow, ProjectRow
 from backend.persistence.database import _set_sqlite_pragmas
+from backend.persistence.job_repo import JobRepository
 from backend.persistence.pr_status_repo import PRStatusRepository, PRTarget
 from backend.services.project import pr_status_poller as poller_mod
 from backend.services.project.pr_status_poller import PRStatusPoller
@@ -194,3 +195,16 @@ async def test_record_ignores_a_status_read_for_a_replaced_pr(db: AsyncSession) 
 
     assert (stale, current) == (False, True)
     assert (await db.get(JobRow, "j1", populate_existing=True)).pr_state == "CLOSED"
+
+
+async def test_a_replacement_pr_is_polled_even_after_the_previous_one_merged(db: AsyncSession) -> None:
+    job = _job("j1", "MERGED")
+    job.pr_checks = "passing"
+    db.add(job)
+    await db.flush()
+
+    await JobRepository(db).update_pr_url("j1", "https://github.com/o/r/pull/2")
+
+    row = await db.get(JobRow, "j1", populate_existing=True)
+    assert (row.pr_state, row.pr_checks) == (None, None)
+    assert {t.job_id for t in await PRStatusRepository(db).targets()} == {"j1"}

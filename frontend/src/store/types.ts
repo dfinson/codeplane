@@ -255,6 +255,9 @@ export interface AppState {
   }>;
   jobs: Record<string, JobSummary>;
   approvals: Record<string, ApprovalRequest>;
+  // Decision ids already counted in openDecisionCount ("open") or already resolved,
+  // independent of which approvals are displayed, so replays and late reads stay idempotent.
+  decisionMarks: Record<string, "open" | "resolved">;
   batchApprovals: Record<string, BatchApproval>; // keyed by batchId
   logs: Record<string, LogLine[]>; // keyed by jobId
   transcript: Record<string, TranscriptEntry[]>; // keyed by jobId

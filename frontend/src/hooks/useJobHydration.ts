@@ -71,9 +71,10 @@ export function useJobHydration(jobId: string | undefined): { loading: boolean; 
       if (cancelled) return;
       useStore.setState((s) => {
         const updated = { ...s.approvals };
-        // A resolution that arrived over SSE while the list was in flight is newer than the list.
+        // A resolution that arrived over SSE while the list was in flight is newer than the list,
+        // including one for a decision this client had not cached yet.
         for (const a of approvals) {
-          if (!updated[a.id]?.resolvedAt) updated[a.id] = a;
+          if (!updated[a.id]?.resolvedAt && s.decisionMarks[a.id] !== "resolved") updated[a.id] = a;
         }
         return { approvals: updated };
       });

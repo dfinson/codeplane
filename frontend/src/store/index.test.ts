@@ -39,6 +39,7 @@ describe("AppStore", () => {
     useStore.setState({
       jobs: {},
       approvals: {},
+      decisionMarks: {},
       logs: {},
       transcript: {},
       connectionStatus: "disconnected",

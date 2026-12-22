@@ -304,6 +304,7 @@ beforeEach(() => {
     trackerOperationLoads: {},
     jobs: {},
     approvals: {},
+    decisionMarks: {},
     logs: {},
     transcript: {},
     diffs: {},
@@ -1099,6 +1100,41 @@ describe("open decision count", () => {
     });
     expect(count()).toBe(2);
     expect(useStore.getState().jobs["job-2"]?.openDecisionCount).toBe(0);
+  });
+
+  const pendingRow = (id: string) => ({
+    id,
+    jobId: "job-1",
+    description: "Pending",
+    proposedAction: null,
+    requestedAt: "2025-01-01T00:00:00Z",
+    resolvedAt: null,
+    resolution: null,
+    requiresExplicitApproval: false,
+  });
+
+  it("does not count a gate twice when a snapshot is followed by its replayed request", () => {
+    useStore.getState().dispatchSSEEvent("snapshot", {
+      jobs: [makeJob({ id: "job-1", state: "running" })],
+      pendingApprovals: [pendingRow("gate-1")],
+    });
+    expect(count()).toBe(1);
+    expect(useStore.getState().approvals["gate-1"]).toBeUndefined();
+    requested("gate-1");
+    expect(count()).toBe(1);
+    resolved("gate-1");
+    expect(count()).toBe(0);
+  });
+
+  it("does not reopen a decision resolved before this client cached it", () => {
+    resolved("a-1");
+    useStore.getState().dispatchSSEEvent("snapshot", {
+      jobs: [makeJob({ id: "job-1", state: "waiting_for_approval" })],
+      pendingApprovals: [pendingRow("a-1")],
+    });
+    requested("a-1");
+    expect(useStore.getState().approvals["a-1"]).toBeUndefined();
+    expect(count()).toBe(0);
   });
 });
 

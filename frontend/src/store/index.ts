@@ -391,6 +391,7 @@ export const useStore = create<AppState>((set, get) => ({
   trackerOperationLoads: {},
   jobs: {},
   approvals: {},
+  decisionMarks: {},
   batchApprovals: {},
   logs: {},
   transcript: {},
@@ -609,7 +610,7 @@ export const useStore = create<AppState>((set, get) => ({
         // Approvals the store has never seen are still added while the live
         // job waits for one, so an unrelated event cannot hide a pending request.
         const unseenApprovals = currentJob.state === "waiting_for_approval"
-          ? (snapshot.approvals ?? []).filter((a) => !s.approvals[a.id])
+          ? (snapshot.approvals ?? []).filter((a) => !s.approvals[a.id] && s.decisionMarks[a.id] !== "resolved")
           : [];
         return {
           ...(unseenApprovals.length > 0 && {
@@ -632,9 +633,9 @@ export const useStore = create<AppState>((set, get) => ({
       }
       markJobReadApplied(jobId, readSeq);
 
-      // Snapshot approvals win over the store's entries for this job.
+      // Snapshot approvals win over the store's entries for this job, except ones resolved locally.
       const incomingJobApprovals = Object.fromEntries(
-        (snapshot.approvals ?? []).map((a) => [a.id, a]),
+        (snapshot.approvals ?? []).filter((a) => s.decisionMarks[a.id] !== "resolved").map((a) => [a.id, a]),
       );
       // Drop any in-flight streaming state for this job
       const dropJobKeys = <T,>(entries: Record<string, T>) => Object.fromEntries(

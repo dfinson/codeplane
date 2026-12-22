@@ -99,6 +99,15 @@ class JobRepository(BaseRepository):
         row = result.scalar_one_or_none()
         if row is None:
             raise JobNotFoundError(f"Job {job_id!r} not found — cannot update a deleted or non-existent row")
+        if "pr_url" in updates and updates["pr_url"] != row.pr_url:
+            # Observations belong to the previous PR; a MERGED state would also stop polling the new one.
+            updates = {
+                "pr_state": None,
+                "pr_checks": None,
+                "pr_review_decision": None,
+                "pr_checked_at": None,
+                **updates,
+            }
         for field, value in updates.items():
             setattr(row, field, value)
         row.version = (row.version if row.version is not None else 0) + 1
