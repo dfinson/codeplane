@@ -73,21 +73,26 @@ export function MobileJobList({ inProgressPrepend, inProgressPrependCount = 0 }:
       <div className="flex rounded-lg bg-muted p-1 mb-4 gap-0.5" role="group" aria-label="Job status">
         {TABS.map((t) => {
           const count = tabCount(t);
-          const label = count > 0 ? `${t} (${count})` : t;
           return (
             <button
               key={t}
               type="button"
               aria-pressed={tab === t}
+              aria-label={count > 0 ? `${t}, ${count} ${count === 1 ? "job" : "jobs"}` : t}
               onClick={() => setTab(t)}
               className={cn(
-                "flex-1 rounded-md px-2 py-2 text-xs font-medium transition-colors min-h-[44px] flex items-center justify-center",
+                "flex-1 rounded-md px-2 py-2 text-xs font-medium transition-colors min-h-[44px] flex items-center justify-center gap-1.5",
                 tab === t
                   ? "bg-background text-foreground shadow"
                   : "text-muted-foreground hover:text-foreground",
               )}
             >
-              {label}
+              <span>{t}</span>
+              {count > 0 && (
+                <span className="inline-flex items-center rounded-full border border-border px-1.5 text-[0.6875rem] font-medium text-muted-foreground">
+                  {count}
+                </span>
+              )}
             </button>
           );
         })}

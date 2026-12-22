@@ -19,12 +19,12 @@ import { timeAgo, formatDateTime } from "../lib/time";
 
 type Group = "decisions" | "orchestrator" | "prs" | "deliveries" | "executions";
 
-const GROUPS: { key: Group; label: string; icon: typeof ShieldQuestion }[] = [
-  { key: "decisions", label: "Decisions", icon: ShieldQuestion },
-  { key: "orchestrator", label: "Orchestrator requests", icon: Crown },
-  { key: "prs", label: "Pull requests", icon: GitPullRequest },
-  { key: "deliveries", label: "Tracker updates", icon: Send },
-  { key: "executions", label: "Failed and interrupted", icon: AlertTriangle },
+const GROUPS: { key: Group; label: string; icon: typeof ShieldQuestion; count: (n: number) => string }[] = [
+  { key: "decisions", label: "Decisions", icon: ShieldQuestion, count: (n) => `${n} to answer` },
+  { key: "orchestrator", label: "Orchestrator requests", icon: Crown, count: (n) => `${n} to answer` },
+  { key: "prs", label: "Pull requests", icon: GitPullRequest, count: (n) => `${n} need you` },
+  { key: "deliveries", label: "Tracker updates", icon: Send, count: (n) => `${n} pending` },
+  { key: "executions", label: "Failed and interrupted", icon: AlertTriangle, count: (n) => `${n} ${n === 1 ? "job" : "jobs"}` },
 ];
 
 function groupOf(item: InboxItem): Group {
@@ -71,13 +71,14 @@ export function InboxScreen() {
           </div>
         )}
         {items && items.length === 0 && <p className="text-sm text-muted-foreground">Nothing needs you right now.</p>}
-        {GROUPS.map(({ key, label, icon: Icon }) => {
+        {GROUPS.map(({ key, label, icon: Icon, count }) => {
           const group = grouped.get(key);
           if (!group?.length) return null;
           return (
             <div key={key} className="space-y-2">
               <h3 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                <Icon size={12} aria-hidden="true" />{label} ({group.length})
+                <Icon size={12} aria-hidden="true" />{label}
+                <span className="ml-1 font-normal normal-case tracking-normal text-muted-foreground/70">{count(group.length)}</span>
               </h3>
               {group.map((item) => <InboxRow key={item.id} item={item} showProject={!scope.projectId} />)}
             </div>
@@ -91,6 +92,7 @@ export function InboxScreen() {
 function InboxRow({ item, showProject }: { item: InboxItem; showProject: boolean }) {
   const openJob = useOpenJob();
   const stored = useStore((state) => (item.decisionId ? state.approvals[item.decisionId] : undefined));
+  const worktreeRoot = useStore((state) => (item.jobId ? state.jobs[item.jobId]?.worktreePath : null));
   // The inbox row carries the decision itself, so it can be answered here
   // without first loading the session that raised it.
   const approval = useMemo<ApprovalRequest | undefined>(
@@ -136,7 +138,7 @@ function InboxRow({ item, showProject }: { item: InboxItem; showProject: boolean
     <article className="space-y-2 rounded-md border border-border p-3 text-sm">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0 space-y-1 sm:flex-1">
-          <h4 className="font-medium">{item.kind === "decision" ? approvalTitle(item.title, item.detail) : item.title}</h4>
+          <h4 className="font-medium">{item.kind === "decision" ? approvalTitle(item.title, item.detail, worktreeRoot) : hideAbsolutePaths(item.title, worktreeRoot)}</h4>
           <p className="flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
             {showProject && item.projectName && (
               <span className="rounded border border-border bg-muted/50 px-1 text-[0.6875rem] text-foreground/80">{item.projectName}</span>
@@ -155,8 +157,8 @@ function InboxRow({ item, showProject }: { item: InboxItem; showProject: boolean
           </p>
           {item.detail && !approval && (item.kind === "decision"
             ? <div className="mt-1"><ProposedAction text={item.detail} jobId={item.jobId} /></div>
-            : <p className="text-xs text-muted-foreground/80">{hideAbsolutePaths(item.detail)}</p>)}
-          {item.recommendation && <p className="text-xs"><span className="text-muted-foreground">Recommended: </span>{hideAbsolutePaths(item.recommendation)}</p>}
+            : <p className="text-xs text-muted-foreground/80">{hideAbsolutePaths(item.detail, worktreeRoot)}</p>)}
+          {item.recommendation && <p className="text-xs"><span className="text-muted-foreground">Recommended: </span>{hideAbsolutePaths(item.recommendation, worktreeRoot)}</p>}
         </div>
         {hasActions && (
         <div className="flex flex-wrap gap-2 sm:shrink-0">

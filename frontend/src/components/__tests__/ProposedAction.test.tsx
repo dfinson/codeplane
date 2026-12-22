@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { render, screen } from "@testing-library/react";
 import { ProposedAction } from "../ProposedAction";
-import { approvalTitle, parsePolicyAction } from "../../lib/policyAction";
+import { approvalQuestion, approvalTitle, parsePolicyAction } from "../../lib/policyAction";
 
 function policy(fields: Record<string, unknown>, reason = "incomplete_evidence"): string {
   return JSON.stringify({ kind: "policy_action", reason_code: reason, reason_text: `Stopped: ${reason}.`, decision_id: "d1", fields });
@@ -33,10 +33,52 @@ describe("parsePolicyAction", () => {
 });
 
 describe("approvalTitle", () => {
-  it("asks a plain question about the action", () => {
-    expect(approvalTitle("The safety check could not gather enough evidence to clear this action on its own.", shell)).toBe("Allow shell command?");
-    expect(approvalTitle("x", policy({ context: "Native tool: github; permission kind: mcp" }))).toBe("Allow MCP tool github?");
-    expect(approvalTitle("x", policy({ context: "Native tool: report_intent; permission kind: custom-tool" }))).toBe("Allow report_intent?");
+  it("names exactly what the action touches", () => {
+    expect(approvalTitle("The safety check could not gather enough evidence to clear this action on its own.", shell)).toBe("Run git push origin main?");
+    expect(approvalTitle("x", policy({ context: "Native tool: github; permission kind: mcp" }))).toBe("Use the github tool?");
+    expect(approvalTitle("x", policy({ context: "Native tool: report_intent; permission kind: custom-tool" }))).toBe("Use the report intent tool?");
+    expect(approvalTitle("x", policy({
+      context: "Native tool: view; permission kind: read",
+      arguments: JSON.stringify({ path: "/home/me/repo/src/format.ts" }),
+    }), "/home/me/repo")).toBe("Read src/format.ts?");
+    expect(approvalTitle("x", policy({
+      context: "Native tool: web_fetch; permission kind: url",
+      arguments: JSON.stringify({ url: "https://api.github.com/repos/o/r?x=1" }),
+    }))).toBe("Fetch api.github.com/repos/o/r?");
+  });
+
+  it("asks about the first line of a multi-line command", () => {
+    const multi = policy({ command: "npm ci\nnpm test", context: "Native tool: bash; permission kind: shell" });
+    expect(approvalQuestion("x", multi)).toMatchObject({ kind: "execute", verb: "Run", target: "npm ci …" });
+  });
+
+  it("names the pattern of a file or code search instead of asking to read a file", () => {
+    expect(approvalTitle("x", policy({
+      context: "Native tool: glob; permission kind: read",
+      arguments: JSON.stringify({ pattern: "**/*.py" }),
+    }))).toBe("Find files matching **/*.py?");
+    expect(approvalTitle("x", policy({
+      context: "Native tool: grep; permission kind: read",
+      arguments: JSON.stringify({ pattern: "def main", path: "/home/me/repo/src" }),
+    }), "/home/me/repo")).toBe(`Search the code for "def main"?`);
+  });
+
+  it("names the tool a tool lookup searches for", () => {
+    expect(approvalTitle("x", policy({
+      context: "Native tool: tool_search_tool; permission kind: custom-tool",
+      arguments: JSON.stringify({ pattern: "manage_todo_list" }),
+    }))).toBe(`Look up the agent tool "manage_todo_list"?`);
+  });
+
+  it("calls a directory read a folder, by name only", () => {
+    expect(approvalTitle("x", policy({
+      context: "Native tool: view; permission kind: read",
+      arguments: JSON.stringify({ path: String.raw`C:\work\demo-repos\ledger-api` }),
+    }))).toBe("Look inside the ledger-api folder?");
+    expect(approvalTitle("x", policy({
+      context: "Native tool: view; permission kind: read",
+      arguments: JSON.stringify({ path: "/home/me/repo/Makefile" }),
+    }), "/home/me/repo")).toBe("Read Makefile?");
   });
 
   it("keeps the description for anything else", () => {
@@ -45,8 +87,10 @@ describe("approvalTitle", () => {
 });
 
 describe("ProposedAction", () => {
-  it("renders a shell approval like the transcript tool call, with the raw record collapsed", () => {
+  it("renders a shell approval like the job feed's tool step, with the raw record collapsed", () => {
     render(<ProposedAction text={shell} />);
+    expect(screen.getByText("Run command")).toBeInTheDocument();
+    expect(screen.queryByText("powershell")).not.toBeInTheDocument();
     expect(screen.getByText("Stopped: incomplete_evidence.")).toBeInTheDocument();
     expect(screen.getByText("Push the branch")).toBeInTheDocument();
     expect(screen.getByText("git push origin main")).toBeInTheDocument();
@@ -89,14 +133,47 @@ describe("ProposedAction", () => {
     });
     const { container } = render(<ProposedAction text={create} />);
     expect(screen.getByText("notes.md")).toBeInTheDocument();
-    expect(screen.getByText(/to be created, awaiting approval/)).toBeInTheDocument();
+    expect(screen.getByText("Create file")).toBeInTheDocument();
+    expect(screen.getByText("2 lines")).toBeInTheDocument();
     expect(container.textContent).toContain("hello");
     expect(container.textContent).not.toMatch(/\/home\//);
+  });
+
+  it("names the file and line range a read wants", () => {
+    const read = policy({
+      context: "Native tool: view; permission kind: read",
+      arguments: JSON.stringify({ path: "src/lib/format.ts", view_range: [10, 40] }),
+    });
+    render(<ProposedAction text={read} />);
+    expect(screen.getByText("Read file")).toBeInTheDocument();
+    expect(screen.getByText("src/lib/format.ts")).toBeInTheDocument();
+    expect(screen.getByText("lines 10-40")).toBeInTheDocument();
   });
 
   it("falls back to the verbatim text", () => {
     render(<ProposedAction text="rm -rf build" />);
     expect(screen.getByText("rm -rf build")).toBeInTheDocument();
+  });
+
+  it("renders a glob approval as a search with its pattern", () => {
+    const glob = policy({
+      context: "Native tool: glob; permission kind: read",
+      arguments: JSON.stringify({ pattern: "**/*.py" }),
+    });
+    render(<ProposedAction text={glob} />);
+    expect(screen.getByText("Search")).toBeInTheDocument();
+    expect(screen.getByText("**/*.py")).toBeInTheDocument();
+    expect(screen.queryByText("Read file")).not.toBeInTheDocument();
+  });
+
+  it("labels a tool lookup in words, not by its identifier", () => {
+    const lookup = policy({
+      context: "Native tool: tool_search_tool; permission kind: custom-tool",
+      arguments: JSON.stringify({ pattern: "manage_todo_list" }),
+    });
+    render(<ProposedAction text={lookup} />);
+    expect(screen.getByText("Tool lookup")).toBeInTheDocument();
+    expect(screen.queryByText("tool_search_tool")).not.toBeInTheDocument();
   });
 
   it("lists arguments of tools without a renderer, with objects pretty-printed", () => {

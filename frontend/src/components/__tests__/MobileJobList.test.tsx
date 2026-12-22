@@ -34,7 +34,7 @@ describe("MobileJobList", () => {
   it("opens on the first tab that has jobs instead of an empty In Progress tab", () => {
     renderList();
 
-    expect(screen.getByRole("button", { name: "Awaiting Input (1)" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "Awaiting Input, 1 job" })).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByText("Needs sign-off")).toBeInTheDocument();
   });
 
@@ -49,8 +49,8 @@ describe("MobileJobList", () => {
     renderList();
 
     expect(screen.getByRole("button", { name: "In Progress" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Awaiting Input (1)" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Failed (2)" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Awaiting Input, 1 job" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Failed, 2 jobs" })).toBeInTheDocument();
   });
 
   it("keeps the tab the user picks when other tabs fill up", () => {

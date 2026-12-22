@@ -42,13 +42,16 @@ describe("InboxScreen", () => {
     } as never);
     renderAt("/projects/id/p1/inbox");
 
-    expect(await screen.findByText("Decisions (2)")).toBeInTheDocument();
+    expect(await screen.findByText("Decisions")).toBeInTheDocument();
+    expect(screen.getAllByText("2 to answer").length).toBeGreaterThan(0);
     expect(fetchInbox).toHaveBeenCalledWith("p1");
     const decisions = screen.getAllByRole("heading", { level: 4 }).map((h) => h.textContent);
     expect(decisions.indexOf("Older decision")).toBeLessThan(decisions.indexOf("Newer decision"));
-    expect(screen.getByText("Orchestrator requests (1)")).toBeInTheDocument();
-    expect(screen.getByText("Pull requests (1)")).toBeInTheDocument();
-    expect(screen.getByText("Failed and interrupted (2)")).toBeInTheDocument();
+    expect(screen.getByText("Orchestrator requests")).toBeInTheDocument();
+    expect(screen.getByText("1 to answer")).toBeInTheDocument();
+    expect(screen.getByText("1 need you")).toBeInTheDocument();
+    expect(screen.getByText("2 jobs")).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/\(\d+\)/);
     expect(screen.getByText("Orchestrator")).toBeInTheDocument();
     expect(screen.getByText("6 items, oldest first within each group")).toBeInTheDocument();
   });
@@ -74,7 +77,7 @@ describe("InboxScreen", () => {
     } as never);
     renderAt("/inbox");
 
-    expect(await screen.findByRole("heading", { name: "Allow shell command?" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Run git push?" })).toBeInTheDocument();
     expect(screen.getByText("approval card")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Open session" })).not.toBeInTheDocument();
   });

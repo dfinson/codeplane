@@ -1,6 +1,7 @@
 import { memo, type ReactNode } from "react";
 import { PlayCircle, CheckCircle2 } from "lucide-react";
 import type { JobSummary } from "../store";
+import type { ApprovalQuestion } from "../lib/policyAction";
 import { JobCard } from "./JobCard";
 import { Button } from "./ui/button";
 import { Tooltip } from "./ui/tooltip";
@@ -10,7 +11,7 @@ interface KanbanColumnProps {
   jobs: JobSummary[];
   onOpen: (jobId: string) => void;
   projectNameOf: (job: JobSummary) => string | undefined;
-  decisionOf: (job: JobSummary) => string | undefined;
+  decisionOf: (job: JobSummary) => ApprovalQuestion | undefined;
   onLoadMore?: () => void;
   hasMore?: boolean;
   /** True when a search filter hides every job this column would otherwise show. */

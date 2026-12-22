@@ -3,8 +3,9 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import { useStore } from "../../store";
 import { makeJob } from "../../test/factories";
 import { JobCard } from "../JobCard";
+import type { ApprovalQuestion } from "../../lib/policyAction";
 
-function LiveCard({ onOpen = () => {}, decision }: { onOpen?: (id: string) => void; decision?: string }) {
+function LiveCard({ onOpen = () => {}, decision }: { onOpen?: (id: string) => void; decision?: ApprovalQuestion }) {
   const job = useStore((s) => s.jobs["job-1"]);
   return job ? <JobCard job={job} onOpen={onOpen} decision={decision} /> : null;
 }
@@ -17,16 +18,30 @@ beforeEach(() => {
 });
 
 describe("JobCard decision banner", () => {
-  it("appears when a decision is requested and clears when it is resolved", () => {
+  it("asks the decision's question when requested and clears when it is resolved", () => {
     render(<LiveCard />);
-    expect(screen.queryByText(/Needs your decision/)).not.toBeInTheDocument();
+    expect(screen.queryByText("Remove the build folder?")).not.toBeInTheDocument();
 
-    dispatch("permission.requested", { approvalId: "a-1", jobId: "job-1", description: "Run rm -rf build" });
-    expect(screen.getByText(/Needs your decision/)).toBeInTheDocument();
-    expect(screen.getByText("Run rm -rf build")).toBeInTheDocument();
+    dispatch("permission.requested", { approvalId: "a-1", jobId: "job-1", description: "Remove the build folder?" });
+    expect(screen.getByText("Remove the build folder?")).toBeInTheDocument();
+    expect(screen.queryByText("Needs your decision")).not.toBeInTheDocument();
 
     dispatch("permission.resolved", { approvalId: "a-1", jobId: "job-1", resolution: "approved", timestamp: "2025-01-01T00:01:00Z" });
-    expect(screen.queryByText(/Needs your decision/)).not.toBeInTheDocument();
+    expect(screen.queryByText("Remove the build folder?")).not.toBeInTheDocument();
+  });
+
+  it("names the command a policy-stopped decision would run, not its kind", () => {
+    render(<LiveCard />);
+    const proposedAction = JSON.stringify({
+      kind: "policy_action",
+      reason_code: "incomplete_evidence",
+      reason_text: "Not enough evidence.",
+      fields: { command: "npm install --save-dev vitest", context: "Native tool: powershell; permission kind: shell" },
+    });
+    dispatch("permission.requested", { approvalId: "a-2", jobId: "job-1", description: "Not enough evidence.", proposedAction });
+    expect(screen.getByText("npm install --save-dev vitest")).toBeInTheDocument();
+    expect(screen.queryByText(/shell command/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/\(\d+\)/)).not.toBeInTheDocument();
   });
 
   it("clears a stale REST count once the decision resolves", () => {
@@ -41,8 +56,10 @@ describe("JobCard decision banner", () => {
 
   it("names the inbox decision after a reload, before the session's events arrive", () => {
     useStore.setState({ jobs: { "job-1": makeJob({ state: "waiting_for_approval", openDecisionCount: 1 }) } });
-    render(<LiveCard decision="Allow shell command? npm install --save-dev vitest" />);
-    expect(screen.getByText(/Allow shell command\? npm install --save-dev vitest/)).toBeInTheDocument();
+    const decision: ApprovalQuestion = { kind: "read", verb: "Read", target: "src/format.ts", text: "Read src/format.ts?" };
+    render(<LiveCard decision={decision} />);
+    expect(screen.getByText("src/format.ts")).toBeInTheDocument();
+    expect(screen.queryByText("Needs your decision")).not.toBeInTheDocument();
   });
 
   it("opens the job through the hoisted callback", () => {

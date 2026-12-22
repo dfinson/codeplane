@@ -7,6 +7,7 @@ import { SdkBadge } from "./SdkBadge";
 import { Tooltip } from "./ui/tooltip";
 import { jobCostWithTokens } from "../lib/jobCost";
 import { pathBasename } from "../lib/paths";
+import { approvalQuestion, type ApprovalQuestion } from "../lib/policyAction";
 
 function elapsed(createdAt: string): string {
   const ms = Date.now() - new Date(createdAt).getTime();
@@ -83,13 +84,24 @@ export interface JobCardProps {
   onOpen: (jobId: string) => void;
   /** Owning project's name, shown only outside a project scope. */
   projectName?: string;
-  /** Summary of the job's first pending decision from the inbox, used until the session's own events arrive. */
-  decision?: string;
+  /** The job's first pending decision from the inbox, used until the session's own events arrive. */
+  decision?: ApprovalQuestion;
+}
+
+function DecisionQuestion({ question }: { question: ApprovalQuestion }) {
+  if (!question.target) return <>{question.text}</>;
+  const target = <code className="rounded bg-amber-500/10 px-1 font-mono text-[0.6875rem] text-amber-300 break-all">{question.target}</code>;
+  if (question.kind === "other") return <>Use the {target} tool?</>;
+  return <>{question.verb} {target}?</>;
 }
 
 export const JobCard = memo(function JobCard({ job, onOpen, projectName, decision }: JobCardProps) {
-  const pendingDecision = useStore(selectPendingDecision(job.id)) ?? decision;
-  const decisionCount = job.openDecisionCount ?? 0;
+  const approval = useStore(selectPendingDecision(job.id));
+  const pendingDecision = approval
+    ? approvalQuestion(approval.description, approval.proposedAction, job.worktreePath)
+    : decision;
+  const decisionCount = Math.max(job.openDecisionCount ?? 0, pendingDecision ? 1 : 0);
+  const moreDecisions = decisionCount - 1;
   const repoPath = job.repo ?? "";
   const repoName = pathBasename(repoPath) || repoPath;
   // A progress headline names the current step. Once the session stops it is
@@ -162,9 +174,15 @@ export const JobCard = memo(function JobCard({ job, onOpen, projectName, decisio
           title="Open to approve, reject or ask the agent a question"
         >
           <ShieldQuestion size={12} className="shrink-0 mt-0.5" />
-          <span className="line-clamp-2">
-            <span className="font-medium">Needs your decision{decisionCount > 1 ? ` (${decisionCount})` : ""}{pendingDecision ? ":" : ""}</span>
-            {pendingDecision ? <> {pendingDecision}</> : null}
+          <span className="min-w-0">
+            <span className="block font-medium line-clamp-2">
+              {pendingDecision ? <DecisionQuestion question={pendingDecision} /> : "Needs your decision"}
+            </span>
+            {moreDecisions > 0 && (
+              <span className="block text-amber-500/70">
+                {moreDecisions === 1 ? "1 more decision waiting" : `${moreDecisions} more decisions waiting`}
+              </span>
+            )}
           </span>
         </div>
       )}

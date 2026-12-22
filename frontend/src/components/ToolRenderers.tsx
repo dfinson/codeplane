@@ -132,7 +132,7 @@ export function ShellCommandLines({ command }: { command: string }) {
           <span className="shrink-0 select-none text-muted-foreground">
             {index === 0 ? "$" : statement.operator}
           </span>
-          <span className="min-w-0 text-foreground/90 whitespace-pre-wrap break-all">{statement.text}</span>
+          <span className="min-w-0 text-foreground/90 whitespace-pre-wrap break-words">{statement.text}</span>
         </div>
       ))}
     </div>
