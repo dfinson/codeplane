@@ -306,6 +306,7 @@ class TestToolResultStorage:
         tc = [e for e in buf if e["kind"] == EventKind.tool_call_completed][0]
         assert "result" not in tc
 
+
 def _plan_event(sid: str, order: int, ts: float, status: str = "pending") -> SessionEvent:
     return new_event(
         session_id="job-1",
