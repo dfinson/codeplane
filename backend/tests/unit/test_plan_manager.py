@@ -207,7 +207,7 @@ class TestInferPlan:
 
         inference = asyncio.create_task(manager.infer_plan("j1", sidecar))
         await asyncio.sleep(0)
-        await manager.feed_native_plan("j1", [{"id": 1, "title": "Agent step", "status": "in-progress"}])
+        await manager.feed_native_plan("j1", [{"id": "1", "title": "Agent step", "status": "in-progress"}])
         release.set()
         await inference
 
@@ -265,8 +265,8 @@ class TestCardHeadline:
         await manager.feed_native_plan(
             "j1",
             [
-                {"id": 1, "title": "Read the ledger", "status": "completed"},
-                {"id": 2, "title": "Format balances", "status": "in-progress"},
+                {"id": "1", "title": "Read the ledger", "status": "completed"},
+                {"id": "2", "title": "Format balances", "status": "in-progress"},
             ],
         )
 
