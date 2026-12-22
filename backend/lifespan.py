@@ -1309,6 +1309,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     # Stop the live dashboard first so subsequent log output prints cleanly.
     if dashboard is not None:
         dashboard.stop()
+    services.runtime_service.begin_shutdown()
 
     async def _quiet_shutdown() -> None:
         """Run teardown steps, suppressing noisy exceptions."""

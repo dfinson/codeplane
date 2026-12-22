@@ -2362,6 +2362,26 @@ class TestConcurrencyGuards:
         # Should complete without errors
         assert runtime.running_count == 0
 
+    async def test_unrequested_task_cancel_preserves_job_for_recovery(
+        self, runtime: RuntimeService, session_factory: async_sessionmaker[AsyncSession], config: CPLConfig
+    ) -> None:
+        """A job task cancelled by loop teardown, not cancel(), must stay resumable."""
+        runtime._adapter_registry._fake = FakeAgentAdapter(delay=0.3)
+        job = _make_job(repo=config.repos[0])
+        await _create_db_job(session_factory, job)
+
+        await runtime.start_or_enqueue(job)
+        await _wait_until(lambda: runtime.running_count == 1, msg="job did not start")
+        await asyncio.sleep(0.2)
+
+        runtime._tasks[job.id].cancel()
+        await _wait_until(lambda: runtime.running_count == 0, msg="job task did not stop")
+
+        refreshed = await runtime._get_job(job.id)
+        assert refreshed is not None
+        assert refreshed.state == JobState.running
+        assert job.id not in runtime._interrupted_jobs
+
 
 class TestRecoveryCapacity:
     async def test_recover_respects_capacity(

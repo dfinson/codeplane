@@ -380,6 +380,11 @@ class RuntimeService:
         self._policy_batchers: dict[str, Any] = {}  # job_id → ApprovalBatcher
         self._dequeue_lock = asyncio.Lock()
         self._shutting_down = False
+        # Jobs whose task cancellation was requested through ``cancel()``. Any
+        # other cancellation of a job task (event-loop teardown, an interrupted
+        # lifespan shutdown) is an interruption: state is kept for recovery.
+        self._operator_cancels: set[str] = set()
+        self._interrupted_jobs: set[str] = set()
         self._pending_starts: dict[str, tuple[str | None, str | None]] = {}
         self._preflight_curator: PreflightCurator | None = None
         self._ingest_service: IngestService | None = None
@@ -763,6 +768,8 @@ class RuntimeService:
             if current is None:
                 raise RuntimeError("Job admission requires an owning asyncio task.")
             self._starting_tasks[job.id] = current
+            self._operator_cancels.discard(job.id)
+            self._interrupted_jobs.discard(job.id)
         recovery = self._recoveries.get(job.id)
         handoff = self._handoffs.get(job.id)
         try:
@@ -937,7 +944,7 @@ class RuntimeService:
                 name=f"job-{job.id}",
             )
         except asyncio.CancelledError:
-            await self._abort_start(job.id, restored_handoff, preserve_pending=self._shutting_down)
+            await self._abort_start(job.id, restored_handoff, preserve_pending=not self._is_operator_cancel(job.id))
             raise
         except Exception as exc:
             # Task creation failed after the DB CAS set state to running.
@@ -1056,10 +1063,11 @@ class RuntimeService:
                 self._runner_slots.add(job_id)
                 await self._run_job(job_id, agent_session, config, session_number=session_number)
         except asyncio.CancelledError:
-            if self._shutting_down:
-                log.info("shutdown_task_cancelled", job_id=job_id)
-            else:
+            if self._is_operator_cancel(job_id):
                 await self._cancel_safety_net(job_id)
+            else:
+                self._mark_interrupted(job_id)
+                log.info("shutdown_task_cancelled", job_id=job_id)
         finally:
             log.debug("_run_job_guarded_finally", job_id=job_id, in_tasks=job_id in self._tasks)
             # The inner _run_job finally handles cleanup in the normal case.
@@ -1070,6 +1078,19 @@ class RuntimeService:
                 if heartbeat:
                     heartbeat.cancel()
                 await self._cleanup_job_state(job_id)
+
+    def _is_operator_cancel(self, job_id: str) -> bool:
+        """Whether a job task's CancelledError comes from an explicit ``cancel()``."""
+        return not self._shutting_down and job_id in self._operator_cancels
+
+    def _mark_interrupted(self, job_id: str) -> None:
+        """Record a cancellation nobody requested so cleanup preserves the job for recovery."""
+        if not self._shutting_down:
+            log.warning("job_task_cancelled_without_request", job_id=job_id)
+        self._interrupted_jobs.add(job_id)
+
+    def _preserve_for_recovery(self, job_id: str) -> bool:
+        return self._shutting_down or job_id in self._interrupted_jobs
 
     async def _cancel_safety_net(self, job_id: str) -> None:
         """Last-resort cancel handler when CancelledError escapes ``_run_job``.
@@ -1219,9 +1240,10 @@ class RuntimeService:
                 session_number,
             )
         except asyncio.CancelledError:
-            if self._shutting_down:
-                # Server is shutting down — leave job state as-is so
-                # recover_on_startup picks it back up on next launch.
+            if not self._is_operator_cancel(job_id):
+                # Server is shutting down (or the loop is being torn down) —
+                # leave job state as-is so recover_on_startup resumes it.
+                self._mark_interrupted(job_id)
                 log.info("job_interrupted_by_shutdown", job_id=job_id)
                 await self._finalize_diff_safe(job_id, worktree_path, base_ref)
                 with contextlib.suppress(Exception, asyncio.CancelledError):
@@ -1560,9 +1582,11 @@ class RuntimeService:
         self._queued_resume_session_ids.pop(job_id, None)
         await self._release_job_bindings(job_id, run_postflight=True)
         if self._decision_service is not None:
-            await self._decision_service.cleanup_job(job_id, preserve_pending=self._shutting_down)
+            await self._decision_service.cleanup_job(job_id, preserve_pending=self._preserve_for_recovery(job_id))
         if self._diff_service is not None:
             self._diff_service.cleanup(job_id)
+        self._operator_cancels.discard(job_id)
+        self._interrupted_jobs.discard(job_id)
         await self._dequeue_next()
 
     async def _ensure_terminal_state(self, job_id: str) -> None:
@@ -1576,7 +1600,7 @@ class RuntimeService:
         During server shutdown, jobs are intentionally left as-is so that
         ``recover_on_startup`` can resume them on the next launch.
         """
-        if self._shutting_down:
+        if self._preserve_for_recovery(job_id):
             return
         # Only force-fail jobs that are truly in-flight.  'review' and
         # terminal states are fine.
@@ -3140,6 +3164,7 @@ class RuntimeService:
         by the service layer (JobService.cancel_job). This method only
         interacts with in-memory runtime tasks.
         """
+        self._operator_cancels.add(job_id)
         await self._native_executions.cancel_job(job_id)
         self._queued_session_tokens.pop(job_id, None)
         # A waiting entry must not outlive the cancel: claim_for_start accepts
@@ -3984,6 +4009,15 @@ class RuntimeService:
                 # The start path already failed or re-queued this Job; one bad Job must not abort startup.
                 log.error("queued_job_recovery_failed", job_id=job.id, exc_info=True)
 
+    def begin_shutdown(self) -> None:
+        """Mark the runtime as shutting down before any other teardown runs.
+
+        Called first by the lifespan so a teardown step that fails or hangs
+        before ``shutdown()`` cannot leave job tasks to be cancelled while the
+        runtime still believes it is live.
+        """
+        self._shutting_down = True
+
     async def shutdown(self) -> None:
         """Gracefully shut down all running jobs.
 
@@ -3991,7 +4025,7 @@ class RuntimeService:
         so that ``recover_on_startup`` can pick them up on the next launch
         instead of marking them as canceled (which confused users).
         """
-        self._shutting_down = True
+        self.begin_shutdown()
         self.external_gates.revoke_all()
         for job_id in tuple(self._tasks):
             await self._native_executions.cancel_job(job_id)
