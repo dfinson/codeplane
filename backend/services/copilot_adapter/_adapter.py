@@ -551,7 +551,8 @@ class CopilotAdapter(BaseAgentAdapter):
                 # A call in flight when the server stopped completes after resume
                 # with no buffered start. Use the SDK's own description when it
                 # has one; never invent a placeholder name.
-                described = getattr(tc.tool_description, "name", None) if tc.tool_description else None
+                tool_description = getattr(tc, "tool_description", None)
+                described = getattr(tool_description, "name", None) if tool_description else None
                 resolved_name = str(buffered.get("tool_name") or described or "")
 
                 # Correct false failures for file-edit tools
