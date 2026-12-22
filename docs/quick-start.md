@@ -42,7 +42,7 @@ For remote access (phone, tablet, another machine):
 
 ```bash
 cpl up --remote                    # auto-generates a password
-cpl info                           # prints URL + QR code
+cpl info                           # prints URL + QR code (grants decision authority)
 ```
 
 A password is always required for remote access — one is generated automatically unless you set it with `--password` or the `CPL_PASSWORD` env var. See [Configuration > Remote Access](configuration.md#remote-access) for Cloudflare Tunnels and other options.

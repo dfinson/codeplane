@@ -75,23 +75,34 @@ def _new_ui_token() -> str:
     return f"{body}.{_sign('ui:' + body)}"
 
 
-def _valid_ui_token(token: str | None) -> bool:
+def _ui_token_age(token: str | None) -> float | None:
+    """Seconds since a validly signed, unexpired token was issued, else ``None``."""
     if not token or token.count(".") != 2:
-        return False
+        return None
     body, _, signature = token.rpartition(".")
     if not hmac.compare_digest(signature.encode(), _sign("ui:" + body).encode()):
-        return False
+        return None
     try:
         issued = int(body.split(".", 1)[0])
     except ValueError:
-        return False
-    return 0 <= time.time() - issued <= UI_SESSION_TTL
+        return None
+    age = time.time() - issued
+    return age if 0 <= age <= UI_SESSION_TTL else None
+
+
+def _valid_ui_token(token: str | None) -> bool:
+    return _ui_token_age(token) is not None
 
 
 def issue_ui_session(request: Request, response: Response, *, secure: bool) -> None:
-    """Attach the human session cookie and its readable CSRF companion."""
+    """Attach the human session cookie and its readable CSRF companion.
+
+    A valid token is reused until it passes half its lifetime, then replaced, so a
+    session in regular use never reaches expiry.
+    """
     token = request.cookies.get(UI_COOKIE_NAME)
-    if token is None or not _valid_ui_token(token):
+    age = _ui_token_age(token)
+    if token is None or age is None or age > UI_SESSION_TTL / 2:
         token = _new_ui_token()
     max_age = int(UI_SESSION_TTL)
     response.set_cookie(
@@ -152,6 +163,10 @@ def has_human_session(request: Request) -> bool:
 def human_principal(request: Request) -> str:  # noqa: ARG001 - single-operator deployment today
     """Resolver identity recorded for a human UI decision."""
     return "user:operator"
+
+
+LOCAL_API_PRINCIPAL = "local:api"
+"""Resolver identity recorded when a non-authorization decision is resolved without a human UI session."""
 
 
 # --- operator MCP token ------------------------------------------------------

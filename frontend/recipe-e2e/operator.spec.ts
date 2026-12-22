@@ -460,8 +460,8 @@ test("pins a reusable block, joins isolated command branches and rejects only th
     }, { timeout: 20_000 }).toBe("needs_decision");
   } catch (error) {
     const steps = await (await request.get(`/api/jobs/${job.id}/workflow/runs/${run.id}/steps`)).json();
-    const approvals = await (await request.get(`/api/jobs/${job.id}/approvals`)).json();
-    throw new Error(`${String(error)}\nSteps:${JSON.stringify(steps)}\nApprovals:${JSON.stringify(approvals)}\nServer:${output.slice(-12000)}`);
+    const decisions = await (await request.get(`/api/jobs/${job.id}/decisions`)).json();
+    throw new Error(`${String(error)}\nSteps:${JSON.stringify(steps)}\nDecisions:${JSON.stringify(decisions)}\nServer:${output.slice(-12000)}`);
   }
   await page.goto(`/jobs/${job.id}?run=${run.id}&step=${gate!.id}&attempt=${gate!.currentAttemptId}`);
   const decision = page.getByRole("region", { name: "Exact human gate decision" });

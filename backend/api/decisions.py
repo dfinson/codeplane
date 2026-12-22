@@ -20,7 +20,7 @@ from backend.models.api_schemas import (
     TrustJobResponse,
 )
 from backend.models.domain import DecisionCategory
-from backend.services.auth.principals import has_human_session, human_principal
+from backend.services.auth.principals import LOCAL_API_PRINCIPAL, has_human_session, human_principal
 from backend.services.job.decision_service import DecisionService
 from backend.services.recipe.recipe_service import RecipeService
 from backend.services.runtime import RuntimeService
@@ -70,14 +70,15 @@ async def resolve_decision(
     independent approval on its own.
     """
     existing = await decision_service.get(decision_id)
-    if existing is not None and existing.category == DecisionCategory.authorization and not has_human_session(request):
+    is_human = has_human_session(request)
+    if existing is not None and existing.category == DecisionCategory.authorization and not is_human:
         raise HTTPException(status_code=403, detail="Authorization decisions require a human UI session")
     decision = await decision_service.resolve(
         decision_id,
         body.resolution,
         notes=body.notes,
-        resolved_by=human_principal(request),
-        channel="web",
+        resolved_by=human_principal(request) if is_human else LOCAL_API_PRINCIPAL,
+        channel="web" if is_human else "api",
     )
 
     tracker_write_service.notify_approval_resolved(decision)

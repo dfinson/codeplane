@@ -30,7 +30,6 @@ from sqlalchemy.exc import DBAPIError, OperationalError
 from backend.config import build_session_config
 from backend.models.domain import (
     RESTART_MANUAL_RECOVERY_REASON,
-    RESTART_PLAN_APPROVAL_LOST_REASON,
     RESTART_RECOVERY_FAILED_REASON,
     TERMINAL_STATES,
     CurrentExecutionContext,
@@ -3911,12 +3910,14 @@ class RuntimeService:
             preparing_jobs.extend(preparing)
 
             # Jobs an earlier startup could not continue get another automatic attempt on every restart.
+            # RESTART_PLAN_APPROVAL_LOST_REASON is legacy text that told the user to re-run the job, so
+            # those rows stay failed (manually resumable) rather than racing a re-run the user already made.
             stranded_jobs = [
                 job
                 for job in await svc.list_all_jobs(state=JobState.failed)
                 if job.source == JobSource.managed
                 and job.archived_at is None
-                and job.failure_reason in {RESTART_RECOVERY_FAILED_REASON, RESTART_PLAN_APPROVAL_LOST_REASON}
+                and job.failure_reason == RESTART_RECOVERY_FAILED_REASON
             ]
             # A failed orchestrator whose project already started a replacement stays failed.
             coordinator_repo = JobRepository(session)

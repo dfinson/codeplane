@@ -724,8 +724,14 @@ def up(
 
 
 def _print_connection_info(host: str, port: int, tunnel_url: str | None, password: str | None = None) -> None:
-    """Print connection details and QR code on demand."""
-    url = tunnel_url or f"http://{host}:{port}"
+    """Print connection details and QR code on demand.
+
+    The printed URL carries the UI launch token, so the browser that opens it
+    (for example a phone scanning the QR code) can resolve decisions.
+    """
+    from backend.services.auth.principals import ui_launch_url
+
+    url = ui_launch_url(tunnel_url or f"http://{host}:{port}")
 
     try:
         from rich.align import Align
@@ -766,6 +772,7 @@ def _print_connection_info(host: str, port: int, tunnel_url: str | None, passwor
         click.echo(f"CodePlane server: http://{host}:{port}")
         if tunnel_url:
             click.echo(f"Tunnel: {tunnel_url}")
+        click.echo(f"Open (grants decision authority): {url}")
         if password:
             click.echo(f"Password: {password}")
 

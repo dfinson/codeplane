@@ -85,7 +85,7 @@ cpl up --remote --tunnel-name my-tunnel      # reuse a named tunnel
 
 A password is always required for remote access. By default one is auto-generated; set it explicitly via `--password` or the `CPL_PASSWORD` env var.
 
-After startup, run `cpl info` to print the tunnel URL and a QR code you can scan from your phone.
+After startup, run `cpl info` to print the tunnel URL and a QR code you can scan from your phone. The URL and QR code carry the UI launch token, so whoever opens them can approve or reject decisions. Share them only with your own devices.
 
 #### URL stability
 

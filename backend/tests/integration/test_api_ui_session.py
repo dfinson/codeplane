@@ -39,6 +39,23 @@ async def test_launch_token_starts_a_session_that_renews_without_it(anonymous_cl
     assert started.json()["csrfToken"] == renewed.json()["csrfToken"]
 
 
+async def test_a_session_past_half_its_lifetime_is_reissued(
+    anonymous_client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import time
+    from types import SimpleNamespace
+
+    from backend.services.auth import principals
+
+    started = await anonymous_client.get("/api/auth/csrf", params={LAUNCH_TOKEN_PARAM: ui_launch_token()})
+    later = time.time() + principals.UI_SESSION_TTL * 0.75
+    monkeypatch.setattr(principals, "time", SimpleNamespace(time=lambda: later))
+    renewed = await anonymous_client.get("/api/auth/csrf")
+
+    assert renewed.status_code == 200
+    assert renewed.json()["csrfToken"] != started.json()["csrfToken"]
+
+
 async def test_forged_headers_cannot_pass_a_human_decision_gate(anonymous_client: AsyncClient) -> None:
     resp = await anonymous_client.post("/api/jobs/missing/decisions/trust", headers=_BROWSER_HEADERS)
 

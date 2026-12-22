@@ -1927,7 +1927,7 @@ class TestRecovery:
 
         await runtime.recover_on_startup()
 
-        assert sorted(job_id for job_id, _ in resumed) == ["broken", "plan-lost", "stranded"]
+        assert sorted(job_id for job_id, _ in resumed) == ["broken", "stranded"]
         assert all(instruction and "server restarted" in instruction for _, instruction in resumed)
 
     async def test_recover_commits_running_state_before_publishing_resume_event(

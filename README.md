@@ -92,7 +92,7 @@ cpl down                                     # stop server
 cpl restart                                  # stop and restart
 cpl setup                                    # interactive first-time setup
 cpl doctor                                   # diagnose environment issues
-cpl info                                     # show connection details and QR code
+cpl info                                     # connection URL + QR code (grants decision authority)
 cpl version                                  # show version
 ```
 
