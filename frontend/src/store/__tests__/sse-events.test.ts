@@ -143,9 +143,8 @@ it.each([
     },
     metadata: { attempt_id: "attempt", recipe_run_id: "run", execution_epoch: "epoch" },
   }));
-  const { openDecisionCount: _count, ...rest } = useStore.getState().jobs[job.id]!;
-  const { openDecisionCount: _before, ...expected } = job;
-  expect(rest).toEqual(expected);
+  const after = useStore.getState().jobs[job.id]!;
+  expect({ ...after, openDecisionCount: job.openDecisionCount }).toEqual(job);
   expect(useStore.getState().approvals.sibling).toBe(sibling);
 });
 

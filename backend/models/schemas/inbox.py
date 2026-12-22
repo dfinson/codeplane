@@ -24,6 +24,7 @@ class InboxItem(CamelModel):
     project_name: str | None = None
     title: str
     detail: str | None = None
+    why: str | None = None
     recommendation: str | None = None
     alternatives: list[str] = []
     pr_url: str | None = None

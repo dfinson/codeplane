@@ -112,7 +112,8 @@ class InboxRepository(BaseRepository):
                 project_id=job.project_id,
                 project_name=project_name,
                 title=decision.question or decision.description,
-                detail=present_proposed_action(decision.proposed_action) or decision.why,
+                detail=present_proposed_action(decision.proposed_action),
+                why=decision.why,
                 recommendation=decision.recommendation,
                 alternatives=_alternatives(decision.alternatives),
                 from_coordinator=job.role == "coordinator",
@@ -128,10 +129,22 @@ class InboxRepository(BaseRepository):
             .where(JobRow.state == "failed", JobRow.archived_at.is_(None))
             .order_by(JobRow.updated_at)
         )
+        orchestrated_projects = set(
+            (
+                await self._session.execute(
+                    select(JobRow.project_id).where(
+                        JobRow.role == "coordinator",
+                        JobRow.project_id.is_not(None),
+                        JobRow.state.not_in(["completed", "failed", "canceled"]),
+                    )
+                )
+            ).scalars()
+        )
         items: list[InboxItem] = []
         for job, project_name in await self._rows(_scoped(query, project_id), "failed"):
             reason = job.failure_reason or ""
             interrupted = reason in RESTART_INTERRUPTION_REASONS
+            superseded = job.role == "coordinator" and job.project_id in orchestrated_projects
             items.append(
                 InboxItem(
                     id=f"job:{job.id}",
@@ -142,7 +155,7 @@ class InboxRepository(BaseRepository):
                     project_name=project_name,
                     title=f"{'Interrupted' if interrupted else 'Failed'}: {job.title or job.id}",
                     detail=present_failure_reason(reason) or None,
-                    resumable=not job.observation_only,
+                    resumable=job.source == "managed" and not job.observation_only and not superseded,
                     from_coordinator=job.role == "coordinator",
                     created_at=job.updated_at,
                 )

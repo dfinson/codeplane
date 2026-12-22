@@ -150,13 +150,14 @@ export function splitAbsolutePaths(text: string, worktreeRoot?: string | null): 
     if (display === match) return match;
     const trailing = /[.)\]}:]+$/.exec(match)?.[0] ?? "";
     found.push({ text: display.slice(0, display.length - trailing.length), raw: match.slice(0, match.length - trailing.length) });
-    return `\u0000${found.length - 1}\u0001${trailing}`;
+    return `\uE000${found.length - 1}\uE001${trailing}`;
   };
   const marked = replaceWorktreePaths(text, worktreeRoot, collect).replace(ABSOLUTE_PATH, collect(pathRewriter(worktreeRoot)));
   if (found.length === 0) return [{ text }];
   const segments: TextSegment[] = [];
-  for (const part of marked.split(/(\u0000\d+\u0001)/)) {
-    const ref = /^\u0000(\d+)\u0001$/.exec(part);
+  // Private-use code points mark where each shortened path sits in the rewritten text.
+  for (const part of marked.split(/(\uE000\d+\uE001)/)) {
+    const ref = /^\uE000(\d+)\uE001$/.exec(part);
     if (ref) segments.push(found[Number(ref[1])]);
     else if (part) segments.push({ text: part });
   }

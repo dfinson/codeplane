@@ -46,7 +46,7 @@ if TYPE_CHECKING:
 
 log = structlog.get_logger()
 
-_SERVER_RESTART_RECOVERY_INSTRUCTION = (
+SERVER_RESTART_RECOVERY_INSTRUCTION = (
     "The CodePlane server restarted while this job was in progress. "
     "Resume this existing job in place from the current worktree and prior context. "
     "Do not start over or create a duplicate job."
@@ -151,7 +151,7 @@ async def recover_active_job(
     host: RuntimeService,
     job_id: str,
     *,
-    instruction: str = _SERVER_RESTART_RECOVERY_INSTRUCTION,
+    instruction: str = SERVER_RESTART_RECOVERY_INSTRUCTION,
 ) -> Job:
     """Restart an active job after backend restart without marking it failed."""
     from backend.services.runtime.service import RecoverySnapshot
@@ -192,7 +192,7 @@ async def recover_active_job(
                 await host._decision_service.retire_execution_requests(
                     job_id, "Withdrawn after a server restart. The agent presents its plan again for review."
                 )
-            if instruction == _SERVER_RESTART_RECOVERY_INSTRUCTION:
+            if instruction == SERVER_RESTART_RECOVERY_INSTRUCTION:
                 instruction = f"{_PLAN_REVIEW_RECOVERY_INSTRUCTION}\n\n{build_planning_prompt(job)}"
 
         snapshot = RecoverySnapshot(
@@ -209,7 +209,7 @@ async def recover_active_job(
         job = await ensure_resumable_worktree(host, job_repo, job)
 
         # Use a plan-implementing-specific instruction when recovering mid-implementation
-        if job.mode == JobMode.plan_implementing and instruction == _SERVER_RESTART_RECOVERY_INSTRUCTION:
+        if job.mode == JobMode.plan_implementing and instruction == SERVER_RESTART_RECOVERY_INSTRUCTION:
             instruction = _PLAN_IMPLEMENTING_RECOVERY_INSTRUCTION
         if pending_admission is not None and pending_admission.origin == "continuation":
             intent = pending_admission.start_intent
@@ -434,6 +434,10 @@ async def resume_job(host: RuntimeService, job_id: str, instruction: str | None 
             raise StateConflictError(f"Job {job_id} is not in a resumable state (current: {job.state}).")
         if await RecipeRunRepository(session).get_for_job(job_id) is not None:
             raise StateConflictError("Recipe continuation must use its owning run admission, not non-recipe resume")
+        if job.role == "coordinator" and job.project_id:
+            active = await job_repo.get_active_coordinator(job.project_id)
+            if active is not None and active.id != job.id:
+                raise StateConflictError("Project already has an active orchestrator")
         admissions = ExecutionAdmissionRepository(session)
         previous_admission = await admissions.current(job_id)
 

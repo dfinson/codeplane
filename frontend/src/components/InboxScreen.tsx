@@ -158,6 +158,7 @@ export function InboxRow({ item, showProject }: { item: InboxItem; showProject: 
           {item.detail && !approval && (item.kind === "decision"
             ? <div className="mt-1"><ProposedAction text={item.detail} jobId={item.jobId} /></div>
             : <p className="text-xs text-muted-foreground/80">{hideAbsolutePaths(item.detail, worktreeRoot)}</p>)}
+          {item.why && <p className="text-xs"><span className="text-muted-foreground">Why: </span>{hideAbsolutePaths(item.why, worktreeRoot)}</p>}
           {item.recommendation && <p className="text-xs"><span className="text-muted-foreground">Recommended: </span>{hideAbsolutePaths(item.recommendation, worktreeRoot)}</p>}
         </div>
         {hasActions && (

@@ -77,6 +77,9 @@ from backend.services.runtime.handoff import (
 )
 from backend.services.runtime.native_execution import NativeExecutions
 from backend.services.runtime.resume import (
+    SERVER_RESTART_RECOVERY_INSTRUCTION as _SERVER_RESTART_RECOVERY_INSTRUCTION,
+)
+from backend.services.runtime.resume import (
     attempt_resume_fallback as _attempt_resume_fallback_impl,
 )
 from backend.services.runtime.resume import (
@@ -236,12 +239,6 @@ if TYPE_CHECKING:
 log = structlog.get_logger()
 
 _PEER_SEND_TIMEOUT_SECONDS = 30.0
-
-_SERVER_RESTART_RECOVERY_INSTRUCTION = (
-    "The CodePlane server restarted while this job was in progress. "
-    "Resume this existing job in place from the current worktree and prior context. "
-    "Do not start over or create a duplicate job."
-)
 
 # Heartbeat configuration
 _HEARTBEAT_INTERVAL_S = 30
@@ -3894,6 +3891,15 @@ class RuntimeService:
                 if job.source == JobSource.managed
                 and job.archived_at is None
                 and job.failure_reason in {RESTART_RECOVERY_FAILED_REASON, RESTART_PLAN_APPROVAL_LOST_REASON}
+            ]
+            # A failed orchestrator whose project already started a replacement stays failed.
+            coordinator_repo = JobRepository(session)
+            stranded_jobs = [
+                job
+                for job in stranded_jobs
+                if job.role != "coordinator"
+                or not job.project_id
+                or await coordinator_repo.get_active_coordinator(job.project_id) is None
             ]
 
             profiles = ExecutionProfileService(ExecutionProfileRepository(session), self._config)

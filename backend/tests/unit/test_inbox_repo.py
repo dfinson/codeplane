@@ -205,3 +205,48 @@ async def test_truncated_source_is_logged(session: AsyncSession, monkeypatch: py
 
     assert len(kinds) == 2
     assert [entry["source"] for entry in logs if entry["event"] == "inbox_source_truncated"] == ["failed"]
+
+
+@pytest.mark.asyncio
+async def test_decision_keeps_why_separate_from_proposed_action(session: AsyncSession) -> None:
+    session.add(_job("j1"))
+    await session.flush()
+    session.add_all(
+        [
+            _decision("d-both", "j1", proposed_action="rm -rf cache", why="Stale build output"),
+            _decision("d-why", "j1", why="Needs a product call"),
+        ]
+    )
+    await session.flush()
+
+    items = {i.id: i for i in await InboxRepository(session).items(None)}
+
+    assert items["decision:d-both"].why == "Stale build output"
+    assert items["decision:d-both"].detail != "Stale build output"
+    # Without a proposed action the reason stays in `why` instead of posing as the action.
+    assert items["decision:d-why"].detail is None
+    assert items["decision:d-why"].why == "Needs a product call"
+
+
+@pytest.mark.asyncio
+async def test_resume_offered_only_for_managed_jobs_not_superseded(session: AsyncSession) -> None:
+    lost = {"state": "failed", "failure_reason": RESTART_MANUAL_RECOVERY_REASON}
+    session.add_all(
+        [
+            _job("j-managed", **lost),
+            _job("j-cli", **lost, source="copilot_cli"),
+            _job("j-old-orch", "p1", **lost, role="coordinator"),
+            _job("j-new-orch", "p1", role="coordinator"),
+            _job("j-lone-orch", "p2", **lost, role="coordinator"),
+        ]
+    )
+    await session.flush()
+
+    resumable = {i.id: i.resumable for i in await InboxRepository(session).items(None) if i.kind == "interrupted"}
+
+    assert resumable == {
+        "job:j-managed": True,
+        "job:j-cli": False,
+        "job:j-old-orch": False,
+        "job:j-lone-orch": True,
+    }

@@ -22,8 +22,6 @@ from backend.models.domain import (
 from backend.services.runtime.execution_control import ExecutionControl
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
-
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
     from backend.persistence.decision_repo import DecisionRepository
@@ -55,11 +53,6 @@ class DecisionService:
         # operator must re-trust after a restart rather than having stale
         # blanket approvals persist across sessions.
         self._trusted_jobs: set[str] = set()
-        # Called after a decision is created, resolved or applied (inbox refresh).
-        self._on_change: Callable[[Decision], Awaitable[None]] | None = None
-
-    def set_change_listener(self, listener: Callable[[Decision], Awaitable[None]] | None) -> None:
-        self._on_change = listener
 
     def _make_repo(self, session: AsyncSession) -> DecisionRepository:
         from backend.persistence.decision_repo import DecisionRepository
@@ -163,8 +156,6 @@ class DecisionService:
             requested_by=requested_by,
             requires_explicit_approval=requires_explicit_approval,
         )
-        if self._on_change is not None:
-            await self._on_change(approval)
         return approval
 
     async def resolve(
@@ -225,8 +216,6 @@ class DecisionService:
             resolution=resolution,
             resolved_by=resolved_by,
         )
-        if self._on_change is not None:
-            await self._on_change(updated)
         return updated
 
     async def find_open(self, job_id: str, kind: DecisionKind, binding: dict[str, Any] | None) -> Decision | None:
@@ -244,8 +233,6 @@ class DecisionService:
             raise DecisionNotFoundError(f"Decision {decision_id} not found")
         if updated.resolution is None:
             raise DecisionNotResolvedError(f"Decision {decision_id} is not resolved yet")
-        if self._on_change is not None:
-            await self._on_change(updated)
         return updated
 
     async def wait_for_resolution(self, decision_id: str) -> DecisionResolution:

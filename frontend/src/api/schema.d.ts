@@ -5377,6 +5377,8 @@ export interface components {
             title: string;
             /** Detail */
             detail?: string | null;
+            /** Why */
+            why?: string | null;
             /** Recommendation */
             recommendation?: string | null;
             /**

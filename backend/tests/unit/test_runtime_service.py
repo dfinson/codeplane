@@ -1696,6 +1696,41 @@ class TestResumeFallback:
 
         await runtime.shutdown()
 
+    async def test_resume_rejects_coordinator_superseded_by_active_orchestrator(
+        self,
+        session_factory: async_sessionmaker[AsyncSession],
+        event_bus: EventBus,
+        config: CPLConfig,
+    ) -> None:
+        """A failed orchestrator cannot be resumed once its project has a newer active one."""
+        from sqlalchemy import update
+
+        from backend.models.db import JobRow
+
+        runtime = _make_runtime(
+            session_factory=session_factory,
+            event_bus=event_bus,
+            adapter_registry=FakeAdapterRegistry(FakeAgentAdapter()),
+            config=config,
+        )
+
+        old = _make_job(job_id="orch-old", repo=config.repos[0], state=JobState.failed)
+        old.completed_at = datetime.now(UTC)
+        await _create_db_job(session_factory, old)
+        await _create_db_job(
+            session_factory, _make_job(job_id="orch-new", repo=config.repos[0], state=JobState.running)
+        )
+        async with session_factory() as session:
+            await session.execute(
+                update(JobRow).where(JobRow.id.in_(["orch-old", "orch-new"])).values(role="coordinator")
+            )
+            await session.commit()
+
+        with pytest.raises(StateConflictError, match="active orchestrator"):
+            await runtime.resume_job(old.id, "continue")
+
+        await runtime.shutdown()
+
 
 # ---------------------------------------------------------------------------
 # RuntimeService — recovery on startup
