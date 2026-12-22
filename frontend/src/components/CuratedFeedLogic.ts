@@ -339,7 +339,7 @@ function isAnonymousOrphan(call: TranscriptEntry): boolean {
   return call.pairingReason === "missing_start"
     && (!call.toolName || call.toolName === "tool")
     && !call.arguments
-    && !call.toolResult;
+    && !call.result;
 }
 
 export function clusterToolCalls(calls: TranscriptEntry[]): ActionCluster[] {
