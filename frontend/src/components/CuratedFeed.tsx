@@ -24,7 +24,7 @@ import { toast } from "sonner";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useStore, selectJobTranscript, selectApprovals, selectBatchApprovals, selectJobPlan, selectSecondarySessions, selectContextHandoffs, selectOrchestrationEvents } from "../store";
 import type { TranscriptEntry, ApprovalRequest, BatchApproval, PlanStep } from "../store";
-import { sendOperatorMessage, continueJob, pauseJob, resolveApproval, resolveBatch, trustJob, ApiError } from "../api/client";
+import { sendOperatorMessage, continueJob, resumeJob, pauseJob, resolveApproval, resolveBatch, trustJob, ApiError } from "../api/client";
 import { AgentMarkdown } from "./AgentMarkdown";
 import { WorktreeRootContext } from "../lib/worktreeRootContext";
 import { hideAbsolutePaths } from "../lib/pathDisplay";
@@ -603,6 +603,7 @@ export function CuratedFeed({
   scrollToSeq,
   scrollToTurnId,
   stepTurnIds,
+  conversational = false,
 }: {
   jobId: string;
   sdk?: string;
@@ -618,6 +619,12 @@ export function CuratedFeed({
   scrollToSeq?: number | null;
   scrollToTurnId?: string | null;
   stepTurnIds?: string[];
+  /**
+   * A persistent conversational session (the project orchestrator): idle
+   * between turns rather than "in review", and an ended session is resumed in
+   * place by messaging it instead of spawning a follow-up job.
+   */
+  conversational?: boolean;
 }) {
   const navigate = useNavigate();
   const rawEntries = useStore(selectJobTranscript(jobId));
@@ -791,7 +798,7 @@ export function CuratedFeed({
     setMsg(value);
   }, [jobId]);
 
-  const isReview = jobState === "review";
+  const isReview = !conversational && jobState === "review";
   const isTerminal = ["completed", "failed", "canceled"].includes(jobState ?? "");
 
   const handleSend = useCallback(async () => {
@@ -820,7 +827,9 @@ export function CuratedFeed({
     });
 
     try {
-      if (isTerminal) {
+      if (isTerminal && conversational) {
+        await resumeJob(jobId, text);
+      } else if (isTerminal) {
         const followup = await continueJob(jobId, text);
         if (isCurrent()) {
           toast.success("Follow-up job started");
@@ -850,7 +859,7 @@ export function CuratedFeed({
       target.sending = false;
       if (isCurrent()) setSending(false);
     }
-  }, [msg, jobId, sending, isTerminal, navigate]);
+  }, [msg, jobId, sending, isTerminal, conversational, navigate]);
 
   const handlePause = useCallback(async () => {
     if (!jobId) return;
@@ -1122,6 +1131,11 @@ export function CuratedFeed({
                 onChange={(e) => updateDraft(e.target.value)}
                 onKeyDown={handleKeyDown}
                 placeholder={
+                  conversational ? (
+                    jobState === "waiting_for_approval" ? "The orchestrator needs your decision above \u2191" :
+                    isTerminal ? "Message the orchestrator to pick up where it left off\u2026" :
+                    "Message the orchestrator\u2026"
+                  ) :
                   jobState === "waiting_for_approval" ? "The agent needs your decision above \u2191" :
                   isReview ? "Send follow-up to resume\u2026" :
                   isTerminal ? "Start a follow-up job\u2026" :
@@ -1151,7 +1165,7 @@ export function CuratedFeed({
                   </button>
                 </Tooltip>
               )}
-              <Tooltip content={isReview ? "Resume job with follow-up" : isTerminal ? "Create follow-up job" : "Send message to the agent"}>
+              <Tooltip content={conversational ? (isTerminal ? "Resume the orchestrator with this message" : "Send to the orchestrator") : isReview ? "Resume job with follow-up" : isTerminal ? "Create follow-up job" : "Send message to the agent"}>
                 <button
                   onClick={handleSend}
                   disabled={!msg.trim() || sending}

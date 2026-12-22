@@ -89,7 +89,7 @@ export function InboxScreen() {
   );
 }
 
-function InboxRow({ item, showProject }: { item: InboxItem; showProject: boolean }) {
+export function InboxRow({ item, showProject }: { item: InboxItem; showProject: boolean }) {
   const openJob = useOpenJob();
   const stored = useStore((state) => (item.decisionId ? state.approvals[item.decisionId] : undefined));
   const worktreeRoot = useStore((state) => (item.jobId ? state.jobs[item.jobId]?.worktreePath : null));

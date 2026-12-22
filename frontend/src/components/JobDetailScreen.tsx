@@ -1,12 +1,13 @@
 import { useEffect, useState, useCallback, useRef, useMemo, Suspense, Component, Fragment, type ReactNode } from "react";
-import { Link, useParams, useNavigate, useSearchParams } from "react-router-dom";
+import { Link, Navigate, useParams, useNavigate, useSearchParams } from "react-router-dom";
+import { orchestratorPath } from "../lib/jobRole";
 import { ArrowLeft, PanelLeftClose } from "lucide-react";
 import { toast } from "sonner";
 import { useStore, selectJobs, enrichJob, selectJobDiffs, beginJobRead } from "../store";
 import type { JobSummary } from "../store";
-import { useSSE } from "../hooks/useSSE";
+import { useJobHydration } from "../hooks/useJobHydration";
 import { formatJobTerminalLabel } from "../lib/terminalLabels";
-import { fetchJob, cancelJob, fetchJobTranscript, fetchJobDiff, fetchApprovals, resolveJob, fetchArtifacts, resumeJob, archiveJob, fetchJobSnapshot, fetchProject, fetchProjectTaskLinks, ApiError } from "../api/client";
+import { fetchJob, cancelJob, fetchJobDiff, resolveJob, fetchArtifacts, resumeJob, archiveJob, fetchProject, fetchProjectTaskLinks } from "../api/client";
 import { CuratedFeed } from "./CuratedFeed";
 import { ActivityTimeline } from "./ActivityTimeline";
 import { lazyRetry } from "../lib/lazyRetry";
@@ -23,7 +24,6 @@ import type { StepFilter } from "./DiffViewer";
 import type { ReviewSubView } from "./review/ReviewSubTabs";
 import { ActivityPanel } from "./ActivityPanel";
 import { ViewTabBar } from "./ViewTabBar";
-import { mergeTranscriptEntries } from "../lib/transcriptIdentity";
 import type { ProjectResponse, TaskLinkResponse } from "../api/types";
 import { pathBasename } from "../lib/paths";
 
@@ -79,8 +79,6 @@ export function JobDetailScreen({ embeddedJobId }: JobDetailScreenProps = {}) {
   const jobs = useStore(selectJobs);
   const job: JobSummary | undefined = jobId ? jobs[jobId] : undefined;
   const recipeRun = useStore((state) => jobId ? state.recipeCurrentRuns[jobId] : undefined);
-  const [loading, setLoading] = useState(!job);
-  const [loadError, setLoadError] = useState<string | null>(null);
   const [showSkeleton, setShowSkeleton] = useState(false);
   const [actionLoading, setActionLoading] = useState(false);
   const [resolveLoading, setResolveLoading] = useState<string | null>(null);
@@ -335,89 +333,13 @@ export function JobDetailScreen({ embeddedJobId }: JobDetailScreenProps = {}) {
     createTerminalSession({ cwd: job.worktreePath, label, jobId });
   }, [job, jobId, createTerminalSession]);
 
-  // Open a job-scoped SSE connection for full event streaming (no suppression
-  // even when >20 active jobs). Embedded views need it too: the backend sends
-  // job-scoped-only kinds (transcript deltas, logs) only on this stream, and the
-  // store dedups events both streams deliver. Closed when the view unmounts.
-  useSSE(jobId);
+  const { loading, loadError } = useJobHydration(jobId);
 
   useEffect(() => {
     if (!loading) return;
     const timer = setTimeout(() => setShowSkeleton(true), SKELETON_DELAY_MS);
     return () => clearTimeout(timer);
   }, [loading]);
-
-  useEffect(() => {
-    if (!jobId) { setLoading(false); return; }
-    let cancelled = false;
-    const existing = useStore.getState().jobs[jobId];
-    if (existing) setLoading(false);
-    const readSeq = beginJobRead();
-    setLoadError(null);
-    fetchJob(jobId)
-      .then((f) => {
-        if (cancelled) return;
-        useStore.getState().upsertJobs([f as JobSummary], readSeq);
-      })
-      .catch((err) => {
-        console.error("Failed to fetch job", err);
-        if (cancelled || (err instanceof ApiError && err.status === 404)) return;
-        setLoadError(err instanceof Error ? err.message : String(err));
-      })
-      .finally(() => {
-        if (!cancelled && !existing) setLoading(false);
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [jobId]);
-
-  // Load historical transcript from the backend event store.
-  // Logs are fetched directly by LogsPanel based on the active min-level.
-  useEffect(() => {
-    if (!jobId) return;
-    fetchJobTranscript(jobId).then((transcript) => {
-        useStore.setState((s) => {
-          const existingTranscript = s.transcript[jobId] ?? [];
-          const mergedTx = mergeTranscriptEntries(transcript, existingTranscript);
-          return {
-            transcript: { ...s.transcript, [jobId]: mergedTx },
-          };
-        });
-    }).catch((err) => console.error("Failed to fetch job transcript", err));
-  }, [jobId]);
-
-  // Hydrate activity timeline from snapshot (turn summaries).
-  useEffect(() => {
-    if (!jobId) return;
-    let cancelled = false;
-    const readSeq = beginJobRead();
-    fetchJobSnapshot(jobId)
-      .then((snapshot) => {
-        if (!cancelled) useStore.getState().hydrateJob(snapshot, readSeq);
-      })
-      .catch(() => { /* best-effort */ });
-    return () => { cancelled = true; };
-  }, [jobId]);
-
-  // Load pending approvals so late-joining clients can approve/reject.
-  useEffect(() => {
-    if (!jobId) return;
-    let cancelled = false;
-    fetchApprovals(jobId).then((approvals) => {
-      if (cancelled) return;
-      useStore.setState((s) => {
-        const updated = { ...s.approvals };
-        // A resolution that arrived over SSE while the list was in flight is newer than the list.
-        for (const a of approvals) {
-          if (!updated[a.id]?.resolvedAt) updated[a.id] = a;
-        }
-        return { approvals: updated };
-      });
-    }).catch((err) => { if (!cancelled) console.error("Failed to fetch approvals", err); });
-    return () => { cancelled = true; };
-  }, [jobId]);
 
   // Load diff data: on mount and when job state changes (e.g. reaches terminal state).
   const jobState = job?.state;
@@ -566,6 +488,9 @@ export function JobDetailScreen({ embeddedJobId }: JobDetailScreenProps = {}) {
       </div>
     );
   }
+
+  // A project orchestrator is a conversation, not a job: it has its own view.
+  if (job.role === "coordinator") return <Navigate to={orchestratorPath(job)} replace />;
 
   const canCancel = !job.observationOnly && ["preparing", "queued", "running", "waiting_for_approval"].includes(job.state);
   const canResume = !job.observationOnly && job.state === "failed" && recipeRun === null;

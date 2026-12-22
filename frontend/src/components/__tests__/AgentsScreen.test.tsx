@@ -13,6 +13,9 @@ vi.mock("../../api/client", () => ({
 vi.mock("../JobDetailScreen", () => ({
   JobDetailScreen: ({ embeddedJobId }: { embeddedJobId?: string }) => <p>embedded view of {embeddedJobId}</p>,
 }));
+vi.mock("../OrchestratorView", () => ({
+  OrchestratorView: ({ jobId }: { jobId: string }) => <p>conversation with {jobId}</p>,
+}));
 
 import { fetchJobs } from "../../api/client";
 import { AgentsScreen } from "../AgentsScreen";
@@ -74,5 +77,20 @@ describe("AgentsScreen", () => {
     renderAt("/agents/job-1");
     expect(await screen.findByText("embedded view of job-1")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /Open full page/ })).toHaveAttribute("href", "/jobs/job-1");
+  });
+
+  it("shows a parked orchestrator as ready to talk and opens it as a conversation", async () => {
+    vi.mocked(fetchJobs).mockResolvedValue({
+      items: [makeJob({ id: "boss", title: "One orchestrator", role: "coordinator", state: "review", projectId: "p1" })],
+      cursor: null,
+      hasMore: false,
+    } as never);
+    renderAt("/projects/id/p1/agents/boss");
+
+    expect(await screen.findByText("conversation with boss")).toBeInTheDocument();
+    const list = screen.getByRole("complementary", { name: "Agent sessions" });
+    expect(list).toHaveTextContent("Ready");
+    expect(list).not.toHaveTextContent("In Review");
+    expect(screen.queryByRole("link", { name: /Open full page/ })).not.toBeInTheDocument();
   });
 });

@@ -7,7 +7,7 @@ import type { JobSummary } from "../store";
 import { useScope, inScope, newJobPath, scopedPath } from "../hooks/useScope";
 import { useBoardJobs } from "../hooks/useBoardJobs";
 import { useProjects } from "../hooks/useProjects";
-import { StateBadge } from "./StateBadge";
+import { PresenceBadge, StateBadge } from "./StateBadge";
 import { Button } from "./ui/button";
 import { Spinner } from "./ui/spinner";
 import { Tooltip } from "./ui/tooltip";
@@ -21,6 +21,9 @@ import { isCoordinator } from "../lib/jobRole";
 
 const JobDetailScreen = lazyRetry(() =>
   import("./JobDetailScreen").then((module) => ({ default: module.JobDetailScreen })),
+);
+const OrchestratorView = lazyRetry(() =>
+  import("./OrchestratorView").then((module) => ({ default: module.OrchestratorView })),
 );
 
 /** Coordinators first, then sessions that are live, then the rest by recency. */
@@ -52,6 +55,7 @@ export function AgentsScreen() {
   );
   const projectNames = useMemo(() => new Map((projects ?? []).map((p) => [p.id, p.name])), [projects]);
   const base = scopedPath(scope.projectId, "agents");
+  const selectedIsOrchestrator = useStore((state) => (jobId ? state.jobs[jobId]?.role === "coordinator" : false));
   const sessionUrl = (id: string) => `${base}/${encodeURIComponent(id)}`;
 
   const title = scope.projectId ? `${scope.project?.name ?? "Project"} agents` : "Agents";
@@ -103,7 +107,7 @@ export function AgentsScreen() {
                     ? <Tooltip content="Orchestrator for this project"><span className="inline-flex shrink-0"><Crown size={13} className="text-amber-400" aria-label="Orchestrator" /></span></Tooltip>
                     : <Bot size={13} className="shrink-0 text-muted-foreground" aria-hidden="true" />}
                   <span className="min-w-0 flex-1 truncate font-medium" title={job.title || job.id}>{job.title || job.id}</span>
-                  <StateBadge state={job.state} />
+                  {isCoordinator(job) ? <PresenceBadge state={job.state} /> : <StateBadge state={job.state} />}
                 </span>
                 <span className="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
                   {!scope.projectId && job.projectId && (
@@ -128,21 +132,26 @@ export function AgentsScreen() {
         >
           {jobId ? (
             <>
-              <header className="flex shrink-0 items-center gap-3 border-b border-border px-4 py-2 text-sm">
+              <header className={cn("flex shrink-0 items-center gap-3 border-b border-border px-4 py-2 text-sm", selectedIsOrchestrator && "md:hidden")}>
                 <Link to={base} className="inline-flex items-center gap-1 text-muted-foreground no-underline hover:text-foreground md:hidden">
                   <ArrowLeft size={14} /> All sessions
                 </Link>
                 <span className="flex-1" />
-                <Link
-                  to={`/jobs/${encodeURIComponent(jobId)}`}
-                  className="inline-flex items-center gap-1.5 text-xs text-muted-foreground no-underline hover:text-foreground"
-                >
-                  <Maximize2 size={12} /> Open full page
-                </Link>
+                {/* The orchestrator is a conversation; it has no job page to expand into. */}
+                {!selectedIsOrchestrator && (
+                  <Link
+                    to={`/jobs/${encodeURIComponent(jobId)}`}
+                    className="inline-flex items-center gap-1.5 text-xs text-muted-foreground no-underline hover:text-foreground"
+                  >
+                    <Maximize2 size={12} /> Open full page
+                  </Link>
+                )}
               </header>
               <div className="min-h-0 flex-1 overflow-y-auto md:flex md:flex-col md:overflow-hidden">
                 <Suspense fallback={<div className="flex justify-center py-20"><Spinner size="lg" /></div>}>
-                  <JobDetailScreen key={jobId} embeddedJobId={jobId} />
+                  {selectedIsOrchestrator
+                    ? <OrchestratorView key={jobId} jobId={jobId} />
+                    : <JobDetailScreen key={jobId} embeddedJobId={jobId} />}
                 </Suspense>
               </div>
             </>
