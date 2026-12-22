@@ -264,9 +264,17 @@ test.describe("Project board SSE Integration", () => {
   test("SSE job_state_changed updates job card on project board", async ({ page }) => {
     // Start with a running job
     await setupBaseMocks(page, [MOCK_JOB]);
-    await setupProjectBoardMocks(page, PROJECT, () => [MOCK_JOB]);
+    // The stream connecting triggers a catch-up job list read, so the list
+    // must reflect the state change the stream announces, as the server's would.
+    let listedJob: typeof MOCK_JOB = MOCK_JOB;
+    await setupProjectBoardMocks(page, PROJECT, () => [listedJob]);
     let releaseEvent!: () => void;
-    const released = new Promise<void>((resolve) => { releaseEvent = resolve; });
+    const released = new Promise<void>((resolve) => {
+      releaseEvent = () => {
+        listedJob = { ...MOCK_JOB, state: "review" };
+        resolve();
+      };
+    });
     const serveEvents = sseStreamOnce([
       { event: "snapshot", data: { jobs: [MOCK_JOB], pendingApprovals: [] } },
       { event: "job.state_changed", data: {
