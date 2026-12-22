@@ -909,6 +909,7 @@ class TestStartCoordinator:
             "foreman",
         )
         assert spec.profile_revision_id == pin.revision_id and spec.worktree_name
+        assert spec.title == f"{project.name} orchestrator"
 
     async def test_returns_running_coordinator_instead_of_starting_another(self, job_service, session):
         from backend.tests.unit.conftest import make_job

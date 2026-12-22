@@ -30,6 +30,7 @@ from sqlalchemy.exc import DBAPIError, OperationalError
 from backend.config import build_session_config
 from backend.models.domain import (
     RESTART_MANUAL_RECOVERY_REASON,
+    RESTART_RECOVERY_FAILED_REASON,
     TERMINAL_STATES,
     CurrentExecutionContext,
     CurrentExecutionDispatchResult,
@@ -3932,9 +3933,11 @@ class RuntimeService:
                             job.id, "Superseded by execution recovery after server restart"
                         )
                     await self._recover_active_job(job.id)
-                except Exception as exc:
+                except IntegrationDisabledError as exc:
+                    await self._fail_job(job.id, str(exc))
+                except Exception:
                     log.error("orphaned_job_recovery_failed", job_id=job.id, exc_info=True)
-                    await self._fail_job(job.id, f"Recovery failed: {exc}")
+                    await self._fail_job(job.id, RESTART_RECOVERY_FAILED_REASON)
 
         await self._artifact_finalizer.recover_eligible()
 

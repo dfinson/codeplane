@@ -40,9 +40,25 @@ RESTART_MANUAL_RECOVERY_REASON = (
     "Interrupted by a server restart. This job's execution profile recovers manually: resume it when ready."
 )
 RESTART_PLAN_APPROVAL_LOST_REASON = "Server restarted while plan was awaiting approval. Please re-run the job."
-RESTART_INTERRUPTION_REASONS: frozenset[str] = frozenset(
-    {RESTART_MANUAL_RECOVERY_REASON, RESTART_PLAN_APPROVAL_LOST_REASON}
+RESTART_RECOVERY_FAILED_REASON = (
+    "Interrupted by a server restart and could not continue automatically. Resume it to pick up where it left off."
 )
+RESTART_INTERRUPTION_REASONS: frozenset[str] = frozenset(
+    {RESTART_MANUAL_RECOVERY_REASON, RESTART_PLAN_APPROVAL_LOST_REASON, RESTART_RECOVERY_FAILED_REASON}
+)
+
+# Stored reasons are matched exactly, so wording that misdirects the user is replaced only when presented.
+_PRESENTED_FAILURE_REASONS = {
+    RESTART_PLAN_APPROVAL_LOST_REASON: (
+        "Interrupted by a server restart while its plan awaited approval. Resume it to continue."
+    ),
+}
+
+
+def present_failure_reason(reason: str | None) -> str | None:
+    """Return the user-facing wording for a stored failure reason."""
+    return _PRESENTED_FAILURE_REASONS.get(reason, reason) if reason else reason
+
 
 # Active states (job is occupying a worktree)
 ACTIVE_STATES: frozenset[JobState] = frozenset(

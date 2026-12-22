@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from structlog.testing import capture_logs
 
 from backend.models.db import Base, DecisionRow, JobRow, ProjectRow, TrackerOperationRow
-from backend.models.domain import RESTART_MANUAL_RECOVERY_REASON
+from backend.models.domain import RESTART_MANUAL_RECOVERY_REASON, RESTART_PLAN_APPROVAL_LOST_REASON
 from backend.persistence import inbox_repo
 from backend.persistence.database import _set_sqlite_pragmas
 from backend.persistence.inbox_repo import InboxRepository
@@ -115,6 +115,7 @@ async def test_failed_vs_interrupted_and_archived_excluded(session: AsyncSession
             _job("j-fail", state="failed", failure_reason="tests broke"),
             _job("j-word", state="failed", failure_reason="Agent could not interrupt the dev server restart loop"),
             _job("j-int", state="failed", failure_reason=RESTART_MANUAL_RECOVERY_REASON),
+            _job("j-plan", state="failed", failure_reason=RESTART_PLAN_APPROVAL_LOST_REASON),
             _job("j-arch", state="failed", archived_at=NOW),
             _job("j-ok", state="completed"),
         ]
@@ -125,7 +126,14 @@ async def test_failed_vs_interrupted_and_archived_excluded(session: AsyncSession
         "job:j-fail": "failed",
         "job:j-word": "failed",
         "job:j-int": "interrupted",
+        "job:j-plan": "interrupted",
     }
+    details = {i.id: i.detail for i in await InboxRepository(session).items(None)}
+    # The stored text says to re-run, but the inbox offers Resume, which continues the same job.
+    assert details["job:j-plan"] == (
+        "Interrupted by a server restart while its plan awaited approval. Resume it to continue."
+    )
+    assert details["job:j-fail"] == "tests broke"
 
 
 @pytest.mark.asyncio

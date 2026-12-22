@@ -27,6 +27,7 @@ from backend.services.action_policy.classifier import (
     Preset,
     RecommendedAction,
     RepoPolicy,
+    reason_text,
 )
 from backend.services.action_policy.credential_filter import filter_credentials
 from backend.services.action_policy.monitor import MonitorVerdict
@@ -401,6 +402,7 @@ class PolicyAuthority:
                     "admission_id": pin.admission_id,
                     "policy": pin.contract.policy.model_dump(mode="json"),
                     "reason_code": decision.reason_code,
+                    "reason_text": reason_text(decision.reason_code),
                     "policy_scope": policy_scope,
                     **({"correlation_id": origin.correlation_id} if origin.correlation_id is not None else {}),
                     "fields": {key: filter_credentials(value).text for key, value in source_fields.items()},
@@ -410,7 +412,7 @@ class PolicyAuthority:
             )
             approval = await self._approvals.create_request(
                 execution.job_id,
-                f"Policy approval required: {decision.reason_code}",
+                reason_text(decision.reason_code),
                 proposed,
                 # Application-owned grants, never DecisionService's unbounded SDK trust flag,
                 # determine whether a later policy action is waived.

@@ -9,8 +9,8 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from backend.models.domain import Decision, DecisionResolution
-from backend.models.events import EventKind
+from backend.models.domain import Decision, DecisionResolution, JobState
+from backend.models.events import EventKind, new_event
 from backend.models.session_event import EventMetadata, ToolMotivation
 from backend.services.artifacts.snapshot_helpers import (
     _apply_reassignments,
@@ -20,7 +20,9 @@ from backend.services.artifacts.snapshot_helpers import (
     _build_timeline,
     _build_transcript,
     _build_turn_summaries,
+    _current_turn_summaries,
 )
+from backend.services.events.activity_projection import ActivityProjection
 
 
 @pytest.mark.parametrize("resolution", [None, DecisionResolution.approved, DecisionResolution.rejected])
@@ -315,6 +317,38 @@ class TestBuildTurnSummaries:
         # First event's is_new_activity is preserved
         assert result[0].is_new_activity is True
 
+    def test_deduplicate_keeps_first_position_with_latest_payload(self) -> None:
+        events = [
+            _event(
+                turn_id="t1",
+                title="Read",
+                activity_id="a1",
+                activity_label="L",
+                activity_status="active",
+                is_new_activity=True,
+            ),
+            _event(
+                turn_id="t2",
+                title="Edit",
+                activity_id="a1",
+                activity_label="L",
+                activity_status="active",
+                is_new_activity=False,
+            ),
+            _event(
+                turn_id="t1",
+                title="Read",
+                activity_id="a1",
+                activity_label="L",
+                activity_status="done",
+                is_new_activity=False,
+                version=2,
+            ),
+        ]
+        result = _build_turn_summaries(events, "j1", deduplicate=True)
+        # The late close for t1 updates t1 in place instead of moving it after t2.
+        assert [(s.turn_id, s.activity_status) for s in result] == [("t1", "done"), ("t2", "active")]
+
     def test_deduplicate_replaces_turn(self) -> None:
         events = [
             _event(
@@ -431,3 +465,43 @@ def test_orchestration_events_keep_event_identity_and_raw_snake_case_payload() -
     assert wire["id"] == "evt-child"
     assert wire["kind"] == "job.child_created"
     assert wire["payload"] == {"child_job_id": "job-2", "origin": "follow_up", "task_link_id": None}
+
+
+class TestCurrentTurnSummaries:
+    @staticmethod
+    def _transcript() -> list[Any]:
+        meta = EventMetadata(execution_epoch="epoch")
+        return [
+            new_event("j1", EventKind.message_user, {"content": "Format account balances"}, metadata=meta),
+            new_event("j1", EventKind.tool_call_completed, {"turn_id": "t1", "tool_name": "grep"}, metadata=meta),
+            new_event(
+                "j1", EventKind.message_assistant, {"turn_id": "t2", "content": "Added formatBalance."}, metadata=meta
+            ),
+        ]
+
+    async def test_summaries_from_an_earlier_grouping_are_regrouped_from_the_transcript(self) -> None:
+        stale = _event(
+            kind=EventKind.turn_summary,
+            turn_id="t1",
+            title="Work in progress",
+            activity_label="Work in progress",
+            grouping_version="cp-segments-v2",
+        )
+        job = SimpleNamespace(id="j1", state=JobState.review)
+        rebuilt = await _current_turn_summaries(job, [stale], self._transcript())
+        summaries = _build_turn_summaries(rebuilt, "j1", deduplicate=True)
+        titles = {s.turn_id: s.title for s in summaries}
+        assert (titles["t1"], titles["t2"]) == ("Searching the code", "Added formatBalance.")
+        assert "Work in progress" not in titles.values()
+        assert {s.activity_label for s in summaries} == {"Format account balances"}
+        assert all(e.payload["grouping_version"] == ActivityProjection.version for e in rebuilt)
+        assert any(e.payload["activity_status"] == "done" for e in rebuilt)
+
+    async def test_current_summaries_are_kept_and_running_jobs_stay_open(self) -> None:
+        current = _event(
+            kind=EventKind.turn_summary, turn_id="t1", title="x", grouping_version=ActivityProjection.version
+        )
+        job = SimpleNamespace(id="j1", state=JobState.running)
+        assert await _current_turn_summaries(job, [current], self._transcript()) == [current]
+        rebuilt = await _current_turn_summaries(job, [], self._transcript())
+        assert rebuilt and all(e.payload["activity_status"] == "active" for e in rebuilt)

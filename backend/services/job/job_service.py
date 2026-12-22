@@ -361,7 +361,8 @@ class JobService:
                 "and surface decisions that need me."
             ),
             project_id=project.id,
-            title=pin.name,
+            # Named for its role, not its profile: the profile is the methodology agent running it.
+            title=f"{project.name} orchestrator",
             worktree_name=f"{pin.profile_id}-{project.id[:8]}",
         )
         return await self.create_job(apply_profile(spec, pin, explicit=())), False

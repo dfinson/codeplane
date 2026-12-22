@@ -24,6 +24,7 @@ from backend.models.domain import (  # noqa: TC001 — Pydantic resolves annotat
     PullRequestReview,
     PullRequestState,
     Resolution,
+    present_failure_reason,
 )
 from backend.models.schemas.base import (
     ArtifactType,
@@ -42,6 +43,7 @@ from backend.models.schemas.recipes import (  # noqa: TC001 - Pydantic resolves 
 )
 from backend.models.session_event import EventMetadata  # noqa: TC001 - Pydantic resolves annotations at runtime.
 from backend.models.usage import UsageAmount  # noqa: TC001 - Pydantic resolves annotations at runtime.
+from backend.services.action_policy.classifier import present_proposed_action
 
 if TYPE_CHECKING:
     from backend.models.domain import Decision, Job
@@ -373,7 +375,7 @@ class JobResponse(CamelModel):
             merge_status=job.merge_status,
             resolution=job.resolution,
             archived_at=job.archived_at,
-            failure_reason=job.failure_reason,
+            failure_reason=present_failure_reason(job.failure_reason),
             model=job.model,
             sdk=job.sdk,
             copilot_credential_id=job.copilot_credential_id,
@@ -553,7 +555,7 @@ class DecisionResponse(CamelModel):
             id=decision.id,
             job_id=decision.job_id,
             description=decision.description,
-            proposed_action=decision.proposed_action,
+            proposed_action=present_proposed_action(decision.proposed_action),
             requested_at=decision.requested_at,
             resolved_at=decision.resolved_at,
             resolution=decision.resolution,

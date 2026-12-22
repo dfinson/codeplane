@@ -29,6 +29,8 @@ from backend.models.api_schemas import (
 )
 from backend.models.domain import JobState
 from backend.models.events import TRANSCRIPT_KINDS, TRANSCRIPT_STREAMING_KINDS, EventKind
+from backend.services.events.activity_projection import ActivityProjection
+from backend.services.events.event_bus import EventBus
 from backend.services.git.git_service import GitError
 from backend.services.steps.tracker import hydrate_plan_steps
 from backend.services.tool_formatters import classify_tool_visibility, format_tool_display, format_tool_display_full
@@ -310,7 +312,13 @@ def _build_turn_summaries(
                 replaced_key = f"{ev.payload.get('kind', '')}:{replaces}"
                 if replaced_key in first_new:
                     inherited_new[tid] = first_new[replaced_key]
-        keep_idxs = set(latest.values())
+        # A step keeps the position it first appeared at but shows its latest
+        # payload, so a late close or refinement never reorders the timeline.
+        first_idx: dict[str, int] = {}
+        for idx, ev in enumerate(turn_summary_events):
+            if ev.payload.get("turn_id"):
+                first_idx.setdefault(f"{ev.payload.get('kind', '')}:{ev.payload['turn_id']}", idx)
+        ordered = sorted(latest.items(), key=lambda item: first_idx[item[0]])
         return [
             TurnSummaryPayload(
                 job_id=job_id,
@@ -325,11 +333,11 @@ def _build_turn_summaries(
                     ev.payload.get("turn_id", ""),
                     first_new.get(f"{ev.payload.get('kind', '')}:{ev.payload.get('turn_id', '')}", False),
                 ),
+                plan_item_id=ev.payload.get("plan_item_id"),
                 replaces_turn_id=ev.payload.get("replaces_turn_id"),
             )
-            for idx, ev in enumerate(turn_summary_events)
-            if idx in keep_idxs
-            and ev.payload.get("turn_id")
+            for ev in (turn_summary_events[idx] for _, idx in ordered)
+            if ev.payload.get("turn_id")
             and ev.payload.get("title")
             and ev.payload.get("turn_id") not in replaced_turn_ids
         ]
@@ -344,11 +352,44 @@ def _build_turn_summaries(
             activity_label=ev.payload.get("activity_label", ""),
             activity_status=ev.payload.get("activity_status", "active"),
             is_new_activity=bool(ev.payload.get("is_new_activity", False)),
+            plan_item_id=ev.payload.get("plan_item_id"),
             replaces_turn_id=ev.payload.get("replaces_turn_id"),
         )
         for ev in turn_summary_events
         if ev.payload.get("turn_id") and ev.payload.get("title")
     ]
+
+
+_SESSION_RUNNING_STATES = frozenset(
+    {JobState.preparing, JobState.queued, JobState.running, JobState.waiting_for_approval}
+)
+
+
+async def _current_turn_summaries(job: Any, turn_summary_events: list[Any], transcript_events: list[Any]) -> list[Any]:
+    """Return turn summaries grouped by the current projection.
+
+    Turn summaries are a projection of the transcript. When a job's stored
+    summaries were grouped by an earlier projection version, regroup its
+    transcript so the timeline reflects the current grouping rules.
+    """
+    if not transcript_events or (
+        turn_summary_events
+        and all(ev.payload.get("grouping_version") == ActivityProjection.version for ev in turn_summary_events)
+    ):
+        return turn_summary_events
+    rebuilt: list[Any] = []
+
+    async def collect(event: Any) -> None:
+        rebuilt.append(event)
+
+    bus = EventBus()
+    bus.subscribe(collect, required=True)
+    projection = ActivityProjection(bus)
+    for event in transcript_events:
+        await projection.push(event)
+    if transcript_events and job.state not in _SESSION_RUNNING_STATES:
+        await projection.close(job.id, transcript_events[-1].timestamp)
+    return rebuilt
 
 
 # ── public API ──────────────────────────────────────────────────────────────
@@ -427,7 +468,7 @@ async def assemble_snapshot(
     ]
 
     turn_summaries = _build_turn_summaries(
-        turn_summary_events,
+        await _current_turn_summaries(job, turn_summary_events, transcript_events),
         job_id,
         deduplicate=deduplicate_turn_summaries,
     )

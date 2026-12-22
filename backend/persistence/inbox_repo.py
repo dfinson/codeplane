@@ -14,9 +14,11 @@ from backend.models.domain import (
     PullRequestChecks,
     PullRequestReview,
     PullRequestState,
+    present_failure_reason,
 )
 from backend.models.schemas.inbox import InboxItem
 from backend.persistence.repository import BaseRepository
+from backend.services.action_policy.classifier import present_proposed_action
 
 if TYPE_CHECKING:
     from sqlalchemy.sql import Select
@@ -110,7 +112,7 @@ class InboxRepository(BaseRepository):
                 project_id=job.project_id,
                 project_name=project_name,
                 title=decision.question or decision.description,
-                detail=decision.proposed_action or decision.why,
+                detail=present_proposed_action(decision.proposed_action) or decision.why,
                 recommendation=decision.recommendation,
                 alternatives=_alternatives(decision.alternatives),
                 from_coordinator=job.role == "coordinator",
@@ -139,7 +141,7 @@ class InboxRepository(BaseRepository):
                     project_id=job.project_id,
                     project_name=project_name,
                     title=f"{'Interrupted' if interrupted else 'Failed'}: {job.title or job.id}",
-                    detail=reason or None,
+                    detail=present_failure_reason(reason) or None,
                     resumable=not job.observation_only,
                     from_coordinator=job.role == "coordinator",
                     created_at=job.updated_at,

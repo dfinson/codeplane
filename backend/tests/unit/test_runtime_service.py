@@ -1806,6 +1806,31 @@ class TestRecovery:
         assert f"{profile.latest_revision_id} can no longer be read" in (failed.failure_reason or "")
         assert recovered is not None and recovered.state != JobState.failed
 
+    async def test_recover_failure_records_an_interruption_reason_instead_of_the_exception(
+        self,
+        runtime: RuntimeService,
+        session_factory: async_sessionmaker[AsyncSession],
+        config: CPLConfig,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        from backend.models.domain import RESTART_INTERRUPTION_REASONS, RESTART_RECOVERY_FAILED_REASON
+        from backend.persistence.job_repo import JobRepository
+
+        async def unavailable(job_id: str) -> None:
+            raise StateConflictError("Pinned implementation is unavailable or changed")
+
+        monkeypatch.setattr(runtime, "_recover_active_job", unavailable)
+        job = _make_job(repo=config.repos[0], state=JobState.running)
+        await _create_db_job(session_factory, job)
+
+        await runtime.recover_on_startup()
+
+        async with session_factory() as session:
+            row = await JobRepository(session).get(job.id)
+        assert row is not None and row.state == JobState.failed
+        assert row.failure_reason == RESTART_RECOVERY_FAILED_REASON
+        assert row.failure_reason in RESTART_INTERRUPTION_REASONS
+
     async def test_recover_commits_running_state_before_publishing_resume_event(
         self,
         runtime: RuntimeService,

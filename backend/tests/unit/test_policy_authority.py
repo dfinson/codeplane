@@ -1,4 +1,5 @@
 import asyncio
+import json
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
@@ -15,7 +16,14 @@ from backend.services.action_policy.agt_policy import POLICY_VERSION, AgtPolicy,
 from backend.services.action_policy.assessment import AssessmentService
 from backend.services.action_policy.audit import GovernanceAudit
 from backend.services.action_policy.authority import PolicyAuthority
-from backend.services.action_policy.classifier import Action, ActionKind, Preset, RepoPolicy
+from backend.services.action_policy.classifier import (
+    Action,
+    ActionKind,
+    Preset,
+    RepoPolicy,
+    present_proposed_action,
+    reason_text,
+)
 from backend.services.adapters.contracts import ExecutionIdentity
 from backend.services.events.event_bus import EventBus
 from backend.services.job.decision_service import DecisionService
@@ -508,3 +516,27 @@ async def test_consumed_grant_expiring_during_audit_cannot_release_permission(tm
         assert not result.proceed and result.decision.reason_code == "reason_grant_expired"
     finally:
         await ledger.close()
+
+
+def test_present_proposed_action_explains_records_stored_without_reason_text() -> None:
+    stored = json.dumps({"kind": "policy_action", "reason_code": "incomplete_evidence", "fields": {}})
+
+    presented = json.loads(present_proposed_action(stored) or "")
+
+    assert presented["reason_text"] == reason_text("incomplete_evidence")
+    assert presented["fields"] == {}
+
+
+def test_present_proposed_action_never_echoes_an_unknown_reason_code() -> None:
+    stored = json.dumps({"kind": "policy_action", "reason_code": "shell_unclassified", "fields": {}})
+
+    presented = json.loads(present_proposed_action(stored) or "")
+
+    assert presented["reason_text"] == "The safety policy asks you to confirm this action."
+
+
+def test_present_proposed_action_leaves_other_values_unchanged() -> None:
+    assert present_proposed_action(None) is None
+    assert present_proposed_action("npm install") == "npm install"
+    other = json.dumps({"kind": "recipe_gate", "reason_code": "x"})
+    assert present_proposed_action(other) == other
