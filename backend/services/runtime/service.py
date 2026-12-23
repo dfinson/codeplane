@@ -2483,6 +2483,17 @@ class RuntimeService:
     def execution_epoch(self) -> str:
         return self._execution_epoch
 
+    async def _pause_defers_attempt(self, job_id: str) -> bool:
+        """Whether only an operator pause stands between a running Job and its next attempt turn."""
+        if self._shutting_down or job_id in self._operator_cancels:
+            return False
+        job = await self._get_job(job_id)
+        return job is not None and job.state == JobState.running and job.operator_paused_at is not None
+
+    async def _wait_while_operator_paused(self, job_id: str, poll_seconds: float = 0.25) -> None:
+        while await self._pause_defers_attempt(job_id):
+            await asyncio.sleep(poll_seconds)
+
     async def _require_attempt_job(self, job_id: str, attempt_id: str) -> Job:
         job = await self._get_job(job_id)
         if job is None or job.observation_only or job.state != JobState.running or self._shutting_down:
@@ -2684,10 +2695,19 @@ class RuntimeService:
     async def open_attempt_execution(
         self, job_id: str, attempt_id: str, config: SessionConfig
     ) -> AsyncIterator[AttemptExecution]:
-        """Own an inert SDK session from creation through registration and cleanup."""
-        async with self._execution_control.hold(job_id):
-            await self._require_attempt_job(job_id, attempt_id)
-            adapter = self._adapter_registry.get_adapter(config.sdk)
+        """Own an inert SDK session from creation through registration and cleanup.
+
+        An operator pause between agent turns defers the next turn until the pause is lifted,
+        instead of failing the attempt. Cancellation and shutdown still end the wait.
+        """
+        while True:
+            await self._wait_while_operator_paused(job_id)
+            async with self._execution_control.hold(job_id):
+                if await self._pause_defers_attempt(job_id):
+                    continue
+                await self._require_attempt_job(job_id, attempt_id)
+                adapter = self._adapter_registry.get_adapter(config.sdk)
+            break
         deferred = dataclass_replace(
             config,
             job_id=job_id,
@@ -3750,6 +3770,24 @@ class RuntimeService:
         """Count of pause changes, so a rollback can tell whether a newer pause or resume superseded it."""
         return self._pause_generations.get(job_id, 0)
 
+    async def _lift_operator_pause(self, job_id: str) -> int | None:
+        """End an operator pause for an accepted resume. Call under the job's execution hold.
+
+        Returns the generation of the lift, or ``None`` when the job was not paused.
+        """
+        if not await self._operator_paused(job_id):
+            return None
+        await self._set_operator_paused(job_id, paused=False)
+        return self._pause_generation(job_id)
+
+    async def _restore_lifted_pause(self, job_id: str, generation: int | None) -> None:
+        """Put back a pause a failed resume lifted, unless a newer pause or resume has since decided it."""
+        if generation is None:
+            return
+        async with self._execution_control.hold(job_id):
+            if self._pause_generation(job_id) == generation:
+                await self._set_operator_paused(job_id, paused=True)
+
     async def _holds_tools(self, job_id: str) -> bool:
         """Whether an operator pause or sidecar gate holds the job's tools. Call under the job's execution hold."""
         if self._active_gates.get(job_id):
@@ -3908,32 +3946,46 @@ class RuntimeService:
             if not gates:
                 log.warning("resolve_gate_no_active_gate", job_id=job_id, action=action)
                 return
-            if action == "approve":
+            agent_session = self._agent_sessions.get(job_id)
+            if action == "approve" and (not message or agent_session is None):
+                # Without a message, or with no live session to restart under the gate, the gate goes now.
                 self._active_gates.pop(job_id, None)
                 # The gate is gone, so only an operator pause can still hold the tools.
                 resume_tools = not await self._holds_tools(job_id)
                 if not message:
-                    agent_session = self._agent_sessions.get(job_id)
                     if agent_session is not None and resume_tools:
                         agent_session.resume_tools()
                     if self._sidecar_dispatcher is not None:
                         self._sidecar_dispatcher.set_gated(job_id, gated=False)
-            else:
-                agent_session = self._agent_sessions.get(job_id)
 
         if action == "approve":
-            if message:
-                try:
-                    await self.send_message(job_id, message, resume_tools=resume_tools)
-                except BaseException:
-                    # A refused send leaves the gate in force so the approval can be retried,
-                    # and the gate holds the tools again even though the send already lifted them.
-                    async with self._execution_control.hold(job_id):
-                        self._active_gates.setdefault(job_id, gates)
+            if message and agent_session is not None:
+                # The live session keeps its gate and tool hold until the SDK has accepted the message.
+                if not await self.send_message(job_id, message, resume_tools=False):
+                    raise StateConflictError("The session did not accept the message; the gate is still in place")
+                async with self._execution_control.hold(job_id):
+                    if self._active_gates.get(job_id) is gates:
+                        self._active_gates.pop(job_id, None)
                         live = self._agent_sessions.get(job_id)
-                        if live is not None:
-                            live.pause_tools()
-                    raise
+                        if live is not None and not await self._holds_tools(job_id):
+                            live.resume_tools()
+                        if self._sidecar_dispatcher is not None:
+                            self._sidecar_dispatcher.set_gated(job_id, gated=False)
+            elif message:
+                accepted = False
+                try:
+                    # Never lift a pause here: one clicked after the gate was read must still hold.
+                    accepted = await self.send_message(job_id, message, resume_tools=False)
+                finally:
+                    if not accepted:
+                        # A refused or failed restart leaves the gate in force so the approval can be retried.
+                        async with self._execution_control.hold(job_id):
+                            self._active_gates.setdefault(job_id, gates)
+                            live = self._agent_sessions.get(job_id)
+                            if live is not None:
+                                live.pause_tools()
+                if not accepted:
+                    raise StateConflictError("The session did not accept the message; the gate is still in place")
                 if self._sidecar_dispatcher is not None:
                     self._sidecar_dispatcher.set_gated(job_id, gated=False)
             log.info("sidecar_gate_resolved_approve", job_id=job_id)
@@ -4148,21 +4200,12 @@ class RuntimeService:
 
         async with self._session_factory() as session:
             run = await RecipeRunRepository(session).get_for_job(job_id)
-        was_paused = False
-        if lift_operator_pause:
-            job = await self._get_job(job_id)
-            was_paused = job is not None and job.operator_paused_at is not None
-            await self._set_operator_paused(job_id, paused=False)
-        try:
-            if run is not None:
-                job, _ = await resume_recipe_job(self, job_id, instruction, expected_run_id=run.id)
-                return job
-            return await _resume_job_impl(self, job_id, instruction)
-        except BaseException:
-            if was_paused:
-                # A refused or failed resume must not quietly drop the operator's pause.
-                await self._set_operator_paused(job_id, paused=True)
-            raise
+        if run is not None:
+            job, _ = await resume_recipe_job(
+                self, job_id, instruction, expected_run_id=run.id, lift_operator_pause=lift_operator_pause
+            )
+            return job
+        return await _resume_job_impl(self, job_id, instruction, lift_operator_pause=lift_operator_pause)
 
     async def resume_recipe_run(
         self,
@@ -4176,24 +4219,15 @@ class RuntimeService:
     ) -> tuple[Job, RecipeRunResponse]:
         from backend.services.recipe.continuation import resume_recipe_job
 
-        was_paused = False
-        if lift_operator_pause:
-            job = await self._get_job(job_id)
-            was_paused = job is not None and job.operator_paused_at is not None
-            await self._set_operator_paused(job_id, paused=False)
-        try:
-            return await resume_recipe_job(
-                self,
-                job_id,
-                instruction,
-                expected_run_id=expected_run_id,
-                start_request_key=start_request_key,
-                selection=selection,
-            )
-        except BaseException:
-            if was_paused:
-                await self._set_operator_paused(job_id, paused=True)
-            raise
+        return await resume_recipe_job(
+            self,
+            job_id,
+            instruction,
+            expected_run_id=expected_run_id,
+            start_request_key=start_request_key,
+            selection=selection,
+            lift_operator_pause=lift_operator_pause,
+        )
 
     async def _cleanup_job_worktree(self, job: Job) -> None:
         """Remove the secondary worktree for a finished job (failed/canceled).

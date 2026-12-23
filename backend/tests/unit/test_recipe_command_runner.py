@@ -410,8 +410,14 @@ async def test_explicit_continuation_pins_current_code_and_deduplicates_same_req
     assert previous_step.current_attempt_id != next_step.current_attempt_id
     assert job.session_count == 2
     assert (tmp_path / "repo" / "counter.txt").read_text() == "onceonce"
-    _, replay = await host.resume_recipe_run(run.job_id, "Continue the requested work", **arguments)
+    # A pause set after the original admission survives a retry of the same request key.
+    await host._set_operator_paused(run.job_id, paused=True)
+    _, replay = await host.resume_recipe_run(
+        run.job_id, "Continue the requested work", lift_operator_pause=True, **arguments
+    )
     assert replay.id == continued.id
+    assert (await host._get_job(run.job_id)).operator_paused_at is not None
+    await host._set_operator_paused(run.job_id, paused=False)
     with pytest.raises(StateConflictError, match="different"):
         await host.resume_recipe_run(run.job_id, "A different request", **arguments)
     assert (tmp_path / "repo" / "counter.txt").read_text() == "onceonce"

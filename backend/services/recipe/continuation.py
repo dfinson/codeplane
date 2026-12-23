@@ -36,12 +36,20 @@ async def resume_recipe_job(
     expected_run_id: str,
     start_request_key: str | None = None,
     selection: RecipeSelection | None = None,
+    lift_operator_pause: bool = False,
 ) -> tuple[Job, RecipeRunResponse]:
+    """Admit a recipe continuation for a Job.
+
+    ``lift_operator_pause`` ends an operator pause only when this call accepts a new start,
+    so a retried request key never clears a pause set after its original admission.
+    """
     if host._shutting_down:
         raise StateConflictError("The runtime is shutting down and cannot admit continuation.")
     note = (instruction or "").strip() or "Continue the current task from where you left off and finish it."
     request_key = start_request_key or f"resume:{uuid4()}"
     start = False
+    accepted = False
+    lifted_generation: int | None = None
     async with host._session_factory() as session:
         repository = RecipeRunRepository(session)
         before = await repository.get_for_job(job_id)
@@ -84,6 +92,7 @@ async def resume_recipe_job(
                 )
             run = previous
             start = True
+            accepted = True
         else:
             if existing is not None and existing.continuation_of_id != previous.id:
                 raise StateConflictError("This start request key identifies a different admission.")
@@ -139,6 +148,7 @@ async def resume_recipe_job(
                         expected_states=(job.state,),
                     )
                     start = True
+                    accepted = True
                 elif (
                     run.resolved_at is None
                     and current is not None
@@ -153,12 +163,19 @@ async def resume_recipe_job(
                             job.id, job.session_count, expected_states=(JobState.failed,)
                         )
                     start = job.state in {JobState.running, JobState.queued, JobState.failed}
+        if accepted and lift_operator_pause:
+            lifted_generation = await host._lift_operator_pause(job_id)
         async with host._session_factory() as session:
             job = await JobRepository(session).get(job_id)
         assert job is not None
     if start:
         try:
-            await host.start_or_enqueue(job, override_prompt=note)
+            try:
+                await host.start_or_enqueue(job, override_prompt=note)
+            except BaseException:
+                # The operator's pause still applies to a continuation that did not start.
+                await host._restore_lifted_pause(job_id, lifted_generation)
+                raise
         except StartDeclinedError:
             # A cancel won the race; the job and run keep the state it committed.
             raise

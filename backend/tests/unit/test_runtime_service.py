@@ -1568,43 +1568,106 @@ class TestJobLifecycle:
         assert len(slow_adapter._paused) == 1
         assert await self._operator_paused_at(session_factory, job.id) is not None
 
-    async def test_explicit_resume_lifts_the_operator_pause(
+    @pytest.mark.parametrize("lift", [False, True])
+    async def test_explicit_resume_lifts_the_operator_pause_only_when_asked(
         self,
         runtime: RuntimeService,
         session_factory: async_sessionmaker[AsyncSession],
         config: CPLConfig,
-        monkeypatch: pytest.MonkeyPatch,
+        lift: bool,
     ) -> None:
-        import backend.services.runtime.service as service_module
-
-        job = _make_job(repo=config.repos[0], state=JobState.running)
+        job = _make_job(repo=config.repos[0], state=JobState.review)
         await _create_db_job(session_factory, job)
-        await runtime.pause_job(job.id)
-        monkeypatch.setattr(service_module, "_resume_job_impl", AsyncMock(return_value=job))
+        await runtime._set_operator_paused(job.id, paused=True)
+        runtime.start_or_enqueue = AsyncMock()  # type: ignore[method-assign]
 
-        await runtime.resume_job(job.id, "again")
-        assert await self._operator_paused_at(session_factory, job.id) is not None
+        await runtime.resume_job(job.id, "again", lift_operator_pause=lift)
 
-        await runtime.resume_job(job.id, "again", lift_operator_pause=True)
-        assert await self._operator_paused_at(session_factory, job.id) is None
+        runtime.start_or_enqueue.assert_awaited_once()
+        assert (await self._operator_paused_at(session_factory, job.id) is None) is lift
 
-    async def test_failed_explicit_resume_keeps_the_operator_pause(
+    async def test_refused_explicit_resume_keeps_the_operator_pause(
         self,
         runtime: RuntimeService,
         session_factory: async_sessionmaker[AsyncSession],
         config: CPLConfig,
-        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        import backend.services.runtime.service as service_module
-
         job = _make_job(repo=config.repos[0], state=JobState.running)
         await _create_db_job(session_factory, job)
         await runtime.pause_job(job.id)
-        monkeypatch.setattr(service_module, "_resume_job_impl", AsyncMock(side_effect=StateConflictError("refused")))
 
-        with pytest.raises(StateConflictError):
+        with pytest.raises(StateConflictError, match="resumable"):
             await runtime.resume_job(job.id, "again", lift_operator_pause=True)
         assert await self._operator_paused_at(session_factory, job.id) is not None
+
+    async def test_explicit_resume_whose_start_fails_restores_the_operator_pause(
+        self,
+        runtime: RuntimeService,
+        session_factory: async_sessionmaker[AsyncSession],
+        config: CPLConfig,
+    ) -> None:
+        job = _make_job(repo=config.repos[0], state=JobState.review)
+        await _create_db_job(session_factory, job)
+        await runtime._set_operator_paused(job.id, paused=True)
+        runtime.start_or_enqueue = AsyncMock(side_effect=RuntimeError("start failed"))  # type: ignore[method-assign]
+
+        with pytest.raises(RuntimeError, match="start failed"):
+            await runtime.resume_job(job.id, "again", lift_operator_pause=True)
+
+        assert await self._operator_paused_at(session_factory, job.id) is not None
+        restored = await runtime._get_job(job.id)
+        assert restored is not None and restored.state == JobState.review
+
+    async def test_failed_explicit_resume_keeps_a_newer_operator_decision(
+        self,
+        runtime: RuntimeService,
+        session_factory: async_sessionmaker[AsyncSession],
+        config: CPLConfig,
+    ) -> None:
+        job = _make_job(repo=config.repos[0], state=JobState.review)
+        await _create_db_job(session_factory, job)
+        await runtime._set_operator_paused(job.id, paused=True)
+
+        async def paused_and_resumed_then_failed(*_args: object, **_kwargs: object) -> None:
+            # The operator pauses and resumes again while the start is in flight, then it fails.
+            await runtime._set_operator_paused(job.id, paused=True)
+            await runtime._set_operator_paused(job.id, paused=False)
+            raise RuntimeError("start failed")
+
+        runtime.start_or_enqueue = AsyncMock(side_effect=paused_and_resumed_then_failed)  # type: ignore[method-assign]
+
+        with pytest.raises(RuntimeError, match="start failed"):
+            await runtime.resume_job(job.id, "again", lift_operator_pause=True)
+        assert await self._operator_paused_at(session_factory, job.id) is None
+
+    async def test_answer_does_not_restart_a_review_job_that_completed_before_the_claim(
+        self,
+        runtime: RuntimeService,
+        session_factory: async_sessionmaker[AsyncSession],
+        config: CPLConfig,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        import backend.services.runtime.resume as resume_module
+        from backend.persistence.job_repo import JobRepository
+
+        job = _make_job(repo=config.repos[0], state=JobState.review)
+        await _create_db_job(session_factory, job)
+        runtime.start_or_enqueue = AsyncMock()  # type: ignore[method-assign]
+
+        async def completes_first(_host: object, job_id: str) -> None:
+            # The operator completes the job after the answer read it as in review.
+            async with session_factory() as session:
+                await JobRepository(session).update_state(job_id, JobState.completed, datetime.now(UTC))
+                await session.commit()
+
+        monkeypatch.setattr(resume_module, "_await_execution_released", completes_first)
+
+        with pytest.raises(StateConflictError, match="resumable"):
+            await runtime.send_message(job.id, "the answer", resume_tools=False, resume_canceled=False)
+
+        runtime.start_or_enqueue.assert_not_called()
+        current = await runtime._get_job(job.id)
+        assert current is not None and current.state == JobState.completed
 
     async def test_failed_orphan_resume_keeps_the_operator_pause(
         self,
@@ -1746,8 +1809,87 @@ class TestJobLifecycle:
         with pytest.raises(RuntimeError):
             await runtime.resolve_sidecar_gate(job.id, "approve", "carry on")
         assert runtime._active_gates[job.id] is gates
-        calls = [c[0] for c in live.method_calls if c[0] in ("resume_tools", "pause_tools")]
-        assert calls[-1] == "pause_tools"
+        live.resume_tools.assert_not_called()
+
+    async def test_gate_approval_with_a_delivered_message_lifts_the_gate(
+        self,
+        runtime: RuntimeService,
+        session_factory: async_sessionmaker[AsyncSession],
+        config: CPLConfig,
+    ) -> None:
+        job = _make_job(repo=config.repos[0], state=JobState.running)
+        await _create_db_job(session_factory, job)
+        live = MagicMock()
+        live.session_id = "sdk-1"
+        live.send_message = AsyncMock()
+        runtime._agent_sessions[job.id] = live
+        runtime._active_gates[job.id] = {"arbiter": "hold"}  # type: ignore[assignment]
+
+        await runtime.resolve_sidecar_gate(job.id, "approve", "carry on")
+
+        live.send_message.assert_awaited_once_with("carry on")
+        assert job.id not in runtime._active_gates
+        live.resume_tools.assert_called_once()
+
+    async def test_gate_approval_keeps_a_pause_clicked_while_its_message_is_sent(
+        self,
+        runtime: RuntimeService,
+        session_factory: async_sessionmaker[AsyncSession],
+        config: CPLConfig,
+    ) -> None:
+        job = _make_job(repo=config.repos[0], state=JobState.running)
+        await _create_db_job(session_factory, job)
+        live = MagicMock()
+        live.session_id = "sdk-1"
+
+        async def paused_meanwhile(message: str) -> None:
+            if message == "carry on":
+                await runtime.pause_job(job.id)
+
+        live.send_message = AsyncMock(side_effect=paused_meanwhile)
+        runtime._agent_sessions[job.id] = live
+        runtime._active_gates[job.id] = {"arbiter": "hold"}  # type: ignore[assignment]
+
+        await runtime.resolve_sidecar_gate(job.id, "approve", "carry on")
+
+        assert job.id not in runtime._active_gates
+        live.resume_tools.assert_not_called()
+        assert await self._operator_paused_at(session_factory, job.id) is not None
+
+    async def test_gate_approval_whose_restart_is_declined_keeps_the_gate(
+        self,
+        runtime: RuntimeService,
+        session_factory: async_sessionmaker[AsyncSession],
+        config: CPLConfig,
+    ) -> None:
+        job = _make_job(repo=config.repos[0], state=JobState.running)
+        await _create_db_job(session_factory, job)
+        gates = {"arbiter": "hold"}
+        runtime._active_gates[job.id] = gates  # type: ignore[assignment]
+        runtime._resume_orphaned = AsyncMock(return_value=False)  # type: ignore[method-assign]
+
+        with pytest.raises(StateConflictError, match="did not accept"):
+            await runtime.resolve_sidecar_gate(job.id, "approve", "carry on")
+        assert runtime._active_gates[job.id] is gates
+
+    async def test_gate_approval_does_not_restart_an_operator_paused_job(
+        self,
+        runtime: RuntimeService,
+        session_factory: async_sessionmaker[AsyncSession],
+        config: CPLConfig,
+    ) -> None:
+        job = _make_job(repo=config.repos[0], state=JobState.running)
+        await _create_db_job(session_factory, job)
+        await runtime.pause_job(job.id)
+        gates = {"arbiter": "hold"}
+        runtime._active_gates[job.id] = gates  # type: ignore[assignment]
+        runtime._resume_orphaned = AsyncMock(return_value=True)  # type: ignore[method-assign]
+
+        with pytest.raises(StateConflictError, match="held"):
+            await runtime.resolve_sidecar_gate(job.id, "approve", "carry on")
+        assert runtime._active_gates[job.id] is gates
+        runtime._resume_orphaned.assert_not_called()
+        assert await self._operator_paused_at(session_factory, job.id) is not None
 
     async def test_message_to_a_session_still_starting_is_refused(
         self,

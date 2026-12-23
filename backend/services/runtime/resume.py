@@ -437,7 +437,12 @@ async def _build_resume_handoff_prompt(host: RuntimeService, job_id: str, instru
 
 
 async def resume_job(
-    host: RuntimeService, job_id: str, instruction: str | None = None, *, resume_canceled: bool = True
+    host: RuntimeService,
+    job_id: str,
+    instruction: str | None = None,
+    *,
+    resume_canceled: bool = True,
+    lift_operator_pause: bool = False,
 ) -> Job:
     """Resume a terminal or review job in-place.
 
@@ -446,6 +451,7 @@ async def resume_job(
     SDK session is no longer available (daemon restart, session expired, etc.).
     ``resume_canceled=False`` is for question answers: only a job still in review is claimed,
     so an answer never reopens a job that was canceled, merged or discarded meanwhile.
+    ``lift_operator_pause`` ends an operator pause, but only once the claim has been accepted.
     """
     resumable_states = (TERMINAL_STATES | {JobState.review}) if resume_canceled else {JobState.review}
     from backend.models.domain import JobSource
@@ -541,6 +547,8 @@ async def resume_job(
             expected_current=previous_admission.id if previous_admission is not None else None,
         )
         await session.commit()
+        # Under the same hold as the claim, so a pause committed meanwhile is not silently dropped.
+        lifted_generation = await host._lift_operator_pause(job_id) if lift_operator_pause else None
 
     # Reload job and start execution
     async with host._session_factory() as session:
@@ -565,7 +573,12 @@ async def resume_job(
             override_prompt=override_prompt,
             resume_sdk_session_id=resume_sdk_session_id,
         )
-    except Exception:
+    except BaseException as exc:
+        # The operator's pause still applies to a job that did not restart.
+        await host._restore_lifted_pause(job_id, lifted_generation)
+        if not isinstance(exc, Exception):
+            raise
+
         log.error("resume_start_failed", job_id=job_id, exc_info=True)
         if deferred_handoff is not None and host._handoffs.get(job_id) is deferred_handoff:
             host._handoffs.pop(job_id, None)
