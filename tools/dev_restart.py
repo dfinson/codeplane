@@ -434,7 +434,7 @@ def main() -> None:
     parser.add_argument(
         "--remote-probe-seconds", type=float, default=None, help="Override the remote-origin probe timeout"
     )
-    # Private mode: not a public command (SPEC AD-9). Only this script's own
+    # Private mode: not a public command. Only this script's own
     # detached spawn (backend.services.dev_restart.restart_helper.spawn_detached_helper)
     # invokes it with --helper <request-path>; a developer never passes it
     # directly. Kept out of --help via argparse.SUPPRESS.

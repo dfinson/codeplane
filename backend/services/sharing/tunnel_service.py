@@ -299,7 +299,7 @@ class TunnelOwnership(StrEnum):
     process outright. ``external`` means CodePlane never starts, scans for,
     or otherwise controls a connector process — it only resolves the exact
     recorded hostname/tunnel name into an origin string so the caller can
-    probe it (SPEC CAP-6, ARCHITECTURE-SPINE AD-8).
+    probe it.
     """
 
     managed = "managed"
@@ -320,14 +320,13 @@ class TunnelHandle:
     watchdog: TunnelWatchdog | None = None
     externally_managed: bool = False
     # Stable tunnel identity (devtunnel name or Cloudflare hostname) after
-    # startup -- the active launch profile persists this for restart replay
-    # (Story 1.1, ARCHITECTURE-SPINE.md AD-5). ``None`` when no tunnel applies.
+    # startup -- the active launch profile persists this for restart replay.
+    # ``None`` when no tunnel applies.
     name: str | None = None
     # True when ``origin`` is a stable, explicitly configured identity (a
     # named Dev Tunnel or a fixed Cloudflare hostname) rather than a name
     # generated for this run. Restart tooling uses this to decide whether the
-    # origin can be reused as-is or must be republished after restart
-    # (ARCHITECTURE-SPINE AD-8: "reusable" vs "non-reusable" origin).
+    # origin can be reused as-is or must be republished after restart.
     origin_is_reusable: bool = False
     _close_lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
     _closed: bool = field(default=False, repr=False)
@@ -695,10 +694,10 @@ def _external_tunnel_origin(
 ) -> str:
     """Resolve the exact recorded origin for an externally owned tunnel.
 
-    Never spawns a connector process and never scans local OS processes
-    (SPEC CAP-6, ARCHITECTURE-SPINE AD-8) — it only resolves the origin
-    string from configuration or a name-based tunnel-service lookup (a
-    remote lookup by exact name, not a local process enumeration).
+    Never spawns a connector process and never scans local OS processes —
+    it only resolves the origin string from configuration or a name-based
+    tunnel-service lookup (a remote lookup by exact name, not a local
+    process enumeration).
     """
     if provider is RemoteProvider.cloudflare:
         if not cloudflare_hostname:
@@ -728,9 +727,9 @@ def _start_cloudflare_managed(
     """Start and exclusively own a fresh cloudflared connector.
 
     Unlike ``_start_cloudflare``'s default auto-detect path, this never scans
-    local processes to decide whether to reuse an existing connector
-    (SPEC CAP-6, ARCHITECTURE-SPINE AD-8): explicit ``managed`` ownership
-    always means CodePlane starts and owns the connector itself.
+    local processes to decide whether to reuse an existing connector:
+    explicit ``managed`` ownership always means CodePlane starts and owns
+    the connector itself.
     """
     if not cloudflare_token or not cloudflare_hostname:
         raise TunnelStartError("Cloudflare remote access requires a tunnel token and hostname.")
@@ -758,7 +757,7 @@ def start_remote_access(
 ) -> TunnelHandle:
     """Start the selected remote access provider.
 
-    ``ownership`` is an explicit opt-in (SPEC CAP-6, ARCHITECTURE-SPINE AD-8):
+    ``ownership`` is an explicit opt-in:
 
     - ``TunnelOwnership.external`` never starts a connector or scans local
       processes; it only resolves the exact recorded hostname/tunnel name.
@@ -1046,8 +1045,7 @@ def _start_devtunnel(port: int, *, tunnel_name: str | None = None) -> tuple[str,
     # Reusable means the identity is either explicitly configured by the
     # caller or an already-registered codeplane tunnel — restart tooling can
     # rely on the exact same origin next time. A freshly generated random
-    # name is not yet known anywhere else, so it is not reusable this run
-    # (ARCHITECTURE-SPINE AD-8).
+    # name is not yet known anywhere else, so it is not reusable this run.
     previous = _read_stable_devtunnel()
     if not tunnel_name and previous is not None:
         tunnel_name = previous.name

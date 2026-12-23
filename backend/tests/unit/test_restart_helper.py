@@ -692,7 +692,7 @@ class TestStartReplacement:
     def test_replays_external_tunnel_ownership_exactly(self, tmp_path: Path) -> None:
         """An externally-owned connector must be replayed as ``external`` so the
         replacement never scans for or spawns a connector process — it only
-        resolves the exact recorded origin (AD-8, SPEC CAP-6)."""
+        resolves the exact recorded origin."""
         profile = _remote_profile(provider="cloudflare", tunnel_name=None, tunnel_ownership="external")
 
         with (

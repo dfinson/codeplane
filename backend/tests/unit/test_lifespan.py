@@ -238,7 +238,7 @@ async def test_persist_event_does_not_retry_non_lock_errors(monkeypatch: pytest.
 
 
 # ---------------------------------------------------------------------------
-# Restart readiness marker (SPEC.md CAP-5)
+# Restart readiness marker
 # ---------------------------------------------------------------------------
 #
 # ``backend.services.dev_restart.restart_protocol`` is a real, committed
@@ -282,7 +282,7 @@ async def test_publish_restart_readiness_writes_locked_marker_shape(tmp_path: Pa
 
     payload = _read_ready_marker(tmp_path, "req-abc123")
     # Locked wire contract: exactly these three camelCase keys, nothing else
-    # (no diagnostics, no secrets — see ARCHITECTURE-SPINE.md AD-12).
+    # (no diagnostics, no secrets).
     assert set(payload.keys()) == {"requestId", "pid", "writtenAt"}
     assert payload["requestId"] == "req-abc123"
     assert payload["pid"] == os.getpid()

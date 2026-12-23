@@ -8,8 +8,7 @@ status: superseded
 > CodePlane no longer classifies actions into observe/checkpoint/gate tiers or persists
 > path/action/cost rules: the decision (rules, protected paths, effect budget, reason-code
 > trust) is delegated to the `traceforge.governance` profile selected by the active preset,
-> which returns a `RecommendedAction` (allow/warn/escalate/deny/transform). See `SPEC.md`
-> §18 for the current model.
+> which returns a `RecommendedAction` (allow/warn/escalate/deny/transform).
 
 ## Overview
 

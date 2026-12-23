@@ -19,7 +19,7 @@ CodePlane is a control plane for running and supervising coding agents. It has a
 - The agent SDK is wrapped behind `AgentAdapterInterface` in `backend/services/agent_adapter.py`. Never import SDK types outside the adapter.
 - Git operations are isolated in `GitService` (`backend/services/git_service.py`).
 - All runtime activity is represented as domain events (`backend/models/events.py`), published to the internal event bus.
-- Job state transitions follow the explicit state machine in `SPEC.md` §12.2.
+- Job state transitions follow the explicit state machine in `backend/models/domain.py`.
 - Use `structlog` for logging with structured context fields.
 - Pydantic models in `backend/models/api_schemas.py` are the single source of truth for the API contract.
 - Response models use `CamelModel` base class for camelCase serialization.
@@ -43,7 +43,6 @@ CodePlane is a control plane for running and supervising coding agents. It has a
 
 ### General
 
-- Read `SPEC.md` for detailed requirements before implementing any feature.
 - Keep changes minimal and focused — don't refactor surrounding code or add speculative features.
 - Use conventional commits: `feat:`, `fix:`, `docs:`, `test:`, `chore:`.
 
