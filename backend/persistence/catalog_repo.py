@@ -6,7 +6,7 @@ import json
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import delete, select
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from backend.models.db import (
@@ -17,7 +17,7 @@ from backend.models.db import (
     CatalogSourceRow,
     ProjectCatalogItemRow,
 )
-from backend.models.domain import StateConflictError
+from backend.models.domain import CatalogNotFoundError, StateConflictError
 from backend.persistence.repository import BaseRepository
 
 if TYPE_CHECKING:
@@ -162,9 +162,13 @@ class CatalogRepository(BaseRepository):
         row.updated_at = now
         await self._session.flush()
 
+    # Deletes go through the ORM, not bulk DML: the request session commits
+    # only after an ORM flush, so a bulk delete alone would be rolled back.
     async def delete_source(self, source_id: str) -> None:
-        await self._session.execute(delete(CatalogSourceRow).where(CatalogSourceRow.id == source_id))
-        await self._session.flush()
+        row = await self._session.get(CatalogSourceRow, source_id)
+        if row is not None:
+            await self._session.delete(row)
+            await self._session.flush()
 
     # -- items ------------------------------------------------------------
 
@@ -183,18 +187,14 @@ class CatalogRepository(BaseRepository):
         """Make the source's items exactly ``items``, keeping approvals of items that still exist."""
         existing = {
             r.id: r
-            for r in (
-                await self._session.execute(select(CatalogItemRow).where(CatalogItemRow.source_id == source_id))
-            )
+            for r in (await self._session.execute(select(CatalogItemRow).where(CatalogItemRow.source_id == source_id)))
             .scalars()
             .all()
         }
         keep = {i.id for i in items}
         gone = [item_id for item_id in existing if item_id not in keep]
-        if gone:
-            await self._session.execute(delete(CatalogItemRow).where(CatalogItemRow.id.in_(gone)))
-            for item_id in gone:
-                existing.pop(item_id)
+        for item_id in gone:
+            await self._session.delete(existing.pop(item_id))
         for item in items:
             row = existing.get(item.id)
             if row is None:
@@ -261,8 +261,19 @@ class CatalogRepository(BaseRepository):
         await self._session.flush()
 
     async def revoke_approval(self, item_id: str) -> None:
-        await self._session.execute(delete(CatalogApprovalRow).where(CatalogApprovalRow.item_id == item_id))
-        await self._session.execute(delete(CatalogHookApprovalRow).where(CatalogHookApprovalRow.item_id == item_id))
+        approval = await self._session.get(CatalogApprovalRow, item_id)
+        hooks = (
+            (
+                await self._session.execute(
+                    select(CatalogHookApprovalRow).where(CatalogHookApprovalRow.item_id == item_id)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        for row in [approval, *hooks]:
+            if row is not None:
+                await self._session.delete(row)
         await self._session.flush()
 
     async def hook_decisions(self, item_id: str | None = None) -> list[StoredHookDecision]:
@@ -320,12 +331,18 @@ class CatalogRepository(BaseRepository):
 
     async def set_project_enablement(self, project_id: str, item_id: str, *, enabled: bool, now: datetime) -> None:
         row = await self._session.get(ProjectCatalogItemRow, (project_id, item_id))
-        if row is None:
-            row = ProjectCatalogItemRow(project_id=project_id, item_id=item_id)
-            self._session.add(row)
-        row.enabled = enabled
-        row.updated_at = now
-        await self._session.flush()
+        if row is not None:
+            row.enabled = enabled
+            row.updated_at = now
+            await self._session.flush()
+            return
+        try:
+            async with self._session.begin_nested():
+                self._session.add(
+                    ProjectCatalogItemRow(project_id=project_id, item_id=item_id, enabled=enabled, updated_at=now)
+                )
+        except IntegrityError as exc:
+            raise CatalogNotFoundError(f"Project {project_id} not found") from exc
 
     # -- mapping ----------------------------------------------------------
 

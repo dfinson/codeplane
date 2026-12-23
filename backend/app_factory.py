@@ -28,6 +28,7 @@ from backend import __version__
 from backend.api import (
     analytics,
     artifacts,
+    catalog,
     credentials,
     decisions,
     events,
@@ -264,6 +265,7 @@ def _register_routes(app: FastAPI) -> None:
     app.include_router(tracker_links.router, prefix="/api")
     app.include_router(inbox.router, prefix="/api")
     app.include_router(execution_profiles.router, prefix="/api")
+    app.include_router(catalog.router, prefix="/api")
     app.include_router(recipes.router, prefix="/api")
     app.include_router(integrations.router, prefix="/api")
     app.include_router(external_gate.router, prefix="/api")
