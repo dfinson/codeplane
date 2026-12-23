@@ -808,7 +808,8 @@ class RuntimeService:
             from backend.persistence.recipe_run_repo import RecipeRunRepository
 
             repo = JobRepository(session)
-            claimed = await repo.claim_for_start(job.id)
+            # A start whose caller saw a live job must not revive one canceled since.
+            claimed = await repo.claim_for_start(job.id, allow_terminal=job.state in TERMINAL_STATES)
             recipe_run = await RecipeRunRepository(session).get_for_job(job.id)
             await session.commit()
         if not claimed:

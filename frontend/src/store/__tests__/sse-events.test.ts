@@ -1080,6 +1080,43 @@ describe("snapshot SSE event", () => {
     );
     expect(useStore.getState().approvals["q-1"]).toBeDefined();
   });
+
+  it("drops cached questions a snapshot omits, unless requested after it was taken", () => {
+    const question = (id: string, requestedAt: string) => ({
+      id,
+      jobId: "job-1",
+      description: "Keep the legacy endpoint?",
+      proposedAction: null,
+      requestedAt,
+      resolvedAt: null,
+      resolution: null,
+      requiresExplicitApproval: true,
+      kind: "question",
+    }) as ApprovalRequest;
+    useStore.setState({
+      approvals: {
+        stale: question("stale", "2025-01-01T00:00:00Z"),
+        newer: question("newer", "2025-01-01T00:10:00Z"),
+        other: { ...question("other", "2025-01-01T00:00:00Z"), jobId: "job-2" },
+      },
+    });
+    useStore.getState().dispatchSSEEvent("snapshot", {
+      jobs: [{ ...makeJob({ id: "job-1", state: "running" }) }],
+      pendingApprovals: [],
+      generatedAt: "2025-01-01T00:05:00Z",
+    });
+    const approvals = useStore.getState().approvals;
+    expect(approvals.stale).toBeUndefined();
+    expect(approvals.newer).toBeDefined();
+    // job-2 is not in this job-scoped snapshot, so its question is left alone.
+    expect(approvals.other).toBeDefined();
+
+    // A replayed request for the question resolved offline does not reopen it.
+    useStore.getState().dispatchSSEEvent("permission.requested", {
+      approvalId: "stale", jobId: "job-1", description: "Keep the legacy endpoint?", kind: "question",
+    });
+    expect(useStore.getState().approvals.stale).toBeUndefined();
+  });
 });
 
 describe("open decision count", () => {

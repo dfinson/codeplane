@@ -448,9 +448,78 @@ async def test_answer_resume_refuses_a_job_already_canceled_when_resume_reads_it
     monkeypatch.setattr(resume, "_await_execution_released", AsyncMock())
     monkeypatch.setattr(integration_policy, "IntegrationPolicy", lambda _c: MagicMock())
     monkeypatch.setattr("backend.persistence.recipe_run_repo.RecipeRunRepository", recipe_repo)
-    host = SimpleNamespace(_get_job=AsyncMock(return_value=canceled), _config=None, _session_factory=session_factory)
+    from backend.services.runtime.execution_control import ExecutionControl
+
+    host = SimpleNamespace(
+        _get_job=AsyncMock(return_value=canceled),
+        _config=None,
+        _session_factory=session_factory,
+        _execution_control=ExecutionControl(),
+    )
 
     expected = "not in a resumable state" if refused else "Recipe continuation"
     with pytest.raises(StateConflictError, match=expected):
         await resume.resume_orphaned(host, "job-1", "answer", resume_canceled=resume_canceled)
     assert recipe_repo.called is not refused
+
+
+async def test_recovery_holds_the_job_so_a_cancel_cannot_land_between_check_and_reset(monkeypatch):
+    """A cancel racing recovery waits for the reset, so it is never overwritten with running."""
+    import asyncio
+    from contextlib import asynccontextmanager
+    from types import SimpleNamespace
+
+    from backend.models.domain import JobState
+    from backend.services.runtime import resume
+    from backend.services.runtime.execution_control import ExecutionControl
+    from backend.tests.unit.conftest import make_job
+
+    job = make_job(id="job-1", state=JobState.running, sdk_session_id="sdk-1")
+    control = ExecutionControl()
+    order: list[str] = []
+    cancels: list[asyncio.Task[None]] = []
+
+    async def cancel() -> None:
+        async with control.hold("job-1"):
+            order.append("cancel")
+
+    async def ensure_worktree(_host, _repo, checked):
+        cancels.append(asyncio.create_task(cancel()))
+        await asyncio.sleep(0)
+        order.append("checked")
+        return checked
+
+    async def reset_for_recovery(*_args, **_kwargs):
+        order.append("reset")
+
+    @asynccontextmanager
+    async def session_factory():
+        yield MagicMock(commit=AsyncMock())
+
+    monkeypatch.setattr(
+        resume,
+        "JobRepository",
+        lambda _s: MagicMock(get=AsyncMock(return_value=job), reset_for_recovery=reset_for_recovery),
+    )
+    monkeypatch.setattr(
+        resume, "ExecutionAdmissionRepository", lambda _s: MagicMock(current=AsyncMock(return_value=None))
+    )
+    monkeypatch.setattr(
+        "backend.persistence.recipe_run_repo.RecipeRunRepository",
+        lambda _s: MagicMock(get_for_job=AsyncMock(return_value=None)),
+    )
+    monkeypatch.setattr(resume, "ensure_resumable_worktree", ensure_worktree)
+    host = SimpleNamespace(
+        _session_factory=session_factory,
+        _execution_control=control,
+        _execution_contracts=None,
+        _recoveries={},
+        _handoffs={},
+        start_or_enqueue=AsyncMock(),
+        _event_bus=MagicMock(publish=AsyncMock()),
+    )
+
+    await resume.recover_active_job(host, "job-1")
+    await asyncio.gather(*cancels)
+
+    assert order == ["checked", "reset", "cancel"]

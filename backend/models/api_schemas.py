@@ -1229,6 +1229,8 @@ class OrchestrationEventEntry(CamelModel):
 class SnapshotPayload(CamelModel):
     jobs: list[JobResponse]
     pending_approvals: list[DecisionResponse]
+    # Taken before the pending query: a decision requested earlier and absent here is resolved.
+    generated_at: datetime | None = None
 
 
 class SecondarySessionEntryResponse(CamelModel):

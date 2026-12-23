@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 from sqlalchemy import event as sa_event
-from sqlalchemy import update
+from sqlalchemy import text, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from backend.models.db import JobRow
@@ -81,6 +81,45 @@ class TestJobRepository:
         await session.rollback()
         after = await repo.get("job-1")
         assert after is not None and after.state == JobState.canceled
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(("allow_terminal", "claimed"), [(False, False), (True, True)])
+    async def test_start_claim_revives_a_canceled_job_only_when_asked(
+        self, session: AsyncSession, allow_terminal: bool, claimed: bool
+    ) -> None:
+        await ProjectRepository(session).create("proj-1", "Payments", ["/repos/test"])
+        repo = JobRepository(session)
+        await repo.create(make_job(id="job-1", state=JobState.canceled))
+        await session.commit()
+
+        assert await repo.claim_for_start("job-1", allow_terminal=allow_terminal) is claimed
+        await session.commit()
+        after = await repo.get("job-1")
+        assert after is not None
+        assert after.state == (JobState.running if claimed else JobState.canceled)
+
+    @pytest.mark.asyncio
+    async def test_row_update_reads_another_writers_commit_not_the_cached_row(self, session: AsyncSession) -> None:
+        await ProjectRepository(session).create("proj-1", "Payments", ["/repos/test"])
+        repo = JobRepository(session)
+        await repo.create(make_job(id="job-1", state=JobState.review))
+        await session.commit()
+        await repo.update_pr_url("job-1", "https://example.test/pr/1")
+        await session.commit()
+
+        # Cache the row, then let a Core write move the PR forward without updating the cached copy.
+        cached = await session.get(JobRow, "job-1")
+        await session.execute(
+            text("UPDATE jobs SET pr_url = :url, pr_state = 'MERGED' WHERE id = 'job-1'"),
+            {"url": "https://example.test/pr/2"},
+        )
+
+        # The stale copy already reads pr_state=None, so clearing it would flush nothing.
+        await repo.update_pr_url("job-1", "https://example.test/pr/3")
+        await session.commit()
+        row = (await session.execute(text("SELECT pr_url, pr_state FROM jobs WHERE id = 'job-1'"))).one()
+        assert tuple(row) == ("https://example.test/pr/3", None)
+        assert cached is not None
 
     @pytest.mark.asyncio
     async def test_resume_claim_runs_a_job_still_in_an_expected_state(self, session: AsyncSession) -> None:

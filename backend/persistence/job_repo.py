@@ -96,7 +96,10 @@ class JobRepository(BaseRepository):
         concurrent write is overwritten. Callers that must not overwrite one use a
         compare-and-set update instead.
         """
-        result = await self._session.execute(select(JobRow).where(JobRow.id == job_id))
+        # A row cached by an earlier read in this session may predate another writer's commit.
+        result = await self._session.execute(
+            select(JobRow).where(JobRow.id == job_id).execution_options(populate_existing=True)
+        )
         row = result.scalar_one_or_none()
         if row is None:
             raise JobNotFoundError(f"Job {job_id!r} not found — cannot update a deleted or non-existent row")
@@ -732,34 +735,30 @@ class JobRepository(BaseRepository):
         """Persist or clear the Copilot SDK session ID for future resumption."""
         await self._update_row(job_id, sdk_session_id=sdk_session_id)
 
-    async def claim_for_start(self, job_id: str) -> bool:
+    async def claim_for_start(self, job_id: str, *, allow_terminal: bool = True) -> bool:
         """Atomically claim a job for execution using a DB-level compare-and-swap.
 
         Sets state to 'running' only if the current state allows starting.
         Returns True if this call won the race, False if another caller
-        already claimed the job.
+        already claimed the job. ``allow_terminal=False`` refuses a job that
+        reached a terminal state (such as a cancel) after the caller read it.
         """
         from datetime import UTC, datetime
 
         from sqlalchemy import update
 
+        claimable = [
+            JobState.queued,
+            JobState.running,
+            # Active review state allowed for resume
+            JobState.review,
+        ]
+        if allow_terminal:
+            # Terminal states allowed for resume
+            claimable += [JobState.completed, JobState.failed, JobState.canceled]
         stmt = (
             update(JobRow)
-            .where(
-                JobRow.id == job_id,
-                JobRow.state.in_(
-                    [
-                        JobState.queued,
-                        JobState.running,
-                        # Active review state allowed for resume
-                        JobState.review,
-                        # Terminal states allowed for resume
-                        JobState.completed,
-                        JobState.failed,
-                        JobState.canceled,
-                    ]
-                ),
-            )
+            .where(JobRow.id == job_id, JobRow.state.in_(claimable))
             .values(
                 state=JobState.running,
                 updated_at=datetime.now(UTC),

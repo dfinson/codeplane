@@ -175,7 +175,7 @@ async def recover_active_job(
             raise
         return pending_job
 
-    async with host._session_factory() as session:
+    async with host._execution_control.hold(job_id), host._session_factory() as session:
         job_repo = JobRepository(session)
         job = await job_repo.get(job_id)
         if job is None:
@@ -430,7 +430,7 @@ async def resume_job(
     await _await_execution_released(host, job_id)
     normalized_instruction = _normalize_resume_instruction(instruction)
 
-    async with host._session_factory() as session:
+    async with host._execution_control.hold(job_id), host._session_factory() as session:
         job_repo = JobRepository(session)
         job = await job_repo.get(job_id)
         if job is None:

@@ -116,11 +116,11 @@ async def test_concurrent_starts_reserve_before_the_database_await(runtime, sess
     entered, release = asyncio.Event(), asyncio.Event()
     claims = []
 
-    async def delayed(repository, job_id):
+    async def delayed(repository, job_id, **kwargs):
         claims.append(job_id)
         entered.set()
         await release.wait()
-        return await original(repository, job_id)
+        return await original(repository, job_id, **kwargs)
 
     monkeypatch.setattr(JobRepository, "claim_for_start", delayed)
     first = asyncio.create_task(runtime._start_job(job))

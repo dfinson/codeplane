@@ -2632,7 +2632,7 @@ class TestQueueAdvance:
         real_start = runtime._start_job
         claims: list[str] = []
 
-        async def lose_claim(self: JobRepository, job_id: str) -> bool:
+        async def lose_claim(self: JobRepository, job_id: str, **_: Any) -> bool:
             claims.append(job_id)
             return False
 

@@ -324,9 +324,11 @@ class SSEManager:
                 )
                 for j in fetched_jobs
             ]
+            generated_at = datetime.now(UTC)
             snapshot = SnapshotPayload(
                 jobs=job_responses,
                 pending_approvals=await self._fetch_pending_approvals(decision_repo, conn.job_id),
+                generated_at=generated_at,
             )
             self.send_snapshot(conn, snapshot)
 

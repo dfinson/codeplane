@@ -83,6 +83,21 @@ export function handleSnapshot(_state: AppState, payload: Record<string, unknown
   const approvals = rawApprovals.filter(
     (a) => a.kind === "question" || jobMap[a.jobId]?.state === "waiting_for_approval",
   );
+  const cached = { ..._state.approvals };
+  // The snapshot lists every pending decision of the jobs it carries. A cached one it omits
+  // was resolved while offline, possibly too long ago to replay, unless it was requested
+  // after the snapshot was taken. Marking it resolved also stops a replayed request reopening it.
+  const generatedAt = Date.parse((payload.generatedAt as string | undefined) ?? "");
+  if (!Number.isNaN(generatedAt)) {
+    const pendingIds = new Set(((payload.pendingApprovals as ApprovalRequest[]) ?? []).map((a) => a.id));
+    for (const [id, a] of Object.entries(_state.approvals)) {
+      if (a.resolution || !jobMap[a.jobId] || pendingIds.has(id)) continue;
+      const requestedAt = Date.parse(a.requestedAt);
+      if (Number.isNaN(requestedAt) || requestedAt >= generatedAt) continue;
+      delete cached[id];
+      decisionMarks[id] = "resolved";
+    }
+  }
   // Merge snapshot jobs into existing state rather than replacing.
   // A job-scoped SSE connection sends snapshots containing only a single job;
   // replacing state.jobs wholesale would wipe out all other jobs from the store.
@@ -90,7 +105,7 @@ export function handleSnapshot(_state: AppState, payload: Record<string, unknown
   return {
     jobs: mergedJobs,
     decisionMarks,
-    approvals: { ..._state.approvals, ...Object.fromEntries(approvals.map((a) => [a.id, a])) },
+    approvals: { ...cached, ...Object.fromEntries(approvals.map((a) => [a.id, a])) },
   };
 }
 
