@@ -150,7 +150,7 @@ const VIDEO_MIMES = new Set([
 
 const PDF_MIME = "application/pdf";
 
-function isMediaPreviewable(a: Artifact): boolean {
+function isMediaPreviewable(a: Pick<Artifact, "mimeType">): boolean {
   return IMAGE_MIMES.has(a.mimeType) || VIDEO_MIMES.has(a.mimeType) || a.mimeType === PDF_MIME;
 }
 
@@ -160,11 +160,11 @@ function isPreviewable(a: Artifact): boolean {
   return false;
 }
 
-function isMarkdownArtifact(a: Artifact): boolean {
+function isMarkdownArtifact(a: Pick<Artifact, "name" | "mimeType">): boolean {
   return a.mimeType === "text/markdown" || a.name.split(".").pop()?.toLowerCase() === "md";
 }
 
-function isJsonArtifact(a: Artifact): boolean {
+function isJsonArtifact(a: Pick<Artifact, "name" | "mimeType">): boolean {
   return a.mimeType === "application/json" || a.name.split(".").pop()?.toLowerCase() === "json";
 }
 
