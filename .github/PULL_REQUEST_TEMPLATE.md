@@ -4,7 +4,7 @@
 
 ## Why
 
-<!-- Why is this change needed? Link to roadmap phase or spec section if applicable -->
+<!-- Why is this change needed? Link to the issue or roadmap phase if applicable -->
 
 ## How
 

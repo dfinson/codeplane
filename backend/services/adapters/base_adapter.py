@@ -511,7 +511,7 @@ class BaseAgentAdapter(AgentAdapterInterface):
     def set_policy_router(self, router: Any, policy: Any, job_id: str, cwd: str) -> None:
         """Configure the action policy router for a job.
 
-        When set, ``_evaluate_permission`` applies the SPEC §18.2 hard-gate
+        When set, ``_evaluate_permission`` applies the hard-gate
         pre-check and then routes the request through this classifier/router for
         the bound standalone decision.
         """
@@ -596,7 +596,7 @@ class BaseAgentAdapter(AgentAdapterInterface):
         """Evaluate a tool permission request against CodePlane's policy.
 
         Returns ``PermissionDecision.allow`` or ``PermissionDecision.deny``.
-        Paused sessions deny immediately and SPEC §18.2 hard-gated commands are
+        Paused sessions deny immediately and hard-gated commands are
         routed to the operator; every other request is decided by the action
         current execution-bound standalone policy router.
         """
@@ -656,7 +656,7 @@ class BaseAgentAdapter(AgentAdapterInterface):
         shell_cmd: str,
         tool_input: dict[str, Any] | None = None,
     ) -> DecisionResolution:
-        """Route a SPEC §18.2 hard-gated command to the operator."""
+        """Route a hard-gated command to the operator."""
         if self._decision_service is None or job_id is None:
             log.error("hard_gated_command_blocked_no_infra", command=shell_cmd)
             return DecisionResolution.rejected
@@ -665,7 +665,7 @@ class BaseAgentAdapter(AgentAdapterInterface):
         metadata = self._event_metadata(session_id)
         if not self._permission_fence_is_current(session_id, fence):
             return DecisionResolution.rejected
-        description = f"⚠️ Hard-gated command (§18.2) — requires operator approval: {shell_cmd}"
+        description = f"⚠️ Hard-gated command — requires operator approval: {shell_cmd}"
         proposed = json.dumps(tool_input, default=str) if tool_input else shell_cmd
         approval = await self._decision_service.create_request(
             job_id=job_id,

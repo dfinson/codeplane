@@ -1,4 +1,4 @@
-"""Focused tests for remote-origin resolution and probing (SPEC.md CAP-6).
+"""Focused tests for remote-origin resolution and probing.
 
 Covers ``resolve_remote_probe_target`` (reusable vs non-reusable origin
 selection, changed-origin detection, missing-origin failure) and
@@ -220,7 +220,7 @@ class TestProbeRemoteOrigin:
             probe_remote_origin("https://gone.devtunnels.ms", timeout_seconds=5.0)
 
     def test_probe_never_touches_local_process_apis(self) -> None:
-        # CAP-6: external mode must never scan/spawn to discover the origin.
+        # External mode must never scan/spawn to discover the origin.
         # A successful mocked urlopen call proves no other subprocess/psutil
         # code path is exercised in this function.
         class _FakeResponse:

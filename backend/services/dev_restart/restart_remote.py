@@ -2,10 +2,9 @@
 
 Resolves the exact origin the restart helper must probe after replacing a
 running CodePlane process, and performs a single bounded reachability check
-against that exact origin (SPEC.md CAP-6, ARCHITECTURE-SPINE.md AD-8). Never
-scans local processes or spawns a connector to discover an origin — the
-origin is always read directly off a ``LaunchProfile`` — matching CAP-6's
-"external tunnel mode never scans/spawns" requirement.
+against that exact origin. Never scans local processes or spawns a connector
+to discover an origin — the origin is always read directly off a
+``LaunchProfile``, so external tunnel mode never scans or spawns.
 
 Owned by this integration slice (coordinated with integration session
 3fd0b7af-27ee-4346-9098-911b5350a34c). ``backend.services.dev_restart.
@@ -41,7 +40,7 @@ class RemoteProbeTarget:
 
 
 def resolve_remote_probe_target(original: LaunchProfile, replacement: LaunchProfile) -> RemoteProbeTarget:
-    """Resolve the exact origin the helper must probe after a restart (SPEC.md CAP-6).
+    """Resolve the exact origin the helper must probe after a restart.
 
     A reusable origin (``original.tunnel_origin_reusable`` is true — a fixed
     Cloudflare hostname or an explicitly named/already-registered Dev Tunnel)
@@ -54,7 +53,7 @@ def resolve_remote_probe_target(original: LaunchProfile, replacement: LaunchProf
     before the replacement process starts, so the *replacement* profile's
     recorded origin is authoritative, and ``changed`` reports whether it
     actually differs from the original — the signal the helper surfaces to
-    the developer as "reconnect using the new address" (SPEC.md CAP-6).
+    the developer as "reconnect using the new address".
 
     Raises ``RemoteProbeError`` if the profile that should own the origin for
     the resolved mode did not record one.
@@ -81,8 +80,8 @@ def probe_remote_origin(origin: str, timeout_seconds: float) -> None:
     """Perform one bounded reachability check against the exact *origin*.
 
     Never scans local processes or resolves any identity other than the
-    literal *origin* string passed in — CAP-6's "external mode probes the
-    exact hostname without process scans" requirement. Reuses the plain
+    literal *origin* string passed in, so external mode probes the exact
+    hostname without process scans. Reuses the plain
     ``urllib.request`` pattern already used elsewhere in this codebase (see
     ``backend/lifespan.py``'s ``_deferred_cloudflare_access_check`` and
     ``backend/services/dev_restart/restart_helper.py``'s ``_http_request``)
