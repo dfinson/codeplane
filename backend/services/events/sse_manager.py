@@ -325,15 +325,26 @@ class SSEManager:
                 for j in fetched_jobs
             ]
             generated_at = datetime.now(UTC)
+            pending_approvals = await self._fetch_pending_approvals(decision_repo, conn.job_id)
             snapshot = SnapshotPayload(
                 jobs=job_responses,
-                pending_approvals=await self._fetch_pending_approvals(decision_repo, conn.job_id),
+                pending_approvals=pending_approvals,
                 generated_at=generated_at,
             )
             self.send_snapshot(conn, snapshot)
 
             # Filter events to only those within the replay window
             stored_events = [stored for stored in stored_events if stored.event.timestamp.replace(tzinfo=UTC) >= cutoff]
+            if decision_repo is not None:
+                # Every replayed event predates the snapshot, so a request it no longer lists was
+                # resolved, possibly beyond the replay cap. Replaying it would reopen the decision.
+                pending_ids = {approval.id for approval in pending_approvals}
+                stored_events = [
+                    stored
+                    for stored in stored_events
+                    if stored.event.kind != EventKind.approval_requested
+                    or str(stored.event.payload.get("approval_id", "")) in pending_ids
+                ]
 
         # Replay the events
         for stored in stored_events:

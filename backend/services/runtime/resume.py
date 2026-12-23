@@ -180,6 +180,11 @@ async def recover_active_job(
         pending_admission = await admissions.current(job_id) if pending_job is not None and recipe is None else None
         unstarted = pending_admission is not None and await admissions.is_unstarted(pending_admission)
     if unstarted and pending_job is not None and pending_job.state == JobState.running:
+        if instruction != SERVER_RESTART_RECOVERY_INSTRUCTION:
+            # Starting the admitted prompt would silently drop this message, so the caller must retry.
+            raise StateConflictError(
+                "The job is about to start its pending prompt; send the message again once it is running"
+            )
         recovery_marker = object()
         host._recoveries[job_id] = recovery_marker
         try:

@@ -1120,6 +1120,30 @@ describe("snapshot SSE event", () => {
     });
     expect(useStore.getState().approvals.stale).toBeUndefined();
   });
+
+  it("keeps counting decisions requested after the snapshot toward the job banner", () => {
+    useStore.setState({
+      approvals: {
+        newer: {
+          id: "newer",
+          jobId: "job-1",
+          description: "Keep the legacy endpoint?",
+          proposedAction: null,
+          requestedAt: "2025-01-01T00:10:00Z",
+          resolvedAt: null,
+          resolution: null,
+          requiresExplicitApproval: true,
+          kind: "question",
+        } as ApprovalRequest,
+      },
+    });
+    useStore.getState().dispatchSSEEvent("snapshot", {
+      jobs: [{ ...makeJob({ id: "job-1", state: "running" }) }],
+      pendingApprovals: [],
+      generatedAt: "2025-01-01T00:05:00Z",
+    });
+    expect(useStore.getState().jobs["job-1"]?.openDecisionCount).toBe(1);
+  });
 });
 
 describe("open decision count", () => {

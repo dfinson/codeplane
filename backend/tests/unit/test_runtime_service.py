@@ -1581,6 +1581,139 @@ class TestJobLifecycle:
         await runtime.resume_job(job.id, "again", lift_operator_pause=True)
         assert await self._operator_paused_at(session_factory, job.id) is None
 
+    async def test_failed_explicit_resume_keeps_the_operator_pause(
+        self,
+        runtime: RuntimeService,
+        session_factory: async_sessionmaker[AsyncSession],
+        config: CPLConfig,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        import backend.services.runtime.service as service_module
+
+        job = _make_job(repo=config.repos[0], state=JobState.running)
+        await _create_db_job(session_factory, job)
+        await runtime.pause_job(job.id)
+        monkeypatch.setattr(service_module, "_resume_job_impl", AsyncMock(side_effect=StateConflictError("refused")))
+
+        with pytest.raises(StateConflictError):
+            await runtime.resume_job(job.id, "again", lift_operator_pause=True)
+        assert await self._operator_paused_at(session_factory, job.id) is not None
+
+    async def test_failed_orphan_resume_keeps_the_operator_pause(
+        self,
+        runtime: RuntimeService,
+        session_factory: async_sessionmaker[AsyncSession],
+        config: CPLConfig,
+    ) -> None:
+        job = _make_job(repo=config.repos[0], state=JobState.running)
+        await _create_db_job(session_factory, job)
+        await runtime.pause_job(job.id)
+        runtime._resume_orphaned = AsyncMock(side_effect=StateConflictError("refused"))  # type: ignore[method-assign]
+
+        with pytest.raises(StateConflictError):
+            await runtime.send_message(job.id, "carry on")
+        assert await self._operator_paused_at(session_factory, job.id) is not None
+
+    async def test_message_to_a_session_still_starting_is_refused(
+        self,
+        runtime: RuntimeService,
+        session_factory: async_sessionmaker[AsyncSession],
+        config: CPLConfig,
+    ) -> None:
+        job = _make_job(repo=config.repos[0], state=JobState.running)
+        await _create_db_job(session_factory, job)
+        live = MagicMock()
+        live.session_id = None
+        live.send_message = AsyncMock()
+        runtime._agent_sessions[job.id] = live
+
+        with pytest.raises(StateConflictError, match="still starting"):
+            await runtime.send_message(job.id, "hello")
+        live.send_message.assert_not_called()
+
+    async def test_attempt_admission_refuses_a_paused_job(
+        self,
+        runtime: RuntimeService,
+        session_factory: async_sessionmaker[AsyncSession],
+        config: CPLConfig,
+    ) -> None:
+        from backend.services.runtime.attempt_bindings import AttemptBindingConflictError
+
+        job = _make_job(repo=config.repos[0], state=JobState.running)
+        await _create_db_job(session_factory, job)
+        await runtime.pause_job(job.id)
+
+        with pytest.raises(AttemptBindingConflictError, match="paused"):
+            await runtime._require_attempt_job(job.id, "attempt-1")
+
+    @pytest.mark.parametrize(
+        ("resolution", "recommendation", "notes", "expected"),
+        [
+            ("approved", "Keep it", None, "Go with your recommendation: Keep it"),
+            ("approved", None, None, "Approved as proposed."),
+            ("rejected", "Keep it", None, "Do not proceed with your recommendation."),
+            ("rejected", None, "Use v2", "Use v2"),
+            ("rejected", None, None, "The operator declined to answer."),
+        ],
+    )
+    async def test_question_answer_states_the_verdict(
+        self,
+        runtime: RuntimeService,
+        session_factory: async_sessionmaker[AsyncSession],
+        config: CPLConfig,
+        resolution: str,
+        recommendation: str | None,
+        notes: str | None,
+        expected: str,
+    ) -> None:
+        from backend.models.domain import Decision, DecisionKind, DecisionResolution
+
+        job = _make_job(repo=config.repos[0], state=JobState.running)
+        await _create_db_job(session_factory, job)
+        runtime.send_operator_message = AsyncMock(return_value=True)  # type: ignore[method-assign]
+        decision = Decision(
+            id="q-1",
+            job_id=job.id,
+            description="Keep the legacy endpoint?",
+            proposed_action=None,
+            requested_at=datetime.now(UTC),
+            kind=DecisionKind.question,
+            recommendation=recommendation,
+            resolution=DecisionResolution(resolution),
+            notes=notes,
+        )
+
+        assert await runtime.deliver_question_answer(decision) is None
+        sent = runtime.send_operator_message.await_args.args[1]
+        assert expected in sent
+        if expected != "Go with your recommendation: Keep it":
+            assert "Go with your recommendation" not in sent
+
+    async def test_question_answer_does_not_revive_a_finished_session(
+        self,
+        runtime: RuntimeService,
+        session_factory: async_sessionmaker[AsyncSession],
+        config: CPLConfig,
+    ) -> None:
+        from backend.models.domain import Decision, DecisionKind, DecisionResolution
+
+        job = _make_job(repo=config.repos[0], state=JobState.canceled)
+        await _create_db_job(session_factory, job)
+        runtime.send_operator_message = AsyncMock(return_value=True)  # type: ignore[method-assign]
+        decision = Decision(
+            id="q-1",
+            job_id=job.id,
+            description="Keep the legacy endpoint?",
+            proposed_action=None,
+            requested_at=datetime.now(UTC),
+            kind=DecisionKind.question,
+            resolution=DecisionResolution.approved,
+        )
+
+        message = await runtime.deliver_question_answer(decision)
+        assert message is not None and "no longer running" in message
+        runtime.send_operator_message.assert_not_called()
+
 
 class TestResumeFallback:
     async def test_conflict_resume_auto_merges_back_after_agent_success(
@@ -3175,6 +3308,27 @@ class TestQueueAdvance:
         assert sorted(attempts) == ["job-a", "job-b"]
         assert checks == attempts
         assert runtime._queued_override_prompts == {"job-a": "continue", "job-b": "continue"}
+
+    async def test_dequeue_fails_a_queued_job_whose_integration_is_disabled(
+        self,
+        runtime: RuntimeService,
+        session_factory: async_sessionmaker[AsyncSession],
+        config: CPLConfig,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        from backend.persistence.job_repo import JobRepository
+
+        await _create_db_job(session_factory, _make_job(job_id="job-a", repo=config.repos[0]))
+        monkeypatch.setattr(
+            runtime, "_start_job", AsyncMock(side_effect=IntegrationDisabledError("copilot is disabled"))
+        )
+
+        await runtime._dequeue_next()
+
+        async with session_factory() as session:
+            row = await JobRepository(session).get("job-a")
+        assert row is not None
+        assert row.state == JobState.failed
 
     async def test_fail_job_retries_after_a_database_lock(
         self,

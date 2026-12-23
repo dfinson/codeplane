@@ -677,3 +677,52 @@ class TestSSEManager:
         assert snapshot_data["pendingApprovals"][0]["proposedAction"] == "rm file.txt"
         assert now <= datetime.fromisoformat(snapshot_data["generatedAt"]) <= replayed_by
         decision_repo.list_pending.assert_called_once_with(job_id="job-1")
+
+    @pytest.mark.asyncio
+    async def test_replay_after_snapshot_drops_requests_it_no_longer_lists(self) -> None:
+        """A request resolved beyond the replay cap must not reopen through the replay."""
+        from backend.models.domain import Decision
+
+        mgr = SSEManager()
+        conn = SSEConnection(job_id="job-1")
+        mgr.register(conn)
+
+        now = datetime.now(UTC)
+        requests = [
+            new_event(
+                event_id=f"req-{approval_id}",
+                session_id="job-1",
+                timestamp=now,
+                kind=EventKind.approval_requested,
+                payload={"approval_id": approval_id, "description": "Delete file?"},
+            )
+            for approval_id in ("apr-open", "apr-resolved")
+        ]
+        logs = [
+            new_event(
+                event_id=f"evt-{i}",
+                session_id="job-1",
+                timestamp=now,
+                kind=EventKind.log_line_emitted,
+                payload={"seq": i},
+            )
+            for i in range(MAX_REPLAY_EVENTS)
+        ]
+
+        event_repo = AsyncMock()
+        event_repo.list_after.return_value = _stored(requests + logs)
+        event_repo.list_latest_progress_previews.return_value = {}
+        job_repo = AsyncMock()
+        job_repo.get.return_value = _make_job_domain("job-1")
+        decision_repo = AsyncMock()
+        decision_repo.list_pending.return_value = [
+            Decision(id="apr-open", job_id="job-1", description="Delete file?", proposed_action=None, requested_at=now),
+        ]
+
+        await mgr.replay_events(conn, event_repo, job_repo, last_event_id=0, decision_repo=decision_repo)
+
+        frames = _frames(conn)
+        assert "event: snapshot" in frames[0]
+        replayed = "".join(frames[1:])
+        assert "apr-open" in replayed
+        assert "apr-resolved" not in replayed

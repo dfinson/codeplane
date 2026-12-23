@@ -846,18 +846,20 @@ class RuntimeService:
         starting_task = asyncio.current_task()
         if starting_task is not None:
             self._starting_tasks[job.id] = starting_task
-        async with self._execution_control.hold(job.id):
-            # A pause or gate set while the job was queued or between sessions must still bind the new session.
-            agent_session.tools_paused = await self._holds_tools(job.id)
-            self._agent_sessions[job.id] = agent_session
-
-        # The DB CAS already set the state to running; publish the event
-        # if the domain object's state hasn't caught up yet.
-        if job.state != JobState.running:
-            await self._publish_state_event(job.id, job.state, JobState.running)
 
         restored_handoff: PendingHandoff | None = None
         try:
+            # Inside the try so a failed hold lookup reverts the claim instead of stranding a running job.
+            async with self._execution_control.hold(job.id):
+                # A pause or gate set while the job was queued or between sessions must still bind the new session.
+                agent_session.tools_paused = await self._holds_tools(job.id)
+                self._agent_sessions[job.id] = agent_session
+
+            # The DB CAS already set the state to running; publish the event
+            # if the domain object's state hasn't caught up yet.
+            if job.state != JobState.running:
+                await self._publish_state_event(job.id, job.state, JobState.running)
+
             if recipe_run is not None and (not job.worktree_path or not Path(job.worktree_path).is_dir()):
                 raise StateConflictError("Recipe execution requires the Job's existing prepared worktree.")
             session_config = build_session_config(
@@ -2479,6 +2481,8 @@ class RuntimeService:
             raise AttemptBindingConflictError("Attempt admission requires a live running Job")
         if self._active_gates.get(job_id) or job_id in self._waiting_for_approval:
             raise AttemptBindingConflictError("Job execution is gated")
+        if job.operator_paused_at is not None:
+            raise AttemptBindingConflictError("Job is paused by the operator")
         if self._decision_service is not None and await self._decision_service.has_blocking_approvals(
             job_id,
             attempt_id=attempt_id,
@@ -3147,27 +3151,44 @@ class RuntimeService:
         except Exception as exc:
             log.warning("question_answer_job_lookup_failed", decision_id=decision.id, exc_info=True)
             return f"Answer recorded, but it could not be delivered to the session: {exc}"
-        if job is None or job.state == JobState.canceled:
+        # An answer is not a reason to restart a finished session; only a live session or one still in review hears it.
+        if job is None or (job.state in TERMINAL_STATES and decision.job_id not in self._agent_sessions):
             log.info("question_answer_not_delivered", decision_id=decision.id, job_id=decision.job_id)
             return "Answer recorded, but the session is no longer running, so the agent will not see it."
         question = decision.question or decision.description
+        verdict: str | None
         if decision.resolution == DecisionResolution.approved:
             verdict = (
                 f"Go with your recommendation: {decision.recommendation}"
                 if decision.recommendation
                 else "Approved as proposed."
             )
-        else:
+        elif decision.recommendation:
             verdict = "Do not proceed with your recommendation."
-        parts = [f'Operator answer to your question "{question}":', verdict]
+        else:
+            verdict = None
+        parts = [f'Operator answer to your question "{question}":']
+        if verdict is not None:
+            parts.append(verdict)
         if decision.notes:
-            parts.append(f"Notes: {decision.notes}")
+            parts.append(f"Notes: {decision.notes}" if verdict is not None else decision.notes)
+        elif verdict is None:
+            parts.append("The operator declined to answer.")
         try:
             # An answer is information, not permission: a pause or sidecar hold stays in place.
             # Cancellation can land after the check above, so the resume claim re-checks it.
             delivered = await self.send_operator_message(
                 decision.job_id, "\n".join(parts), resume_tools=False, resume_canceled=False
             )
+        except asyncio.CancelledError:
+            # An operator cancel that lands while the answer restarts the session cancels this task too.
+            if not self._is_operator_cancel(decision.job_id):
+                raise
+            task = asyncio.current_task()
+            if task is not None:
+                task.uncancel()
+            log.info("question_answer_canceled", decision_id=decision.id, job_id=decision.job_id)
+            return "Answer recorded, but the session was canceled before the agent could see it."
         except Exception as exc:
             log.warning(
                 "question_answer_delivery_failed", decision_id=decision.id, job_id=decision.job_id, exc_info=True
@@ -3434,6 +3455,7 @@ class RuntimeService:
                 return await self.send_operator_message(
                     job_id, message, resume_tools=resume_tools, resume_canceled=resume_canceled
                 )
+            was_paused = False
             if not resume_tools:
                 # A resumed session would start without the hold, so refuse until it is resolved.
                 async with self._execution_control.hold(job_id):
@@ -3444,12 +3466,24 @@ class RuntimeService:
                     )
             else:
                 async with self._execution_control.hold(job_id):
+                    was_paused = await self._holds_tools(job_id)
                     await self._set_operator_paused(job_id, paused=False)
-            return await self._resume_orphaned(job_id, message, resume_canceled=resume_canceled)
-        if resume_tools:
-            # Lift any tool block from a previous pause before sending. Under the hold so a
-            # concurrent pause cannot leave the persisted and live pause states disagreeing.
-            async with self._execution_control.hold(job_id):
+            try:
+                return await self._resume_orphaned(job_id, message, resume_canceled=resume_canceled)
+            except BaseException:
+                if was_paused:
+                    # A refused resume must not quietly drop the operator's pause.
+                    await self._set_operator_paused(job_id, paused=True)
+                raise
+        async with self._execution_control.hold(job_id):
+            if self._agent_sessions.get(job_id) is not agent_session:
+                raise StateConflictError("The session was replaced while the message was sent; send it again")
+            if agent_session.session_id is None:
+                # The SDK session is still being created and would drop the message silently.
+                raise StateConflictError("The session is still starting; send the message again once it is running")
+            if resume_tools:
+                # Lift any tool block from a previous pause before sending. Under the hold so a
+                # concurrent pause cannot leave the persisted and live pause states disagreeing.
                 await self._set_operator_paused(job_id, paused=False)
                 agent_session.resume_tools()
         now = datetime.now(UTC)
@@ -3766,12 +3800,16 @@ class RuntimeService:
         """
         if verdict in ("approve", "pass", "ok"):
             # Resume if previously gated.
-            self._active_gates.get(job_id, {}).pop(sidecar_name, None)
+            gates = self._active_gates.get(job_id, {})
+            gates.pop(sidecar_name, None)
+            if not gates:
+                self._active_gates.pop(job_id, None)
+                # No sidecar holds the job any more, even if an operator pause keeps the tools blocked.
+                if self._sidecar_dispatcher is not None:
+                    self._sidecar_dispatcher.set_gated(job_id, gated=False)
             agent_session = self._agent_sessions.get(job_id)
             if agent_session is not None and not await self._holds_tools(job_id):
                 agent_session.resume_tools()
-                if self._sidecar_dispatcher is not None:
-                    self._sidecar_dispatcher.set_gated(job_id, gated=False)
             log.info("sidecar_gate_resumed", job_id=job_id, sidecar=sidecar_name)
             return
 
@@ -3879,6 +3917,14 @@ class RuntimeService:
                     )
                 except StartDeclinedError:
                     log.info("dequeue_start_declined", job_id=job.id)
+                except IntegrationDisabledError as exc:
+                    # Retrying can never succeed while the provider is disabled, so a still-queued job fails visibly.
+                    log.warning("dequeue_integration_disabled", job_id=job.id, error=str(exc))
+                    try:
+                        if await self._is_queued(job.id):
+                            await self._fail_job(job.id, str(exc))
+                    except Exception:
+                        log.error("dequeue_integration_fail_failed", job_id=job.id, exc_info=True)
                 except Exception:
                     if self._shutting_down:
                         return
@@ -4034,14 +4080,23 @@ class RuntimeService:
         from backend.persistence.recipe_run_repo import RecipeRunRepository
         from backend.services.recipe.continuation import resume_recipe_job
 
-        if lift_operator_pause:
-            await self._set_operator_paused(job_id, paused=False)
         async with self._session_factory() as session:
             run = await RecipeRunRepository(session).get_for_job(job_id)
-        if run is not None:
-            job, _ = await resume_recipe_job(self, job_id, instruction, expected_run_id=run.id)
-            return job
-        return await _resume_job_impl(self, job_id, instruction)
+        was_paused = False
+        if lift_operator_pause:
+            job = await self._get_job(job_id)
+            was_paused = job is not None and job.operator_paused_at is not None
+            await self._set_operator_paused(job_id, paused=False)
+        try:
+            if run is not None:
+                job, _ = await resume_recipe_job(self, job_id, instruction, expected_run_id=run.id)
+                return job
+            return await _resume_job_impl(self, job_id, instruction)
+        except BaseException:
+            if was_paused:
+                # A refused or failed resume must not quietly drop the operator's pause.
+                await self._set_operator_paused(job_id, paused=True)
+            raise
 
     async def resume_recipe_run(
         self,
@@ -4055,16 +4110,24 @@ class RuntimeService:
     ) -> tuple[Job, RecipeRunResponse]:
         from backend.services.recipe.continuation import resume_recipe_job
 
+        was_paused = False
         if lift_operator_pause:
+            job = await self._get_job(job_id)
+            was_paused = job is not None and job.operator_paused_at is not None
             await self._set_operator_paused(job_id, paused=False)
-        return await resume_recipe_job(
-            self,
-            job_id,
-            instruction,
-            expected_run_id=expected_run_id,
-            start_request_key=start_request_key,
-            selection=selection,
-        )
+        try:
+            return await resume_recipe_job(
+                self,
+                job_id,
+                instruction,
+                expected_run_id=expected_run_id,
+                start_request_key=start_request_key,
+                selection=selection,
+            )
+        except BaseException:
+            if was_paused:
+                await self._set_operator_paused(job_id, paused=True)
+            raise
 
     async def _cleanup_job_worktree(self, job: Job) -> None:
         """Remove the secondary worktree for a finished job (failed/canceled).

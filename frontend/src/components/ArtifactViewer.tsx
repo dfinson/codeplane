@@ -151,6 +151,18 @@ const VIDEO_MIMES = new Set([
 
 const PDF_MIME = "application/pdf";
 
+// Mirrors the server's INLINE_MEDIA_TYPES: other types download instead of opening in a tab.
+const INLINE_TAB_MIMES = new Set([
+  PDF_MIME,
+  "image/png",
+  "image/jpeg",
+  "image/gif",
+  "image/webp",
+  "image/avif",
+  "image/bmp",
+  ...VIDEO_MIMES,
+]);
+
 function isMediaPreviewable(a: Pick<Artifact, "mimeType">): boolean {
   return IMAGE_MIMES.has(a.mimeType) || VIDEO_MIMES.has(a.mimeType) || a.mimeType === PDF_MIME;
 }
@@ -479,6 +491,7 @@ export function ArtifactPreviewDialog({
   onOpenChange: (open: boolean) => void;
 }) {
   const isHtml = artifact != null && isHtmlArtifact(artifact);
+  const opensInTab = artifact != null && (isHtml || INLINE_TAB_MIMES.has(artifact.mimeType));
   // Callers open this dialog from state, not a Radix trigger, so remember the
   // opener and hand focus back to it on close.
   const openerRef = useRef<HTMLElement | null>(null);
@@ -504,7 +517,7 @@ export function ArtifactPreviewDialog({
           <>
             <DialogHeader className="flex-row items-center gap-2 pr-14 py-3">
               <DialogTitle className="truncate text-sm">{artifact.name}</DialogTitle>
-              {isHtml && (
+              {opensInTab && (
                 <a
                   href={inlineArtifactUrl(artifact.id)}
                   target="_blank"
@@ -520,7 +533,7 @@ export function ArtifactPreviewDialog({
                 target="_blank"
                 rel="noopener noreferrer"
                 aria-label={`Download ${artifact.name}`}
-                className={`${isHtml ? "" : "ml-auto "}inline-flex items-center justify-center w-8 h-8 shrink-0 text-muted-foreground hover:text-foreground transition-colors`}
+                className={`${opensInTab ? "" : "ml-auto "}inline-flex items-center justify-center w-8 h-8 shrink-0 text-muted-foreground hover:text-foreground transition-colors`}
               >
                 <Download size={14} aria-hidden="true" />
               </a>
