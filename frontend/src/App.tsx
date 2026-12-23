@@ -1,27 +1,29 @@
-import { Component, type ReactNode, Suspense, useEffect, useState } from "react";
+import { Component, type ReactNode, Suspense, useCallback, useEffect, useState } from "react";
 import { useHotkeys } from "react-hotkeys-hook";
 import { Routes, Route, Navigate, Link, useNavigate, useLocation, useParams } from "react-router-dom";
-import { Search, ExternalLink } from "lucide-react";
+import { Search, ExternalLink, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { modKey } from "./lib/utils";
 import { CommandPalette } from "./components/CommandPalette";
 import { NavMenuSlideout } from "./components/NavMenuSlideout";
 import { useSSE } from "./hooks/useSSE";
 import { useStore } from "./store";
-import { fetchProjects } from "./api/client";
+import { ScopeNav } from "./components/ScopeNav";
+import { JobInspector } from "./components/JobInspector";
+import { ProjectScopeGate } from "./components/ProjectScopeGate";
+import { newJobPath, scopedPath, useScope } from "./hooks/useScope";
+import { useShellIndicators } from "./hooks/useShellIndicators";
 import { ConnectionStatusIndicator } from "./components/ConnectionStatusIndicator";
 import { Spinner } from "./components/ui/spinner";
+import { Tooltip } from "./components/ui/tooltip";
 import { lazyRetry } from "./lib/lazyRetry";
 
-const DashboardScreen = lazyRetry(() =>
-  import("./components/DashboardScreen").then((module) => ({ default: module.DashboardScreen })),
-);
 const JobDetailScreen = lazyRetry(() =>
   import("./components/JobDetailScreen").then((module) => ({ default: module.JobDetailScreen })),
 );
 const JobCreationScreen = lazyRetry(() =>
   import("./components/JobCreationScreen").then((module) => ({ default: module.JobCreationScreen })),
 );
-const RecipeDefinitionEditor = lazyRetry(() =>
+const WorkflowEditor = lazyRetry(() =>
   import("./components/RecipeDefinitionEditor").then((module) => ({ default: module.RecipeDefinitionEditor })),
 );
 const SettingsScreen = lazyRetry(() =>
@@ -33,26 +35,23 @@ const HistoryScreen = lazyRetry(() =>
 const AnalyticsScreen = lazyRetry(() =>
   import("./components/AnalyticsScreen").then((module) => ({ default: module.AnalyticsScreen })),
 );
-const RepoLayout = lazyRetry(() =>
-  import("./components/RepoLayout").then((module) => ({ default: module.RepoLayout })),
-);
-const RepoOverview = lazyRetry(() =>
-  import("./components/RepoOverview").then((module) => ({ default: module.RepoOverview })),
-);
-const RepoJobs = lazyRetry(() =>
-  import("./components/RepoJobs").then((module) => ({ default: module.RepoJobs })),
-);
-const RepoBoard = lazyRetry(() =>
-  import("./components/RepoBoard").then((module) => ({ default: module.RepoBoard })),
-);
-const RepoCost = lazyRetry(() =>
-  import("./components/RepoCost").then((module) => ({ default: module.RepoCost })),
-);
 const RepoSettings = lazyRetry(() =>
   import("./components/RepoSettings").then((module) => ({ default: module.RepoSettings })),
 );
-const ProjectChats = lazyRetry(() =>
-  import("./components/ProjectChats").then((module) => ({ default: module.ProjectChats })),
+const ProjectsOverview = lazyRetry(() =>
+  import("./components/ProjectsOverview").then((module) => ({ default: module.ProjectsOverview })),
+);
+const InboxScreen = lazyRetry(() =>
+  import("./components/InboxScreen").then((module) => ({ default: module.InboxScreen })),
+);
+const AgentsScreen = lazyRetry(() =>
+  import("./components/AgentsScreen").then((module) => ({ default: module.AgentsScreen })),
+);
+const ProfilesScreen = lazyRetry(() =>
+  import("./components/ProfilesScreen").then((module) => ({ default: module.ProfilesScreen })),
+);
+const ScopedBoard = lazyRetry(() =>
+  import("./components/ScopedBoard").then((module) => ({ default: module.ScopedBoard })),
 );
 /* SharedJobView disabled — read-only view not useful yet
 const SharedJobView = lazyRetry(() =>
@@ -123,34 +122,28 @@ function NotFoundScreen() {
   );
 }
 
-/**
- * Resolves a legacy `/projects/:repoPath[/...]` URL (repo-path-as-routing-key,
- * pre project-id routing) to its canonical `/projects/id/:projectId[/...]` URL.
- * Old bookmarks/shared links must still work — this looks up the owning
- * Project by repo membership and redirects, rather than 404ing outright.
- * `repoScoped` routes (cost/jobs) carry the repo path forward as a
- * nested segment since those screens stay repo-keyed by spec.
- */
-function LegacyRepoRedirect({ suffix, repoScoped }: { suffix: string; repoScoped?: boolean }) {
-  const { repoPath } = useParams<{ repoPath: string }>();
-  const decoded = repoPath ?? "";
-  const [target, setTarget] = useState<string | null | undefined>(undefined);
+/** A project's root URL opens its board, keeping the caller's query string. */
+function ProjectRootRedirect() {
+  const { projectId } = useParams<{ projectId: string }>();
+  const { search } = useLocation();
+  return <Navigate to={`/projects/id/${encodeURIComponent(projectId ?? "")}/board${search}`} replace />;
+}
 
-  useEffect(() => {
-    let ignore = false;
-    if (!decoded) { setTarget(null); return; }
-    fetchProjects().then((res) => {
-      if (ignore) return;
-      const project = res.items.find((p) => p.repoPaths.includes(decoded));
-      if (!project) { setTarget(null); return; }
-      const base = `/projects/id/${encodeURIComponent(project.id)}`;
-      setTarget(repoScoped ? `${base}/repos/${encodeURIComponent(decoded)}${suffix}` : `${base}${suffix}`);
-    }).catch(() => { if (!ignore) setTarget(null); });
-    return () => { ignore = true; };
-  }, [decoded, suffix, repoScoped]);
+const SIDEBAR_KEY = "codeplane.sidebarCollapsed";
 
-  if (target === undefined) return <RouteFallback />;
-  return <Navigate to={target ?? "/projects"} replace />;
+function useSidebarCollapsed(): [boolean, () => void] {
+  const [collapsed, setCollapsed] = useState(() => {
+    const stored = typeof window !== "undefined" ? window.localStorage.getItem(SIDEBAR_KEY) : null;
+    if (stored != null) return stored === "1";
+    return typeof window !== "undefined" && !window.matchMedia?.("(min-width: 1024px)").matches;
+  });
+  const toggle = useCallback(() => {
+    setCollapsed((v) => {
+      window.localStorage.setItem(SIDEBAR_KEY, v ? "0" : "1");
+      return !v;
+    });
+  }, []);
+  return [collapsed, toggle];
 }
 
 /* ------------------------------------------------------------------ */
@@ -161,12 +154,15 @@ export function App() {
   useSSE();
   const navigate = useNavigate();
   const location = useLocation();
+  const scope = useScope();
   const isJobDetail = /^\/jobs\/[^/]+$/.test(location.pathname) && location.pathname !== "/jobs/new";
   const jobId = isJobDetail ? location.pathname.split("/")[2] : null;
   const jobTitle = useStore((s) => jobId ? s.jobs[jobId]?.title : null);
   const toggleTerminalDrawer = useStore((s) => s.toggleTerminalDrawer);
   const terminalDrawerOpen = useStore((s) => s.terminalDrawerOpen);
   const initSdksAndModels = useStore((s) => s.initSdksAndModels);
+  const [sidebarCollapsed, toggleSidebar] = useSidebarCollapsed();
+  const { inboxCounts, coordinatorProjects } = useShellIndicators();
 
   useEffect(() => {
     initSdksAndModels();
@@ -192,11 +188,14 @@ export function App() {
     { enableOnFormTags: true, preventDefault: true, useKey: true },
     [terminalDrawerOpen, toggleTerminalDrawer],
   );
-  useHotkeys("alt+j", () => navigate("/"), { preventDefault: true });
-  useHotkeys("alt+n", () => navigate("/jobs/new"), { preventDefault: true });
-  useHotkeys("alt+a", () => navigate("/analytics"), { preventDefault: true });
+  // View hotkeys stay in the current scope, so Alt+I inside a project opens that project's inbox.
+  useHotkeys("alt+j", () => navigate(scopedPath(scope.projectId, "board")), { preventDefault: true }, [scope.projectId]);
+  useHotkeys("alt+i", () => navigate(scopedPath(scope.projectId, "inbox")), { preventDefault: true }, [scope.projectId]);
+  useHotkeys("alt+g", () => navigate(scopedPath(scope.projectId, "agents")), { preventDefault: true }, [scope.projectId]);
+  useHotkeys("alt+a", () => navigate(scopedPath(scope.projectId, "analytics")), { preventDefault: true }, [scope.projectId]);
+  useHotkeys("alt+h", () => navigate(scopedPath(scope.projectId, "history")), { preventDefault: true }, [scope.projectId]);
+  useHotkeys("alt+n", () => navigate(newJobPath(scope)), { preventDefault: true }, [scope]);
   useHotkeys("alt+r", () => navigate("/projects"), { preventDefault: true });
-  useHotkeys("alt+h", () => navigate("/history"), { preventDefault: true });
   useHotkeys("ctrl+comma,meta+comma", () => navigate("/settings"), {
     enableOnFormTags: true,
     preventDefault: true,
@@ -205,17 +204,36 @@ export function App() {
   return (
     <div className="flex flex-col h-[100dvh] overflow-x-hidden">
       <header className={`flex items-center justify-between px-4 h-12 shrink-0 border-b border-border bg-card ${isJobDetail ? "hidden" : ""}`}>
-        <Link to="/" className="no-underline flex items-center gap-3.5 hover:opacity-80 transition-opacity">
-          <img src="/mark.png" alt="" className="h-8 w-8 object-contain brightness-110 drop-shadow-[0_0_3px_rgba(255,255,255,0.08)]" />
-          <span className="font-semibold text-white/95 tracking-tight leading-none">
-            CodePlane
-          </span>
-        </Link>
+        <div className="flex items-center gap-2 min-w-0">
+          <Tooltip content={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"} side="bottom">
+            <button
+              type="button"
+              onClick={toggleSidebar}
+              aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+              aria-expanded={!sidebarCollapsed}
+              className="hidden md:flex rounded-md p-1.5 text-muted-foreground hover:text-foreground hover:bg-accent transition-colors"
+            >
+              {sidebarCollapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
+            </button>
+          </Tooltip>
+          <Link to="/" aria-label="CodePlane home" className="no-underline flex shrink-0 items-center gap-3.5 hover:opacity-80 transition-opacity">
+            <img src="/mark.png" alt="" className="h-8 w-8 object-contain brightness-110 drop-shadow-[0_0_3px_rgba(255,255,255,0.08)]" />
+            {/* On a phone the project name takes the wordmark's place. */}
+            <span className={`font-semibold text-white/95 tracking-tight leading-none ${scope.projectId ? "hidden md:inline" : ""}`}>
+              CodePlane
+            </span>
+          </Link>
+          {scope.projectId && (
+            <span className="md:hidden min-w-0 truncate text-sm font-medium text-foreground/90" title={scope.project?.name}>
+              {scope.project?.name ?? "Project"}
+            </span>
+          )}
+        </div>
 
         {isJobDetail && jobTitle ? (
           <div className="hidden md:flex items-center gap-2 flex-1 min-w-0 mx-4">
             <span className="text-muted-foreground/60">/</span>
-            <span className="text-sm font-medium text-foreground/90 truncate max-w-[20rem]">{jobTitle}</span>
+            <span className="text-sm font-medium text-foreground/90 truncate max-w-[20rem]" title={jobTitle}>{jobTitle}</span>
           </div>
         ) : (
           <button
@@ -242,53 +260,63 @@ export function App() {
             <ExternalLink size={13} />
           </a>
           <ConnectionStatusIndicator />
-          <NavMenuSlideout />
+          <NavMenuSlideout inboxCounts={inboxCounts} coordinatorProjects={coordinatorProjects} />
         </div>
       </header>
 
-      <main className={`flex-1 ${isJobDetail ? "p-0 md:px-0 md:py-0 overflow-y-auto md:overflow-hidden md:flex md:flex-col" : "p-3 sm:p-4 md:p-6 overflow-y-auto"} ${terminalDrawerOpen ? "min-h-0" : ""}`}>
-        <ErrorBoundary>
-          <Suspense fallback={<RouteFallback />}>
-            <Routes>
-              <Route path="/" element={<DashboardScreen />} />
-              <Route path="/jobs/new" element={<JobCreationScreen />} />
-              <Route path="/recipes/:definitionId?" element={<RecipeDefinitionEditor />} />
-              <Route path="/jobs/:jobId" element={<JobDetailScreen />} />
-              <Route path="/history" element={<HistoryScreen />} />
-              <Route path="/analytics" element={<AnalyticsScreen />} />
-              <Route path="/chats" element={<ProjectChats />} />
-              <Route path="/chats/:chatId" element={<ProjectChats />} />
-              <Route path="/projects" element={<RepoLayout />}>
-                <Route index element={<RepoOverview />} />
-                <Route path="id/:projectId" element={<RepoOverview />} />
-                <Route path="id/:projectId/board" element={<RepoBoard />} />
-                <Route path="id/:projectId/board/task/:taskLinkId" element={<RepoBoard />} />
-                <Route path="id/:projectId/chats" element={<ProjectChats />} />
-                <Route path="id/:projectId/chats/:chatId" element={<ProjectChats />} />
-                <Route path="id/:projectId/settings" element={<RepoSettings />} />
-                <Route path="id/:projectId/repos/:repoPath/jobs" element={<RepoJobs />} />
-                <Route path="id/:projectId/repos/:repoPath/cost" element={<RepoCost />} />
-                <Route path="id/:projectId/repos/:repoPath/settings" element={<RepoSettings />} />
-                {/* Legacy repo-path-keyed URLs (pre project-id routing). Not stable/shareable
-                    across a Project's member-repo edits, but old bookmarks/links must still
-                    resolve — redirect to the canonical project-id URL instead of 404ing. */}
-                <Route path=":repoPath" element={<LegacyRepoRedirect suffix="" />} />
-                <Route path=":repoPath/board" element={<LegacyRepoRedirect suffix="/board" />} />
-                <Route path=":repoPath/chats" element={<LegacyRepoRedirect suffix="/chats" />} />
-                <Route path=":repoPath/settings" element={<LegacyRepoRedirect suffix="/settings" />} />
-                <Route path=":repoPath/jobs" element={<LegacyRepoRedirect suffix="/jobs" repoScoped />} />
-                <Route path=":repoPath/cost" element={<LegacyRepoRedirect suffix="/cost" repoScoped />} />
-              </Route>
-              <Route path="/settings" element={<SettingsScreen />} />
-              <Route path="*" element={<NotFoundScreen />} />
-              {/* Share disabled — read-only view not useful yet
-              <Route path="/shared/:token" element={<SharedJobView />} />
-              */}
-            </Routes>
-          </Suspense>
-        </ErrorBoundary>
-      </main>
+      <div className="flex flex-1 min-h-0">
+        {!isJobDetail && (
+          <aside
+            aria-label="Primary"
+            className={`hidden md:flex flex-col shrink-0 border-r border-border bg-card overflow-y-auto transition-[width] duration-150 ${sidebarCollapsed ? "w-12" : "w-56"}`}
+          >
+            <ScopeNav collapsed={sidebarCollapsed} inboxCounts={inboxCounts} coordinatorProjects={coordinatorProjects} />
+          </aside>
+        )}
 
+        <main className={`flex-1 min-w-0 ${isJobDetail ? "p-0 md:px-0 md:py-0 overflow-y-auto md:overflow-hidden md:flex md:flex-col" : "p-3 sm:p-4 md:p-6 overflow-y-auto"} ${terminalDrawerOpen ? "min-h-0" : ""}`}>
+          <ErrorBoundary>
+            <Suspense fallback={<RouteFallback />}>
+              <Routes>
+                {/* Global scope */}
+                <Route path="/" element={<ScopedBoard />} />
+                <Route path="/inbox" element={<InboxScreen />} />
+                <Route path="/agents" element={<AgentsScreen />} />
+                <Route path="/agents/:jobId" element={<AgentsScreen />} />
+                <Route path="/history" element={<HistoryScreen />} />
+                <Route path="/analytics" element={<AnalyticsScreen />} />
+
+                {/* Project scope: the same screens, filtered to the project's repositories */}
+                <Route path="/projects" element={<ProjectsOverview />} />
+                <Route path="/projects/id/:projectId" element={<ProjectRootRedirect />} />
+                <Route element={<ProjectScopeGate />}>
+                  <Route path="/projects/id/:projectId/board" element={<ScopedBoard />} />
+                  <Route path="/projects/id/:projectId/board/task/:taskLinkId" element={<ScopedBoard />} />
+                  <Route path="/projects/id/:projectId/inbox" element={<InboxScreen />} />
+                  <Route path="/projects/id/:projectId/agents" element={<AgentsScreen />} />
+                  <Route path="/projects/id/:projectId/agents/:jobId" element={<AgentsScreen />} />
+                  <Route path="/projects/id/:projectId/history" element={<HistoryScreen />} />
+                  <Route path="/projects/id/:projectId/analytics" element={<AnalyticsScreen />} />
+                </Route>
+                <Route path="/projects/id/:projectId/settings" element={<RepoSettings />} />
+                <Route path="/projects/id/:projectId/repos/:repoPath/settings" element={<RepoSettings />} />
+
+                <Route path="/jobs/new" element={<JobCreationScreen />} />
+                <Route path="/jobs/:jobId" element={<JobDetailScreen />} />
+                <Route path="/workflows/:definitionId?" element={<WorkflowEditor />} />
+                <Route path="/settings" element={<SettingsScreen />} />
+                <Route path="/settings/profiles" element={<ProfilesScreen />} />
+                <Route path="*" element={<NotFoundScreen />} />
+                {/* Share disabled — read-only view not useful yet
+                <Route path="/shared/:token" element={<SharedJobView />} />
+                */}
+              </Routes>
+            </Suspense>
+          </ErrorBoundary>
+        </main>
+      </div>
+
+      {!isJobDetail && <JobInspector />}
       <Suspense fallback={null}>
         <TerminalDrawer />
       </Suspense>

@@ -327,6 +327,31 @@ class TestJobsCrud:
         resp = await client.post("/api/jobs", json={"repo": "/test/repo"})
         assert resp.status_code == 422
 
+    async def test_create_job_pins_requested_profile(self, client: AsyncClient) -> None:
+        resp = await client.post("/api/jobs", json={**_create_body(), "profileId": "investigation"})
+        assert resp.status_code == 201, resp.text
+        job = await client.get(f"/api/jobs/{resp.json()['id']}")
+        assert job.json()["profileId"] == "investigation"
+
+    async def test_create_job_explicit_null_keeps_the_profile_default(self, client: AsyncClient) -> None:
+        resp = await client.post("/api/jobs", json={**_create_body(), "profileId": "investigation", "preset": None})
+        assert resp.status_code == 201, resp.text
+        job = await client.get(f"/api/jobs/{resp.json()['id']}")
+        assert job.json()["preset"] == "locked"
+
+    async def test_create_job_rejects_profile_with_workflow(self, client: AsyncClient) -> None:
+        # Workflow steps carry their own agent and capability policy, so a profile would be ignored.
+        resp = await client.post(
+            "/api/jobs", json={**_create_body(), "profileId": "direct", "workflow": {"revisionId": "rev-1"}}
+        )
+        assert resp.status_code == 422
+
+    async def test_create_job_rejects_unknown_keys(self, client: AsyncClient) -> None:
+        # A retired key such as ``recipe`` must not silently launch a plain job without its workflow.
+        resp = await client.post("/api/jobs", json={**_create_body(), "recipe": {"revisionId": "rev-1"}})
+        assert resp.status_code == 422
+        assert "recipe" in resp.text
+
     async def test_create_job_with_optional_fields(self, client: AsyncClient) -> None:
         body = _create_body(
             base_ref="develop",

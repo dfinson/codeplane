@@ -7,7 +7,7 @@ from functools import partial
 import pytest
 from pydantic import BaseModel
 
-from backend.models.domain import ApprovalResolution
+from backend.models.domain import DecisionResolution
 from backend.models.events import EventKind, SessionEvent
 from backend.services.adapters.contracts import ExecutionIdentity
 from backend.services.adapters.native_gates._optional import load_sdk
@@ -76,7 +76,7 @@ async def approve_next(host, approvals, start):
     host._event_bus.subscribe(on_event)
     task = await start()
     event = await asyncio.wait_for(requested.get(), 10)
-    await approvals.resolve(event.payload["approval_id"], ApprovalResolution.approved)
+    await approvals.resolve(event.payload["approval_id"], DecisionResolution.approved)
     return task
 
 
@@ -142,7 +142,7 @@ async def test_real_native_worker_outlives_cancellation_until_actual_stop(mode, 
         assert not finished.is_set()
         assert not task.done(), "Owning task ended while its real tool thread was still running"
         assert host._native_executions.for_job(job.id), "Live binding was released before the worker"
-        assert job.id in host._legacy_runner_slots
+        assert job.id in host._runner_slots
         assert not any(event.kind == "execution.native.released" for event in await events_for(host, job.id))
     finally:
         continue_retiring.set()

@@ -1,9 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState, useCallback } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { useExecutionProfiles } from "../hooks/useExecutionProfiles";
 import { ChevronDown, ChevronRight, PlaneTakeoff } from "lucide-react";
 import { toast } from "sonner";
 import { createJob, fetchProjects, fetchRepoDetail, suggestNames, fetchModelComparison, warmUtilitySession, releaseUtilitySession, fetchPolicySettings, fetchCredentials, fetchModels } from "../api/client";
-import type { CredentialResponse, ProjectResponse, SDKInfo, RecipeSelection } from "../api/types";
+import type { CredentialResponse, ExecutionProfile, ProjectResponse, SDKInfo, RecipeSelection } from "../api/types";
 import { useStore } from "../store";
 import { PromptWithVoice } from "./VoiceButton";
 import { SidecarPicker } from "./SidecarPicker";
@@ -57,8 +58,23 @@ export function JobCreationScreen() {
   const [customRecipe, setCustomRecipe] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [preset, setPreset] = useState<"autonomous" | "supervised" | "locked">("supervised");
-  const [mode, setMode] = useState<"standard" | "plan">("standard");
+  // null means the selected profile's plan review decides the mode; only an explicit choice is sent.
+  const [modeOverride, setModeOverride] = useState<"standard" | "plan" | null>(null);
   const [recipeSelection, setRecipeSelection] = useState<RecipeSelection | null>(null);
+  const [profileId, setProfileId] = useState<string | null>(null);
+  const { data: profiles = [] } = useExecutionProfiles();
+  // Coordinator profiles (Foreman) start from the Agents screen, one per project.
+  const launchProfiles = profiles.filter((p) => p.role !== "coordinator");
+  const activeProfile = launchProfiles.find((p) => p.id === profileId)
+    ?? launchProfiles.find((p) => p.isDefault && p.available)
+    ?? launchProfiles.find((p) => p.available)
+    ?? launchProfiles[0];
+  const mode = modeOverride ?? (activeProfile?.planReview ? "plan" : "standard");
+  const selectProfile = (profile: ExecutionProfile) => {
+    setProfileId(profile.id);
+    if (profile.preset) setPreset(profile.preset);
+    setModeOverride(null);
+  };
   const [settingsLoaded, setSettingsLoaded] = useState(false);
   const [sdk, setSdk] = useState<string | null>(null);
   const [copilotCredentialId, setCopilotCredentialId] = useState<string | null>(null);
@@ -271,7 +287,7 @@ export function JobCreationScreen() {
   }, [model, repo]);
 
   const selectedProjectId = repos.find((item) => item.value === repo)?.projectId ?? scopedProject?.id ?? null;
-  const formIdentity = JSON.stringify([repo, prompt, selectedProjectId, preset, mode, activeSdk, effectiveCredentialId, model, recipeSelection]);
+  const formIdentity = JSON.stringify([repo, prompt, selectedProjectId, preset, modeOverride, activeSdk, effectiveCredentialId, model, customRecipe, recipeSelection, activeProfile?.id]);
   useLayoutEffect(() => {
     generation.current += 1;
     return () => { generation.current += 1; };
@@ -290,7 +306,7 @@ export function JobCreationScreen() {
   }, []);
 
   const handleSubmit = useCallback(async () => {
-    if (!repo || !prompt.trim() || !recipeSelection || voiceState !== "idle" || submittingRef.current || (effectiveCredentialId && (accountModelsLoading || accountModelsError))) return;
+    if (!repo || !prompt.trim() || (customRecipe && !recipeSelection) || voiceState !== "idle" || submittingRef.current || (effectiveCredentialId && (accountModelsLoading || accountModelsError))) return;
     submittingRef.current = true;
     const operationGeneration = generation.current;
     const isCurrent = () => generation.current === operationGeneration;
@@ -326,8 +342,10 @@ export function JobCreationScreen() {
         copilotCredentialId: effectiveCredentialId ?? undefined,
         sessionToken: sessionTokenRef.current ?? undefined,
         projectId: selectedProjectId ?? undefined,
-        mode: mode !== "standard" ? mode : undefined,
-        recipe: recipeSelection,
+        // A workflow carries its own per-step agent policy, so it excludes the profile and mode.
+        ...(customRecipe && recipeSelection
+          ? { workflow: recipeSelection }
+          : { profileId: activeProfile?.id, ...(modeOverride && { mode: modeOverride }) }),
       });
       jobCreatedRef.current = true;
       toast.success(`Job ${result.id} created`);
@@ -338,7 +356,7 @@ export function JobCreationScreen() {
       submittingRef.current = false;
       setSubmitting(false);
     }
-  }, [repo, prompt, voiceState, baseRef, branch, branchEdited, model, navigate, preset, mode, activeSdk, defaultSdk, selectedProjectId, effectiveCredentialId, accountModelsLoading, accountModelsError, recipeSelection]);
+  }, [repo, prompt, voiceState, baseRef, branch, branchEdited, model, navigate, preset, modeOverride, activeSdk, defaultSdk, selectedProjectId, effectiveCredentialId, accountModelsLoading, accountModelsError, customRecipe, recipeSelection, activeProfile]);
 
   const enabledSdks = sdks.filter((s) => s.enabled);
   const showSdkSelector = enabledSdks.length > 1;
@@ -348,7 +366,7 @@ export function JobCreationScreen() {
   const createRequirements = [
     !repo && "select a repository",
     !prompt.trim() && "enter a prompt",
-    !recipeSelection && (showAdvanced ? "choose a recipe" : "choose a recipe in Advanced options"),
+    customRecipe && !recipeSelection && (showAdvanced ? "finish choosing the workflow" : "finish choosing the workflow in Advanced options"),
     voiceState === "recording" && "stop voice recording",
     voiceState === "transcribing" && "wait for voice transcription",
     !!effectiveCredentialId && accountModelsLoading && "wait for account models to load",
@@ -440,19 +458,51 @@ export function JobCreationScreen() {
           </div>
 
           <div className="flex flex-col gap-1.5">
+            <div className="flex items-center justify-between">
+              <Label>Profile</Label>
+              <Link to="/settings/profiles" className="text-xs text-muted-foreground hover:text-foreground">
+                More…
+              </Link>
+            </div>
+            <Combobox
+              ariaLabel="Profile"
+              placeholder="Select profile…"
+              disabled={customRecipe}
+              items={launchProfiles.map((p) => ({
+                value: p.id,
+                label: p.name,
+                disabled: !p.available,
+                description: p.unavailableReason || p.description,
+              }))}
+              value={activeProfile?.id ?? null}
+              onChange={(id) => {
+                const next = launchProfiles.find((p) => p.id === id);
+                if (next) selectProfile(next);
+              }}
+            />
+            {customRecipe
+              ? <p className="text-xs text-muted-foreground leading-snug">Not used: the chosen workflow sets each step's agent.</p>
+              : activeProfile && (activeProfile.available
+                ? <p className="text-xs text-muted-foreground leading-snug">{activeProfile.description}</p>
+                : <p role="alert" className="text-xs text-destructive leading-snug">{activeProfile.unavailableReason || "This profile is unavailable."}</p>)}
+          </div>
+
+          <div className="flex flex-col gap-1.5">
             <Label>Execution Mode</Label>
             <div className="flex gap-2">
               {(
                 [
-                  { value: "standard" as const, label: "Standard", tip: "The configured default recipe runs context and implementation steps." },
-                  { value: "plan" as const, label: "Plan First", tip: "The configured default recipe requires approval of the exact plan before implementation." },
+                  { value: "standard" as const, label: "Standard", tip: "The agent works through the change on its own." },
+                  { value: "plan" as const, label: "Plan First", tip: "You approve the exact plan before implementation starts." },
                 ]
               ).map(({ value, label, tip }) => (
                 <Tooltip key={value} content={tip}>
                   <button
                     type="button"
-                    onClick={() => setMode(value)}
-                    className={`flex-1 rounded-md border px-3 py-1.5 sm:py-1.5 min-h-[44px] sm:min-h-0 text-xs font-medium transition-colors ${
+                    disabled={customRecipe}
+                    aria-pressed={!customRecipe && mode === value}
+                    onClick={() => setModeOverride(value)}
+                    className={`flex-1 rounded-md border px-3 py-1.5 sm:py-1.5 min-h-[44px] sm:min-h-0 text-xs font-medium transition-colors disabled:opacity-40 ${
                       mode === value
                         ? "border-primary bg-primary text-primary-foreground"
                         : "border-border bg-transparent text-muted-foreground hover:text-foreground hover:border-foreground/40"
@@ -465,7 +515,7 @@ export function JobCreationScreen() {
             </div>
             <p className="text-xs text-muted-foreground leading-snug">
               {customRecipe
-                ? "The pinned recipe controls planning and approvals. This only changes the configured default recipe."
+                ? "Not used: the chosen workflow controls planning and approvals."
                 : mode === "standard"
                   ? "The agent gathers context, then implements."
                   : "You approve the exact plan before implementation starts."}
@@ -495,7 +545,7 @@ export function JobCreationScreen() {
                 onChange={(event) => setCopilotCredentialId(event.target.value || null)}
                 className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
               >
-                <option value="">Ambient Copilot login (legacy behavior)</option>
+                <option value="">Ambient Copilot login</option>
                 {copilotCredentials.map((credential) => (
                   <option key={credential.id} value={credential.id}>{credential.label}</option>
                 ))}
@@ -538,7 +588,7 @@ export function JobCreationScreen() {
           </button>
 
           <div hidden={!showAdvanced}>
-            <RecipeLaunchPicker planFirst={mode === "plan"} onChange={setRecipeSelection} onCustomChange={setCustomRecipe} />
+            <RecipeLaunchPicker onChange={setRecipeSelection} onCustomChange={setCustomRecipe} />
           </div>
 
           {showAdvanced && (

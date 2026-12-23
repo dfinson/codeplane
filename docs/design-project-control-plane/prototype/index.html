@@ -1,0 +1,689 @@
+<!doctype html>
+<html lang="en" class="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>CodePlane control plane prototype</title>
+<style>
+:root{
+  --background:220 20% 7%;--foreground:213 27% 90%;--card:220 12% 11%;--popover:215 22% 14%;
+  --primary:217 91% 60%;--primary-foreground:222 47% 11%;--muted:215 18% 17%;--muted-foreground:215 12% 57%;
+  --accent:215 18% 22%;--border:215 12% 21%;--destructive:0 63% 40%;--radius:8px;
+  --status-planned:215 12% 57%;--status-running:217 91% 60%;--status-attention:38 92% 55%;
+  --status-review:270 70% 68%;--status-done:142 60% 48%;--status-failed:0 72% 58%;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:hsl(var(--background));color:hsl(var(--foreground));
+  font:14px/1.45 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+.mono{font-family:"JetBrains Mono","Cascadia Code",ui-monospace,monospace;font-size:12px}
+.muted{color:hsl(var(--muted-foreground))}
+.app{display:grid;grid-template-columns:auto 1fr;height:100vh;height:100dvh}
+.sidebar{width:240px;background:hsl(var(--card));border-right:1px solid hsl(var(--border));display:flex;flex-direction:column;transition:width .15s}
+.sidebar.collapsed{width:56px}
+.sidebar.collapsed .label,.sidebar.collapsed .section-title,.sidebar.collapsed .count{display:none}
+.sb-top{display:flex;align-items:center;gap:8px;padding:12px;border-bottom:1px solid hsl(var(--border))}
+.sidebar.collapsed .sb-top{flex-direction:column}
+.sidebar.collapsed .sb-top .icon-btn{margin-left:0!important}
+.logo{width:24px;height:24px;border-radius:6px;background:linear-gradient(135deg,hsl(var(--primary)),hsl(190 80% 50%));flex:none}
+.icon-btn{background:none;border:1px solid transparent;border-radius:6px;padding:6px;line-height:0;color:hsl(var(--muted-foreground))}
+.icon-btn:hover{background:hsl(var(--accent));color:hsl(var(--foreground))}
+.switcher{margin:10px;padding:8px 10px;border:1px solid hsl(var(--border));border-radius:var(--radius);background:hsl(var(--background));display:flex;align-items:center;gap:8px;width:calc(100% - 20px);text-align:left}
+.sidebar.collapsed .switcher{justify-content:center;padding:8px 0}
+.nav{padding:4px 8px;display:flex;flex-direction:column;gap:2px;overflow:auto}
+.nav-item{display:flex;align-items:center;gap:10px;padding:7px 10px;border-radius:6px;border:none;background:none;text-align:left;width:100%;color:hsl(var(--muted-foreground))}
+.nav-item:hover{background:hsl(var(--accent));color:hsl(var(--foreground))}
+.nav-item.active{background:hsl(var(--accent));color:hsl(var(--foreground));font-weight:600}
+.nav-item .count{margin-left:auto;font-size:12px}
+.sidebar.collapsed .nav-item{justify-content:center;padding:8px 0}
+.section-title{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:hsl(var(--muted-foreground));padding:12px 10px 4px}
+.dot{width:8px;height:8px;border-radius:50%;flex:none;display:inline-block}
+.badge-attn{background:hsl(var(--status-attention));color:#1a1300;border-radius:999px;padding:0 6px;font-size:11px;font-weight:700}
+.main{display:flex;flex-direction:column;min-width:0;min-height:0}
+.header{display:flex;align-items:center;gap:12px;padding:10px 16px;border-bottom:1px solid hsl(var(--border));min-height:52px}
+.crumb{display:flex;align-items:center;gap:6px;font-weight:600;min-width:0}
+.crumb button{background:none;border:none;padding:4px 6px;border-radius:6px;font-weight:600;display:flex;align-items:center;gap:4px}
+.crumb button:hover{background:hsl(var(--accent))}
+.search{margin-left:auto;display:flex;align-items:center;gap:8px;border:1px solid hsl(var(--border));border-radius:var(--radius);padding:6px 10px;color:hsl(var(--muted-foreground));background:hsl(var(--background));min-width:240px}
+.kbd{border:1px solid hsl(var(--border));border-radius:4px;padding:0 5px;font-size:11px}
+.btn{border:1px solid hsl(var(--border));background:hsl(var(--muted));border-radius:var(--radius);padding:6px 12px;font-weight:600}
+.btn:hover{background:hsl(var(--accent))}
+.btn.primary{background:hsl(var(--primary));border-color:hsl(var(--primary));color:hsl(var(--primary-foreground))}
+.btn.danger{background:transparent;border-color:hsl(var(--status-failed)/.6);color:hsl(var(--status-failed))}
+.btn.sm{padding:3px 9px;font-size:12px}
+.conn{display:flex;align-items:center;gap:6px;font-size:12px;color:hsl(var(--muted-foreground))}
+.filterbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px 16px;border-bottom:1px solid hsl(var(--border))}
+.chip{display:inline-flex;align-items:center;gap:6px;border:1px solid hsl(var(--border));border-radius:999px;padding:3px 10px;font-size:12px;background:hsl(var(--card))}
+.filterbar select,.filterbar input{background:hsl(var(--card));border:1px solid hsl(var(--border));border-radius:999px;padding:4px 10px;font-size:12px}
+.content{flex:1;overflow:auto;min-height:0;position:relative}
+.board{display:grid;grid-template-columns:repeat(6,minmax(176px,1fr));gap:10px;padding:14px;min-width:1134px}
+.col{background:hsl(var(--card)/.6);border:1px solid hsl(var(--border));border-radius:10px;display:flex;flex-direction:column;min-height:200px}
+.col-h{display:flex;align-items:center;gap:8px;padding:10px 12px;font-weight:600;font-size:13px;border-bottom:1px solid hsl(var(--border))}
+.col-h .n{margin-left:auto;color:hsl(var(--muted-foreground));font-weight:500}
+.col-b{padding:8px;display:flex;flex-direction:column;gap:8px}
+.card{background:hsl(var(--card));border:1px solid hsl(var(--border));border-radius:8px;padding:10px;text-align:left;width:100%;display:flex;flex-direction:column;gap:6px;position:relative;border-left:3px solid var(--stripe)}
+.card:hover{border-color:hsl(var(--primary)/.5);border-left-color:var(--stripe)}
+.card.sel{outline:2px solid hsl(var(--primary))}
+.card-title{font-weight:600;font-size:13px}
+.meta{display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:11px;color:hsl(var(--muted-foreground))}
+.tag{border:1px solid hsl(var(--border));border-radius:4px;padding:0 5px;white-space:nowrap}
+.tag.proj{border-color:transparent;background:hsl(var(--muted))}
+.phase{display:flex;gap:2px;margin-top:2px}
+.phase i{flex:1;height:3px;border-radius:2px;background:hsl(var(--muted))}
+.phase i.on{background:hsl(var(--status-running))}
+.empty{border:1px dashed hsl(var(--border));border-radius:8px;padding:14px;text-align:center;color:hsl(var(--muted-foreground));font-size:12px}
+.seg{display:none}
+.inbox{max-width:860px;margin:0 auto;padding:16px;display:flex;flex-direction:column;gap:18px}
+.group-h{font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:hsl(var(--muted-foreground));display:flex;align-items:center;gap:8px}
+.decision{background:hsl(var(--card));border:1px solid hsl(var(--border));border-radius:10px;padding:12px 14px;display:flex;flex-direction:column;gap:8px}
+.decision.authorization{border-left:3px solid hsl(var(--status-attention))}
+.decision.signal{border-left:3px solid hsl(var(--status-failed))}
+.decision .q{font-weight:600}
+.decision .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.alts{display:flex;flex-direction:column;gap:6px}
+.alt{display:flex;gap:8px;align-items:flex-start;border:1px solid hsl(var(--border));border-radius:8px;padding:8px;min-height:40px}
+.alt.rec{border-color:hsl(var(--primary)/.6)}
+.state-pill{font-size:11px;border-radius:999px;padding:1px 8px;background:hsl(var(--muted))}
+.state-pill.answered{background:hsl(var(--status-attention)/.2);color:hsl(var(--status-attention))}
+.state-pill.applied{background:hsl(var(--status-done)/.2);color:hsl(var(--status-done))}
+.agents{display:grid;grid-template-columns:300px 1fr;height:100%;min-height:0}
+.agent-list{border-right:1px solid hsl(var(--border));overflow:auto;padding:8px}
+.agent-row{display:flex;gap:10px;align-items:flex-start;padding:8px;border-radius:8px;border:none;background:none;width:100%;text-align:left}
+.agent-row:hover,.agent-row.active{background:hsl(var(--accent))}
+.indent{margin-left:18px;border-left:1px solid hsl(var(--border));padding-left:8px}
+.convo{display:flex;flex-direction:column;min-height:0;height:100%}
+.convo-h{padding:12px 16px;border-bottom:1px solid hsl(var(--border));display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.events{flex:1;overflow:auto;padding:16px;display:flex;flex-direction:column;gap:10px}
+.ev{max-width:760px}
+.ev.user{align-self:flex-end;background:hsl(var(--primary)/.15);border:1px solid hsl(var(--primary)/.3);border-radius:10px;padding:8px 12px}
+.ev.agent{background:hsl(var(--card));border:1px solid hsl(var(--border));border-radius:10px;padding:8px 12px}
+.ev.tool{display:flex;gap:8px;align-items:center;font-size:12px;color:hsl(var(--muted-foreground));padding:4px 10px;border:1px solid hsl(var(--border));border-radius:6px;background:hsl(var(--background));flex-wrap:wrap}
+.ev.progress{font-size:12px;color:hsl(var(--status-running))}
+.ev.peer{font-size:12px;border-left:2px solid hsl(var(--status-review));padding-left:8px}
+.composer{border-top:1px solid hsl(var(--border));padding:10px 16px;display:flex;gap:8px}
+.composer textarea{flex:1;resize:none;background:hsl(var(--card));border:1px solid hsl(var(--border));border-radius:8px;padding:8px 10px;min-height:40px}
+.scrim{position:fixed;inset:0;background:rgb(0 0 0/.45);z-index:20;display:none}
+.inspector{position:fixed;top:0;right:0;bottom:0;width:min(560px,46vw);background:hsl(var(--popover));border-left:1px solid hsl(var(--border));z-index:30;display:flex;flex-direction:column;transform:translateX(100%);transition:transform .18s;visibility:hidden}
+.inspector.open{transform:none;visibility:visible}
+.insp-h{padding:12px 16px;border-bottom:1px solid hsl(var(--border));display:flex;flex-direction:column;gap:6px}
+.tabs{display:flex;gap:2px;padding:0 12px;border-bottom:1px solid hsl(var(--border));overflow-x:auto}
+.tab{background:none;border:none;border-bottom:2px solid transparent;padding:9px 10px;color:hsl(var(--muted-foreground));white-space:nowrap}
+.tab.on{color:hsl(var(--foreground));border-bottom-color:hsl(var(--primary))}
+.insp-b{flex:1;overflow:auto;min-height:0;display:flex;flex-direction:column}
+.diff{font-family:"JetBrains Mono",ui-monospace,monospace;font-size:12px;padding:12px;white-space:pre;overflow:auto}
+.diff .a{background:hsl(var(--status-done)/.15);color:hsl(142 60% 70%);display:block}
+.diff .d{background:hsl(var(--status-failed)/.15);color:hsl(0 72% 75%);display:block}
+.diff .h{color:hsl(var(--status-review));display:block}
+table{border-collapse:collapse;width:100%}
+td,th{border-bottom:1px solid hsl(var(--border));padding:6px 8px;text-align:left;font-size:13px}
+.bar{height:8px;border-radius:4px;background:hsl(var(--primary))}
+.sheet{position:fixed;left:50%;top:10vh;transform:translate(-50%,0);width:min(640px,94vw);max-height:80vh;overflow:auto;background:hsl(var(--popover));border:1px solid hsl(var(--border));border-radius:12px;z-index:40;display:none;box-shadow:0 20px 60px rgb(0 0 0/.5)}
+.sheet.open{display:block}
+.sheet-h{padding:14px 16px;border-bottom:1px solid hsl(var(--border));display:flex;align-items:center;gap:8px;font-weight:600}
+.sheet-b{padding:14px 16px;display:flex;flex-direction:column;gap:12px}
+.field label{display:block;font-size:12px;color:hsl(var(--muted-foreground));margin-bottom:4px}
+.field input,.field select,.field textarea{width:100%;background:hsl(var(--card));border:1px solid hsl(var(--border));border-radius:8px;padding:8px 10px}
+.profiles{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.profile{border:1px solid hsl(var(--border));border-radius:8px;padding:8px;background:hsl(var(--card));text-align:left;display:flex;flex-direction:column;gap:2px}
+.profile.on{border-color:hsl(var(--primary));box-shadow:0 0 0 1px hsl(var(--primary))}
+.palette-item{display:flex;gap:8px;align-items:center;padding:8px 10px;border-radius:6px;border:none;background:none;width:100%;text-align:left;min-height:36px}
+.palette-item:hover,.palette-item.hl{background:hsl(var(--accent))}
+.toast{position:fixed;top:64px;left:50%;transform:translateX(-50%);background:hsl(var(--popover));border:1px solid hsl(var(--border));padding:8px 14px;border-radius:8px;z-index:60;display:none;max-width:92vw}
+.bottom-nav{display:none}
+@media (max-width:760px){
+  button.chip{min-height:40px;padding:6px 12px}
+  .app{grid-template-columns:1fr}
+  .sidebar{display:none}
+  .search,.conn .label,.view-name{display:none}
+  .header{padding:8px 12px;padding-top:max(8px,env(safe-area-inset-top))}
+  .header .crumb button{min-height:44px;font-size:16px}
+  .content{padding-bottom:72px}
+  .board{display:block;min-width:0;padding:12px}
+  .board .col{display:none;border:none;background:none;min-height:0}
+  .board .col.mshow{display:flex}
+  .board .col-h{display:none}
+  .board .col-b{padding:0}
+  .card{padding:12px}
+  .seg{display:flex;gap:6px;overflow-x:auto;padding:10px 12px 0;scrollbar-width:none}
+  .seg button{flex:none;border:1px solid hsl(var(--border));background:hsl(var(--card));border-radius:999px;padding:6px 12px;font-size:13px;min-height:40px}
+  .seg button.on{background:hsl(var(--primary));color:hsl(var(--primary-foreground));border-color:hsl(var(--primary))}
+  .filterbar{padding:8px 12px;flex-wrap:nowrap;overflow-x:auto}
+  .filterbar select,.filterbar input{min-height:36px}
+  .filterbar .hint{display:none}
+  .inspector{width:100vw}
+  .agents{grid-template-columns:1fr}
+  .agents.detail .agent-list{display:none}
+  .agents:not(.detail) .convo{display:none}
+  .agent-row{min-height:44px}
+  .profiles{grid-template-columns:repeat(2,1fr)}
+  .sheet{top:auto;bottom:0;left:0;transform:none;width:100vw;max-height:88vh;border-radius:14px 14px 0 0}
+  .btn{min-height:44px}
+  .btn.sm{min-height:36px}
+  .nav-item{min-height:44px}
+  .bottom-nav{display:grid;grid-template-columns:repeat(5,1fr);position:fixed;left:0;right:0;bottom:0;background:hsl(var(--card));border-top:1px solid hsl(var(--border));z-index:18;padding-bottom:env(safe-area-inset-bottom)}
+  .bottom-nav button{background:none;border:none;padding:8px 0 10px;display:flex;flex-direction:column;align-items:center;gap:2px;font-size:11px;color:hsl(var(--muted-foreground));min-height:56px;position:relative}
+  .bottom-nav button.on{color:hsl(var(--primary))}
+  .bottom-nav .plus span.p{width:40px;height:40px;border-radius:50%;background:hsl(var(--primary));color:hsl(var(--primary-foreground));display:grid;place-items:center;font-size:22px;margin-top:-4px}
+  .bottom-nav .bn-badge{position:absolute;top:4px;left:calc(50% + 6px)}
+  .events{padding:12px}
+  .inbox{padding:12px}
+}
+:focus-visible{outline:2px solid hsl(var(--primary));outline-offset:1px}
+</style>
+</head>
+<body>
+<div class="app" id="app">
+  <aside class="sidebar" id="sidebar" aria-label="Primary"></aside>
+  <main class="main">
+    <header class="header" id="header"></header>
+    <div class="filterbar" id="filterbar"></div>
+    <div class="seg" id="seg" role="tablist" aria-label="Board column"></div>
+    <div class="content" id="content"></div>
+  </main>
+</div>
+<nav class="bottom-nav" id="bottomnav" aria-label="Primary"></nav>
+<div class="scrim" id="scrim"></div>
+<aside class="inspector" id="inspector" aria-label="Inspector"></aside>
+<section class="sheet" id="sheet" role="dialog" aria-modal="true"></section>
+<div class="toast" id="toast" role="status"></div>
+
+<script>
+/* Representative data. Everything below is in-memory. Nothing is sent anywhere. */
+const PROJECTS = [
+  {id:"codeplane", name:"CodePlane", color:"217 91% 60%", repos:["codeplane"]},
+  {id:"nexus", name:"NexusWealth", color:"160 70% 45%", repos:["NexusWealth","nexus-infra"]},
+  {id:"cohortex", name:"CohortEX", color:"280 70% 65%", repos:["cohortex"]},
+  {id:"traceforge", name:"TraceForge", color:"30 90% 55%", repos:["traceforge"]},
+];
+const PROFILES = [
+  {id:"direct", name:"Direct", desc:"One continuous session. Commit or PR.", agent:null, outcome:"pull_request", ws:"worktree"},
+  {id:"factory", name:"Factory", desc:"Spec, implement, spar, hold PR for you.", agent:"factory", outcome:"pull_request_held", ws:"worktree", phases:["Specify","Spec review","Implement","Spar","PR open","Done"]},
+  {id:"review", name:"Review", desc:"Independent read-only review.", agent:"sparring-partner", outcome:"report", ws:"snapshot"},
+  {id:"investigation", name:"Investigation", desc:"Read and run, no pushes.", agent:null, outcome:"report", ws:"snapshot"},
+  {id:"foreman", name:"Foreman", desc:"Project coordinator.", agent:"foreman", outcome:"report", ws:"none", coordinator:true},
+  {id:"custom", name:"Custom", desc:"Copy a profile and edit.", agent:null, outcome:"any", ws:"worktree"},
+];
+const COLS = [
+  {id:"planned", name:"Planned", s:"planned"},
+  {id:"running", name:"Running", s:"running"},
+  {id:"needs", name:"Needs you", s:"attention"},
+  {id:"review", name:"In review", s:"review"},
+  {id:"done", name:"Done", s:"done"},
+  {id:"failed", name:"Failed", s:"failed"},
+];
+let nextId = 220;
+const WORK = [
+  {id:"w201", project:"codeplane", repo:"codeplane", title:"Unify approvals into decisions table", col:"running", profile:"factory", phase:2, cost:4.12, parent:"w200", age:"12m"},
+  {id:"w202", project:"codeplane", repo:"codeplane", title:"TanStack Query bridge for SSE", col:"needs", profile:"factory", phase:1, cost:1.88, parent:"w200", age:"34m", decision:"d1"},
+  {id:"w203", project:"codeplane", repo:"codeplane", title:"Redirect legacy project routes", col:"planned", profile:"direct", blockedBy:"w202", cost:0, parent:"w200", age:"1h"},
+  {id:"w204", project:"codeplane", repo:"codeplane", title:"Fix SSE reconnect double-resync", col:"review", profile:"direct", pr:"#418", checks:"pass", cost:0.94, age:"2h"},
+  {id:"w205", project:"codeplane", repo:"codeplane", title:"Archive E2E history projects", col:"done", profile:"direct", pr:"#415", checks:"pass", cost:0.31, age:"1d"},
+  {id:"w206", project:"nexus", repo:"NexusWealth", title:"Suitability report PDF chart extraction", col:"running", profile:"factory", phase:2, cost:7.40, age:"48m"},
+  {id:"w207", project:"nexus", repo:"NexusWealth", title:"Grounded risk fix (671150)", col:"review", profile:"factory", phase:4, pr:"#2645", checks:"fail", cost:9.02, age:"3h", decision:"s3"},
+  {id:"w208", project:"nexus", repo:"nexus-infra", title:"Rotate runner container registry creds", col:"needs", profile:"direct", cost:0.22, age:"5m", decision:"d2"},
+  {id:"w209", project:"nexus", repo:"NexusWealth", title:"Investigate flaky e2e login journey", col:"failed", profile:"investigation", cost:1.10, age:"20m", decision:"s1"},
+  {id:"w210", project:"cohortex", repo:"cohortex", title:"lane-tools CodePlane backend", col:"planned", profile:"factory", blockedBy:"w201", cost:0, age:"2h"},
+  {id:"w211", project:"cohortex", repo:"cohortex", title:"Lane-tools CodePlane backend", col:"needs", profile:"factory", cost:0.64, age:"15m", decision:"d3"},
+  {id:"w212", project:"cohortex", repo:"cohortex", title:"Foreman recovery from host session list", col:"running", profile:"direct", cost:2.05, age:"25m"},
+  {id:"w213", project:"traceforge", repo:"traceforge", title:"Parquet export for trace spans", col:"failed", profile:"direct", cost:0.77, age:"1h", interrupted:true, decision:"s2"},
+  {id:"w214", project:"traceforge", repo:"traceforge", title:"Bump OTLP proto to 1.5", col:"done", profile:"direct", pr:"#241", checks:"pass", cost:0.18, age:"2d"},
+  {id:"w215", project:"nexus", repo:"NexusWealth", title:"Release gate: deploy to staging", col:"needs", profile:"direct", cost:0.05, age:"2m", decision:"d4", workflow:true},
+];
+const COORD = {id:"w200", project:"codeplane", repo:null, title:"Foreman · CodePlane", profile:"foreman", role:"coordinator", cost:3.30, age:"6h", col:"running"};
+const DECISIONS = [
+  {id:"d4", work:"w215", project:"nexus", kind:"workflow_gate", category:"authorization", q:"Deploy build 2026.12.18-3 to staging?", why:"Workflow step 'Deploy' is gated. Smoke tests passed on the candidate.", rec:"Approve", alts:["Approve","Reject"], binding:"run r-88 · step deploy · attempt 1", by:"workflow:r-88", state:"open"},
+  {id:"d2", work:"w208", project:"nexus", kind:"tool_approval", category:"authorization", q:"Allow `az acr credential renew` on nexus-infra?", why:"Credential change on shared infrastructure. The Direct profile's permission mode requires approval.", rec:"Approve", alts:["Approve","Reject"], binding:"job w208 · tool call 14", by:"agent:w208", state:"open"},
+  {id:"d1", work:"w202", project:"codeplane", kind:"plan_review", category:"judgment", q:"Approve spec revision r2 for 'TanStack Query bridge for SSE'?", why:"Factory sized this as Spec because the SSE ordering and cache-key choices interact. Approval binds to this exact revision.", rec:"Approve r2", alts:["Approve r2","Request changes"], binding:"spec revision r2", by:"agent:w202", state:"open", artifact:"spec"},
+  {id:"d3", work:"w211", project:"cohortex", kind:"plan_review", category:"judgment", q:"Approve the brief for 'Lane-tools CodePlane backend'? Fork: when CODEPLANE_URL is set but unreachable, fall back to the local store or stop?", why:"Factory sized this as Brief: one independent fork, everything else settled. Approval binds to the brief text.", rec:"Stop and report", alts:["Stop and report","Fall back to the local store","Request changes"], binding:"brief sha256 9f3c1a7e", by:"agent:w211", state:"open"},
+];
+const SIGNALS = [
+  {id:"s1", work:"w209", project:"nexus", type:"failed", q:"Investigation failed: Playwright browser download timed out", action:"Retry"},
+  {id:"s2", work:"w213", project:"traceforge", type:"interrupted", q:"Session interrupted by server restart. Resumable from turn 31.", action:"Resume"},
+  {id:"s3", work:"w207", project:"nexus", type:"checks", q:"PR #2645 has 1 failing check (unit-tests) and 2 unresolved review findings", action:"Send to session"},
+];
+const EVENTS = {
+  w200:[
+    {t:"user", text:"Plan the decisions consolidation work. Keep each change independent where possible."},
+    {t:"agent", text:"I read the backend audit and the open PRs. Two independent items and one dependent item. I'll spawn the first two now and queue route redirects behind the Query bridge."},
+    {t:"tool", name:"codeplane_session.spawn", detail:"Unify approvals into decisions table · Factory · brief + 3 refs", status:"ok"},
+    {t:"tool", name:"codeplane_session.spawn", detail:"TanStack Query bridge for SSE · Factory · brief + 2 refs", status:"ok"},
+    {t:"tool", name:"codeplane_session.spawn", detail:"Redirect legacy project routes · Direct · after w202", status:"ok"},
+    {t:"peer", text:"→ w201: the approvals rename lands in one change. Update DecisionService call sites in your branch."},
+    {t:"agent", text:"w202 is waiting on your spec approval. w203 starts automatically after w202's PR merges. I will not approve or merge anything for you."},
+  ],
+  default:[
+    {t:"user", text:"Implement the change described in the work item. Open a PR and hold it."},
+    {t:"progress", text:"Phase: Implement · 3 files changed"},
+    {t:"tool", name:"read_file", detail:"backend/models/db.py:493-514", status:"ok"},
+    {t:"tool", name:"edit", detail:"backend/models/db.py (+18 −2)", status:"ok"},
+    {t:"tool", name:"shell", detail:"uv run pytest backend/tests/unit/test_approval_service.py", status:"ok"},
+    {t:"agent", text:"Added `resolved_by` and `resolution_channel`, kept ApprovalService aliases, and added a test for agent-token rejection. Next: independent review."},
+    {t:"artifact", text:"diff · 3 files"},
+  ],
+};
+const DIFF = `@@ backend/models/db.py @@
+ class ApprovalRow(Base):
+-    __tablename__ = "approvals"
++    __tablename__ = "decisions"
+     id: Mapped[str] = mapped_column(String, primary_key=True)
++    kind: Mapped[str] = mapped_column(String, server_default="tool_approval")
++    category: Mapped[str] = mapped_column(String, server_default="authorization")
++    requested_by: Mapped[str] = mapped_column(String, nullable=False)
++    resolved_by: Mapped[str | None] = mapped_column(String)
++    resolution_channel: Mapped[str | None] = mapped_column(String)
++    applied_at: Mapped[datetime | None] = mapped_column(TZDateTime)
+@@ backend/mcp/server.py @@
+     if action == "resolve":
++        if principal.is_agent and approval.category == "authorization":
++            return {"error": "Agents cannot resolve authorization decisions"}`;
+
+/* State and routing. The hash mirrors the proposed routes: /all/<view> and /p/<project>/<view>?repo=&q=&inspect= */
+const S = {collapsed:false, mobileCol:"needs", inspectTab:"conversation", launch:{profile:"direct"}, agentSel:"w200"};
+function route(){
+  const h = location.hash.replace(/^#/, "") || "/all/work";
+  const [path, qs] = h.split("?");
+  const parts = path.split("/").filter(Boolean);
+  let scope = "all", view = "work";
+  if (parts[0] === "p") { scope = parts[1]; view = parts[2] || "work"; } else { view = parts[1] || "work"; }
+  if (scope !== "all" && !PROJECTS.some(p => p.id === scope)) scope = "all";
+  if (!["work","inbox","agents","insights"].includes(view)) view = "work";
+  return {scope, view, q:Object.fromEntries(new URLSearchParams(qs || ""))};
+}
+function go(scope, view, q){
+  const qs = new URLSearchParams(Object.entries(q||{}).filter(([,v]) => v)).toString();
+  location.hash = (scope === "all" ? `/all/${view}` : `/p/${scope}/${view}`) + (qs ? "?" + qs : "");
+}
+function setQ(patch){ const r = route(); go(r.scope, r.view, {...r.q, ...patch}); }
+function switchScope(scope){
+  const r = route(); const q = {...r.q};
+  if (q.repo && (scope === "all" || !proj(scope).repos.includes(q.repo))) delete q.repo;
+  if (q.agent) delete q.agent;
+  if (q.inspect) { const w = work(q.inspect.split(":")[1]); if (!w || (scope !== "all" && w.project !== scope)) delete q.inspect; }
+  go(scope, r.view, q);
+}
+const proj = id => PROJECTS.find(p => p.id === id);
+const work = id => id === COORD.id ? COORD : WORK.find(w => w.id === id);
+const profile = id => PROFILES.find(p => p.id === id);
+const colOf = w => COLS.find(c => c.id === w.col) || COLS[1];
+function inScope(item, r){
+  if (r.scope !== "all" && item.project !== r.scope) return false;
+  if (r.q.repo && item.repo !== r.q.repo) return false;
+  if (r.q.profile && item.profile !== r.q.profile) return false;
+  if (r.q.q && !item.title.toLowerCase().includes(r.q.q.toLowerCase())) return false;
+  return true;
+}
+const openDecisions = r => DECISIONS.filter(d => d.state !== "applied" && (r.scope === "all" || d.project === r.scope) && (!r.q.repo || work(d.work).repo === r.q.repo));
+const openSignals = r => SIGNALS.filter(s => !s.done && (r.scope === "all" || s.project === r.scope) && (!r.q.repo || work(s.work).repo === r.q.repo));
+const attnCount = scope => DECISIONS.filter(d => d.state === "open" && (scope === "all" || d.project === scope)).length + SIGNALS.filter(s => !s.done && (scope === "all" || s.project === scope)).length;
+
+const I = {
+  work:'<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="4" width="5" height="16" rx="1"/><rect x="10" y="4" width="5" height="10" rx="1"/><rect x="17" y="4" width="4" height="13" rx="1"/></svg>',
+  inbox:'<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.5 5h13L22 12v6a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-6z"/></svg>',
+  agents:'<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>',
+  insights:'<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 5-6"/></svg>',
+  settings:'<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1"/></svg>',
+  panel:'<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/></svg>',
+  chev:'<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>',
+  x:'<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>',
+  search:'<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>',
+};
+const VIEWS = [["work","Work"],["inbox","Inbox"],["agents","Agents"],["insights","Insights"]];
+const esc = s => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const code = s => esc(s).replace(/`([^`]+)`/g, '<code class="mono">$1</code>');
+const $ = id => document.getElementById(id);
+const isPhone = () => matchMedia("(max-width:760px)").matches;
+const projDot = p => `<span class="dot" style="background:hsl(${p ? p.color : "var(--muted-foreground)"})"></span>`;
+
+function render(){
+  const r = route();
+  renderSidebar(r); renderHeader(r); renderFilterbar(r); renderSeg(r); renderContent(r); renderBottomNav(r); renderInspector(r);
+}
+function renderSidebar(r){
+  const sb = $("sidebar"); sb.classList.toggle("collapsed", S.collapsed);
+  const active = s => WORK.filter(w => (s === "all" || w.project === s) && ["running","needs","review"].includes(w.col)).length;
+  const attn = s => attnCount(s) ? `<span class="count badge-attn" aria-label="${attnCount(s)} need you">${attnCount(s)}</span>` : "";
+  sb.innerHTML = `
+    <div class="sb-top"><div class="logo" aria-hidden="true"></div><span class="label" style="font-weight:700">CodePlane</span>
+      <button class="icon-btn" style="margin-left:auto" aria-label="${S.collapsed?"Expand":"Collapse"} sidebar" aria-expanded="${!S.collapsed}" data-act="collapse">${I.panel}</button></div>
+    <button class="switcher" data-act="switcher" aria-label="Switch project" title="Switch project">${projDot(proj(r.scope))}<span class="label" style="flex:1;font-weight:600">${esc(r.scope==="all"?"All projects":proj(r.scope).name)}</span><span class="label">${I.chev}</span></button>
+    <nav class="nav">
+      ${VIEWS.map(([v,n]) => `<button class="nav-item ${r.view===v?"active":""}" ${r.view===v?'aria-current="page"':""} data-go-view="${v}" title="${n}">${I[v]}<span class="label">${n}</span>${v==="inbox"?attn(r.scope):v==="work"?`<span class="count muted">${active(r.scope)}</span>`:""}</button>`).join("")}
+      <div class="section-title">Projects</div>
+      <button class="nav-item ${r.scope==="all"?"active":""}" data-scope="all" title="All projects">${projDot(null)}<span class="label">All projects</span>${attn("all")}</button>
+      ${PROJECTS.map(p => `<button class="nav-item ${r.scope===p.id?"active":""}" data-scope="${p.id}" title="${p.name}">${projDot(p)}<span class="label">${p.name}</span>${attn(p.id)}</button>`).join("")}
+      <div class="section-title"></div>
+      <button class="nav-item" data-act="settings" title="Settings">${I.settings}<span class="label">Settings</span></button>
+    </nav>`;
+}
+function renderHeader(r){
+  $("header").innerHTML = `
+    <div class="crumb"><button data-act="switcher" aria-label="Switch project, current ${esc(r.scope==="all"?"All projects":proj(r.scope).name)}">${projDot(proj(r.scope))} ${esc(r.scope==="all"?"All projects":proj(r.scope).name)} ${I.chev}</button><span class="muted view-name">/</span><span class="view-name">${VIEWS.find(v=>v[0]===r.view)[1]}</span></div>
+    <button class="search" data-act="palette" aria-label="Command palette">${I.search}<span style="flex:1;text-align:left">Search or run a command…</span><span class="kbd">Ctrl K</span></button>
+    ${isPhone()?`<button class="icon-btn" style="margin-left:auto;min-width:44px;min-height:44px;display:grid;place-items:center" data-act="palette" aria-label="Search">${I.search}</button><button class="btn sm journeys-btn" id="journeysBtn" style="min-height:44px" title="Guided acceptance journeys">Journeys</button>`:`<button class="btn journeys-btn" id="journeysBtn" title="Guided acceptance journeys">Journeys</button><button class="btn primary" data-act="launch">+ New task</button>`}
+    <span class="conn" title="Live updates connected"><span class="dot" style="background:hsl(var(--status-done))"></span><span class="label">Connected</span></span>`;
+}
+function renderFilterbar(r){
+  const fb = $("filterbar");
+  if (r.view === "agents" && isPhone() && r.q.agent) { fb.style.display = "none"; return; }
+  fb.style.display = "";
+  const repos = r.scope === "all" ? PROJECTS.flatMap(p => p.repos) : proj(r.scope).repos;
+  const active = ["repo","profile","q"].filter(k => r.q[k]);
+  fb.innerHTML = `
+    <select aria-label="Repository filter" data-filter="repo"><option value="">All repositories</option>${repos.map(x=>`<option ${r.q.repo===x?"selected":""}>${x}</option>`).join("")}</select>
+    ${r.view==="work"||r.view==="agents"?`<select aria-label="Profile filter" data-filter="profile"><option value="">All profiles</option>${PROFILES.filter(p=>p.id!=="custom").map(p=>`<option value="${p.id}" ${r.q.profile===p.id?"selected":""}>${p.name}</option>`).join("")}</select>`:""}
+    <input aria-label="Text filter" placeholder="Filter…" value="${esc(r.q.q||"")}" data-filter="q" style="min-width:140px">
+    ${active.length?`<button class="chip" data-act="clearfilters">Clear ${active.length} filter${active.length>1?"s":""}</button>`:""}
+    <span class="muted hint" style="margin-left:auto;font-size:12px">Filters live in the URL and survive project switches</span>`;
+}
+function renderSeg(r){
+  const seg = $("seg");
+  if (r.view !== "work" || !isPhone()) { seg.innerHTML = ""; return; }
+  seg.innerHTML = COLS.map(c => { const n = WORK.filter(w => w.col===c.id && inScope(w,r)).length;
+    return `<button role="tab" aria-selected="${S.mobileCol===c.id}" class="${S.mobileCol===c.id?"on":""}" data-mcol="${c.id}">${c.name} ${n}</button>`; }).join("");
+}
+function cardHtml(w, r){
+  const p = proj(w.project), pr = profile(w.profile), col = colOf(w);
+  const dec = w.decision && (DECISIONS.find(d=>d.id===w.decision&&d.state!=="applied") || SIGNALS.find(s=>s.id===w.decision&&!s.done));
+  const phases = pr.phases && w.phase!=null ? `<div class="phase" role="img" aria-label="Phase ${w.phase+1} of ${pr.phases.length}: ${pr.phases[w.phase]}">${pr.phases.map((_,i)=>`<i class="${i<=w.phase?"on":""}"></i>`).join("")}</div><span class="meta">${pr.phases[w.phase]}</span>` : "";
+  return `<button class="card ${r.q.inspect==="work:"+w.id?"sel":""}" style="--stripe:hsl(var(--status-${col.s}))" data-inspect="work:${w.id}">
+    <span class="card-title">${esc(w.title)}</span>
+    <span class="meta">${r.scope==="all"?`<span class="tag proj">${projDot(p)} ${p.name}</span>`:""}<span class="tag mono">${w.repo}</span><span class="tag">${pr.name}</span>${w.workflow?`<span class="tag">Workflow</span>`:""}${w.pr?`<span class="tag">PR ${w.pr}</span>`:""}${w.checks?`<span class="tag" style="color:hsl(var(--status-${w.checks==="pass"?"done":"failed"}))">checks ${w.checks==="pass"?"passing":"failing"}</span>`:""}</span>
+    ${phases}
+    ${w.blockedBy?`<span class="meta" style="color:hsl(var(--status-attention))">Waits for: ${esc(work(w.blockedBy).title)}</span>`:""}
+    ${dec?`<span class="meta" style="color:hsl(var(--status-attention))">● ${esc(dec.q.replace(/`/g,"").slice(0,64))}${dec.q.length>64?"…":""}</span>`:""}
+    <span class="meta"><span>$${w.cost.toFixed(2)}</span><span>·</span><span>${w.age}</span>${w.parent?`<span>·</span><span>via Foreman</span>`:""}</span>
+  </button>`;
+}
+function renderContent(r){
+  const c = $("content");
+  if (r.view === "work") {
+    c.innerHTML = `<div class="board">${COLS.map(col => { const items = WORK.filter(w => w.col===col.id && inScope(w,r));
+      return `<section class="col ${S.mobileCol===col.id?"mshow":""}" aria-label="${col.name}, ${items.length}"><div class="col-h"><span class="dot" style="background:hsl(var(--status-${col.s}))"></span>${col.name}<span class="n">${items.length}</span></div>
+      <div class="col-b">${items.length?items.map(w=>cardHtml(w,r)).join(""):`<div class="empty">${col.id==="needs"?"Nothing needs you here":"No items"}</div>`}</div></section>`; }).join("")}</div>`;
+  } else if (r.view === "inbox") {
+    const ds = openDecisions(r).filter(d => !r.q.q || (d.q+work(d.work).title).toLowerCase().includes(r.q.q.toLowerCase()));
+    const sig = openSignals(r).filter(s => !r.q.q || (s.q+work(s.work).title).toLowerCase().includes(r.q.q.toLowerCase()));
+    const auth = ds.filter(d => d.category==="authorization"), judg = ds.filter(d => d.category!=="authorization");
+    c.innerHTML = `<div class="inbox">
+      ${!ds.length && !sig.length ? `<div class="empty">Nothing needs you${r.scope!=="all"?" in "+proj(r.scope).name:""}. Running work is on the board.</div>` : ""}
+      ${auth.length?`<div class="group-h">Authorization <span class="badge-attn">${auth.length}</span></div>${auth.map(d=>decisionHtml(d,true)).join("")}`:""}
+      ${judg.length?`<div class="group-h">Decisions and questions <span class="badge-attn">${judg.length}</span></div>${judg.map(d=>decisionHtml(d,true)).join("")}`:""}
+      ${sig.length?`<div class="group-h">Needs attention <span class="badge-attn">${sig.length}</span></div>${sig.map(signalHtml).join("")}`:""}
+    </div>`;
+  } else if (r.view === "agents") renderAgents(r, c);
+  else renderInsights(r, c);
+}
+function decisionHtml(d, showContext){
+  const w = work(d.work), p = proj(d.project), answered = d.state !== "open";
+  return `<article class="decision ${d.category==="authorization"?"authorization":""}" aria-label="Decision: ${esc(d.q.replace(/`/g,""))}">
+    ${showContext?`<div class="row meta"><span class="tag proj">${projDot(p)} ${p.name}</span><span class="tag">${d.kind.replace("_"," ")}</span><button class="chip" data-inspect="work:${w.id}">${esc(w.title)}</button>${answered?`<span class="state-pill ${d.state}">${d.state==="answered"?"Answered · waiting for the agent to apply it":"Applied"}</span>`:""}</div>`:`<div class="row meta"><span class="tag">${d.kind.replace("_"," ")}</span>${answered?`<span class="state-pill ${d.state}">${d.state}</span>`:""}</div>`}
+    <div class="q">${code(d.q)}</div>
+    <div class="muted">${esc(d.why)}</div>
+    ${d.alts.length>2?`<div class="alts" role="radiogroup" aria-label="Options">${d.alts.map(a=>`<label class="alt ${a===d.rec?"rec":""}"><input type="radio" name="alt-${d.id}" value="${esc(a)}" ${a===(d.choice||d.rec)?"checked":""} ${answered?"disabled":""}><span>${esc(a)}${a===d.rec?' <span class="muted">· recommended</span>':""}</span></label>`).join("")}</div>`:""}
+    <div class="row meta"><span>Applies to: ${esc(d.binding)}</span><span>·</span><span>Asked by ${esc(d.by)}</span>${d.resolvedBy?`<span>·</span><span>Answered by ${esc(d.resolvedBy)}</span>`:""}</div>
+    ${answered?"":`<div class="row">
+      ${d.artifact?`<button class="btn" data-inspect="work:${w.id}" data-tab="changes">Read spec</button>`:""}
+      ${d.alts.length>2?`<button class="btn primary" data-decide="${d.id}" data-choice="__radio">Answer</button>`:`<button class="btn primary" data-decide="${d.id}" data-choice="${esc(d.alts[0])}">${esc(d.alts[0])}</button><button class="btn danger" data-decide="${d.id}" data-choice="${esc(d.alts[1])}">${esc(d.alts[1])}</button>`}
+    </div>`}
+  </article>`;
+}
+function signalHtml(s){
+  const w = work(s.work), p = proj(s.project);
+  return `<article class="decision signal" aria-label="${esc(s.q)}"><div class="row meta"><span class="tag proj">${projDot(p)} ${p.name}</span><span class="tag">${s.type}</span><button class="chip" data-inspect="work:${w.id}">${esc(w.title)}</button></div>
+    <div class="q">${esc(s.q)}</div>
+    <div class="row"><button class="btn primary" data-signal="${s.id}">${s.action}</button><button class="btn" data-inspect="work:${w.id}">Inspect</button><button class="btn" data-dismiss="${s.id}">Dismiss</button></div></article>`;
+}
+function renderAgents(r, c){
+  const coords = (r.scope==="all"||r.scope===COORD.project) && !r.q.repo ? [COORD] : [];
+  const children = WORK.filter(w => w.parent === COORD.id && inScope(w,r));
+  const sessions = WORK.filter(w => inScope(w,r) && ["running","needs","review","failed"].includes(w.col) && !w.parent);
+  if (r.q.agent && work(r.q.agent)) S.agentSel = r.q.agent;
+  const visible = [...coords, ...children, ...sessions];
+  const sel = visible.find(x => x.id === S.agentSel) || visible[0];
+  const dotFor = x => `<span class="dot" style="margin-top:6px;background:hsl(var(--status-${colOf(x).s}))"></span>`;
+  c.innerHTML = `<div class="agents ${r.q.agent?"detail":""}">
+    <div class="agent-list">
+      <div class="section-title">Coordinators</div>
+      ${coords.length?coords.map(x=>`<button class="agent-row ${sel&&sel.id===x.id?"active":""}" data-agent="${x.id}">${dotFor(x)}<span><b>${esc(x.title)}</b><br><span class="muted" style="font-size:12px">${children.length} delegated · running ${x.age}</span></span></button>
+        <div class="indent">${children.map(ch=>`<button class="agent-row ${sel&&sel.id===ch.id?"active":""}" data-agent="${ch.id}">${dotFor(ch)}<span style="font-size:13px">${esc(ch.title)}<br><span class="muted" style="font-size:11px">${colOf(ch).name}${ch.blockedBy?` · after ${esc(work(ch.blockedBy).title)}`:""}</span></span></button>`).join("")}</div>`).join("")
+        :`<div class="empty" style="margin:6px">Coordinators are optional.${r.scope!=="all"?`<br><br><button class="btn sm" data-act="launch" data-profile="foreman">Start a Foreman for ${proj(r.scope).name}</button>`:""}</div>`}
+      <div class="section-title">Direct sessions</div>
+      ${sessions.length?sessions.map(x=>`<button class="agent-row ${sel&&sel.id===x.id?"active":""}" data-agent="${x.id}">${dotFor(x)}<span style="font-size:13px">${esc(x.title)}<br><span class="muted" style="font-size:11px">${proj(x.project).name} · ${profile(x.profile).name} · ${colOf(x).name}</span></span></button>`).join(""):`<div class="empty" style="margin:6px">No active direct sessions</div>`}
+    </div>
+    <div class="convo">${sel?conversationHtml(sel, true):""}</div>
+  </div>`;
+}
+function eventsFor(w){ return w.events || EVENTS[w.id] || EVENTS.default; }
+function conversationHtml(w, withHeader){
+  const dec = w.decision && DECISIONS.find(d=>d.id===w.decision && d.state==="open");
+  return `${withHeader?`<div class="convo-h">${isPhone()?`<button class="icon-btn" style="min-width:44px;min-height:44px" data-act="agentback" aria-label="Back to agents">←</button>`:""}<b>${esc(w.title)}</b><span class="tag">${profile(w.profile).name}</span><span class="tag proj">${projDot(proj(w.project))} ${proj(w.project).name}</span><span class="muted" style="font-size:12px">$${w.cost.toFixed(2)}</span><span style="margin-left:auto"></span><button class="btn sm" data-inspect="work:${w.id}">Inspect</button></div>`:""}
+    <div class="events" aria-live="polite">${eventsFor(w).map(e => e.t==="tool"?`<div class="ev tool"><span style="color:hsl(var(--status-done))" aria-hidden="true">●</span><span class="mono">${esc(e.name)}</span><span>${esc(e.detail)}</span></div>`
+      : e.t==="artifact"?`<div class="ev tool"><span aria-hidden="true">▣</span><span>${esc(e.text)}</span><button class="btn sm" data-inspect="work:${w.id}" data-tab="changes">View</button></div>`
+      : `<div class="ev ${e.t}">${code(e.text)}</div>`).join("")}
+      ${dec ? decisionHtml(dec, false) : ""}
+    </div>
+    <form class="composer" data-compose="${w.id}"><textarea aria-label="Message ${esc(w.title)}" placeholder="${w.role==="coordinator"?"Ask Foreman to plan, delegate or report…":"Message this session…"}" rows="1"></textarea><button class="btn primary" type="submit">Send</button></form>`;
+}
+function renderInsights(r, c){
+  const scoped = WORK.filter(w => inScope(w,r)).concat((r.scope==="all"||r.scope===COORD.project)&&!r.q.repo?[COORD]:[]);
+  const rows = r.scope==="all" ? PROJECTS.map(p=>[p.name, scoped.filter(w=>w.project===p.id).reduce((a,w)=>a+w.cost,0)]) : proj(r.scope).repos.map(rp=>[rp, scoped.filter(w=>w.repo===rp).reduce((a,w)=>a+w.cost,0)]).concat(r.scope===COORD.project&&!r.q.repo?[["(coordinator)",COORD.cost]]:[]);
+  const max = Math.max(...rows.map(x=>x[1]), 1);
+  const byProfile = PROFILES.filter(p=>p.id!=="custom").map(p => {const xs = scoped.filter(w=>w.profile===p.id); return {p, n:xs.length, done:xs.filter(w=>["done","review"].includes(w.col)).length, fail:xs.filter(w=>w.col==="failed").length, cost:xs.reduce((a,w)=>a+w.cost,0)};}).filter(x=>x.n);
+  c.innerHTML = `<div class="inbox">
+    <div class="group-h">Spend by ${r.scope==="all"?"project":"repository"} · last 7 days (USD)</div>
+    <div class="decision">${rows.map(([n,v])=>`<div style="display:grid;grid-template-columns:minmax(90px,130px) 1fr 70px;gap:8px;align-items:center"><span>${n}</span><div class="bar" style="width:${Math.max(2,v/max*100)}%"></div><span class="mono" style="text-align:right">$${v.toFixed(2)}</span></div>`).join("")}</div>
+    <div class="group-h">Outcomes by profile</div>
+    <div class="decision" style="overflow:auto"><table><thead><tr><th>Profile</th><th>Items</th><th>Delivered</th><th>Failed</th><th>Spend</th></tr></thead><tbody>${byProfile.map(x=>`<tr><td>${x.p.name}</td><td>${x.n}</td><td>${x.done}</td><td>${x.fail}</td><td class="mono">$${x.cost.toFixed(2)}</td></tr>`).join("")}</tbody></table>
+    <span class="muted" style="font-size:12px">This table is how CodePlane checks whether dropping the context-brief handoff changes outcomes (design doc, red-team row on the default profile).</span></div>
+  </div>`;
+}
+function renderBottomNav(r){
+  const n = attnCount(r.scope);
+  const b = (v,n2) => `<button class="${r.view===v?"on":""}" ${r.view===v?'aria-current="page"':""} data-go-view="${v}">${I[v]}${n2}</button>`;
+  $("bottomnav").innerHTML = `${b("work","Work")}<button class="${r.view==="inbox"?"on":""}" data-go-view="inbox">${I.inbox}Inbox${n?`<span class="badge-attn bn-badge" aria-label="${n} need you">${n}</span>`:""}</button>
+    <button class="plus" data-act="launch" aria-label="New task"><span class="p" aria-hidden="true">+</span></button>${b("agents","Agents")}${b("insights","Insights")}`;
+}
+function renderInspector(r){
+  const el = $("inspector"), scrim = $("scrim");
+  const m = (r.q.inspect||"").match(/^work:(.+)$/);
+  const w = m && work(m[1]);
+  el.classList.toggle("open", !!w);
+  if (!$("sheet").classList.contains("open")) scrim.style.display = w && isPhone() ? "block" : "none";
+  if (!w) { el.innerHTML = ""; return; }
+  const col = colOf(w);
+  const tabs = [["conversation","Conversation"],["changes","Changes"],["checks","Checks"],["cost","Cost"],["lineage","Lineage"]];
+  const t = S.inspectTab;
+  let body = "";
+  if (t==="conversation") body = conversationHtml(w, false);
+  else if (t==="changes") body = `<div style="padding:10px 12px" class="meta"><span class="tag">3 files</span><span class="tag" style="color:hsl(var(--status-done))">+24</span><span class="tag" style="color:hsl(var(--status-failed))">−3</span><span class="muted">The product renders this with the existing Monaco diff viewer</span></div><div class="diff">${DIFF.split("\n").map(l=>`<span class="${l.startsWith("+")?"a":l.startsWith("-")?"d":l.startsWith("@@")?"h":""}">${esc(l)||" "}</span>`).join("")}</div>`;
+  else if (t==="checks") body = `<div style="padding:12px;overflow:auto"><table><tbody>
+      <tr><td>unit-tests</td><td style="color:hsl(var(--status-${w.checks==="fail"?"failed":"done"}))">${w.checks==="fail"?"failed":w.pr?"passed":"not run yet"}</td><td class="muted">CI</td></tr>
+      <tr><td>lint</td><td style="color:hsl(var(--status-${w.pr?"done":"planned"}))">${w.pr?"passed":"not run yet"}</td><td class="muted">CI</td></tr>
+      <tr><td>independent review</td><td style="color:hsl(var(--status-${w.checks==="fail"?"attention":w.pr?"done":"planned"}))">${w.checks==="fail"?"2 findings open":w.pr?"no open findings":"not run yet"}</td><td class="muted">Sparring Partner</td></tr>
+      <tr><td>acceptance journeys</td><td class="muted">${w.pr?"4 of 4 passed":"not run yet"}</td><td class="muted">Profile verification</td></tr></tbody></table></div>`;
+  else if (t==="cost") body = `<div style="padding:12px"><table><tbody><tr><td>Model</td><td>From profile (overridable at launch)</td></tr><tr><td>Input tokens</td><td class="mono">${Math.round(w.cost*61000).toLocaleString("en-US")}</td></tr><tr><td>Output tokens</td><td class="mono">${Math.round(w.cost*5200).toLocaleString("en-US")}</td></tr><tr><td>Spend</td><td class="mono">$${w.cost.toFixed(2)} USD</td></tr><tr><td>Profile limit</td><td class="mono">$25.00 USD</td></tr></tbody></table></div>`;
+  else body = `<div style="padding:12px;display:flex;flex-direction:column;gap:10px">${w.role==="coordinator"?`<div>Coordinates: ${WORK.filter(x=>x.parent===w.id).map(x=>`<button class="chip" data-inspect="work:${x.id}">${esc(x.title)}</button>`).join(" ")}</div>`:w.parent?`<div>Delegated by: <button class="chip" data-inspect="work:${w.parent}">${esc(work(w.parent).title)}</button></div>`:`<div class="muted">Launched directly. No coordinator involved.</div>`}${w.blockedBy?`<div>Waits for: <button class="chip" data-inspect="work:${w.blockedBy}">${esc(work(w.blockedBy).title)}</button> <span class="muted">starts when its PR merges</span></div>`:""}${WORK.filter(x=>x.blockedBy===w.id).map(x=>`<div>Unblocks: <button class="chip" data-inspect="work:${x.id}">${esc(x.title)}</button></div>`).join("")}</div>`;
+  const sig = SIGNALS.find(s => s.work===w.id && !s.done);
+  el.setAttribute("role", isPhone() ? "dialog" : "complementary");
+  el.innerHTML = `<div class="insp-h"><div style="display:flex;gap:8px;align-items:center"><span class="dot" style="background:hsl(var(--status-${col.s}))"></span><b style="flex:1">${esc(w.title)}</b><button class="icon-btn" style="min-width:40px;min-height:40px" data-act="closeinspect" aria-label="Close inspector">${I.x}</button></div>
+    <div class="meta"><span class="tag proj">${projDot(proj(w.project))} ${proj(w.project).name}</span>${w.repo?`<span class="tag mono">${w.repo}</span>`:`<span class="tag">no repository (coordinator)</span>`}<span class="tag">${profile(w.profile).name}</span><span class="tag">${w.role==="coordinator"?"Coordinator":col.name}</span>${w.pr?`<span class="tag">PR ${w.pr}</span>`:""}</div>
+    <div style="display:flex;gap:6px;flex-wrap:wrap">${sig?`<button class="btn sm primary" data-signal="${sig.id}">${sig.action}</button>`:""}${w.col==="running"?`<button class="btn sm" data-act="toast" data-msg="Paused. The session keeps its context and can be resumed.">Pause</button><button class="btn sm danger" data-act="toast" data-msg="Cancel asks for confirmation in the product.">Cancel</button>`:""}<button class="btn sm" data-act="toast" data-msg="Opens /jobs/${w.id}, the existing full-page view.">Open full page</button></div></div>
+    <div class="tabs" role="tablist">${tabs.map(([k,n])=>`<button role="tab" aria-selected="${t===k}" class="tab ${t===k?"on":""}" data-itab="${k}">${n}</button>`).join("")}</div>
+    <div class="insp-b">${body}</div>`;
+}
+
+function openSheet(html, label){
+  const s = $("sheet"); s.innerHTML = html; s.setAttribute("aria-label", label); s.classList.add("open"); $("scrim").style.display = "block";
+  const f = s.querySelector("[autofocus],input,textarea"); f && f.focus();
+}
+function closeSheet(){ $("sheet").classList.remove("open"); $("scrim").style.display = "none"; render(); }
+function switcherSheet(){
+  const r = route();
+  const row = (id, name, extra) => `<button class="nav-item ${r.scope===id?"active":""}" data-scope="${id}">${projDot(proj(id))}<span style="flex:1">${name} ${extra}</span>${attnCount(id)?`<span class="badge-attn">${attnCount(id)}</span>`:""}</button>`;
+  openSheet(`<div class="sheet-h">Switch project<button class="icon-btn" style="margin-left:auto" data-act="closesheet" aria-label="Close">${I.x}</button></div>
+    <div class="sheet-b"><div style="display:flex;flex-direction:column;gap:2px">
+    ${row("all","All projects","")}
+    ${PROJECTS.map(p=>row(p.id, p.name, `<span class="muted" style="font-size:12px">· ${p.repos.length} repo${p.repos.length>1?"s":""}</span>`)).join("")}
+    </div><span class="muted" style="font-size:12px">Switching keeps the current view (${VIEWS.find(v=>v[0]===r.view)[1]}) and its filters. 2 archived projects are hidden.</span></div>`, "Switch project");
+}
+function launchSheet(preProfile){
+  const r = route();
+  if (preProfile) S.launch.profile = preProfile;
+  const scope = S.launch.project || (r.scope === "all" ? "codeplane" : r.scope);
+  const p = profile(S.launch.profile);
+  const repos = proj(scope).repos;
+  openSheet(`<form id="launchForm"><div class="sheet-h">New task<button type="button" class="icon-btn" style="margin-left:auto" data-act="closesheet" aria-label="Close">${I.x}</button></div>
+    <div class="sheet-b">
+      <div class="field"><label for="lp">What should the agent do?</label><textarea id="lp" rows="3" placeholder="Describe the change…">${esc(S.launch.prompt||"")}</textarea></div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+        <div class="field"><label for="lproj">Project</label><select id="lproj">${PROJECTS.map(x=>`<option value="${x.id}" ${x.id===scope?"selected":""}>${x.name}</option>`).join("")}</select></div>
+        <div class="field"><label for="lrepo">Repository</label><select id="lrepo" ${p.coordinator?"disabled":""}>${p.coordinator?`<option>None (coordinator)</option>`:repos.map(x=>`<option ${r.q.repo===x?"selected":""}>${x}</option>`).join("")}</select></div>
+      </div>
+      <div class="field"><label id="lprof">Profile</label><div class="profiles" role="radiogroup" aria-labelledby="lprof">${PROFILES.map(x=>`<button type="button" role="radio" aria-checked="${S.launch.profile===x.id}" class="profile ${S.launch.profile===x.id?"on":""}" data-lprofile="${x.id}"><b>${x.name}</b><span class="muted" style="font-size:12px">${x.desc}</span></button>`).join("")}</div>
+        <span class="muted" style="font-size:12px">Factory, Review and Foreman appear because their CohortEX agents are installed.</span></div>
+      <details><summary class="muted">${p.name} profile details and overrides</summary><div class="mono muted" style="padding:8px 0;white-space:pre-wrap">agent: ${p.agent||"provider default"}
+workspace: ${p.ws}
+outcome: ${p.outcome}${p.phases?"\nphases (display only): "+p.phases.join(" → "):""}
+model: profile default (override here)
+permissions: profile mode, unchanged by agents
+limits: 400 turns · $25 · 4h</div></details>
+      <div style="display:flex;gap:8px;justify-content:flex-end;align-items:center"><span class="muted hint" style="font-size:12px;margin-right:auto">Ctrl+Enter to start</span><button type="button" class="btn" data-act="closesheet">Cancel</button><button class="btn primary" type="submit">Start</button></div>
+    </div></form>`, "New task");
+}
+function paletteSheet(){
+  const r = route();
+  const items = [
+    ...VIEWS.map(([v,n]) => ({label:`Go to ${n}`, run:()=>go(r.scope,v,{})})),
+    {label:"New task…", run:()=>launchSheet()},
+    {label:"New Factory session…", run:()=>launchSheet("factory")},
+    ...PROJECTS.map(p => ({label:`Switch to ${p.name}`, run:()=>switchScope(p.id)})),
+    {label:"Switch to All projects", run:()=>switchScope("all")},
+    ...[COORD, ...WORK].map(w => ({label:`Open: ${w.title}`, hint:proj(w.project).name, run:()=>go(r.scope==="all"||r.scope===w.project?r.scope:w.project, r.view, {inspect:"work:"+w.id})})),
+  ];
+  window.__palette = items;
+  openSheet(`<div class="sheet-h">${I.search}<input id="pq" aria-label="Command or search" placeholder="Type a command or search…" style="flex:1;background:none;border:none;outline:none;font-size:16px" autofocus><button class="icon-btn" data-act="closesheet" aria-label="Close">${I.x}</button></div><div class="sheet-b" id="plist" style="gap:2px" role="listbox"></div>`, "Command palette");
+  const draw = q => { $("plist").innerHTML = items.map((x,i)=>({...x,i})).filter(x => x.label.toLowerCase().includes(q.toLowerCase())).slice(0,12).map((x,k)=>`<button role="option" class="palette-item ${k===0?"hl":""}" data-pal="${x.i}">${esc(x.label)}${x.hint?`<span class="muted" style="margin-left:auto;font-size:12px">${x.hint}</span>`:""}</button>`).join("") || `<div class="empty">No matches</div>`; };
+  draw(""); $("pq").addEventListener("input", e => draw(e.target.value));
+  $("pq").addEventListener("keydown", e => { if (e.key==="Enter") { const b = $("plist").querySelector("[data-pal]"); b && b.click(); } });
+}
+const JOURNEYS = [
+  ["Monitor all active work across projects", "Board columns are derived from session state. Cards show project, repo, profile, phase, PR and checks.", ()=>go("all","work",{})],
+  ["Switch projects without losing context", "Filter set to 'spec'. Open the switcher and pick another project: the view and filter stay.", ()=>go("codeplane","inbox",{q:"spec"})],
+  ["Launch a simple coding task", "Project and repo come from scope. Direct is the default. Type and press Start.", ()=>{go("codeplane","work",{}); setTimeout(()=>launchSheet("direct"),60);}],
+  ["Launch a Factory session", "Same sheet, Factory profile. After start, Factory asks for spec approval through the Inbox.", ()=>{go("nexus","work",{}); setTimeout(()=>launchSheet("factory"),60);}],
+  ["Interact with a project Foreman", "Send a message. Foreman spawns a child session that appears under it and on the board.", ()=>go("codeplane","agents",{agent:"w200"})],
+  ["Coordinate multiple independent changes", "The inspector's Lineage tab shows delegation and the 'waits for' dependency.", ()=>{S.inspectTab="lineage"; go("codeplane","work",{inspect:"work:w203"});}],
+  ["Identify and resolve outstanding decisions", "Every open decision and signal across projects. Approve shows Answered, then Applied, with the actor.", ()=>go("all","inbox",{})],
+  ["Review a specification", "Read the spec in the inspector, then approve the named revision from the Inbox.", ()=>{S.inspectTab="changes"; go("codeplane","inbox",{inspect:"work:w202"});}],
+  ["Review a pull request with failing checks", "Checks tab shows the failure and open findings. 'Send to session' hands them back.", ()=>{S.inspectTab="checks"; go("nexus","work",{inspect:"work:w207"});}],
+  ["Recover an interrupted session", "Resume continues the same session. It does not start a new job.", ()=>go("traceforge","inbox",{})],
+  ["Inspect execution, diff and cost", "Conversation, Changes, Checks and Cost tabs in one inspector.", ()=>{S.inspectTab="cost"; go("codeplane","work",{inspect:"work:w201"});}],
+];
+function journeysSheet(){
+  openSheet(`<div class="sheet-h">Acceptance journeys<button class="icon-btn" style="margin-left:auto" data-act="closesheet" aria-label="Close">${I.x}</button></div>
+  <div class="sheet-b" style="gap:4px">${JOURNEYS.map(([n,h],i)=>`<button class="palette-item" data-journey="${i}" style="align-items:flex-start"><span class="muted mono">${String(i+1).padStart(2,"0")}</span><span>${n}<br><span class="muted" style="font-size:12px">${h}</span></span></button>`).join("")}
+  <span class="muted" style="font-size:12px;margin-top:8px">Each journey opens its starting state. Narrow the window below 760px for the phone layout.</span></div>`, "Acceptance journeys");
+}
+function toast(msg){ const t = $("toast"); t.textContent = msg; t.style.display = "block"; clearTimeout(window.__tt); window.__tt = setTimeout(()=>t.style.display="none", 3500); }
+
+function decide(id, choice){
+  const d = DECISIONS.find(x=>x.id===id);
+  if (choice === "__radio") { const sel = document.querySelector(`input[name="alt-${id}"]:checked`); choice = sel ? sel.value : d.rec; }
+  d.state = "answered"; d.choice = choice; d.resolvedBy = `user:david via ${isPhone()?"mobile":"web"}`;
+  toast(`Answered "${choice}". Waiting for the agent to apply it.`);
+  render();
+  setTimeout(()=>{ d.state = "applied"; const w = work(d.work);
+    if (/reject/i.test(choice)) { w.col = "failed"; }
+    else { if (w.col === "needs") w.col = "running"; if (w.phase!=null && !/request changes/i.test(choice)) w.phase++; }
+    w.decision = null;
+    w.events = eventsFor(w).concat([{t:"agent", text:`Received "${choice}" (applies to ${d.binding}). ${/reject/i.test(choice)?"Stopping this step.":"Continuing."}`}]);
+    toast("Applied by the agent."); render(); }, 1500);
+}
+function doSignal(id){
+  const s = SIGNALS.find(x=>x.id===id); s.done = true; const w = work(s.work); w.decision = null;
+  if (s.type === "interrupted") { w.col = "running"; w.interrupted = false;
+    w.events = eventsFor(w).concat([{t:"progress", text:"Resumed the same session from turn 31 · profile revision pinned · new session token issued"}]); }
+  else if (s.type === "failed") { w.col = "running"; w.events = eventsFor(w).concat([{t:"progress", text:"Retry started in the same session with the same profile revision"}]); }
+  else { w.col = "running"; w.events = eventsFor(w).concat([{t:"user", text:"[from CodePlane] unit-tests failed on PR #2645. 2 review findings are unresolved. Fix both and push."}]); }
+  toast(`${s.action}: ${w.title}`); render();
+}
+function startLaunch(){
+  const prompt = $("lp").value.trim(); if (!prompt) { $("lp").focus(); toast("Describe the task first."); return; }
+  const project = $("lproj").value, prof = S.launch.profile;
+  if (prof === "foreman" && project === COORD.project) { toast("CodePlane already has a Foreman. Opening it."); S.launch = {profile:"direct"}; $("sheet").classList.remove("open"); go(project,"agents",{agent:COORD.id}); return; }
+  const repo = prof === "foreman" ? null : $("lrepo").value;
+  const id = "w" + (nextId++);
+  const item = {id, project, repo, title: prompt.length>60?prompt.slice(0,57)+"…":prompt, col:"running", profile:prof, phase: profile(prof).phases?0:undefined, cost:0, age:"now",
+    events:[{t:"user", text:prompt},{t:"progress", text:`Started with ${profile(prof).name} profile, revision 1${repo?" · "+repo:""}`}]};
+  if (prof === "foreman") { item.role = "coordinator"; item.title = `Foreman · ${proj(project).name}`; }
+  WORK.unshift(item);
+  if (prof === "factory") { const did = "d"+id; setTimeout(()=>{ DECISIONS.unshift({id:did, work:id, project, kind:"plan_review", category:"judgment", q:`Approve the brief for '${item.title}'?`, why:"Sizing: Brief, because one choice is still open. Approval binds to this brief text. Say spec or just do it in the session to move the tier.", rec:"Approve brief", alts:["Approve brief","Request changes"], binding:"brief sha256 4b1e09d2", by:"agent:"+id, state:"open"}); item.col="needs"; item.phase=1; item.decision=did; toast("Factory sized this as Brief and is asking you to approve it. It is in the Inbox."); render(); }, 2500); }
+  S.launch = {profile:"direct"}; $("sheet").classList.remove("open"); S.inspectTab = "conversation"; S.mobileCol = "running";
+  const r = route();
+  go(r.scope === "all" ? "all" : project, "work", {inspect:"work:"+id}); toast("Started. The card is in Running.");
+}
+function sendMessage(id, text){
+  const w = work(id); if (!text.trim()) return;
+  w.events = eventsFor(w).concat([{t:"user", text}]);
+  render();
+  setTimeout(()=>{
+    if (w.role === "coordinator") {
+      const nid = "w"+(nextId++);
+      WORK.unshift({id:nid, project:w.project, repo:proj(w.project).repos[0], title: text.length>50?text.slice(0,47)+"…":text, col:"running", profile:"direct", cost:0, age:"now", parent:w.id, events:[{t:"user", text:`Brief from Foreman: ${text}`},{t:"progress", text:"Started with Direct profile, revision 1 · delegated by Foreman"}]});
+      w.events = w.events.concat([{t:"tool", name:"codeplane_session.spawn", detail:`${text.slice(0,50)} · Direct · brief + 1 ref`, status:"ok"},{t:"agent", text:"Spawned as an independent session. It shows under me in Agents and on the board."}]);
+    } else w.events = w.events.concat([{t:"agent", text:"Understood. Continuing in this session with that change."}]);
+    render(); document.querySelectorAll(".events").forEach(ev => ev.scrollTop = ev.scrollHeight);
+  }, 700);
+}
+
+document.addEventListener("click", e => {
+  if (e.target.id === "scrim") { if ($("sheet").classList.contains("open")) closeSheet(); else setQ({inspect:""}); return; }
+  const b = e.target.closest("button"); if (!b) return;
+  const r = route(), d = b.dataset;
+  if (d.act === "collapse") { S.collapsed = !S.collapsed; render(); }
+  else if (d.act === "switcher") switcherSheet();
+  else if (d.act === "launch") { S.launch.project = null; launchSheet(d.profile); }
+  else if (d.act === "palette") paletteSheet();
+  else if (d.act === "closesheet") closeSheet();
+  else if (d.act === "closeinspect") { S.inspectTab = "conversation"; setQ({inspect:""}); }
+  else if (d.act === "clearfilters") go(r.scope, r.view, r.q.inspect?{inspect:r.q.inspect}:{});
+  else if (d.act === "settings") toast("Settings: Projects (with archive), Profiles, Integrations, Advanced › Workflows.");
+  else if (d.act === "toast") toast(d.msg);
+  else if (d.act === "agentback") setQ({agent:""});
+  else if (d.scope) { $("sheet").classList.remove("open"); switchScope(d.scope); }
+  else if (d.goView) { const keep = {}; ["repo","q"].forEach(k => r.q[k] && (keep[k] = r.q[k])); if (d.goView!=="inbox" && r.q.profile) keep.profile = r.q.profile; go(r.scope, d.goView, keep); }
+  else if (d.inspect) { S.inspectTab = d.tab || "conversation"; $("sheet").classList.remove("open"); setQ({inspect:d.inspect}); }
+  else if (d.itab) { S.inspectTab = d.itab; render(); }
+  else if (d.mcol) { S.mobileCol = d.mcol; render(); }
+  else if (d.decide) decide(d.decide, d.choice);
+  else if (d.signal) doSignal(d.signal);
+  else if (d.dismiss) { const s = SIGNALS.find(x=>x.id===d.dismiss); s.done = true; work(s.work).decision = null; render(); }
+  else if (d.agent) { S.agentSel = d.agent; setQ({agent:d.agent}); }
+  else if (d.lprofile) { S.launch.prompt = $("lp").value; S.launch.profile = d.lprofile; S.launch.project = $("lproj").value; launchSheet(); }
+  else if (d.pal) { const it = window.__palette[+d.pal]; $("sheet").classList.remove("open"); $("scrim").style.display = "none"; it.run(); }
+  else if (d.journey) { $("sheet").classList.remove("open"); $("scrim").style.display = "none"; JOURNEYS[+d.journey][2](); }
+  else if (b.id === "journeysBtn") journeysSheet();
+});
+document.addEventListener("change", e => {
+  const f = e.target.dataset.filter; if (f) { setQ({[f]: e.target.value}); return; }
+  if (e.target.id === "lproj") { S.launch.prompt = $("lp").value; S.launch.project = e.target.value; launchSheet(); }
+});
+let filterTimer;
+document.addEventListener("input", e => { if (e.target.dataset.filter === "q") { clearTimeout(filterTimer); const v = e.target.value; filterTimer = setTimeout(()=>{ setQ({q:v}); requestAnimationFrame(()=>{ const i = document.querySelector('[data-filter="q"]'); if (i) { i.focus(); i.setSelectionRange(v.length, v.length); } }); }, 300); } });
+document.addEventListener("submit", e => {
+  e.preventDefault();
+  if (e.target.id === "launchForm") startLaunch();
+  else if (e.target.dataset.compose) sendMessage(e.target.dataset.compose, e.target.querySelector("textarea").value);
+});
+document.addEventListener("keydown", e => {
+  if ((e.ctrlKey||e.metaKey) && e.key.toLowerCase()==="k") { e.preventDefault(); paletteSheet(); }
+  else if (e.key === "Escape") { if ($("sheet").classList.contains("open")) closeSheet(); else if (route().q.inspect) setQ({inspect:""}); }
+  else if ((e.ctrlKey||e.metaKey) && e.key === "Enter") { const f = e.target.closest("form"); if (f) { e.preventDefault(); f.requestSubmit(); } }
+});
+window.addEventListener("hashchange", () => { if (!$("sheet").classList.contains("open")) $("scrim").style.display = "none"; render(); });
+matchMedia("(max-width:760px)").addEventListener("change", render);
+render();
+</script>
+</body>
+</html>

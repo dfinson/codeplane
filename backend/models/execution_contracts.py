@@ -35,6 +35,26 @@ class ExecutionContract(BaseModel):
             raise ValueError("Implementation identities must be unique within a contract")
         return tuple(sorted(values, key=lambda value: value.id))
 
+    def implementation_identity(self) -> tuple[object, ...]:
+        """Versioned implementation identities, excluding source build fingerprints.
+
+        Activity grouping is a display projection: every turn summary records its
+        ``grouping_version`` and snapshots regroup older summaries from the
+        transcript, so a grouping upgrade never needs to block a Job.
+        """
+        return (
+            self.id,
+            self.policy.id,
+            self.parser.id,
+            self.title.id,
+            tuple(value.id for value in self.grammars),
+            tuple(value.id for value in self.mappings),
+        )
+
+    def same_implementation(self, other: ExecutionContract) -> bool:
+        """True when only build fingerprints differ, so a rebuild may continue the Job."""
+        return self == other or self.implementation_identity() == other.implementation_identity()
+
 
 class ExecutionContractPin(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -45,7 +65,7 @@ class ExecutionContractPin(BaseModel):
     contract: ExecutionContract
 
 
-class LegacyStartIntent(BaseModel):
+class StartIntent(BaseModel):
     """Accepted start inputs, independent of whether invocation has begun."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -58,7 +78,7 @@ class LegacyStartIntent(BaseModel):
     dispatch_prompt: str | None = None
 
     @model_validator(mode="after")
-    def valid_handoff(self) -> LegacyStartIntent:
+    def valid_handoff(self) -> StartIntent:
         if self.handoff_required and (self.source_session_number is None or self.resume_sdk_session_id is not None):
             raise ValueError("A deferred handoff requires an exact source session and no native-history target")
         if self.handoff_required and self.dispatch_prompt is not None:
@@ -67,7 +87,7 @@ class LegacyStartIntent(BaseModel):
 
 
 class ExecutionAdmission(BaseModel):
-    """A declared legacy invocation, not a successful execution or SDK session."""
+    """A declared non-recipe invocation, not a successful execution or SDK session."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -75,4 +95,4 @@ class ExecutionAdmission(BaseModel):
     job_id: Identity
     origin: Literal["creation", "continuation"]
     previous_admission_id: Identity | None = None
-    start_intent: LegacyStartIntent | None = None
+    start_intent: StartIntent | None = None

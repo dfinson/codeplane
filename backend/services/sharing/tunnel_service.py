@@ -727,7 +727,7 @@ def _start_cloudflare_managed(
 ) -> tuple[str, subprocess.Popen[str]]:
     """Start and exclusively own a fresh cloudflared connector.
 
-    Unlike ``_start_cloudflare``'s legacy auto-detect path, this never scans
+    Unlike ``_start_cloudflare``'s default auto-detect path, this never scans
     local processes to decide whether to reuse an existing connector
     (SPEC CAP-6, ARCHITECTURE-SPINE AD-8): explicit ``managed`` ownership
     always means CodePlane starts and owns the connector itself.
@@ -764,8 +764,8 @@ def start_remote_access(
       processes; it only resolves the exact recorded hostname/tunnel name.
     - ``TunnelOwnership.managed`` always starts and owns a fresh connector,
       skipping any reuse-detection heuristics.
-    - ``None`` (default) preserves the pre-existing auto-detect behavior for
-      callers that have not yet been updated to record explicit ownership.
+    - ``None`` (default, a first ``cpl up --remote``) auto-detects: Cloudflare
+      reuses an already-running connector for the same token, else starts one.
     """
     if provider is RemoteProvider.local:
         return TunnelHandle(provider=provider)
@@ -811,8 +811,6 @@ def start_remote_access(
             port, cloudflare_token=cloudflare_token, cloudflare_hostname=cloudflare_hostname
         )
     else:
-        # ownership is None: legacy auto-detect path, preserved for callers
-        # that have not yet been updated to record explicit ownership.
         origin, cf_proc = _start_cloudflare(
             port, cloudflare_token=cloudflare_token, cloudflare_hostname=cloudflare_hostname
         )

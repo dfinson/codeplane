@@ -100,7 +100,7 @@ it("inspects historical runs without replacing the current run and preserves the
   expect(resumeJob).not.toHaveBeenCalled();
 });
 
-it("does not interpret a failed identity read as a legacy Job and retries only the read", async () => {
+it("does not interpret a failed identity read as a Job without a recipe run and retries only the read", async () => {
   vi.mocked(fetchCurrentRecipeRun).mockRejectedValueOnce(new Error("Offline"));
   render(<RecipeRunPanel jobId="job" />);
   expect(await screen.findByRole("alert")).toHaveTextContent("Recipe identity could not be read");
@@ -164,7 +164,7 @@ it("offers explicit same-run recovery without pretending it is a new revision or
     id: "job", repo: "/repo", prompt: "Original request", state: "failed", baseRef: "main",
     worktreePath: "/repo/work", branch: "work", createdAt: interrupted.createdAt,
     updatedAt: interrupted.updatedAt, completedAt: null,
-    sessionCount: 1,
+    sessionCount: 1, role: "worker", openDecisionCount: 0,
   } } });
   render(<RecipeRunPanel jobId="job" />);
   fireEvent.click(await screen.findByText("Recover pinned run"));

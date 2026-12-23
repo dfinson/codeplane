@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { Link, MemoryRouter, Outlet, Route, Routes } from "react-router-dom";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { renderWithQuery } from "../../test/renderWithQuery";
+import { Link, MemoryRouter, Route, Routes } from "react-router-dom";
 import type {
   ProjectResponse,
   RepoDetailResponse,
@@ -33,6 +34,7 @@ import {
   updateProject,
 } from "../../api/client";
 import { RepoSettings } from "../RepoSettings";
+import { PROJECTS_QUERY_KEY } from "../../lib/queryKeys";
 
 describe("RepoSettings", () => {
   beforeEach(() => {
@@ -61,7 +63,7 @@ describe("RepoSettings", () => {
         id: "link-1", projectId: "project-1", credentialId: "tracker-1",
         externalRef: "acme/1", createdAt: "2024-01-01T00:00:00Z", summary: null,
       });
-      render(
+      renderWithQuery(
         <MemoryRouter initialEntries={["/projects/id/project-1"]}>
           <Routes>
             <Route path="/projects/id/:projectId" element={<RepoSettings />} />
@@ -87,7 +89,6 @@ describe("RepoSettings", () => {
   );
 
   it("allows editing the owning project membership and saves it", async () => {
-    const onProjectUpdated = vi.fn();
     vi.mocked(fetchProject).mockResolvedValue({
       id: "project-1",
       name: "Alpha project",
@@ -146,12 +147,10 @@ describe("RepoSettings", () => {
       updatedAt: "2024-01-03T00:00:00Z",
     } as unknown as ProjectResponse);
 
-    render(
+    const { queryClient } = renderWithQuery(
       <MemoryRouter initialEntries={["/projects/id/project-1"]}>
         <Routes>
-          <Route element={<Outlet context={{ onProjectUpdated }} />}>
-            <Route path="/projects/id/:projectId" element={<RepoSettings />} />
-          </Route>
+          <Route path="/projects/id/:projectId" element={<RepoSettings />} />
         </Routes>
       </MemoryRouter>,
     );
@@ -195,13 +194,13 @@ describe("RepoSettings", () => {
         repoPaths: ["/repo/app", "/repo/shared", "/repo/new-tool"],
         confirmRepoRemoval: false,
       });
-      expect(onProjectUpdated).toHaveBeenCalledWith(expect.objectContaining({
+      expect(queryClient.getQueryData<ProjectResponse[]>(PROJECTS_QUERY_KEY)).toEqual([expect.objectContaining({
         id: "project-1",
         repoPaths: ["/repo/app", "/repo/shared", "/repo/new-tool"],
-      }));
+      })]);
     });
 
-    fireEvent.click(screen.getByRole("button", { name: "Remove /repo/shared" }));
+    fireEvent.click(screen.getByRole("button", { name: "Remove shared" }));
     fireEvent.click(screen.getByRole("button", { name: /save project/i }));
 
     expect(await screen.findByText("Remove repositories from this Project?")).toBeInTheDocument();
@@ -221,7 +220,7 @@ describe("RepoSettings", () => {
     vi.mocked(fetchCredentials).mockResolvedValue({ credentials: [] });
     vi.mocked(fetchTrackerLinks).mockResolvedValue({ trackerLinks: [] } as TrackerLinkListResponse);
 
-    render(
+    renderWithQuery(
       <MemoryRouter initialEntries={["/projects/id/project-1"]}>
         <Routes>
           <Route
@@ -269,7 +268,7 @@ describe("RepoSettings", () => {
       updatedAt: "2024-01-03T00:00:00Z",
     } as ProjectResponse);
 
-    render(
+    renderWithQuery(
       <MemoryRouter initialEntries={["/projects/id/project-1"]}>
         <Routes>
           <Route

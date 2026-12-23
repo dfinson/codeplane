@@ -22,7 +22,7 @@ from backend.models.domain import (
 from backend.models.events import TRANSCRIPT_KINDS, EventKind, SessionEvent, new_event
 from backend.services.adapters import agent_adapter
 from backend.services.completers import copilot_steer
-from backend.tests.unit.test_approval_service import session_factory as session_factory
+from backend.tests.unit.test_decision_service import session_factory as session_factory
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
@@ -240,7 +240,7 @@ def adapter_with_services() -> CopilotAdapter:
     approval = MagicMock()
     approval.is_trusted = MagicMock(return_value=False)
     event_bus = MagicMock()
-    return CopilotAdapter(approval_service=approval, event_bus=event_bus)
+    return CopilotAdapter(decision_service=approval, event_bus=event_bus)
 
 
 def _make_config(**overrides: Any) -> SessionConfig:
@@ -255,7 +255,7 @@ def _make_config(**overrides: Any) -> SessionConfig:
 
 def _install_auto_approve_router(adapter: Any, job_id: str = "job-1") -> None:
     """Stub ordinary policy decisions while exercising real explicit hard-gate handling."""
-    from backend.models.domain import ApprovalResolution
+    from backend.models.domain import DecisionResolution
     from backend.services.auth.permission_policy import is_hard_gated_command
 
     async def authorize(invocation):
@@ -265,7 +265,7 @@ def _install_auto_approve_router(adapter: Any, job_id: str = "job-1") -> None:
                 await adapter._hard_block_approval(
                     invocation.session_id, invocation.job_id, command, json.loads(invocation.arguments_json)
                 )
-                == ApprovalResolution.approved
+                == DecisionResolution.approved
             )
         return True
 
@@ -3069,13 +3069,13 @@ class TestHandlePermissionRequestGitResetHard:
     _SESSION_ID = "test-session-1"
 
     def _make_adapter_with_approval(self) -> tuple[CopilotAdapter, MagicMock]:
-        approval_service = MagicMock()
-        approval_service.is_trusted = MagicMock(return_value=False)
-        adapter = CopilotAdapter(approval_service=approval_service)
+        decision_service = MagicMock()
+        decision_service.is_trusted = MagicMock(return_value=False)
+        adapter = CopilotAdapter(decision_service=decision_service)
         # Register session→job so job_id is not None inside the handler
         adapter.set_job_id(self._SESSION_ID, "job-1")
         _install_auto_approve_router(adapter, "job-1")
-        return adapter, approval_service
+        return adapter, decision_service
 
     def _make_request(self, cmd: str) -> _FakePermissionRequest:
         return _FakePermissionRequest(kind="shell", full_command_text=cmd)
@@ -3085,13 +3085,13 @@ class TestHandlePermissionRequestGitResetHard:
 
     @pytest.mark.asyncio
     async def test_git_reset_hard_requires_approval_in_auto_mode(self) -> None:
-        adapter, approval_service = self._make_adapter_with_approval()
+        adapter, decision_service = self._make_adapter_with_approval()
         config = _make_config()
 
         approval = MagicMock()
         approval.id = "apr-1"
-        approval_service.create_request = AsyncMock(return_value=approval)
-        approval_service.wait_for_resolution = AsyncMock(return_value="approved")
+        decision_service.create_request = AsyncMock(return_value=approval)
+        decision_service.wait_for_resolution = AsyncMock(return_value="approved")
 
         result = await adapter._handle_permission_request(
             self._make_request("git reset --hard HEAD"),
@@ -3099,21 +3099,21 @@ class TestHandlePermissionRequestGitResetHard:
             config,
         )
         assert result.kind == "approve-once"
-        approval_service.create_request.assert_called_once()
-        call_kwargs = approval_service.create_request.call_args.kwargs
+        decision_service.create_request.assert_called_once()
+        call_kwargs = decision_service.create_request.call_args.kwargs
         assert call_kwargs["requires_explicit_approval"] is True
 
     @pytest.mark.asyncio
     async def test_git_reset_hard_cannot_be_bypassed_by_trust(self) -> None:
         """Trust grant must NOT bypass the git reset --hard block."""
-        adapter, approval_service = self._make_adapter_with_approval()
-        approval_service.is_trusted = MagicMock(return_value=True)  # trusted job
+        adapter, decision_service = self._make_adapter_with_approval()
+        decision_service.is_trusted = MagicMock(return_value=True)  # trusted job
         config = _make_config()
 
         approval = MagicMock()
         approval.id = "apr-trust"
-        approval_service.create_request = AsyncMock(return_value=approval)
-        approval_service.wait_for_resolution = AsyncMock(return_value="approved")
+        decision_service.create_request = AsyncMock(return_value=approval)
+        decision_service.wait_for_resolution = AsyncMock(return_value="approved")
 
         result = await adapter._handle_permission_request(
             self._make_request("git reset --hard origin/main"),
@@ -3122,17 +3122,17 @@ class TestHandlePermissionRequestGitResetHard:
         )
         # Still routes to approval even though job is trusted
         assert result.kind == "approve-once"
-        approval_service.create_request.assert_called_once()
+        decision_service.create_request.assert_called_once()
 
     @pytest.mark.asyncio
     async def test_git_reset_hard_rejected_by_operator(self) -> None:
-        adapter, approval_service = self._make_adapter_with_approval()
+        adapter, decision_service = self._make_adapter_with_approval()
         config = _make_config()
 
         approval = MagicMock()
         approval.id = "apr-2"
-        approval_service.create_request = AsyncMock(return_value=approval)
-        approval_service.wait_for_resolution = AsyncMock(return_value="rejected")
+        decision_service.create_request = AsyncMock(return_value=approval)
+        decision_service.wait_for_resolution = AsyncMock(return_value="rejected")
 
         result = await adapter._handle_permission_request(
             self._make_request("git reset --hard HEAD"),
@@ -3143,7 +3143,7 @@ class TestHandlePermissionRequestGitResetHard:
 
     @pytest.mark.asyncio
     async def test_git_reset_hard_denied_when_no_infra(self) -> None:
-        adapter = CopilotAdapter(approval_service=None)
+        adapter = CopilotAdapter(decision_service=None)
         config = _make_config()
 
         result = await adapter._handle_permission_request(
@@ -3156,7 +3156,7 @@ class TestHandlePermissionRequestGitResetHard:
     @pytest.mark.asyncio
     async def test_normal_shell_in_auto_mode_not_affected(self) -> None:
         """Regular shell commands still go through normal path (policy router)."""
-        adapter, approval_service = self._make_adapter_with_approval()
+        adapter, decision_service = self._make_adapter_with_approval()
         _install_auto_approve_router(adapter, "job-1")
         config = _make_config()
 
@@ -3167,7 +3167,7 @@ class TestHandlePermissionRequestGitResetHard:
         )
         # In auto mode, non-git-reset-hard commands are approved without hitting approval service
         assert result.kind == "approve-once"
-        approval_service.create_request.assert_not_called()
+        decision_service.create_request.assert_not_called()
 
 
 @pytest.fixture()

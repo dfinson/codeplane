@@ -20,10 +20,11 @@ import { SdkIcon } from "./SdkBadge";
 import { Tooltip } from "./ui/tooltip";
 import { cn } from "../lib/utils";
 import { pathBasename } from "../lib/paths";
+import { hideAbsolutePaths } from "../lib/pathDisplay";
 import { isFailedTool, isRunningTool, isToolOutcome, toolOutputKey } from "../lib/transcriptIdentity";
 import {
   formatDuration,
-  trimWorktreePaths,
+  ShellCommandLines,
   parseArgs,
   stripMcpPrefix,
   TruncatedPayload,
@@ -54,6 +55,10 @@ const KIND_ICONS: Record<ClusterKind, typeof FileText> = {
 };
 
 /** Wrapper that injects search highlight from context into AgentMarkdown. */
+function useWorktreeRoot(jobId: string | undefined): string | null | undefined {
+  return useStore((state) => (jobId ? state.jobs[jobId]?.worktreePath : null));
+}
+
 function HighlightedMarkdown({ content }: { content: string }) {
   const hl = useSearchHighlight();
   return <AgentMarkdown content={content} highlight={hl || undefined} />;
@@ -218,9 +223,13 @@ export function SubAgentBubble({
   const completedEntry = cluster.entries.find((e) => isToolOutcome(e.kind));
   const runningEntry = cluster.entries.find(isRunningTool);
   const entry = completedEntry ?? runningEntry ?? cluster.entries[cluster.entries.length - 1]!;
+  const worktreeRoot = useWorktreeRoot(entry.jobId);
 
   const args = parseArgs(entry.arguments);
-  const description = (args.description as string) || entry.toolDisplay?.replace(/^Task:\s*/i, "") || "Sub-agent task";
+  const description = hideAbsolutePaths(
+    (args.description as string) || entry.toolDisplay?.replace(/^Task:\s*/i, "") || "Sub-agent task",
+    worktreeRoot,
+  );
   const isRunning = !completedEntry && !!runningEntry;
   const result = completedEntry?.result ?? entry.result;
   const totalDuration = cluster.entries.reduce((sum, e) => sum + (e.toolDurationMs ?? 0), 0);
@@ -267,7 +276,7 @@ export function SubAgentBubble({
               <SdkIcon sdk={sdk} size={12} fallback={<Bot size={11} className="text-muted-foreground/50" />} />
             </div>
             <div className="flex-1 min-w-0 text-xs text-foreground/80 leading-relaxed max-h-80 overflow-y-auto">
-              <HighlightedMarkdown content={trimWorktreePaths(result!)} />
+              <HighlightedMarkdown content={hideAbsolutePaths(result!, worktreeRoot)} />
             </div>
           </div>
         </div>
@@ -296,7 +305,7 @@ export function FileChip({
   return (
     <button
       onClick={onClick}
-      title={file.key}
+      title={file.relativePath}
       className={cn(
         "inline-flex items-center gap-1 px-2 py-0.5 rounded text-[0.75rem] font-mono",
         "transition-colors cursor-pointer select-none",
@@ -323,7 +332,7 @@ function InlinePreview({ file, kind }: { file: PhaseFile; kind: ClusterKind }) {
       {kind !== "execute" && kind !== "search" && (
         <div
           className="px-3 py-1 text-[0.75rem] font-mono text-muted-foreground/60 border-b border-border/10"
-          title={file.key}
+          title={file.relativePath}
         >
           {file.relativePath}
         </div>
@@ -353,12 +362,13 @@ function InlinePreviewContent({ entries, kind, filePath }: { entries: Transcript
 function CommandPreview({ entries }: { entries: TranscriptEntry[] }) {
   const entry = entries[entries.length - 1]!;
   const args = parseArgs(entry.arguments);
-  const command = trimWorktreePaths((args.command as string) ?? "");
   const failed = isFailedTool(entry);
   const isRunning = isRunningTool(entry);
   const jobs = useStore((s) => s.jobs);
   const createTerminalSession = useStore((s) => s.createTerminalSession);
   const job = jobs[entry.jobId];
+  const worktreeRoot = job?.worktreePath;
+  const command = hideAbsolutePaths((args.command as string) ?? "", worktreeRoot);
   const canOpenTerminal = !!job?.worktreePath;
   const streamingOutput = useStore(useShallow(selectStreamingToolOutput(entry.jobId)));
   const outputRef = useRef<HTMLPreElement>(null);
@@ -383,10 +393,9 @@ function CommandPreview({ entries }: { entries: TranscriptEntry[] }) {
     <div className="font-mono text-[0.8125rem] sm:text-xs">
       <div className={cn("px-3 py-1.5 flex items-start gap-2", failed ? "bg-red-950/20" : "bg-zinc-950/30")}>
         <div className="flex-1 min-w-0">
-          <span className="text-muted-foreground">$ </span>
-          <span className="text-foreground/90">{command}</span>
+          <ShellCommandLines command={command} />
           {isRunning && !liveOutput && (
-            <span className="ml-2 inline-block w-1.5 h-3 bg-primary/70 animate-pulse rounded-sm align-middle" />
+            <span className="inline-block w-1.5 h-3 bg-primary/70 animate-pulse rounded-sm align-middle" />
           )}
         </div>
         {isRunning && canOpenTerminal && (
@@ -406,7 +415,7 @@ function CommandPreview({ entries }: { entries: TranscriptEntry[] }) {
           ref={outputRef}
           className="px-3 py-1.5 text-[0.75rem] sm:text-[0.75rem] text-muted-foreground/80 whitespace-pre-wrap break-words max-h-48 overflow-y-auto border-l-2 border-primary/30 bg-zinc-950/20"
         >
-          <Ansi>{processTerminalOutput(liveOutput)}</Ansi>
+          <Ansi>{processTerminalOutput(hideAbsolutePaths(liveOutput, worktreeRoot))}</Ansi>
           <span className="inline-block w-1.5 h-3 bg-primary/70 animate-pulse rounded-sm align-middle ml-0.5" />
         </pre>
       )}
@@ -415,11 +424,11 @@ function CommandPreview({ entries }: { entries: TranscriptEntry[] }) {
       )}
       {entry.result && (
         <div className="px-3 py-1.5">
-          <SyntaxBlock content={stripAnsi(trimWorktreePaths(entry.result))} language="bash" maxLength={600} />
+          <SyntaxBlock content={stripAnsi(hideAbsolutePaths(entry.result, worktreeRoot))} language="bash" maxLength={600} />
         </div>
       )}
       {failed && entry.toolIssue && (
-        <div className="px-3 py-1 text-red-400 text-[0.75rem]">{entry.toolIssue}</div>
+        <div className="px-3 py-1 text-red-400 text-[0.75rem]">{hideAbsolutePaths(entry.toolIssue, worktreeRoot)}</div>
       )}
     </div>
   );
@@ -553,7 +562,7 @@ function ReadPreview({ entries, filePath }: { entries: TranscriptEntry[]; filePa
       )}
       {entry.result && (
         <SyntaxBlock
-          content={trimWorktreePaths(entry.result)}
+          content={entry.result}
           language={lang}
           maxLength={800}
           showLineNumbers={!!startLine}
@@ -573,6 +582,7 @@ function CreatePreview({ entries, filePath }: { entries: TranscriptEntry[]; file
   const args = parseArgs(entry.arguments);
   const fileContent = (args.content ?? args.file_text) as string | undefined;
   const lang = detectLanguage(filePath);
+  const worktreeRoot = useWorktreeRoot(entry.jobId);
 
   return (
     <div className="px-3 py-1.5 text-xs">
@@ -585,11 +595,11 @@ function CreatePreview({ entries, filePath }: { entries: TranscriptEntry[]; file
       </div>
       {fileContent ? (
         <div className="mt-1 border-l-2 border-green-500/30">
-          <SyntaxBlock content={trimWorktreePaths(fileContent)} language={lang} maxLength={800} />
+          <SyntaxBlock content={fileContent} language={lang} maxLength={800} />
         </div>
       ) : entry.result ? (
         <div className="mt-1 font-mono">
-          <TruncatedPayload content={trimWorktreePaths(entry.result)} maxLength={400} />
+          <TruncatedPayload content={hideAbsolutePaths(entry.result, worktreeRoot)} maxLength={400} />
         </div>
       ) : null}
     </div>
@@ -603,6 +613,7 @@ function CreatePreview({ entries, filePath }: { entries: TranscriptEntry[]; file
 function SearchPreview({ entries }: { entries: TranscriptEntry[] }) {
   const entry = entries[entries.length - 1]!;
   const lines = entry.result?.split("\n").filter((l) => l.trim()).length;
+  const worktreeRoot = useWorktreeRoot(entry.jobId);
 
   return (
     <div className="text-[0.8125rem] sm:text-xs">
@@ -610,7 +621,7 @@ function SearchPreview({ entries }: { entries: TranscriptEntry[] }) {
         <div className="px-3 py-1 text-muted-foreground/60">→ {lines} results</div>
       )}
       {entry.result && (
-        <SyntaxBlock content={trimWorktreePaths(entry.result)} maxLength={600} />
+        <SyntaxBlock content={hideAbsolutePaths(entry.result, worktreeRoot)} maxLength={600} />
       )}
     </div>
   );
@@ -622,13 +633,14 @@ function SearchPreview({ entries }: { entries: TranscriptEntry[] }) {
 
 function GenericPreview({ entries }: { entries: TranscriptEntry[] }) {
   const entry = entries[entries.length - 1]!;
+  const worktreeRoot = useWorktreeRoot(entry.jobId);
   return (
     <div className="px-3 py-1.5 text-[0.8125rem] sm:text-xs">
       {entry.toolDisplay && (
-        <div className="text-muted-foreground mb-1">{entry.toolDisplay}</div>
+        <div className="text-muted-foreground mb-1">{hideAbsolutePaths(entry.toolDisplay, worktreeRoot)}</div>
       )}
       {entry.result && (
-        <SyntaxBlock content={trimWorktreePaths(entry.result)} maxLength={400} />
+        <SyntaxBlock content={hideAbsolutePaths(entry.result, worktreeRoot)} maxLength={400} />
       )}
     </div>
   );

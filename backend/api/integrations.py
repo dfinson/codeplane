@@ -7,11 +7,12 @@ from fastapi import APIRouter, Header, HTTPException, Query, Request, Response
 from sqlalchemy.exc import OperationalError
 
 from backend.config import CPLConfig
-from backend.models.api_schemas import (
+from backend.models.api_schemas import JobResponse
+from backend.models.domain import StateConflictError
+from backend.models.schemas.integrations import (
     IntegrationProfileList,
     IssuedIngestCredential,
     IssueIngestCredentialRequest,
-    JobResponse,
     ObservationEventList,
     ObservationRecordBatch,
     ObservationRecordReceipt,
@@ -21,7 +22,6 @@ from backend.models.api_schemas import (
     OtlpTraceRequest,
     RegisterObservationRequest,
 )
-from backend.models.domain import StateConflictError
 from backend.persistence.event_repo import EventRepository
 from backend.persistence.integration_repo import IntegrationRepository
 from backend.services.adapters.adapter_registry import AdapterRegistry

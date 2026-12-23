@@ -1484,6 +1484,7 @@ class TestTerminalDrainContract:
         state.plan_steps = [PlanStep("plan-1", "Fixture step")]
         state.active_idx = 0
         state.plan_established = True
+        state.native_plan_active = True
         planner = trail_service._plan_manager
         original_classify = planner.classify_turn
         entered = asyncio.Event()

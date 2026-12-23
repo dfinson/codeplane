@@ -1,17 +1,14 @@
 """Resolve, validate and pin existing declarative mappings for registered history.
 
-Selection retains the existing resolver order. Only a selected legacy definition
-is migrated, at most 1 MiB per registration, with no overwrite or directory crawl.
-The decoder reads a private bounded snapshot, so validation and its fingerprint
-cannot observe different versions of an operator-edited source file.
+Definitions are read at most 1 MiB per registration. The decoder reads a private
+bounded snapshot, so validation and its fingerprint cannot observe different
+versions of an operator-edited source file.
 """
 
 from __future__ import annotations
 
 import hashlib
-import os
 import tempfile
-from contextlib import suppress
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
@@ -44,14 +41,14 @@ class MappingRegistry:
     def __init__(self, config: NativeMappingsConfig | None = None) -> None:
         settings = config or NativeMappingsConfig()
         self._extra_dirs = [Path(path).expanduser() for path in settings.extra_dirs]
-        self._migrated_dir = (
-            Path(settings.migrated_user_dir).expanduser()
-            if settings.migrated_user_dir is not None
+        self._user_dir = (
+            Path(settings.user_dir).expanduser()
+            if settings.user_dir is not None
             else backend_config.get_codeplane_dir() / "mappings"
         )
 
     def _resolve(self, name: str) -> Path:
-        path = resolve_mapping_path(name, self._extra_dirs, migrated_user_dir=self._migrated_dir)
+        path = resolve_mapping_path(name, self._extra_dirs, user_dir=self._user_dir)
         if path is None:
             raise ValueError(f"Native mapping definition is unavailable: {name}")
         return path
@@ -91,20 +88,6 @@ class MappingRegistry:
             except (yaml.YAMLError, ValidationError, UnicodeError) as exc:
                 raise ValueError(f"Malformed native mapping definition: {name}") from exc
 
-    def _migrate(self, name: str, source: bytes) -> None:
-        self._migrated_dir.mkdir(parents=True, exist_ok=True)
-        descriptor, candidate = tempfile.mkstemp(prefix=".mapping-", suffix=".tmp", dir=self._migrated_dir)
-        try:
-            with os.fdopen(descriptor, "wb") as stream:
-                stream.write(source)
-                stream.flush()
-                os.fsync(stream.fileno())
-            # A concurrent destination wins and is revalidated by pin().
-            with suppress(FileExistsError):
-                os.link(candidate, self._migrated_dir / f"{name}.yaml")
-        finally:
-            os.unlink(candidate)
-
     def pin(self, name: str) -> dict[str, Any]:
         path = self._resolve(name)
         source = self._read(path)
@@ -115,18 +98,6 @@ class MappingRegistry:
             external_session_id="mapping-validation",
             anchor=datetime(1970, 1, 1, tzinfo=UTC),
         )
-        legacy_dir = Path.home() / ".traceforge" / "mappings"
-        if path.parent.resolve() == legacy_dir.resolve():
-            self._migrate(name, source)
-            path = self._resolve(name)
-            source = self._read(path)
-            decoder = self._decoder(
-                name,
-                source,
-                job_id="mapping-validation",
-                external_session_id="mapping-validation",
-                anchor=datetime(1970, 1, 1, tzinfo=UTC),
-            )
         return MappingPin(
             format_id=name,
             source_path=str(path.resolve()),
@@ -141,7 +112,7 @@ class MappingRegistry:
         self,
         name: str,
         *,
-        pin: dict[str, Any] | None = None,
+        pin: dict[str, Any] | None,
         job_id: str,
         external_session_id: str,
         anchor: datetime,
@@ -160,17 +131,18 @@ class MappingRegistry:
                 binding_id=binding_id,
                 source_key=source_key,
             )
-            if pin is not None:
-                selected = MappingPin.model_validate(pin)
-                if (
-                    selected.format_id != name
-                    or selected.content_sha256 != hashlib.sha256(source).hexdigest()
-                    or selected.framework != decoder.mapping.framework
-                    or selected.framework_version != decoder.mapping.framework_version
-                    or selected.parser_revision != PARSER_REVISION
-                    or selected.decoder_sha256 != decoder.mapping_digest
-                ):
-                    raise ValueError("Registered mapping content or decoder version changed")
+            if pin is None:
+                raise ValueError("Registered history has no mapping pin")
+            selected = MappingPin.model_validate(pin)
+            if (
+                selected.format_id != name
+                or selected.content_sha256 != hashlib.sha256(source).hexdigest()
+                or selected.framework != decoder.mapping.framework
+                or selected.framework_version != decoder.mapping.framework_version
+                or selected.parser_revision != PARSER_REVISION
+                or selected.decoder_sha256 != decoder.mapping_digest
+            ):
+                raise ValueError("Registered mapping content or decoder version changed")
             return decoder
         except (OSError, ValueError) as exc:
             raise StateConflictError(

@@ -1,6 +1,6 @@
 /**
  * E2E journeys: job lineage (parent and child jobs) across the Project Board,
- * the job detail breadcrumb, the repository Jobs view and History.
+ * the job detail breadcrumb and the repository-filtered History.
  *
  * Runs against the real backend with the fake agent. The parent is a real job
  * that reached review; the child is a real follow-up started through
@@ -14,6 +14,7 @@ import {
   createRepoProject,
   getJob,
   waitForState,
+  boardCardName,
   type RealJob,
   REAL_BACKEND_TEST_MS,
   cleanupSeeds,
@@ -44,21 +45,17 @@ test.afterAll(async () => {
   await cleanupSeeds([child, parent], [repo]);
 });
 
-const parentLink = (jobId: string) => `a[href="/jobs/${encodeURIComponent(jobId)}"]`;
-
-test("Project Board links a child work item to its parent and counts the parent's children", async ({ page }) => {
+test("Project Board shows the parent job but not its child, and inspects the parent", async ({ page }) => {
   await page.goto(`/projects/id/${encodeURIComponent(projectId)}/board`);
 
-  const childCard = page.getByRole("article", { name: `Work item: ${child.title ?? child.id}` });
-  await expect(childCard).toBeVisible({ timeout: 15_000 });
-  const childLineage = childCard.getByTestId("job-lineage");
-  await expect(childLineage).toContainText("Parent job:");
+  const parentCard = page.getByRole("button", { name: boardCardName(parent) });
+  await expect(parentCard).toBeVisible({ timeout: 15_000 });
+  // Child jobs are reached through their parent, never as top-level board cards.
+  await expect(page.getByRole("button", { name: boardCardName(child) })).toHaveCount(0);
 
-  const parentCard = page.getByRole("article", { name: `Work item: ${parent.title ?? parent.id}` });
-  await expect(parentCard.getByTestId("job-lineage")).toContainText("1 child job");
-
-  await childLineage.locator(parentLink(parent.id)).click();
-  await expect(page).toHaveURL(new RegExp(`/jobs/${parent.id}$`));
+  await parentCard.click();
+  await expect(page).toHaveURL(new RegExp(`[?&]inspect=${parent.id}`));
+  await expect(page.getByRole("navigation", { name: "Breadcrumb" })).toBeVisible({ timeout: 15_000 });
 });
 
 test("job detail breadcrumb shows the parent job and navigates to it", async ({ page }) => {
@@ -75,20 +72,15 @@ test("job detail breadcrumb shows the parent job and navigates to it", async ({ 
   await expect(breadcrumb.getByRole("link", { name: /^Parent job:/ })).toHaveCount(0);
 });
 
-test("repository Jobs view shows the parent's child count, reached from the breadcrumb", async ({ page }) => {
-  // Start on the child, walk up to the parent, then to the repository: the
-  // in-app navigation keeps the child loaded, which is what the count reports.
-  // The fake-agent follow-up never records telemetry, so the analytics-backed
-  // table lists only the parent row.
+test("breadcrumb repository link opens the project History filtered to that repository", async ({ page }) => {
   await page.goto(`/jobs/${encodeURIComponent(child.id)}`);
   const breadcrumb = page.getByRole("navigation", { name: "Breadcrumb" });
   await breadcrumb.getByRole("link", { name: /^Parent job:/ }).click();
   await expect(page).toHaveURL(new RegExp(`/jobs/${parent.id}$`));
   await breadcrumb.getByRole("link", { name: /^cpl-e2e-lineage-/ }).click();
 
-  await expect(page.getByRole("heading", { name: "Jobs" })).toBeVisible();
-  const parentRow = page.locator("tr").filter({ has: page.locator(parentLink(parent.id)) });
-  await expect(parentRow.getByTestId("job-lineage")).toContainText("1 child job", { timeout: 15_000 });
+  await expect(page).toHaveURL(new RegExp(`/projects/id/${projectId}/history\\?repo=`));
+  await expect(page.getByRole("button", { name: /^Clear repository filter cpl-e2e-lineage-/ })).toBeVisible();
 });
 
 test("History shows the parent and child of finished jobs and opens them", async ({ page }) => {

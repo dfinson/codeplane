@@ -1,8 +1,7 @@
 """Imported CLI observation, without changing native execution/control ownership.
 
-Fresh files use the standalone decoder and version-2 acquisition checkpoints.
-Version-1 checkpoints require reconciliation in the preserved transition release.
-Both preserve native-v1 event IDs. record_count counts physical lines (including
+Files use the standalone decoder, version-2 acquisition checkpoints and
+native-v2 event IDs. record_count counts physical lines (including
 blanks), decoded_event_count/tail_offset count decoder outputs, and
 emitted_event_count counts persisted source events after pairing. Storage cursors
 remain database-local and are never interpreted as any of those counts.
@@ -40,6 +39,9 @@ if TYPE_CHECKING:
 
 log = structlog.get_logger()
 
+_CHECKPOINT_VERSION = 2
+_OUTPUT_CONTRACT = "codeplane-native-v2"
+
 
 def _canonical_record(raw: dict[str, Any]) -> bytes:
     return json.dumps(raw, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode("utf-8")
@@ -50,10 +52,10 @@ def _advance_prefix(prefix: bytes, canonical: bytes) -> bytes:
 
 
 class _NativeIdentity:
-    """Fresh standalone source, retaining the published native-v1 identity seed."""
+    """Job-scoped native source identity and decoder."""
 
     def __init__(self, framework: str, external_id: str, job_id: str, anchor: datetime) -> None:
-        path = resolve_mapping_path(framework, migrated_user_dir=backend_config.get_codeplane_dir() / "mappings")
+        path = resolve_mapping_path(framework, user_dir=backend_config.get_codeplane_dir() / "mappings")
         if path is None:
             raise ValueError(f"No native event mapping for framework {framework}")
         self.decoder = NativeMappingDecoder(
@@ -62,7 +64,6 @@ class _NativeIdentity:
             external_session_id=external_id,
             anchor=anchor,
             framework_id=framework,
-            legacy_identity=True,
         )
         self.mapping_digest = self.decoder.mapping_digest
         self.anchor = self.decoder.anchor
@@ -221,30 +222,22 @@ class TraceForgeIngestBase:
                 prior = await EventRepository(session).list_by_job(job_id, list(TRANSCRIPT_KINDS), limit=1)
             if job.external_session_id != session_id or job.source != f"{self._mapping_name}_cli":
                 raise RuntimeError("Native source does not belong to this Job")
-            revision = checkpoint.get("version") if checkpoint else 2
-            if checkpoint:
-                from backend.services.ingest.checkpoint_conversion import conversion_evidence
-
-                conversion_evidence(checkpoint)
-            if revision != 2:
-                raise RuntimeError(
-                    "Native checkpoint requires explicit conversion/reconciliation in preserved transition "
-                    "release 287483a7; the final runtime cannot execute the old parser or reset its offset."
-                )
+            if checkpoint and checkpoint.get("version") != _CHECKPOINT_VERSION:
+                raise RuntimeError("Unsupported native checkpoint version")
             normalizer = _NativeIdentity(self._mapping_name, session_id, job_id, job.created_at)
             accepted = int(checkpoint["record_count"]) if checkpoint else 0
             if checkpoint:
                 if (
                     checkpoint.get("mapping_sha256") != normalizer.mapping_digest
                     or checkpoint.get("external_session_id") != session_id
-                    or (revision == 2 and checkpoint.get("framework") != self._mapping_name)
-                    or (revision == 2 and checkpoint.get("timestamp_anchor") != normalizer.anchor.isoformat())
-                    or (revision == 2 and checkpoint.get("output_contract") != "codeplane-native-v1")
+                    or checkpoint.get("framework") != self._mapping_name
+                    or checkpoint.get("timestamp_anchor") != normalizer.anchor.isoformat()
+                    or checkpoint.get("output_contract") != _OUTPUT_CONTRACT
                 ):
                     raise RuntimeError("Native checkpoint mapping or session identity changed")
                 await asyncio.to_thread(_verify_source_prefix, jsonl_path, accepted, checkpoint["prefix_sha256"])
             elif initial_skip_count or job.tail_offset or prior:
-                raise RuntimeError("Legacy native history has no provable source checkpoint")
+                raise RuntimeError("Native history has no provable source checkpoint")
             source_state_started = True
             reconstructing = accepted > 0
             if checkpoint:
@@ -260,7 +253,7 @@ class TraceForgeIngestBase:
                     offset += len(history)
             prefix = bytes(32)
             ordinal = 0
-            source_checkpoint = checkpoint["source"] if checkpoint and revision == 2 else None
+            source_checkpoint = checkpoint["source"] if checkpoint else None
             async with NativeJsonlSource(jsonl_path, checkpoint=source_checkpoint) as source:
                 async for line in source:
                     reconstruct = ordinal < accepted
@@ -288,44 +281,39 @@ class TraceForgeIngestBase:
                         if prefix.hex() != checkpoint["prefix_sha256"]:
                             raise RuntimeError("Native accepted source prefix changed during reconstruction")
                         await source.verify_reconstruction()
-                        if revision == 2 and decoded != checkpoint["decoded_event_count"]:
+                        if decoded != checkpoint["decoded_event_count"]:
                             raise RuntimeError("Native decoded event count changed before its accepted checkpoint")
                         reconstructing = False
                     if not reconstruct:
-                        conversion = checkpoint.get("conversion") if checkpoint else None
                         checkpoint = {
-                            "version": revision,
+                            "version": _CHECKPOINT_VERSION,
                             "framework": self._mapping_name,
                             "external_session_id": session_id,
                             "record_count": ordinal,
                             "prefix_sha256": prefix.hex(),
                             "mapping_sha256": normalizer.mapping_digest,
                             "timestamp_anchor": normalizer.anchor.isoformat(),
-                            "output_contract": "codeplane-native-v1",
+                            "output_contract": _OUTPUT_CONTRACT,
+                            "source": source.checkpoint(),
+                            "decoded_event_count": decoded,
                         }
-                        if conversion is not None:
-                            checkpoint["conversion"] = conversion
-                        if revision == 2:
-                            checkpoint.update(source=source.checkpoint(), decoded_event_count=decoded)
                         async with serialized_write(self._session_factory) as session:
-                            if revision == 2:
-                                checkpoint["emitted_event_count"] = await EventRepository(session).count_native_events(
-                                    job_id, self._mapping_name, session_id
-                                )
+                            checkpoint["emitted_event_count"] = await EventRepository(session).count_native_events(
+                                job_id, self._mapping_name, session_id
+                            )
                             checkpoint_state = await JobRepository(session).compare_and_set_ingest_checkpoint(
                                 checkpoint_state, checkpoint, decoded
                             )
                     if terminal_seen and ordinal >= accepted:
                         await self._finalize_session(job_id, error_reason=terminal_reason)
-                        if revision == 2:
-                            assert checkpoint is not None
-                            async with serialized_write(self._session_factory) as session:
-                                checkpoint["emitted_event_count"] = await EventRepository(session).count_native_events(
-                                    job_id, self._mapping_name, session_id
-                                )
-                                checkpoint_state = await JobRepository(session).compare_and_set_ingest_checkpoint(
-                                    checkpoint_state, checkpoint, decoded
-                                )
+                        assert checkpoint is not None
+                        async with serialized_write(self._session_factory) as session:
+                            checkpoint["emitted_event_count"] = await EventRepository(session).count_native_events(
+                                job_id, self._mapping_name, session_id
+                            )
+                            checkpoint_state = await JobRepository(session).compare_and_set_ingest_checkpoint(
+                                checkpoint_state, checkpoint, decoded
+                            )
                         return
         except asyncio.CancelledError:
             if reconstructing:

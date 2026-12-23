@@ -15,7 +15,7 @@ from backend.services.events.export_metadata import export_metadata
 from backend.services.ingest.history_registration import HistoryRegistration
 from backend.services.ingest.mapping import PARSER_REVISION, DecoderState
 from backend.services.ingest.record_service import ObservationRecords
-from backend.tests.unit.test_approval_service import session_factory as session_factory
+from backend.tests.unit.test_decision_service import session_factory as session_factory
 from backend.tests.unit.test_native_format_conformance import _decoder
 
 

@@ -24,6 +24,7 @@ if TYPE_CHECKING:
 
 _PIN_KIND = "execution.contract.pinned"
 _PIN_NAMESPACE = ("control", "execution-contract")
+_REBUILD_KIND = "execution.contract.rebuild_resumed"
 
 
 def _identity(job_id: str, admission_id: str) -> str:
@@ -81,7 +82,7 @@ class ExecutionContractRepository:
                 parsed = ExecutionContractPin.model_validate(event.payload)
                 pin = _decode(event, job_id, parsed.admission_id)
                 if event.id != _identity(job_id, pin.admission_id) or (
-                    previous is not None and previous != pin.contract
+                    previous is not None and not previous.same_implementation(pin.contract)
                 ):
                     raise StateConflictError("Existing Job implementation pins require reconciliation")
                 previous = pin.contract
@@ -110,6 +111,47 @@ class ExecutionContractRepository:
                 )
             )
         return pin
+
+    async def record_rebuild(self, pin: ExecutionContractPin, current: ExecutionContract) -> None:
+        """Record that a retained pin resumed on a newer build of the same versioned implementations."""
+        if not pin.contract.same_implementation(current):
+            raise StateConflictError("Only a rebuild of the pinned implementation may resume its admission")
+        async with serialized_write(self._session_factory) as session:
+            events = EventRepository(session)
+            source = await events.get(_identity(pin.job_id, pin.admission_id))
+            if source is None or _decode(source, pin.job_id, pin.admission_id) != pin:
+                raise StateConflictError("A rebuild cannot resume a missing or different admission contract")
+            identity = str(
+                uuid.uuid5(
+                    uuid.NAMESPACE_URL,
+                    json.dumps(
+                        [
+                            "codeplane-contract-rebuild-v1",
+                            pin.job_id,
+                            pin.admission_id,
+                            current.model_dump(mode="json"),
+                        ],
+                        separators=(",", ":"),
+                        sort_keys=True,
+                    ),
+                )
+            )
+            if await events.get(identity) is not None:
+                return
+            await events.append(
+                new_event(
+                    pin.job_id,
+                    _REBUILD_KIND,
+                    {
+                        "admission_id": pin.admission_id,
+                        "budget_id": pin.budget_id,
+                        "pinned": pin.contract.model_dump(mode="json"),
+                        "resumed_on": current.model_dump(mode="json"),
+                    },
+                    event_id=identity,
+                    metadata=EventMetadata(source_framework="codeplane", namespace=_PIN_NAMESPACE),
+                )
+            )
 
     async def bind_handle(
         self,

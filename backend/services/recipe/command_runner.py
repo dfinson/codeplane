@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING
 import structlog
 from sqlalchemy.exc import DBAPIError
 
-from backend.models.domain import ApprovalResolution, StateConflictError
+from backend.models.domain import DecisionResolution, StateConflictError
 from backend.models.events import EventKind, EventMetadata, new_event
 from backend.models.schemas.recipes import (
     RecipeArtifactReceipt,
@@ -131,7 +131,7 @@ class CommandStepRunner:
                 if argument.lower() in {"-c", "-command"}:
                     candidates.append(argv[index + 1])
         if any(is_hard_gated_command(candidate) for candidate in candidates):
-            approvals = self._host._approval_service
+            approvals = self._host._decision_service
             if approvals is None:
                 raise StateConflictError("Explicit command authorization is unavailable.")
             approval = await approvals.create_request(
@@ -139,6 +139,7 @@ class CommandStepRunner:
                 "Approve this exact recipe command invocation",
                 command,
                 requires_explicit_approval=True,
+                requested_by=f"workflow:{run.id}",
             )
             await self._host._event_bus.publish(
                 new_event(
@@ -172,7 +173,7 @@ class CommandStepRunner:
                     ),
                 )
             )
-            if resolution != ApprovalResolution.approved:
+            if resolution != DecisionResolution.approved:
                 raise StateConflictError("The exact command was not approved.")
         router = self._host._policy_routers.get(run.job_id)
         if router is None:

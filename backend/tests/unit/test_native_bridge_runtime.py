@@ -11,7 +11,7 @@ from importlib.metadata import PackageNotFoundError
 
 import pytest
 
-from backend.models.domain import ApprovalResolution, JobState, StateConflictError
+from backend.models.domain import DecisionResolution, JobState, StateConflictError
 from backend.models.events import EventKind, SessionEvent
 from backend.services.adapters.integration_policy import IntegrationDisabledError
 from backend.services.adapters.native_gates import selection
@@ -110,7 +110,7 @@ async def test_fixed_bridge_reuses_real_admission_pin_owner_and_receipts(compose
     proposed = json.loads(event.payload["proposed_action"])
     assert proposed["execution"]["execution_token"] == execution.identity.execution_token
     assert proposed["admission_id"] == execution.pin.admission_id
-    await approvals.resolve(event.payload["approval_id"], ApprovalResolution.approved)
+    await approvals.resolve(event.payload["approval_id"], DecisionResolution.approved)
     result = await asyncio.wait_for(task, 10)
     assert result["sessionId"] == "native-local-session"
     assert len(calls) == 1
@@ -156,7 +156,7 @@ async def test_bridge_detach_retires_exact_pending_decision_before_transport(com
     assert await host.detach_native(execution.identity) == "cancel-requested"
     await asyncio.gather(task, return_exceptions=True)
     assert calls == []
-    assert (await approvals.get(event.payload["approval_id"])).resolution == ApprovalResolution.rejected
+    assert (await approvals.get(event.payload["approval_id"])).resolution == DecisionResolution.rejected
     assert (await governance._ledger.job_totals(job.id)).executed_calls == 0
     with pytest.raises(StateConflictError):
         await host.detach_native(execution.identity)
@@ -218,14 +218,14 @@ async def test_bridge_cancel_retains_actual_transport_until_response(composed_ru
     release.clear()
     target = target_for(url)
     job, task, event = await pending_bridge(composed_runtime, target)
-    await approvals.resolve(event.payload["approval_id"], ApprovalResolution.approved)
+    await approvals.resolve(event.payload["approval_id"], DecisionResolution.approved)
     assert await asyncio.to_thread(received.wait, 5)
     try:
         await host.cancel(job.id)
         await asyncio.wait({task}, timeout=0.1)
         assert not task.done()
         assert host._native_executions.for_job(job.id)
-        assert job.id in host._legacy_runner_slots
+        assert job.id in host._runner_slots
     finally:
         release.set()
         await asyncio.gather(task, return_exceptions=True)
@@ -332,7 +332,7 @@ async def test_quiesce_does_not_block_already_started_native_completion(composed
     release.clear()
     target = target_for(url)
     job, task, event = await pending_bridge(composed_runtime, target)
-    await approvals.resolve(event.payload["approval_id"], ApprovalResolution.approved)
+    await approvals.resolve(event.payload["approval_id"], DecisionResolution.approved)
     assert await asyncio.to_thread(received.wait, 5)
     blocked = await block_admission(governance)
     try:

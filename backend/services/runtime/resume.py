@@ -29,10 +29,12 @@ from backend.models.domain import (
     StateConflictError,
 )
 from backend.models.events import EventKind, new_event
-from backend.models.execution_contracts import ExecutionAdmission, LegacyStartIntent
+from backend.models.execution_contracts import ExecutionAdmission, StartIntent
 from backend.persistence.execution_admission_repo import ExecutionAdmissionRepository
 from backend.persistence.job_repo import JobRepository
+from backend.services.profiles.profile_service import inherited_profile
 from backend.services.runtime.handoff import PendingHandoff
+from backend.services.runtime.plan_mode import build_planning_prompt
 
 if TYPE_CHECKING:
     from backend.models.domain import SessionConfig
@@ -44,7 +46,7 @@ if TYPE_CHECKING:
 
 log = structlog.get_logger()
 
-_SERVER_RESTART_RECOVERY_INSTRUCTION = (
+SERVER_RESTART_RECOVERY_INSTRUCTION = (
     "The CodePlane server restarted while this job was in progress. "
     "Resume this existing job in place from the current worktree and prior context. "
     "Do not start over or create a duplicate job."
@@ -55,6 +57,11 @@ _PLAN_IMPLEMENTING_RECOVERY_INSTRUCTION = (
     "You were executing an approved plan. Resume implementation from where you left off — "
     "check the worktree for completed work and continue with the remaining plan items. "
     "Do not re-plan or start over."
+)
+
+_PLAN_REVIEW_RECOVERY_INSTRUCTION = (
+    "The CodePlane server restarted while your plan was waiting for operator approval. "
+    "The operator has not approved it yet. Submit the plan again so it can be reviewed."
 )
 
 _DEFAULT_RESUME_INSTRUCTION = "Continue the current task from where you left off and finish it."
@@ -69,12 +76,12 @@ def _normalize_resume_instruction(instruction: str | None) -> str:
 _EXECUTION_RELEASE_WAIT_S = 10.0
 
 
-def _require_legacy_execution_released(host: RuntimeService, job_id: str) -> None:
+def _require_execution_released(host: RuntimeService, job_id: str) -> None:
     if job_id in host._tasks or job_id in host._starting_tasks:
         raise StateConflictError("The previous execution is still releasing this Job; a new admission cannot start yet")
 
 
-async def _await_legacy_execution_released(host: RuntimeService, job_id: str) -> None:
+async def _await_execution_released(host: RuntimeService, job_id: str) -> None:
     """Give a finishing execution a bounded window to release before admitting a new one.
 
     A job reaches review before its task finishes teardown, so an immediate resume
@@ -88,7 +95,7 @@ async def _await_legacy_execution_released(host: RuntimeService, job_id: str) ->
         if previous is None or remaining <= 0:
             break
         await asyncio.wait({previous}, timeout=remaining)
-    _require_legacy_execution_released(host, job_id)
+    _require_execution_released(host, job_id)
 
 
 async def ensure_resumable_worktree(host: RuntimeService, job_repo: JobRepository, job: Job) -> Job:
@@ -144,7 +151,7 @@ async def recover_active_job(
     host: RuntimeService,
     job_id: str,
     *,
-    instruction: str = _SERVER_RESTART_RECOVERY_INSTRUCTION,
+    instruction: str = SERVER_RESTART_RECOVERY_INSTRUCTION,
 ) -> Job:
     """Restart an active job after backend restart without marking it failed."""
     from backend.services.runtime.service import RecoverySnapshot
@@ -159,12 +166,12 @@ async def recover_active_job(
         unstarted = pending_admission is not None and await admissions.is_unstarted(pending_admission)
     if unstarted and pending_job is not None and pending_job.state == JobState.running:
         recovery_marker = object()
-        host._legacy_recoveries[job_id] = recovery_marker
+        host._recoveries[job_id] = recovery_marker
         try:
             await host.start_or_enqueue(pending_job)
         except BaseException:
-            if host._legacy_recoveries.get(job_id) is recovery_marker:
-                host._legacy_recoveries.pop(job_id, None)
+            if host._recoveries.get(job_id) is recovery_marker:
+                host._recoveries.pop(job_id, None)
             raise
         return pending_job
 
@@ -176,24 +183,17 @@ async def recover_active_job(
         if job.state not in (JobState.running, JobState.waiting_for_approval):
             raise StateConflictError(f"Job {job_id} is not active and cannot be recovered (current: {job.state}).")
 
-        # Plan-mode jobs in waiting_for_approval were mid-approval when the server
-        # crashed. The in-memory plan context is lost and we cannot reconstruct the
-        # approval gate listener. Fail gracefully instead of silently corrupting state.
+        # A plan awaiting approval lost the in-memory gate that would start
+        # implementation. Retire the stale request and resume the planning session
+        # so it re-presents its plan and the approval is raised again.
         if job.mode == JobMode.plan and job.state == JobState.waiting_for_approval:
-            log.warning("plan_mode.approval_lost_on_restart", job_id=job_id)
-            now = datetime.now(UTC)
-            await job_repo.update_state(
-                job_id,
-                new_state=JobState.failed,
-                updated_at=now,
-                completed_at=now,
-                failure_reason="Server restarted while plan was awaiting approval. Please re-run the job.",
-            )
-            await session.commit()
-            reloaded = await job_repo.get(job_id)
-            if reloaded is None:
-                raise JobNotFoundError(f"Job {job_id} not found after marking failed")
-            return reloaded
+            log.info("plan_mode.approval_re_presented_after_restart", job_id=job_id)
+            if host._decision_service is not None:
+                await host._decision_service.retire_execution_requests(
+                    job_id, "Withdrawn after a server restart. The agent presents its plan again for review."
+                )
+            if instruction == SERVER_RESTART_RECOVERY_INSTRUCTION:
+                instruction = f"{_PLAN_REVIEW_RECOVERY_INSTRUCTION}\n\n{build_planning_prompt(job)}"
 
         snapshot = RecoverySnapshot(
             state=job.state,
@@ -209,7 +209,7 @@ async def recover_active_job(
         job = await ensure_resumable_worktree(host, job_repo, job)
 
         # Use a plan-implementing-specific instruction when recovering mid-implementation
-        if job.mode == JobMode.plan_implementing and instruction == _SERVER_RESTART_RECOVERY_INSTRUCTION:
+        if job.mode == JobMode.plan_implementing and instruction == SERVER_RESTART_RECOVERY_INSTRUCTION:
             instruction = _PLAN_IMPLEMENTING_RECOVERY_INSTRUCTION
         if pending_admission is not None and pending_admission.origin == "continuation":
             intent = pending_admission.start_intent
@@ -250,9 +250,9 @@ async def recover_active_job(
         raise JobNotFoundError(f"Job {job_id} not found after recovery reset")
 
     recovery_marker = object()
-    host._legacy_recoveries[job_id] = recovery_marker
+    host._recoveries[job_id] = recovery_marker
     if deferred_handoff is not None:
-        host._legacy_handoffs[job_id] = deferred_handoff
+        host._handoffs[job_id] = deferred_handoff
     try:
         await host.start_or_enqueue(
             reloaded,
@@ -261,10 +261,10 @@ async def recover_active_job(
         )
     except Exception:
         log.error("recovery_start_failed", job_id=job_id, exc_info=True)
-        if host._legacy_recoveries.get(job_id) is recovery_marker:
-            host._legacy_recoveries.pop(job_id, None)
-        if deferred_handoff is not None and host._legacy_handoffs.get(job_id) is deferred_handoff:
-            host._legacy_handoffs.pop(job_id, None)
+        if host._recoveries.get(job_id) is recovery_marker:
+            host._recoveries.pop(job_id, None)
+        if deferred_handoff is not None and host._handoffs.get(job_id) is deferred_handoff:
+            host._handoffs.pop(job_id, None)
         await rollback_recovery(host, job_id, snapshot)
         raise
 
@@ -422,7 +422,7 @@ async def resume_job(host: RuntimeService, job_id: str, instruction: str | None 
     IntegrationPolicy(host._config).require_enabled(original.sdk)
     if original.source != JobSource.managed:
         raise StateConflictError("Native sessions must be resumed through their owning CLI")
-    await _await_legacy_execution_released(host, job_id)
+    await _await_execution_released(host, job_id)
     normalized_instruction = _normalize_resume_instruction(instruction)
 
     async with host._session_factory() as session:
@@ -433,7 +433,11 @@ async def resume_job(host: RuntimeService, job_id: str, instruction: str | None 
         if job.state not in resumable_states:
             raise StateConflictError(f"Job {job_id} is not in a resumable state (current: {job.state}).")
         if await RecipeRunRepository(session).get_for_job(job_id) is not None:
-            raise StateConflictError("Recipe continuation must use its owning run admission, not legacy resume")
+            raise StateConflictError("Recipe continuation must use its owning run admission, not non-recipe resume")
+        if job.role == "coordinator" and job.project_id:
+            active = await job_repo.get_active_coordinator(job.project_id)
+            if active is not None and active.id != job.id:
+                raise StateConflictError("Project already has an active orchestrator")
         admissions = ExecutionAdmissionRepository(session)
         previous_admission = await admissions.current(job_id)
 
@@ -475,14 +479,14 @@ async def resume_job(host: RuntimeService, job_id: str, instruction: str | None 
             )
             resume_sdk_session_id = None
 
-        _require_legacy_execution_released(host, job_id)
+        _require_execution_released(host, job_id)
         await job_repo.reset_for_resume(job_id, new_session_count, merge_status=resume_merge_status)
         admission = ExecutionAdmission(
             id=str(uuid.uuid4()),
             job_id=job_id,
             origin="continuation",
             previous_admission_id=previous_admission.id if previous_admission is not None else None,
-            start_intent=LegacyStartIntent(
+            start_intent=StartIntent(
                 instruction=normalized_instruction,
                 source_session_number=previous_session_count,
                 target_session_number=new_session_count,
@@ -491,7 +495,7 @@ async def resume_job(host: RuntimeService, job_id: str, instruction: str | None 
                 dispatch_prompt=override_prompt if handoff_from is None else None,
             ),
         )
-        await admissions.declare_legacy(
+        await admissions.declare(
             admission,
             expected_current=previous_admission.id if previous_admission is not None else None,
         )
@@ -504,7 +508,7 @@ async def resume_job(host: RuntimeService, job_id: str, instruction: str | None 
     if job is None:
         raise JobNotFoundError(f"Job {job_id} not found after resume reset")
 
-    host._legacy_recoveries.pop(job_id, None)
+    host._recoveries.pop(job_id, None)
     deferred_handoff = None
     if handoff_from is not None:
         deferred_handoff = PendingHandoff(
@@ -513,7 +517,7 @@ async def resume_job(host: RuntimeService, job_id: str, instruction: str | None 
             handoff_from,
             new_session_count,
         )
-        host._legacy_handoffs[job_id] = deferred_handoff
+        host._handoffs[job_id] = deferred_handoff
     try:
         await host.start_or_enqueue(
             job,
@@ -522,13 +526,13 @@ async def resume_job(host: RuntimeService, job_id: str, instruction: str | None 
         )
     except Exception:
         log.error("resume_start_failed", job_id=job_id, exc_info=True)
-        if deferred_handoff is not None and host._legacy_handoffs.get(job_id) is deferred_handoff:
-            host._legacy_handoffs.pop(job_id, None)
+        if deferred_handoff is not None and host._handoffs.get(job_id) is deferred_handoff:
+            host._handoffs.pop(job_id, None)
         async with host._session_factory() as session:
             job_repo = JobRepository(session)
             await ExecutionAdmissionRepository(session).abandon(
                 admission,
-                reason="Legacy continuation startup failed before start_or_enqueue returned",
+                reason="Continuation startup failed before start_or_enqueue returned",
             )
             await job_repo.restore_after_failed_resume(
                 job_id,
@@ -663,6 +667,7 @@ async def create_followup_job(host: RuntimeService, job_id: str, instruction: st
                 self_review_prompt=original.self_review_prompt,
                 parent_job_id=original.id,
                 parent_job_context=parent_job_context,
+                **inherited_profile(original),
             )
         )
         await session.commit()

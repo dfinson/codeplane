@@ -1,8 +1,5 @@
-import hashlib
-import json
 import subprocess
 import sys
-import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 from types import ModuleType
@@ -11,7 +8,7 @@ import pytest
 
 from backend.persistence.event_repo import EventRepository
 from backend.services.ingest.mapping import NativeMappingDecoder, resolve_mapping_path
-from backend.tests.unit.test_approval_service import session_factory as session_factory
+from backend.tests.unit.test_decision_service import session_factory as session_factory
 
 ANCHOR = datetime(2026, 1, 2, tzinfo=UTC)
 
@@ -63,7 +60,7 @@ def test_all_released_mapping_definitions_load_without_tf_or_model_imports() -> 
 
 
 def test_native_import_check_is_independent_of_loaded_optional_modules(monkeypatch) -> None:
-    names = [f"{package}._legacy_test" for package in ("traceforge", "onnxruntime", "transformers", "torch")]
+    names = [f"{package}._absent_test" for package in ("traceforge", "onnxruntime", "transformers", "torch")]
     for name in names:
         monkeypatch.setitem(sys.modules, name, ModuleType(name))
     _assert_standalone_native_imports()
@@ -168,14 +165,6 @@ def test_native_request_groups_are_source_scoped_and_explicit_turns_take_precede
     assert explicit.payload["turn_id"] == "producer-turn"
 
 
-def test_legacy_assistant_rotation_remains_explicit_and_unchanged() -> None:
-    decoder = _decoder("copilot", legacy_identity=True)
-    raw = {"type": "assistant.message", "data": {"content": "Legacy"}}
-    first, second = decoder.decode(raw, 0)[0], decoder.decode(raw, 1)[0]
-    assert first.payload["turn_id"] != second.payload["turn_id"]
-    assert "_codeplane_grouping" not in first.payload
-
-
 def test_maf_native_span_mapping_preserves_zero_and_missing_external_ids() -> None:
     event = _decoder("maf").decode(
         {
@@ -247,18 +236,3 @@ async def test_binding_scoped_ids_and_turns_persist_independently_and_replay_onc
     assert len(identities) == len(turns) == 3
     async with session_factory() as session:
         assert len(await EventRepository(session).list_after(0)) == 3
-
-
-def test_explicit_legacy_identity_retains_old_seed_without_rewriting_history() -> None:
-    raw = {"type": "assistant.message", "data": {"content": "Legacy"}}
-    event = _decoder("copilot", legacy_identity=True).decode(raw, 4)[0]
-    digest = hashlib.sha256(
-        json.dumps(raw, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
-    ).hexdigest()
-    expected = uuid.uuid5(
-        uuid.NAMESPACE_URL,
-        json.dumps(["codeplane-native-v1", "copilot", "external", 4, 0, digest], separators=(",", ":")),
-    )
-    assert event.id == str(expected)
-    assert event.payload["turn_id"] == str(uuid.uuid5(uuid.NAMESPACE_URL, "job:native-turn:0"))
-    assert "binding_id" not in event.payload["_codeplane_source"]

@@ -224,7 +224,7 @@ export function SharedJobView() {
               style={sidebarCollapsed ? undefined : { width: sidebarWidth }}
             >
               {sidebarCollapsed ? (
-                <Tooltip content="Expand activity timeline" side="right">
+                <Tooltip content="Show progress" side="right">
                   <button
                     onClick={() => setSidebarCollapsed(false)}
                     className="flex items-center justify-center h-full text-muted-foreground hover:text-foreground hover:bg-accent/50 transition-colors"
@@ -233,28 +233,26 @@ export function SharedJobView() {
                   </button>
                 </Tooltip>
               ) : (
-                <>
-                  <Tooltip content="Collapse activity timeline">
-                    <button
-                      onClick={() => setSidebarCollapsed(true)}
-                      className="flex items-center gap-2 px-4 py-2.5 w-full text-left border-b border-border hover:bg-accent/50 transition-colors"
-                    >
-                      <PanelLeftClose size={13} className="text-muted-foreground shrink-0" />
-                      <span className="text-sm font-semibold text-muted-foreground">Activity</span>
-                    </button>
-                  </Tooltip>
-                  <div className="flex-1 overflow-hidden">
-                    <ActivityTimeline
-                      jobId={job.id}
-                      jobState={job.state}
-                      onStepClick={(turnId) => {
-                        setScrollToTurnId(turnId);
-                        setSelectedTurnId(turnId);
-                      }}
-                      selectedTurnId={selectedTurnId}
-                    />
-                  </div>
-                </>
+                <ActivityTimeline
+                  jobId={job.id}
+                  jobState={job.state}
+                  onStepClick={(turnId) => {
+                    setScrollToTurnId(turnId);
+                    setSelectedTurnId(turnId);
+                  }}
+                  selectedTurnId={selectedTurnId}
+                  headerLeading={
+                    <Tooltip content="Collapse progress">
+                      <button
+                        onClick={() => setSidebarCollapsed(true)}
+                        aria-label="Collapse progress"
+                        className="text-muted-foreground hover:text-foreground transition-colors shrink-0"
+                      >
+                        <PanelLeftClose size={13} />
+                      </button>
+                    </Tooltip>
+                  }
+                />
               )}
             </div>
             {/* Drag handle */}

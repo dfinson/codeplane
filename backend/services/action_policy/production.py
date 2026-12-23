@@ -17,7 +17,6 @@ from backend.models.usage import UsageAmount
 from backend.persistence.governance_ownership import GovernanceRuntimeLease
 from backend.persistence.governance_provider_repo import GovernanceProviderRepository
 from backend.persistence.governance_repo import GovernanceLedger
-from backend.persistence.legacy_governance_repo import LEGACY_POLICY
 from backend.services.action_policy.agt_policy import AgtPolicy
 from backend.services.action_policy.assessment import AssessmentService
 from backend.services.action_policy.audit import AuditIntegrityError, GovernanceAudit
@@ -39,9 +38,9 @@ log = structlog.get_logger()
 class StandaloneGovernance:
     def __init__(self, host: RuntimeService, directory: Path) -> None:
         self._host = host
-        self._ledger = GovernanceLedger(directory / "data.db", legacy_source=directory / "governance.db")
+        self._ledger = GovernanceLedger(directory / "data.db")
         self._runtime_ownership = GovernanceRuntimeLease(directory)
-        self._providers = GovernanceProviderRepository(directory / "governance.db", directory / "data.db")
+        self._providers = GovernanceProviderRepository(directory / "data.db")
         self._audit = GovernanceAudit(directory / "audit", self._ledger)
         self._assessments = AssessmentService()
         self._titles = TitleRefinement(host, self._assessments)
@@ -63,18 +62,11 @@ class StandaloneGovernance:
                 await self.close()
 
     async def _start(self) -> None:
-        from backend.persistence.legacy_governance_repo import LegacyGovernanceRepository
-
-        # Merge a pre-0096 governance.db ledger first: its cp_legacy_* import
-        # receipts must be in data.db before verification reads them.
         try:
             await self._ledger.initialize()
         except (OSError, sqlite3.DatabaseError, asyncio.CancelledError):
             await self._ledger.close()
             raise
-        await asyncio.to_thread(
-            LegacyGovernanceRepository(self._ledger.legacy_source, self._ledger.path).require_verified
-        )
         contract = await asyncio.to_thread(standalone_contract)
         try:
             await self._audit.initialize()
@@ -84,12 +76,9 @@ class StandaloneGovernance:
         await self._ledger._io(self._providers.initialize)
         available = {contract.id: contract}
         selected = await self._ledger._io(self._providers.selected, contract)
-        if available.get(selected.id) != selected:
-            raise StateConflictError(
-                "Selected governance implementation is unavailable or changed. "
-                "Use the preserved transition release 287483a7 to drain/reconcile old executions; "
-                "the final runtime cannot execute retained TraceForge pins."
-            )
+        current = available.get(selected.id)
+        if current is None or not current.same_implementation(selected):
+            raise StateConflictError("Selected governance implementation is unavailable or changed")
 
         async def select_for_job(
             job_id: str,
@@ -155,14 +144,6 @@ class StandaloneGovernance:
         if metadata.integration_binding_id is not None or not event.session_id or not metadata.execution_epoch:
             return
         try:
-            owner = await self._ledger._io(self._providers.owner, event.session_id)
-            if (
-                owner is not None
-                and owner.policy.id == LEGACY_POLICY
-                and event.kind
-                in {EventKind.tool_call_completed, EventKind.tool_call_failed, "execution.command.result"}
-            ):
-                raise StateConflictError("Retained outcome requires reconciliation in transition release 287483a7")
             if event.kind in {"execution.native.tool_result", "execution.native.usage"}:
                 from backend.persistence.native_execution_repo import NativeExecutionRepository
 
@@ -388,7 +369,7 @@ class StandaloneGovernance:
         from backend.services.completers.lightweight_completer import LightweightCompleter
 
         host = self._host
-        if host._execution_contracts is None or host._approval_service is None or host._git_service is None:
+        if host._execution_contracts is None or host._decision_service is None or host._git_service is None:
             raise RuntimeError("Standalone Job policy requires its catalogue, durable approvals and Git service")
         if self.audit_error is not None or self.accounting_error is not None:
             raise StateConflictError(f"Governance requires reconciliation: {self.audit_error or self.accounting_error}")
@@ -452,7 +433,7 @@ class StandaloneGovernance:
             authority=PolicyAuthority(
                 contracts=host._execution_contracts,
                 ledger=self._ledger,
-                approvals=host._approval_service,
+                approvals=host._decision_service,
                 events=host._event_bus,
                 assessments=self._assessments,
                 policy=self._policy,

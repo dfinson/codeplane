@@ -238,20 +238,6 @@ class TrailService:
     # Data ingestion (delegate to plan manager)
     # ==================================================================
 
-    async def start_tracking(self, job_id: str, prompt: str = "") -> None:
-        """Initialize plan tracking for a job.
-
-        NOTE: Kept for backward compatibility but largely redundant —
-        ``_on_job_started`` already sets ``job_prompt`` from the DB row
-        when the ``job_state_changed(running)`` event fires.
-        """
-        state = self._job_state.get(job_id)
-        if state:
-            state.job_prompt = prompt
-
-    def stop_tracking(self, job_id: str) -> None:
-        """No-op — cleanup happens in _on_job_terminal."""
-
     def cleanup(self, job_id: str) -> None:
         """Remove all in-memory state for a job."""
         self._job_state.pop(job_id, None)
@@ -282,8 +268,8 @@ class TrailService:
     # Plan queries (delegate to plan manager)
     # ==================================================================
 
-    def get_active_plan_step_id(self, job_id: str) -> str | None:
-        return self._plan_manager.get_active_plan_step_id(job_id)
+    def get_active_plan_step(self, job_id: str) -> tuple[str, str] | None:
+        return self._plan_manager.get_active_plan_step(job_id)
 
     def get_plan_steps(self, job_id: str) -> list[dict[str, str]]:
         return self._plan_manager.get_plan_steps(job_id)

@@ -6,9 +6,9 @@ from typing import TYPE_CHECKING
 
 from sqlalchemy import delete, select
 
-from backend.models.api_schemas import ArtifactType, ExecutionPhase
 from backend.models.db import ArtifactRow
 from backend.models.domain import Artifact
+from backend.models.schemas.base import ArtifactType, ExecutionPhase
 from backend.persistence.repository import BaseRepository
 
 if TYPE_CHECKING:
@@ -63,14 +63,12 @@ class ArtifactRepository(BaseRepository):
             return None
         return self._to_domain(row)
 
-    async def update_size_bytes(self, artifact_id: str, size_bytes: int, *, disk_path: str | None = None) -> None:
-        """Update file size and, for an explicit legacy upsert, its new path."""
+    async def update_size_bytes(self, artifact_id: str, size_bytes: int) -> None:
+        """Update an artifact's recorded file size."""
         result = await self._session.execute(select(ArtifactRow).where(ArtifactRow.id == artifact_id))
         row = result.scalar_one_or_none()
         if row is not None:
             row.size_bytes = size_bytes
-            if disk_path is not None:
-                row.disk_path = disk_path
             await self._session.flush()
 
     async def delete_expired(self, cutoff: datetime) -> list[Artifact]:

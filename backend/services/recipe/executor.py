@@ -11,7 +11,13 @@ from uuid import uuid4
 
 import structlog
 
-from backend.models.domain import ApprovalAlreadyResolvedError, ApprovalResolution, JobState, StateConflictError
+from backend.models.domain import (
+    DecisionAlreadyResolvedError,
+    DecisionKind,
+    DecisionResolution,
+    JobState,
+    StateConflictError,
+)
 from backend.models.events import EventKind, EventMetadata, new_event
 from backend.models.schemas.recipes import (
     RecipeAgentResult,
@@ -597,8 +603,8 @@ class RecipeExecutor:
             async with self._host._session_factory() as session:
                 repository = RecipeRunRepository(session)
                 binding = await repository.get_gate(attempt.id)
-                approval_id = (
-                    binding.approval_id
+                decision_id = (
+                    binding.decision_id
                     if binding
                     else await repository.find_gate_request(
                         RecipeGateProposal(
@@ -611,20 +617,21 @@ class RecipeExecutor:
                         )
                     )
                 )
-            approvals = self._host._approval_service
-            if approval_id is not None and approvals is not None:
-                approval = await approvals.get(approval_id)
+            approvals = self._host._decision_service
+            if decision_id is not None and approvals is not None:
+                approval = await approvals.get(decision_id)
                 if approval is not None and approval.resolution is None:
                     try:
                         await approvals.resolve(
                             approval.id,
-                            ApprovalResolution.rejected,
+                            DecisionResolution.rejected,
                             notes="Recipe run canceled before the decision was consumed.",
+                            resolved_by="runtime",
                         )
-                    except ApprovalAlreadyResolvedError:
-                        log.info("recipe_gate_resolved_before_cancel", approval_id=approval.id)
+                    except DecisionAlreadyResolvedError:
+                        log.info("recipe_gate_resolved_before_cancel", decision_id=approval.id)
             evidence = RecipeHumanResult(
-                approval_id=approval_id,
+                decision_id=decision_id,
                 decision=None,
                 input_checksum=checksum,
             )
@@ -668,7 +675,7 @@ class RecipeExecutor:
         instance: RecipeStepInstanceResponse,
         attempt: RecipeAttemptResponse,
     ) -> tuple[RecipeAttemptResult, dict[str, JsonValue]]:
-        approvals = self._host._approval_service
+        approvals = self._host._decision_service
         if approvals is None or not isinstance(attempt.runner, RecipeHumanRunner):
             raise StateConflictError("Canonical human approval is unavailable.")
         async with self._host._session_factory() as session:
@@ -693,6 +700,10 @@ class RecipeExecutor:
                     instance.definition.title,
                     proposal.model_dump_json(),
                     requires_explicit_approval=True,
+                    kind=DecisionKind.workflow_gate,
+                    requested_by=f"workflow:{run.id}",
+                    question=instance.definition.title,
+                    binding={"revision": run.revision_id, "attempt": attempt.id, "step_id": instance.id},
                 )
                 existing_request = created_approval.id
             async with serialized_write(self._host._session_factory) as session:
@@ -702,7 +713,7 @@ class RecipeExecutor:
             await self._changed(run.id, instance.id)
         assert binding is not None
         await approvals.recover_pending_approvals(job_id=run.job_id)
-        approval = await approvals.get(binding.approval_id)
+        approval = await approvals.get(binding.decision_id)
         if approval is None:
             raise StateConflictError("The exact human authority record is missing.")
         if approval.resolution is None:
@@ -727,8 +738,8 @@ class RecipeExecutor:
                     ),
                 )
             )
-            decision = await approvals.wait_for_resolution(binding.approval_id)
-            approval = await approvals.get(binding.approval_id)
+            decision = await approvals.wait_for_resolution(binding.decision_id)
+            approval = await approvals.get(binding.decision_id)
             if approval is None:
                 raise StateConflictError("The resolved human authority record is missing.")
         else:
@@ -768,7 +779,7 @@ class RecipeExecutor:
         return RecipeAttemptResult(
             outcome=decision.value,
             evidence=RecipeHumanResult(
-                approval_id=approval.id,
+                decision_id=approval.id,
                 decision=decision.value,
                 input_checksum=checksum,
             ),

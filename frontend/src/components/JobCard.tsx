@@ -1,11 +1,13 @@
 import { memo } from "react";
-import { useNavigate } from "react-router-dom";
-import { GitBranch, AlertTriangle, XCircle, ArrowDownCircle, FolderGit2, CheckCircle2, Coins } from "lucide-react";
-import type { JobSummary } from "../store";
+import { GitBranch, AlertTriangle, XCircle, ArrowDownCircle, FolderGit2, CheckCircle2, Coins, ShieldQuestion, GitPullRequest, Layers } from "lucide-react";
+import { useStore, type JobSummary } from "../store";
+import { selectPendingDecision } from "../store/selectors";
 import { StateBadge, stateLabel } from "./StateBadge";
 import { SdkBadge } from "./SdkBadge";
 import { Tooltip } from "./ui/tooltip";
 import { jobCostWithTokens } from "../lib/jobCost";
+import { pathBasename } from "../lib/paths";
+import { approvalQuestion, type ApprovalQuestion } from "../lib/policyAction";
 
 function elapsed(createdAt: string): string {
   const ms = Date.now() - new Date(createdAt).getTime();
@@ -51,19 +53,69 @@ function ResolutionBadge({ resolution }: { resolution: string }) {
   );
 }
 
-export const JobCard = memo(function JobCard({ job }: { job: JobSummary }) {
-  const navigate = useNavigate();
+/** PR number plus its check or review state, beside the elapsed time so the title keeps its width. */
+function PrBadge({ job }: { job: JobSummary }) {
+  if (!job.prState || !job.prUrl) return null;
+  const number = job.prUrl.match(/\/pull\/(\d+)/)?.[1];
+  const failing = job.prChecks === "failure";
+  const changes = job.prReviewDecision === "CHANGES_REQUESTED";
+  const tone = failing
+    ? "bg-red-500/15 text-red-500 border-red-500/30"
+    : changes ? "bg-amber-500/15 text-amber-600 border-amber-500/30"
+    : job.prState === "MERGED" ? "bg-green-500/15 text-green-600 border-green-500/30"
+    : "bg-blue-500/15 text-blue-500 border-blue-500/30";
+  const detail = job.prState === "MERGED" ? "merged"
+    : job.prState === "CLOSED" ? "closed"
+    : failing ? "checks failing"
+    : changes ? "changes requested"
+    : job.prChecks === "success" ? "checks pass"
+    : job.prChecks === "pending" ? "checks running" : null;
+  return (
+    <Tooltip content={`Pull request${number ? ` #${number}` : ""}${detail ? `, ${detail}` : ""}`}>
+      <span className={`inline-flex items-center gap-0.5 rounded-full border px-1.5 py-0.5 text-xs font-medium ${tone}`}>
+        <GitPullRequest size={10} />{number ? `#${number}` : "PR"}{detail ? ` ${detail}` : ""}
+      </span>
+    </Tooltip>
+  );
+}
+
+export interface JobCardProps {
+  job: JobSummary;
+  onOpen: (jobId: string) => void;
+  /** Owning project's name, shown only outside a project scope. */
+  projectName?: string;
+  /** The job's first pending decision from the inbox, used until the session's own events arrive. */
+  decision?: ApprovalQuestion;
+}
+
+function DecisionQuestion({ question }: { question: ApprovalQuestion }) {
+  if (!question.target) return <>{question.text}</>;
+  const target = <code className="rounded bg-amber-500/10 px-1 font-mono text-[0.6875rem] text-amber-300 break-all">{question.target}</code>;
+  if (question.kind === "other") return <>Use the {target} tool?</>;
+  return <>{question.verb} {target}?</>;
+}
+
+export const JobCard = memo(function JobCard({ job, onOpen, projectName, decision }: JobCardProps) {
+  const approval = useStore(selectPendingDecision(job.id));
+  const pendingDecision = approval
+    ? approvalQuestion(approval.description, approval.proposedAction, job.worktreePath)
+    : decision;
+  const decisionCount = Math.max(job.openDecisionCount ?? 0, pendingDecision ? 1 : 0);
+  const moreDecisions = decisionCount - 1;
   const repoPath = job.repo ?? "";
-  const repoName = repoPath.split("/").pop() || repoPath;
-  const previewHeadline = job.progressHeadline ?? null;
-  const previewSummary = job.progressSummary ?? "";
+  const repoName = pathBasename(repoPath) || repoPath;
+  // A progress headline names the current step. Once the session stops it is
+  // only the last step reached, so it would misdescribe a finished job.
+  const isLive = job.state === "running" || job.state === "waiting_for_approval";
+  const previewHeadline = isLive ? job.progressHeadline ?? null : null;
+  const previewSummary = isLive ? job.progressSummary ?? "" : "";
 
   const isFailed = job.state === "failed";
   const costLabel = jobCostWithTokens(job);
   return (
     <button
       className="w-full shrink-0 text-left rounded-lg border border-border bg-background p-3 cursor-pointer transition-colors hover:border-primary/60 hover:bg-accent overflow-hidden"
-      onClick={() => navigate(`/jobs/${job.id}`)}
+      onClick={() => onOpen(job.id)}
       aria-label={`Job: ${job.title || job.id}, ${stateLabel(job.state)}`}
     >
       <div className="flex justify-between items-start gap-2 mb-1.5">
@@ -78,19 +130,31 @@ export const JobCard = memo(function JobCard({ job }: { job: JobSummary }) {
         </div>
       </div>
 
-      <div className="flex items-center gap-1 mb-1">
+      <div className="flex items-center gap-1 mb-1 min-w-0">
         <FolderGit2 size={11} className="text-muted-foreground/60 shrink-0" />
-        <span className="text-xs text-muted-foreground/80 font-mono truncate" title={repoPath || undefined}>{repoName}</span>
+        {projectName && (
+          <Tooltip content={`Project: ${projectName}`}>
+            <span className="shrink-0 rounded border border-border bg-muted/50 px-1 text-[0.6875rem] text-foreground/80">{projectName}</span>
+          </Tooltip>
+        )}
+        <span className="text-xs text-muted-foreground/80 font-mono truncate" title={repoName ? `Repository: ${repoName}` : undefined}>{repoName}</span>
       </div>
 
       <div className="flex items-center gap-2 mb-1">
-        <div className="flex items-center gap-1 min-w-0">
-          <GitBranch size={12} className="text-muted-foreground shrink-0" />
-          <span className="text-xs text-muted-foreground truncate" title={job.branch ?? (repoPath || undefined)}>
-            {job.branch ?? repoName}
-          </span>
-        </div>
+        {job.branch && (
+          <div className="flex items-center gap-1 min-w-0">
+            <GitBranch size={12} className="text-muted-foreground shrink-0" />
+            <span className="text-xs text-muted-foreground truncate" title={job.branch}>{job.branch}</span>
+          </div>
+        )}
         <SdkBadge sdk={job.sdk} size="sm" />
+        {job.profileName && job.profileName !== "Direct" && (
+          <Tooltip content={`Agent profile: ${job.profileName}`}>
+            <span className="inline-flex items-center gap-0.5 rounded-full border border-sky-500/30 bg-sky-500/10 px-1.5 py-0.5 text-[0.6875rem] font-medium text-sky-400">
+              <Layers size={9} />{job.profileName}
+            </span>
+          </Tooltip>
+        )}
       </div>
 
       {previewHeadline ? (
@@ -103,6 +167,25 @@ export const JobCard = memo(function JobCard({ job }: { job: JobSummary }) {
           )}
         </div>
       ) : null}
+
+      {decisionCount > 0 && (
+        <div
+          className="flex items-start gap-1.5 text-xs text-amber-500 mb-2 rounded bg-amber-500/10 border border-amber-500/30 px-2 py-1.5"
+          title="Open to approve, reject or ask the agent a question"
+        >
+          <ShieldQuestion size={12} className="shrink-0 mt-0.5" />
+          <span className="min-w-0">
+            <span className="block font-medium line-clamp-2">
+              {pendingDecision ? <DecisionQuestion question={pendingDecision} /> : "Needs your decision"}
+            </span>
+            {moreDecisions > 0 && (
+              <span className="block text-amber-500/70">
+                {moreDecisions === 1 ? "1 more decision waiting" : `${moreDecisions} more decisions waiting`}
+              </span>
+            )}
+          </span>
+        </div>
+      )}
 
       {/* Model downgrade warning */}
       {job.modelDowngraded && (
@@ -143,13 +226,15 @@ export const JobCard = memo(function JobCard({ job }: { job: JobSummary }) {
         </div>
       )}
 
-      <div className="flex items-center justify-between text-xs text-muted-foreground">
-        <span>{elapsed(job.createdAt)}</span>
+      <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+        <span className="flex items-center gap-1.5 min-w-0"><Tooltip content="Time since the job was created"><span>{elapsed(job.createdAt)}</span></Tooltip><PrBadge job={job} /></span>
         {costLabel && (
-          <span className="inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 bg-emerald-500/15 text-emerald-400 font-medium">
-            <Coins size={10} />
-            {costLabel}
-          </span>
+          <Tooltip content="Estimated cost and tokens used">
+            <span className="inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 bg-emerald-500/15 text-emerald-400 font-medium">
+              <Coins size={10} />
+              {costLabel}
+            </span>
+          </Tooltip>
         )}
       </div>
 

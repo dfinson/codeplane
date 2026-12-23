@@ -1,14 +1,13 @@
 import { useEffect, useState, useCallback, useRef, useMemo, Suspense, Component, Fragment, type ReactNode } from "react";
-import { Link, useParams, useNavigate, useSearchParams } from "react-router-dom";
-import { ArrowLeft, PanelLeftClose } from "lucide-react";
+import { Link, Navigate, useParams, useNavigate, useSearchParams } from "react-router-dom";
+import { orchestratorPath } from "../lib/jobRole";
+import { ArrowLeft } from "lucide-react";
 import { toast } from "sonner";
 import { useStore, selectJobs, enrichJob, selectJobDiffs, beginJobRead } from "../store";
 import type { JobSummary } from "../store";
-import { useSSE } from "../hooks/useSSE";
+import { useJobHydration } from "../hooks/useJobHydration";
 import { formatJobTerminalLabel } from "../lib/terminalLabels";
-import { fetchJob, cancelJob, fetchJobTranscript, fetchJobDiff, fetchApprovals, resolveJob, fetchArtifacts, resumeJob, archiveJob, fetchJobSnapshot, fetchProject, fetchProjectTaskLinks, fetchChat, ApiError } from "../api/client";
-import { CuratedFeed } from "./CuratedFeed";
-import { ActivityTimeline } from "./ActivityTimeline";
+import { fetchJob, cancelJob, fetchJobDiff, resolveJob, fetchArtifacts, resumeJob, archiveJob, fetchProject, fetchProjectTaskLinks } from "../api/client";
 import { lazyRetry } from "../lib/lazyRetry";
 
 import { MetricsPanel } from "./MetricsPanel";
@@ -21,9 +20,8 @@ import { CancelCascadePreview } from "./CancelCascadePreview";
 import { cn } from "../lib/utils";
 import type { StepFilter } from "./DiffViewer";
 import type { ReviewSubView } from "./review/ReviewSubTabs";
-import { ActivityPanel } from "./ActivityPanel";
+import { SessionChat, type SessionChatNavigation } from "./SessionChat";
 import { ViewTabBar } from "./ViewTabBar";
-import { mergeTranscriptEntries } from "../lib/transcriptIdentity";
 import type { ProjectResponse, TaskLinkResponse } from "../api/types";
 import { pathBasename } from "../lib/paths";
 
@@ -61,15 +59,24 @@ class TabErrorBoundary extends Component<{ children: ReactNode }, { error: Error
 }
 
 
-export function JobDetailScreen() {
+interface JobDetailScreenProps {
+  /**
+   * Set when rendered inside another screen (Agents pane, board inspector),
+   * which owns the URL. Lifecycle actions then leave the user where they are
+   * instead of jumping to the board.
+   */
+  embeddedJobId?: string;
+}
+
+export function JobDetailScreen({ embeddedJobId }: JobDetailScreenProps = {}) {
   const [searchParams] = useSearchParams();
-  const { jobId } = useParams<{ jobId: string }>();
+  const params = useParams<{ jobId: string }>();
+  const embedded = embeddedJobId !== undefined;
+  const jobId = embeddedJobId ?? params.jobId;
   const navigate = useNavigate();
   const jobs = useStore(selectJobs);
   const job: JobSummary | undefined = jobId ? jobs[jobId] : undefined;
   const recipeRun = useStore((state) => jobId ? state.recipeCurrentRuns[jobId] : undefined);
-  const [loading, setLoading] = useState(!job);
-  const [loadError, setLoadError] = useState<string | null>(null);
   const [showSkeleton, setShowSkeleton] = useState(false);
   const [actionLoading, setActionLoading] = useState(false);
   const [resolveLoading, setResolveLoading] = useState<string | null>(null);
@@ -80,15 +87,10 @@ export function JobDetailScreen() {
   const [tab, setTab] = useState("live");
   const [stepFilter, setStepFilter] = useState<StepFilter | null>(null);
   const [requestedReviewSubView, setRequestedReviewSubView] = useState<ReviewSubView | null>(null);
-  const [scrollToSeq, setScrollToSeq] = useState<number | null>(null);
-  const [scrollToTurnId, setScrollToTurnId] = useState<string | null>(null);
-  const [selectedTurnId, setSelectedTurnId] = useState<string | null>(null);
-  const [searchActive, setSearchActive] = useState(false);
-  const [visibleTurnId, setVisibleTurnId] = useState<string | null>(null);
+  const [chatNavigation, setChatNavigation] = useState<SessionChatNavigation | null>(null);
   const [owningProject, setOwningProject] = useState<ProjectResponse | null>(null);
   const [taskLink, setTaskLink] = useState<TaskLinkResponse | null>(null);
-  // Reset selectedTurnId when navigating to a different job
-  useEffect(() => { setSelectedTurnId(null); setSearchActive(false); setVisibleTurnId(null); }, [jobId]);
+  useEffect(() => { setChatNavigation(null); }, [jobId]);
   // Update document title to show job identity in browser tabs
   useEffect(() => {
     const label = job?.title || jobId || "";
@@ -108,6 +110,7 @@ export function JobDetailScreen() {
   const projectBoardUrl = owningProject
     ? `/projects/id/${encodeURIComponent(owningProject.id)}/board`
     : "/";
+  const leaveAfter = useCallback((to: string) => { if (!embedded) navigate(to); }, [embedded, navigate]);
 
   useEffect(() => {
     if (!job?.projectId) {
@@ -151,82 +154,10 @@ export function JobDetailScreen() {
   }, [parentJobId, storedParentTitle]);
   const parentJobLabel = storedParentTitle || fetchedParentTitle || parentJobId;
 
-  const sourceChatId = job?.chatId ?? null;
-  const [sourceChat, setSourceChat] = useState<{ id: string; title: string; projectId: string | null } | null>(null);
-  const [sourceChatStatus, setSourceChatStatus] = useState<"loading" | "ready" | "missing" | "error">("loading");
-  useEffect(() => {
-    setSourceChat(null);
-    setSourceChatStatus("loading");
-    if (!sourceChatId) return;
-    let ignore = false;
-    fetchChat(sourceChatId)
-      .then((chat) => {
-        if (ignore) return;
-        if (chat.id !== sourceChatId) {
-          setSourceChatStatus("error");
-          return;
-        }
-        setSourceChat({ id: chat.id, title: chat.title, projectId: chat.projectId ?? null });
-        setSourceChatStatus("ready");
-      })
-      .catch((error: unknown) => {
-        if (!ignore) setSourceChatStatus(error instanceof ApiError && error.status === 404 ? "missing" : "error");
-      });
-    return () => { ignore = true; };
-  }, [sourceChatId]);
-  const sourceChatUrl = sourceChatId && sourceChatStatus !== "missing"
-    ? sourceChat?.projectId
-      ? `/projects/id/${encodeURIComponent(sourceChat.projectId)}/chats/${encodeURIComponent(sourceChatId)}`
-      : `/chats/${encodeURIComponent(sourceChatId)}`
-    : null;
-  const sourceChatLabel = sourceChatStatus === "ready" && sourceChat?.title
-    ? sourceChat.title
-    : sourceChatStatus === "loading"
-      ? "Loading chat..."
-      : sourceChatStatus === "error"
-        ? "Chat (details unavailable)"
-        : "Chat";
-
-  // Map a transcript turnId to the nearest activity-timeline step turnId.
-  // Many transcript turns have no corresponding step in the activity timeline;
-  // walking backward through the transcript finds the closest preceding step.
-  const activityTimeline = useStore((s) => jobId ? s.activityTimelines[jobId] : undefined);
-  const transcript = useStore((s) => jobId ? s.transcript[jobId] : undefined);
-  const stepTurnIds = useMemo(() => {
-    if (!activityTimeline) return [] as string[];
-    return activityTimeline.activities.flatMap((a) => a.steps.map((s) => s.turnId));
-  }, [activityTimeline]);
-  const stepTurnIdSet = useMemo(() => new Set(stepTurnIds), [stepTurnIds]);
-
-  const mapToStepTurnId = useCallback((turnId: string | null): string | null => {
-    if (!turnId || stepTurnIdSet.size === 0) return turnId;
-    if (stepTurnIdSet.has(turnId)) return turnId;
-    if (!transcript) return turnId;
-    // Find the position of this turnId in the transcript, then walk backward
-    const idx = transcript.findIndex((e) => e.turnId === turnId);
-    if (idx < 0) return turnId;
-    for (let i = idx - 1; i >= 0; i--) {
-      const tid = transcript[i]?.turnId;
-      if (tid && stepTurnIdSet.has(tid)) return tid;
-    }
-    // Fallback: walk forward
-    for (let i = idx + 1; i < transcript.length; i++) {
-      const tid = transcript[i]?.turnId;
-      if (tid && stepTurnIdSet.has(tid)) return tid;
-    }
-    return turnId;
-  }, [stepTurnIdSet, transcript]);
-
-  // Map visible turnId from feed scroll position to the nearest activity step
-  const visibleStepTurnId = useMemo(
-    () => mapToStepTurnId(visibleTurnId),
-    [visibleTurnId, mapToStepTurnId],
-  );
-
   const handleTabChange = useCallback((v: string) => {
     setTab(v);
     if (v !== "review") setStepFilter(null);
-    if (v !== "live") setScrollToSeq(null);
+    if (v !== "live") setChatNavigation(null);
   }, []);
 
   // ── Mobile swipe-to-switch-tab ──
@@ -312,13 +243,9 @@ export function JobDetailScreen() {
   }, []);
 
   const handleNavigateToStep = useCallback((seq: number, turnId?: string) => {
-    setScrollToSeq(seq);
+    setChatNavigation({ seq, turnId });
     setTab("live");
-    if (turnId) {
-      setSelectedTurnId(mapToStepTurnId(turnId));
-      setSearchActive(true);
-    }
-  }, [mapToStepTurnId]);
+  }, []);
 
   useEffect(() => {
     if (!jobId) return;
@@ -359,87 +286,13 @@ export function JobDetailScreen() {
     createTerminalSession({ cwd: job.worktreePath, label, jobId });
   }, [job, jobId, createTerminalSession]);
 
-  // Open a job-scoped SSE connection for full event streaming (no suppression
-  // even when >20 active jobs). Closed automatically when navigating away.
-  useSSE(jobId);
+  const { loading, loadError } = useJobHydration(jobId);
 
   useEffect(() => {
     if (!loading) return;
     const timer = setTimeout(() => setShowSkeleton(true), SKELETON_DELAY_MS);
     return () => clearTimeout(timer);
   }, [loading]);
-
-  useEffect(() => {
-    if (!jobId) { setLoading(false); return; }
-    let cancelled = false;
-    const existing = useStore.getState().jobs[jobId];
-    if (existing) setLoading(false);
-    const readSeq = beginJobRead();
-    setLoadError(null);
-    fetchJob(jobId)
-      .then((f) => {
-        if (cancelled) return;
-        useStore.getState().upsertJobs([f as JobSummary], readSeq);
-      })
-      .catch((err) => {
-        console.error("Failed to fetch job", err);
-        if (cancelled || (err instanceof ApiError && err.status === 404)) return;
-        setLoadError(err instanceof Error ? err.message : String(err));
-      })
-      .finally(() => {
-        if (!cancelled && !existing) setLoading(false);
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [jobId]);
-
-  // Load historical transcript from the backend event store.
-  // Logs are fetched directly by LogsPanel based on the active min-level.
-  useEffect(() => {
-    if (!jobId) return;
-    fetchJobTranscript(jobId).then((transcript) => {
-        useStore.setState((s) => {
-          const existingTranscript = s.transcript[jobId] ?? [];
-          const mergedTx = mergeTranscriptEntries(transcript, existingTranscript);
-          return {
-            transcript: { ...s.transcript, [jobId]: mergedTx },
-          };
-        });
-    }).catch((err) => console.error("Failed to fetch job transcript", err));
-  }, [jobId]);
-
-  // Hydrate activity timeline from snapshot (turn summaries).
-  useEffect(() => {
-    if (!jobId) return;
-    let cancelled = false;
-    const readSeq = beginJobRead();
-    fetchJobSnapshot(jobId)
-      .then((snapshot) => {
-        if (!cancelled) useStore.getState().hydrateJob(snapshot, readSeq);
-      })
-      .catch(() => { /* best-effort */ });
-    return () => { cancelled = true; };
-  }, [jobId]);
-
-  // Load pending approvals so late-joining clients can approve/reject.
-  useEffect(() => {
-    if (!jobId) return;
-    let cancelled = false;
-    fetchApprovals(jobId).then((approvals) => {
-      if (cancelled) return;
-      useStore.setState((s) => {
-        const updated = { ...s.approvals };
-        // A resolution that arrived over SSE while the list was in flight is newer than the list.
-        for (const a of approvals) {
-          if (!updated[a.id]?.resolvedAt) updated[a.id] = a;
-        }
-        return { approvals: updated };
-      });
-    }).catch((err) => { if (!cancelled) console.error("Failed to fetch approvals", err); });
-    return () => { cancelled = true; };
-  }, [jobId]);
 
   // Load diff data: on mount and when job state changes (e.g. reaches terminal state).
   const jobState = job?.state;
@@ -468,9 +321,9 @@ export function JobDetailScreen() {
       useStore.getState().upsertJobs([updated as JobSummary], readSeq);
       useStore.getState().patchJob(updated.id, { archivedAt: new Date().toISOString() });
       toast.success("Job canceled and cleaned up");
-      navigate(projectBoardUrl);
+      leaveAfter(projectBoardUrl);
     } catch (e) { toast.error(String(e)); }
-  }, [jobId, navigate, projectBoardUrl]);
+  }, [jobId, leaveAfter, projectBoardUrl]);
 
   const handleResume = useCallback(async () => {
     if (!jobId) return;
@@ -486,10 +339,10 @@ export function JobDetailScreen() {
         archivedAt: null,
       });
       toast.success(`Resumed: ${result.id}`);
-      navigate(`/jobs/${jobId}`);
+      leaveAfter(`/jobs/${jobId}`);
     } catch (e) { toast.error(String(e)); }
     finally { setActionLoading(false); }
-  }, [jobId, navigate]);
+  }, [jobId, leaveAfter]);
 
   const doDiscardJob = useCallback(async (toastMsg: string) => {
     if (!jobId) return;
@@ -498,9 +351,9 @@ export function JobDetailScreen() {
       await archiveJob(jobId);
       useStore.getState().patchJob(jobId, { resolution: "discarded", archivedAt: new Date().toISOString() });
       toast.success(toastMsg);
-      navigate(projectBoardUrl);
+      leaveAfter(projectBoardUrl);
     } catch (e) { toast.error(String(e)); }
-  }, [jobId, navigate, projectBoardUrl]);
+  }, [jobId, leaveAfter, projectBoardUrl]);
 
   const handleResolve = useCallback(async (action: "merge" | "smart_merge" | "create_pr" | "agent_merge") => {
     if (!jobId) return;
@@ -589,6 +442,9 @@ export function JobDetailScreen() {
     );
   }
 
+  // A project orchestrator is a conversation, not a job: it has its own view.
+  if (job.role === "coordinator") return <Navigate to={orchestratorPath(job)} replace />;
+
   const canCancel = !job.observationOnly && ["preparing", "queued", "running", "waiting_for_approval"].includes(job.state);
   const canResume = !job.observationOnly && job.state === "failed" && recipeRun === null;
   const isRunning = !job.observationOnly && job.state === "running";
@@ -616,7 +472,7 @@ export function JobDetailScreen() {
     contextItems.push(job.repo && !job.observationOnly
       ? <Link
           key="repo"
-          to={`/projects/id/${encodeURIComponent(owningProject.id)}/repos/${encodeURIComponent(job.repo)}/jobs`}
+          to={`/projects/id/${encodeURIComponent(owningProject.id)}/history?${new URLSearchParams({ repo: job.repo })}`}
           className={linkClass}
         >
           {pathBasename(job.repo) || job.repo}
@@ -635,22 +491,6 @@ export function JobDetailScreen() {
     }
   } else {
     contextItems.push(<span key="project">Original project is unavailable</span>);
-  }
-  if (sourceChatId && sourceChatStatus === "missing") {
-    contextItems.push(<span key="chat" title="The chat that launched this job no longer exists">From a deleted chat</span>);
-  }
-  if (sourceChatUrl) {
-    contextItems.push(
-      <Link
-        key="chat"
-        to={sourceChatUrl}
-        className={linkClass}
-        title={`From chat: ${sourceChatLabel}`}
-        aria-label={`From chat: ${sourceChatLabel}`}
-      >
-        From chat: {sourceChatLabel}
-      </Link>,
-    );
   }
   if (parentJobId) {
     contextItems.push(
@@ -722,7 +562,7 @@ export function JobDetailScreen() {
       />
 
       {completeOpen && job && (
-        <CompleteJobDialog job={job} open onClose={() => setCompleteOpen(false)} onArchived={() => navigate(projectBoardUrl)} />
+        <CompleteJobDialog job={job} open onClose={() => setCompleteOpen(false)} onArchived={() => leaveAfter(projectBoardUrl)} />
       )}
 
       {/* Tab content — activity sidebar is scoped to Live tab only */}
@@ -742,72 +582,19 @@ export function JobDetailScreen() {
         <RecipeRunPanel jobId={jobId} requestedRunId={searchParams.get("run") ?? undefined} requestedStepId={searchParams.get("step") ?? undefined} requestedAttemptId={searchParams.get("attempt") ?? undefined} />
       </div>
       {tab === "live" && recipeRun === null && (
-        <div className="flex flex-row relative md:h-full md:min-h-0">
-          {/* ── Activity panel — part of the Live view ── */}
-          <ActivityPanel
-            jobId={jobId}
-            jobState={job.state}
-            selectedTurnId={selectedTurnId}
-            searchActive={searchActive}
-            visibleStepTurnId={visibleStepTurnId}
-            onStepClick={(turnId) => {
-              setScrollToTurnId(turnId);
-              setSelectedTurnId(turnId);
-            }}
-          />
-          {/* Activity overlay — slides in from left (mobile only) */}
-          {mobileActivityOpen && (
-            <div className="md:hidden absolute inset-0 z-30 flex">
-              <div className="w-[85%] max-w-xs h-full bg-card border-r border-border shadow-xl animate-slide-left overflow-hidden">
-                <button
-                  onClick={() => setMobileActivityOpen(false)}
-                  className="flex items-center gap-2 px-4 py-2.5 w-full text-left border-b border-border hover:bg-accent/50 transition-colors"
-                >
-                  <PanelLeftClose size={13} className="text-muted-foreground shrink-0" />
-                  <span className="text-sm font-semibold text-muted-foreground">Activity</span>
-                </button>
-                <div className="flex-1 overflow-hidden" style={{ height: 'calc(100% - 41px)' }}>
-                  <ActivityTimeline
-                    jobId={jobId}
-                    jobState={job.state}
-                    onStepClick={(turnId) => {
-                      setMobileActivityOpen(false);
-                      setScrollToTurnId(turnId);
-                      setSelectedTurnId(turnId);
-                    }}
-                    selectedTurnId={selectedTurnId}
-                    searchActive={searchActive}
-                    visibleStepTurnId={visibleStepTurnId}
-                  />
-                </div>
-              </div>
-              <div className="flex-1 bg-black/40" onClick={() => setMobileActivityOpen(false)} />
-            </div>
-          )}
-          <div className="flex flex-col gap-4 flex-1 min-w-0">
-            <div className="h-[calc(100dvh-92px)] md:h-full min-h-[22rem]">
-              <CuratedFeed
-                jobId={jobId}
-                sdk={job.sdk}
-                interactive={!job.observationOnly}
-                jobState={job.state}
-                pausable={isRunning}
-                prompt={job.prompt}
-                promptTimestamp={job.createdAt}
-                onViewStepChanges={handleViewStepChanges}
-                onSearchHighlight={(turnId) => {
-                  setSelectedTurnId(turnId ? mapToStepTurnId(turnId) : null);
-                  setSearchActive(turnId !== null);
-                }}
-                onVisibleTurnId={setVisibleTurnId}
-                visibleStepTurnId={visibleStepTurnId}
-                scrollToSeq={scrollToSeq}
-                scrollToTurnId={scrollToTurnId}
-                stepTurnIds={stepTurnIds}
-              />
-            </div>
-          </div>
-        </div>
+        <SessionChat
+          jobId={jobId}
+          jobState={job.state}
+          sdk={job.sdk}
+          prompt={job.prompt}
+          promptTimestamp={job.createdAt}
+          interactive={!job.observationOnly}
+          pausable={isRunning}
+          mobileProgressOpen={mobileActivityOpen}
+          onMobileProgressOpenChange={setMobileActivityOpen}
+          navigation={chatNavigation}
+          onViewStepChanges={handleViewStepChanges}
+        />
       )}
 
 

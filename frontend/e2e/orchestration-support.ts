@@ -15,7 +15,6 @@ export interface JobRecord {
   state: string;
   title: string | null;
   parentJobId: string | null;
-  chatId: string | null;
   worktreePath: string | null;
   archivedAt: string | null;
 }

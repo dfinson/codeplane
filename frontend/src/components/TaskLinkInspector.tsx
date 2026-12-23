@@ -5,6 +5,7 @@ import type { TaskLinkResponse } from "../api/types";
 import { useStore } from "../store";
 import { selectTaskLinkVersion } from "../store/selectors";
 import { Button } from "./ui/button";
+import { pathBasename } from "../lib/paths";
 
 function taskLabel(task: Pick<TaskLinkResponse, "id" | "storyNodeId" | "trackerTicketRef">): string {
   return task.storyNodeId ?? task.trackerTicketRef ?? task.id;
@@ -162,7 +163,7 @@ function SelectedTaskInspector({ projectId, taskId }: { projectId: string; taskI
         {inspection.dependencies.length === 0 && <p className="text-sm text-muted-foreground">No predecessor conditions.</p>}
         {inspection.dependencies.map((dependency) => <div key={dependency.taskLinkId} className="rounded-md border border-border p-3 text-sm">
           <p className="break-all font-medium">{dependency.storyNodeId ?? dependency.trackerTicketRef ?? dependency.taskLinkId}</p>
-          <p className="break-all text-xs text-muted-foreground">{dependency.repoPath}</p>
+          <p className="break-all text-xs text-muted-foreground">{pathBasename(dependency.repoPath)}</p>
           <p>{dependency.satisfied ? "Satisfied" : "Not satisfied"} / {dependency.jobState ?? "No Job"} / {dependency.resolution ?? "No delivery resolution"}</p>
           <div className="flex flex-wrap gap-3">
             <Link className="text-primary underline" to={`/projects/id/${encodeURIComponent(projectId)}/board/task/${encodeURIComponent(dependency.taskLinkId)}`}>Inspect predecessor task</Link>
@@ -175,7 +176,6 @@ function SelectedTaskInspector({ projectId, taskId }: { projectId: string; taskI
         <div><dt className="text-xs text-muted-foreground">Execution provider / requested model</dt><dd>{inspection.sdk} / {inspection.model ?? "Provider default, not a served-model claim"}</dd></div>
         <div><dt className="text-xs text-muted-foreground">Preset / mode</dt><dd>{inspection.preset} / {inspection.mode}</dd></div>
         <div><dt className="text-xs text-muted-foreground">Recipe revision</dt><dd>{inspection.recipeRevisionId ?? "No recipe revision selected for this Task's Start path"}</dd></div>
-        <div><dt className="text-xs text-muted-foreground">Chain gate</dt><dd>{inspection.requiresChainApproval ? "Approval required" : "No attached-chain gate"}</dd></div>
       </dl>
       {inspection.pendingApprovalIds.length > 0 && <p className="break-words text-sm">Pending approval identities: {inspection.pendingApprovalIds.join(", ")}</p>}
       {inspection.disabledReason && <p className="text-sm">{inspection.disabledReason}</p>}

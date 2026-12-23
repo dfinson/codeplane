@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING, Any
 
 import structlog
 
-from backend.models.api_schemas import ExecutionPhase
+from backend.models.schemas.base import ExecutionPhase
 from backend.services.analytics.cost_attribution import (
     TurnContext,
     _classify_turn_intent,

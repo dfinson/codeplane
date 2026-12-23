@@ -9,35 +9,39 @@ so an immediately following Job request can observe it.
 
 from __future__ import annotations
 
+import asyncio
+
+import structlog
 from dishka.integrations.fastapi import DishkaRoute, FromDishka
-from fastapi import APIRouter, BackgroundTasks, Query
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Query
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.models.api_schemas import (
     CreateManualTaskLinkRequest,
     CreateProjectRequest,
-    ProjectApprovalPage,
-    ProjectBoardColumn,
-    ProjectBoardPage,
-    ProjectBoardResponse,
-    ProjectDeliveryPage,
     ProjectListResponse,
     ProjectListSummaryResponse,
     ProjectResponse,
     ProjectSummaryResponse,
+    StartCoordinatorRequest,
+    StartCoordinatorResponse,
     TaskLinkInspectionResponse,
     TaskLinkListResponse,
     TaskLinkResponse,
     UpdateProjectRequest,
 )
 from backend.models.domain import Project, ProjectSummary, TaskLink
-from backend.services.project.board_service import ProjectBoardService
+from backend.services.job.job_service import JobService
+from backend.services.profiles.profile_service import ExecutionProfileService, ProfileNotFoundError
 from backend.services.project.project_service import ProjectService
 from backend.services.recipe.recipe_service import RecipeService
 from backend.services.runtime import RuntimeService
 from backend.services.task_execution_service import TaskExecutionService
 
+log = structlog.get_logger()
 router = APIRouter(tags=["projects"], route_class=DishkaRoute)
+_coordinator_tasks: set[asyncio.Task[None]] = set()
 
 
 def _to_response(project: Project) -> ProjectResponse:
@@ -147,6 +151,16 @@ async def update_project(
     return _to_response(project)
 
 
+@router.get("/task-links", response_model=TaskLinkListResponse)
+async def list_open_task_links(
+    execution_service: FromDishka[TaskExecutionService],
+    project_id: str | None = Query(default=None, alias="projectId"),
+) -> TaskLinkListResponse:
+    """Planned work not yet started, for one Project or every Project, in one request."""
+    links = await execution_service.list_unstarted_task_links(project_id)
+    return TaskLinkListResponse(items=[_task_link_to_response(task) for task in links])
+
+
 @router.get("/settings/projects/{project_id}/task-links", response_model=TaskLinkListResponse)
 async def list_project_task_links(
     project_id: str,
@@ -210,37 +224,42 @@ async def inspect_task_link(
     return await execution_service.inspect_task_link(project_id, task_link_id)
 
 
-@router.get("/settings/projects/{project_id}/board", response_model=ProjectBoardResponse)
-async def get_project_board(project_id: str, service: FromDishka[ProjectBoardService]) -> ProjectBoardResponse:
-    return await service.get(project_id)
-
-
-@router.get("/settings/projects/{project_id}/board/columns/{column}", response_model=ProjectBoardPage)
-async def get_project_board_column(
+@router.post("/settings/projects/{project_id}/coordinator", response_model=StartCoordinatorResponse)
+async def start_project_coordinator(
     project_id: str,
-    column: ProjectBoardColumn,
-    service: FromDishka[ProjectBoardService],
-    after: str = Query("", max_length=512),
-    limit: int = Query(20, ge=1, le=100),
-) -> ProjectBoardPage:
-    return await service.page(project_id, column, after=after, limit=limit)
+    body: StartCoordinatorRequest,
+    project_service: FromDishka[ProjectService],
+    profiles: FromDishka[ExecutionProfileService],
+    jobs: FromDishka[JobService],
+    runtime_service: FromDishka[RuntimeService],
+    session: FromDishka[AsyncSession],
+) -> StartCoordinatorResponse:
+    """Open the project's coordinator, starting one when none is running."""
+    project = await project_service.get(project_id)
+    try:
+        pin = await profiles.resolve(body.profile_id)
+    except ProfileNotFoundError as exc:
+        raise HTTPException(status_code=422, detail=f"Unknown execution profile {exc.args[0]!r}") from exc
+    try:
+        job, existing = await jobs.start_coordinator(project, pin, body.prompt)
+        if not existing:
+            await session.commit()
+    except IntegrityError:
+        # A concurrent request started the coordinator first; ux_jobs_active_coordinator
+        # rejected this insert at flush or commit. Return the winner.
+        await session.rollback()
+        job, existing = await jobs.start_coordinator(project, pin, body.prompt)
+        if not existing:
+            raise
+    if not existing:
 
+        async def _setup_and_start() -> None:
+            try:
+                await runtime_service.setup_and_start(job)
+            except Exception:
+                log.error("coordinator_setup_failed", job_id=job.id, exc_info=True)
 
-@router.get("/settings/projects/{project_id}/board/approvals", response_model=ProjectApprovalPage)
-async def get_project_board_approvals(
-    project_id: str,
-    service: FromDishka[ProjectBoardService],
-    after: str = Query("", max_length=512),
-    limit: int = Query(30, ge=1, le=100),
-) -> ProjectApprovalPage:
-    return await service.approvals(project_id, after=after, limit=limit)
-
-
-@router.get("/settings/projects/{project_id}/board/deliveries", response_model=ProjectDeliveryPage)
-async def get_project_board_deliveries(
-    project_id: str,
-    service: FromDishka[ProjectBoardService],
-    after: str = Query("", max_length=512),
-    limit: int = Query(20, ge=1, le=100),
-) -> ProjectDeliveryPage:
-    return await service.deliveries(project_id, after=after, limit=limit)
+        task = asyncio.create_task(_setup_and_start(), name=f"setup-{job.id}")
+        _coordinator_tasks.add(task)
+        task.add_done_callback(_coordinator_tasks.discard)
+    return StartCoordinatorResponse(job_id=job.id, existing=existing)

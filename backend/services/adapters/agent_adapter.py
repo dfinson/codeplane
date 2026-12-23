@@ -12,9 +12,9 @@ if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Callable
     from contextlib import AbstractAsyncContextManager
 
-    from backend.models.api_schemas import ExecutionPhase
     from backend.models.domain import SessionConfig
     from backend.models.events import SessionEvent
+    from backend.models.schemas.base import ExecutionPhase
     from backend.models.usage import UsageAmount
 
 

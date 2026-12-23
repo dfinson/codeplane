@@ -3,7 +3,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from backend.models.domain import ApprovalResolution
+from backend.models.domain import DecisionResolution
 from backend.models.events import EventKind, SessionEvent
 from backend.services.adapters.native_gates.binding import NativeGateDeniedError
 from backend.tests.native_gates.qualify_runtime_integration import composed_runtime as composed_runtime
@@ -38,7 +38,7 @@ async def test_real_runtime_mcp_revocation_sends_native_cancel_while_work_is_shi
     )
     pending = await asyncio.wait_for(requested.get(), 10)
     assert calls == []
-    await approvals.resolve(pending.payload["approval_id"], ApprovalResolution.approved)
+    await approvals.resolve(pending.payload["approval_id"], DecisionResolution.approved)
     await asyncio.wait_for(entered.wait(), 5)
     await host.cancel(job.id)
     with pytest.raises(asyncio.CancelledError):
@@ -65,7 +65,7 @@ async def test_real_flowise_approval_cannot_release_replaced_transport_credentia
     target = target_for(endpoint)
     _, task, requested = await pending_bridge(composed_runtime, target)
     target.client.api_key = "replacement-fixture-key"
-    await approvals.resolve(requested.payload["approval_id"], ApprovalResolution.approved)
+    await approvals.resolve(requested.payload["approval_id"], DecisionResolution.approved)
     with pytest.raises(NativeGateDeniedError):
         await asyncio.wait_for(task, 10)
     assert calls == []
@@ -76,7 +76,7 @@ async def test_real_flowise_runtime_retains_request_response_source_and_remote_s
     endpoint, calls, _, _ = local_flowise
     target = target_for(endpoint)
     job, task, requested = await pending_bridge(composed_runtime, target)
-    await approvals.resolve(requested.payload["approval_id"], ApprovalResolution.approved)
+    await approvals.resolve(requested.payload["approval_id"], DecisionResolution.approved)
     assert (await asyncio.wait_for(task, 10))["sessionId"] == "native-local-session"
     history = await events_for(host, job.id)
     completed = next(event for event in history if event.kind == "integration.request.completed")
@@ -102,7 +102,7 @@ async def test_real_mcp_runtime_retains_native_request_and_tool_result_without_d
 
     async def approve(event):
         if event.kind == EventKind.approval_requested:
-            await approvals.resolve(event.payload["approval_id"], ApprovalResolution.approved)
+            await approvals.resolve(event.payload["approval_id"], DecisionResolution.approved)
 
     host._event_bus.subscribe(approve)
     task = await host.start_native(

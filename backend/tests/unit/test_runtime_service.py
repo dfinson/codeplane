@@ -305,6 +305,8 @@ async def _create_db_job(
             max_turns=job.max_turns,
             verify_prompt=job.verify_prompt,
             self_review_prompt=job.self_review_prompt,
+            profile_id=job.profile_id,
+            profile_revision_id=job.profile_revision_id,
             created_at=job.created_at,
             updated_at=job.updated_at,
             completed_at=job.completed_at,
@@ -529,6 +531,28 @@ async def test_scout_brief_reaches_primary_without_structural_service(
     streamed_entries = [e.payload["entry"] for e in published if e.kind == EventKind.secondary_session_entry]
     assert [entry["seq"] for entry in streamed_entries] == [1, 2]
     assert streamed_entries[1]["tool_name"] == entries[1].tool_name
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("continuation", ["sdk_resume", "later_session"])
+async def test_scout_only_briefs_a_jobs_first_session(
+    runtime: RuntimeService,
+    session_factory: async_sessionmaker[AsyncSession],
+    config: CPLConfig,
+    continuation: str,
+) -> None:
+    job = await _prepare_scout_job(runtime, session_factory, config)
+    curator = MagicMock(curate=AsyncMock())
+    runtime.set_preflight_curator(curator)
+    if continuation == "sdk_resume":
+        await runtime._start_job(job, override_prompt="Continue", resume_sdk_session_id="sdk-1")
+    else:
+        job.session_count = 2
+        await runtime._start_job(job, override_prompt="Continue")
+    await runtime._tasks[job.id]
+
+    curator.curate.assert_not_called()
+    runtime._run_job_guarded.assert_awaited_once()
 
 
 @pytest.mark.asyncio
@@ -867,6 +891,9 @@ async def test_create_followup_job_uses_parent_handoff_context(runtime: RuntimeS
     parent.max_turns = 4
     parent.verify_prompt = "Verify this carefully"
     parent.self_review_prompt = "Review your work"
+    parent.agent = "factory"
+    parent.profile_id = "factory"
+    parent.profile_revision_id = "factory-r2"
 
     child = _make_job(job_id="child", state=JobState.queued)
     child.prompt = "Add regression coverage"
@@ -898,6 +925,9 @@ async def test_create_followup_job_uses_parent_handoff_context(runtime: RuntimeS
             self_review_prompt="Review your work",
             parent_job_id="parent",
             parent_job_context="This is a follow-up task continuing work from 'parent' (parent job: parent).",
+            agent="factory",
+            profile_id="factory",
+            profile_revision_id="factory-r2",
         )
     )
     runtime.start_or_enqueue.assert_awaited_once_with(child, override_prompt="FOLLOWUP HANDOFF")
@@ -1404,7 +1434,7 @@ class TestResumeFallback:
         job.resolution = Resolution.unresolved
         await _create_db_job(session_factory, job)
         async with session_factory() as session:
-            initial = await JobRepository(session).declare_initial_legacy_admission(job.id)
+            initial = await JobRepository(session).declare_initial_admission(job.id)
             await session.commit()
 
         async def _boom(*args: object, **kwargs: object) -> None:
@@ -1666,6 +1696,41 @@ class TestResumeFallback:
 
         await runtime.shutdown()
 
+    async def test_resume_rejects_coordinator_superseded_by_active_orchestrator(
+        self,
+        session_factory: async_sessionmaker[AsyncSession],
+        event_bus: EventBus,
+        config: CPLConfig,
+    ) -> None:
+        """A failed orchestrator cannot be resumed once its project has a newer active one."""
+        from sqlalchemy import update
+
+        from backend.models.db import JobRow
+
+        runtime = _make_runtime(
+            session_factory=session_factory,
+            event_bus=event_bus,
+            adapter_registry=FakeAdapterRegistry(FakeAgentAdapter()),
+            config=config,
+        )
+
+        old = _make_job(job_id="orch-old", repo=config.repos[0], state=JobState.failed)
+        old.completed_at = datetime.now(UTC)
+        await _create_db_job(session_factory, old)
+        await _create_db_job(
+            session_factory, _make_job(job_id="orch-new", repo=config.repos[0], state=JobState.running)
+        )
+        async with session_factory() as session:
+            await session.execute(
+                update(JobRow).where(JobRow.id.in_(["orch-old", "orch-new"])).values(role="coordinator")
+            )
+            await session.commit()
+
+        with pytest.raises(StateConflictError, match="active orchestrator"):
+            await runtime.resume_job(old.id, "continue")
+
+        await runtime.shutdown()
+
 
 # ---------------------------------------------------------------------------
 # RuntimeService — recovery on startup
@@ -1692,7 +1757,7 @@ class TestRecovery:
         job = _make_job(repo=config.repos[0], state=JobState.running)
         await _create_db_job(session_factory, job)
         async with session_factory() as session:
-            initial = await JobRepository(session).declare_initial_legacy_admission(job.id)
+            initial = await JobRepository(session).declare_initial_admission(job.id)
             await session.commit()
 
         await runtime.recover_on_startup()
@@ -1714,6 +1779,156 @@ class TestRecovery:
         resumed_events = [e for e in published if e.kind == EventKind.session_resumed]
         assert len(resumed_events) == 1
         assert resumed_events[0].payload["reason"] == "server_restart"
+
+    async def test_recover_leaves_manual_recovery_profile_jobs_for_the_user(
+        self,
+        runtime: RuntimeService,
+        event_bus: EventBus,
+        session_factory: async_sessionmaker[AsyncSession],
+        config: CPLConfig,
+    ) -> None:
+        from dataclasses import replace
+
+        from backend.models.schemas.profiles import ExecutionProfileSpec
+        from backend.persistence.execution_profile_repo import ExecutionProfileRepository
+        from backend.persistence.job_repo import JobRepository
+        from backend.services.profiles.profile_service import ExecutionProfileService
+
+        published: list[SessionEvent] = []
+
+        async def _collect(e: SessionEvent) -> None:
+            published.append(e)
+
+        event_bus.subscribe(_collect)
+        async with session_factory() as session:
+            profile = await ExecutionProfileService(ExecutionProfileRepository(session), config).create(
+                "Hands-on", ExecutionProfileSpec(recovery="manual")
+            )
+            await session.commit()
+        job = replace(
+            _make_job(repo=config.repos[0], state=JobState.running),
+            profile_id=profile.id,
+            profile_revision_id=profile.latest_revision_id,
+        )
+        await _create_db_job(session_factory, job)
+
+        await runtime.recover_on_startup()
+
+        async with session_factory() as session:
+            row = await JobRepository(session).get(job.id)
+        assert row is not None
+        assert row.state == JobState.failed
+        assert "recovers manually" in (row.failure_reason or "")
+        assert not [e for e in published if e.kind == EventKind.session_resumed]
+
+    async def test_recover_fails_only_the_job_whose_pinned_profile_is_unreadable(
+        self,
+        runtime: RuntimeService,
+        session_factory: async_sessionmaker[AsyncSession],
+        config: CPLConfig,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        from dataclasses import replace
+
+        from backend.models.schemas.profiles import ExecutionProfileSpec
+        from backend.persistence.execution_profile_repo import ExecutionProfileRepository
+        from backend.persistence.job_repo import JobRepository
+        from backend.services.profiles.profile_service import ExecutionProfileService
+
+        async with session_factory() as session:
+            profile = await ExecutionProfileService(ExecutionProfileRepository(session), config).create(
+                "Drifted", ExecutionProfileSpec()
+            )
+            await session.commit()
+
+        async def drifted(self, revision_id):
+            return ExecutionProfileSpec.model_validate_json('{"recovery": 5}')
+
+        monkeypatch.setattr(ExecutionProfileService, "pinned", drifted)
+        pinned = replace(
+            _make_job(job_id="pinned", repo=config.repos[0], state=JobState.running),
+            profile_id=profile.id,
+            profile_revision_id=profile.latest_revision_id,
+        )
+        plain = _make_job(job_id="plain", repo=config.repos[0], state=JobState.running)
+        await _create_db_job(session_factory, pinned)
+        await _create_db_job(session_factory, plain)
+
+        await runtime.recover_on_startup()
+
+        async with session_factory() as session:
+            repo = JobRepository(session)
+            failed, recovered = await repo.get("pinned"), await repo.get("plain")
+        assert failed is not None and failed.state == JobState.failed
+        assert f"{profile.latest_revision_id} can no longer be read" in (failed.failure_reason or "")
+        assert recovered is not None and recovered.state != JobState.failed
+
+    async def test_recover_failure_records_an_interruption_reason_instead_of_the_exception(
+        self,
+        runtime: RuntimeService,
+        session_factory: async_sessionmaker[AsyncSession],
+        config: CPLConfig,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        from backend.models.domain import RESTART_INTERRUPTION_REASONS, RESTART_RECOVERY_FAILED_REASON
+        from backend.persistence.job_repo import JobRepository
+
+        async def unavailable(job_id: str) -> None:
+            raise StateConflictError("Pinned implementation is unavailable or changed")
+
+        monkeypatch.setattr(runtime, "_recover_active_job", unavailable)
+        job = _make_job(repo=config.repos[0], state=JobState.running)
+        await _create_db_job(session_factory, job)
+
+        await runtime.recover_on_startup()
+
+        async with session_factory() as session:
+            row = await JobRepository(session).get(job.id)
+        assert row is not None and row.state == JobState.failed
+        assert row.failure_reason == RESTART_RECOVERY_FAILED_REASON
+        assert row.failure_reason in RESTART_INTERRUPTION_REASONS
+
+    async def test_recover_retries_jobs_an_earlier_startup_could_not_continue(
+        self,
+        runtime: RuntimeService,
+        session_factory: async_sessionmaker[AsyncSession],
+        config: CPLConfig,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        from backend.models.domain import (
+            RESTART_MANUAL_RECOVERY_REASON,
+            RESTART_PLAN_APPROVAL_LOST_REASON,
+            RESTART_RECOVERY_FAILED_REASON,
+        )
+
+        resumed: list[tuple[str, str | None]] = []
+
+        async def record(job_id: str, instruction: str | None = None) -> None:
+            resumed.append((job_id, instruction))
+            if job_id == "broken":
+                raise StateConflictError("still unavailable")
+
+        monkeypatch.setattr(runtime, "resume_job", record)
+        jobs = {
+            "stranded": RESTART_RECOVERY_FAILED_REASON,
+            "broken": RESTART_RECOVERY_FAILED_REASON,
+            "plan-lost": RESTART_PLAN_APPROVAL_LOST_REASON,
+            "manual": RESTART_MANUAL_RECOVERY_REASON,
+            "work-failed": "Tests failed",
+        }
+        for job_id, reason in jobs.items():
+            job = _make_job(job_id=job_id, repo=config.repos[0], state=JobState.failed)
+            job.failure_reason = reason
+            await _create_db_job(session_factory, job)
+        archived = _make_job(job_id="archived", repo=config.repos[0], state=JobState.failed)
+        archived.failure_reason = RESTART_RECOVERY_FAILED_REASON
+        archived.archived_at = datetime.now(UTC)
+        await _create_db_job(session_factory, archived)
+
+        await runtime.recover_on_startup()
+
+        assert sorted(job_id for job_id, _ in resumed) == ["broken", "stranded"]
+        assert all(instruction and "server restarted" in instruction for _, instruction in resumed)
 
     async def test_recover_commits_running_state_before_publishing_resume_event(
         self,
@@ -1761,6 +1976,41 @@ class TestRecovery:
             row = await repo.get(job.id)
             assert row is not None
             assert row.state == JobState.review
+
+    async def test_recover_fails_only_the_queued_job_that_cannot_start(
+        self,
+        runtime: RuntimeService,
+        session_factory: async_sessionmaker[AsyncSession],
+        config: CPLConfig,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        from backend.models.domain import StateConflictError
+        from backend.persistence.job_repo import JobRepository
+        from backend.services.runtime import service as runtime_module
+
+        broken = _make_job(job_id="broken", repo=config.repos[0], state=JobState.queued)
+        healthy = _make_job(job_id="healthy", repo=config.repos[0], state=JobState.queued)
+        await _create_db_job(session_factory, broken)
+        await _create_db_job(session_factory, healthy)
+        original = runtime_module.build_session_config
+
+        def build_session_config(job: Job, *args: object, **kwargs: object) -> object:
+            if job.id == "broken":
+                raise StateConflictError("Recipe execution requires the Job's existing prepared worktree.")
+            return original(job, *args, **kwargs)
+
+        monkeypatch.setattr(runtime_module, "build_session_config", build_session_config)
+
+        await runtime.recover_on_startup()
+        await _wait_until(lambda: runtime.running_count == 0, msg="healthy job did not finish")
+
+        async with session_factory() as session:
+            repo = JobRepository(session)
+            broken_row = await repo.get("broken")
+            healthy_row = await repo.get("healthy")
+        assert broken_row is not None and broken_row.state == JobState.failed
+        assert "prepared worktree" in (broken_row.failure_reason or "")
+        assert healthy_row is not None and healthy_row.state == JobState.review
 
 
 # ---------------------------------------------------------------------------
@@ -2111,6 +2361,45 @@ class TestConcurrencyGuards:
 
         # Should complete without errors
         assert runtime.running_count == 0
+
+    async def test_unrequested_task_cancel_preserves_job_for_recovery(
+        self, runtime: RuntimeService, session_factory: async_sessionmaker[AsyncSession], config: CPLConfig
+    ) -> None:
+        """A job task cancelled by loop teardown, not cancel(), must stay resumable."""
+        runtime._adapter_registry._fake = FakeAgentAdapter(delay=0.3)
+        job = _make_job(repo=config.repos[0])
+        await _create_db_job(session_factory, job)
+
+        await runtime.start_or_enqueue(job)
+        await _wait_until(lambda: runtime.running_count == 1, msg="job did not start")
+        await asyncio.sleep(0.2)
+
+        runtime._tasks[job.id].cancel()
+        await _wait_until(lambda: runtime.running_count == 0, msg="job task did not stop")
+
+        refreshed = await runtime._get_job(job.id)
+        assert refreshed is not None
+        assert refreshed.state == JobState.running
+        assert job.id not in runtime._interrupted_jobs
+
+    async def test_operator_cancel_still_ends_job_canceled(
+        self, runtime: RuntimeService, session_factory: async_sessionmaker[AsyncSession], config: CPLConfig
+    ) -> None:
+        runtime._adapter_registry._fake = FakeAgentAdapter(delay=0.3)
+        job = _make_job(repo=config.repos[0])
+        await _create_db_job(session_factory, job)
+
+        await runtime.start_or_enqueue(job)
+        await _wait_until(lambda: runtime.running_count == 1, msg="job did not start")
+        await asyncio.sleep(0.2)
+
+        await runtime.cancel(job.id)
+        await _wait_until(lambda: runtime.running_count == 0, msg="job task did not stop")
+
+        refreshed = await runtime._get_job(job.id)
+        assert refreshed is not None
+        assert refreshed.state == JobState.canceled
+        assert job.id not in runtime._operator_cancels
 
 
 class TestRecoveryCapacity:
@@ -2691,3 +2980,30 @@ class TestStallDetectionArbiterReliability:
 
         runtime._handle_stall_interrupt.assert_not_called()
         assert job_id not in runtime._stall_check_consecutive_failures
+
+
+@pytest.mark.asyncio
+async def test_abort_start_releases_policy_and_sidecar_bindings(runtime: RuntimeService) -> None:
+    """A failed start must not leave sidecars or policy routers bound, or a retry reuses dead sidecars."""
+    job_id = "job-abort"
+    router = MagicMock()
+    adapter = MagicMock()
+    runtime._adapter_registry = SimpleNamespace(_adapters={"copilot": adapter})
+    runtime._policy_routers[job_id] = router
+    runtime._repo_policies[job_id] = MagicMock()
+    runtime._policy_batchers[job_id] = MagicMock()
+    runtime._job_contract_pins[job_id] = MagicMock()
+    runtime._sidecar_dispatcher = MagicMock(run_postflight=AsyncMock(), deactivate=AsyncMock())
+    runtime._sidecar_sessions = MagicMock()
+
+    await runtime._abort_start(job_id, None, preserve_pending=True)
+
+    assert job_id not in runtime._policy_routers
+    assert job_id not in runtime._repo_policies
+    assert job_id not in runtime._policy_batchers
+    assert job_id not in runtime._job_contract_pins
+    router.cleanup_job.assert_called_once_with(job_id)
+    adapter.cleanup_job_policy.assert_called_once_with(job_id)
+    runtime._sidecar_dispatcher.deactivate.assert_awaited_once_with(job_id)
+    runtime._sidecar_dispatcher.run_postflight.assert_not_awaited()
+    runtime._sidecar_sessions.close_job.assert_called_once_with(job_id)

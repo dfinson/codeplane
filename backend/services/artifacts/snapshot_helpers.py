@@ -13,8 +13,8 @@ import json
 from typing import TYPE_CHECKING, Any, cast
 
 from backend.models.api_schemas import (
-    ApprovalResponse,
     ContextHandoffPayload,
+    DecisionResponse,
     DiffFileModel,
     JobSnapshotResponse,
     LogLinePayload,
@@ -29,12 +29,14 @@ from backend.models.api_schemas import (
 )
 from backend.models.domain import JobState
 from backend.models.events import TRANSCRIPT_KINDS, TRANSCRIPT_STREAMING_KINDS, EventKind
+from backend.services.events.activity_projection import ActivityProjection
+from backend.services.events.event_bus import EventBus
 from backend.services.git.git_service import GitError
 from backend.services.steps.tracker import hydrate_plan_steps
 from backend.services.tool_formatters import classify_tool_visibility, format_tool_display, format_tool_display_full
 
 if TYPE_CHECKING:
-    from backend.persistence.approval_repo import ApprovalRepository
+    from backend.persistence.decision_repo import DecisionRepository
     from backend.services.artifacts.diff_service import DiffService
     from backend.services.job.job_service import JobService, ProgressPreview
 
@@ -55,7 +57,6 @@ ORCHESTRATION_SNAPSHOT_KINDS = (
     EventKind.agent_completed,
     EventKind.agent_failed,
     EventKind.peer_message_sent,
-    EventKind.chat_job_launched,
 )
 
 
@@ -198,27 +199,51 @@ def _build_transcript(
     return result
 
 
-def _apply_reassignments(
-    transcript: list[TranscriptPayload],
-    reassign_events: list[Any],
-) -> None:
-    if not reassign_events:
-        return
-    reassign_map: dict[str, tuple[str, str]] = {}
-    for ev in reassign_events:
+def _reassignment_chains(reassign_events: list[Any]) -> dict[str, list[tuple[str, str]]]:
+    """Group step reassignments by turn, in the order they happened.
+
+    A turn can move more than once (classified to another section, then that
+    section merged), so each move is replayed rather than keeping only the last.
+    """
+    chains: dict[str, list[tuple[str, str]]] = {}
+    for ev in reassign_events or []:
         tid = ev.payload.get("turn_id", "")
         old_sid = ev.payload.get("old_step_id", "")
         new_sid = ev.payload.get("new_step_id", "")
         if tid and old_sid and new_sid:
-            reassign_map[tid] = (old_sid, new_sid)
-    if not reassign_map:
+            chains.setdefault(tid, []).append((old_sid, new_sid))
+    return chains
+
+
+def _replay(step_id: str | None, chain: list[tuple[str, str]]) -> str | None:
+    for old_sid, new_sid in chain:
+        if step_id == old_sid:
+            step_id = new_sid
+    return step_id
+
+
+def _apply_reassignments(
+    transcript: list[TranscriptPayload],
+    reassign_events: list[Any],
+) -> None:
+    chains = _reassignment_chains(reassign_events)
+    if not chains:
         return
     for entry in transcript:
-        key = entry.turn_id or ""
-        if key in reassign_map:
-            old_sid, new_sid = reassign_map[key]
-            if entry.step_id == old_sid:
-                entry.step_id = new_sid
+        chain = chains.get(entry.turn_id or "")
+        if chain:
+            entry.step_id = _replay(entry.step_id, chain)
+
+
+def _apply_turn_summary_reassignments(
+    turn_summaries: list[TurnSummaryPayload],
+    reassign_events: list[Any],
+) -> None:
+    chains = _reassignment_chains(reassign_events)
+    for summary in turn_summaries:
+        chain = chains.get(summary.turn_id)
+        if chain:
+            summary.plan_item_id = _replay(summary.plan_item_id, chain)
 
 
 def _build_timeline(timeline_events: list[Any]) -> list[ProgressHeadlinePayload]:
@@ -265,24 +290,11 @@ async def _build_diff(
 
 
 async def _build_approvals(
-    approval_repo: ApprovalRepository,
+    decision_repo: DecisionRepository,
     job_id: str,
-) -> list[ApprovalResponse]:
-    db_approvals = await approval_repo.list_for_job(job_id)
-    return [
-        ApprovalResponse(
-            id=a.id,
-            job_id=a.job_id,
-            description=a.description,
-            proposed_action=a.proposed_action,
-            requested_at=a.requested_at,
-            resolved_at=a.resolved_at,
-            resolution=a.resolution,
-            requires_explicit_approval=a.requires_explicit_approval,
-            notes=a.notes,
-        )
-        for a in db_approvals
-    ]
+) -> list[DecisionResponse]:
+    db_approvals = await decision_repo.list_for_job(job_id)
+    return [DecisionResponse.from_domain(a) for a in db_approvals]
 
 
 def _build_turn_summaries(
@@ -324,7 +336,13 @@ def _build_turn_summaries(
                 replaced_key = f"{ev.payload.get('kind', '')}:{replaces}"
                 if replaced_key in first_new:
                     inherited_new[tid] = first_new[replaced_key]
-        keep_idxs = set(latest.values())
+        # A step keeps the position it first appeared at but shows its latest
+        # payload, so a late close or refinement never reorders the timeline.
+        first_idx: dict[str, int] = {}
+        for idx, ev in enumerate(turn_summary_events):
+            if ev.payload.get("turn_id"):
+                first_idx.setdefault(f"{ev.payload.get('kind', '')}:{ev.payload['turn_id']}", idx)
+        ordered = sorted(latest.items(), key=lambda item: first_idx[item[0]])
         return [
             TurnSummaryPayload(
                 job_id=job_id,
@@ -339,11 +357,11 @@ def _build_turn_summaries(
                     ev.payload.get("turn_id", ""),
                     first_new.get(f"{ev.payload.get('kind', '')}:{ev.payload.get('turn_id', '')}", False),
                 ),
+                plan_item_id=ev.payload.get("plan_item_id"),
                 replaces_turn_id=ev.payload.get("replaces_turn_id"),
             )
-            for idx, ev in enumerate(turn_summary_events)
-            if idx in keep_idxs
-            and ev.payload.get("turn_id")
+            for ev in (turn_summary_events[idx] for _, idx in ordered)
+            if ev.payload.get("turn_id")
             and ev.payload.get("title")
             and ev.payload.get("turn_id") not in replaced_turn_ids
         ]
@@ -358,11 +376,44 @@ def _build_turn_summaries(
             activity_label=ev.payload.get("activity_label", ""),
             activity_status=ev.payload.get("activity_status", "active"),
             is_new_activity=bool(ev.payload.get("is_new_activity", False)),
+            plan_item_id=ev.payload.get("plan_item_id"),
             replaces_turn_id=ev.payload.get("replaces_turn_id"),
         )
         for ev in turn_summary_events
         if ev.payload.get("turn_id") and ev.payload.get("title")
     ]
+
+
+_SESSION_RUNNING_STATES = frozenset(
+    {JobState.preparing, JobState.queued, JobState.running, JobState.waiting_for_approval}
+)
+
+
+async def _current_turn_summaries(job: Any, turn_summary_events: list[Any], transcript_events: list[Any]) -> list[Any]:
+    """Return turn summaries grouped by the current projection.
+
+    Turn summaries are a projection of the transcript. When a job's stored
+    summaries were grouped by an earlier projection version, regroup its
+    transcript so the timeline reflects the current grouping rules.
+    """
+    if not transcript_events or (
+        turn_summary_events
+        and all(ev.payload.get("grouping_version") == ActivityProjection.version for ev in turn_summary_events)
+    ):
+        return turn_summary_events
+    rebuilt: list[Any] = []
+
+    async def collect(event: Any) -> None:
+        rebuilt.append(event)
+
+    bus = EventBus()
+    bus.subscribe(collect, required=True)
+    projection = ActivityProjection(bus)
+    for event in transcript_events:
+        await projection.push(event)
+    if transcript_events and job.state not in _SESSION_RUNNING_STATES:
+        await projection.close(job.id, transcript_events[-1].timestamp)
+    return rebuilt
 
 
 # ── public API ──────────────────────────────────────────────────────────────
@@ -374,7 +425,7 @@ async def assemble_snapshot(
     progress_preview: ProgressPreview | None,
     svc: JobService,
     diff_service: DiffService,
-    approval_repo: ApprovalRepository,
+    decision_repo: DecisionRepository,
     resolve_display: Any,
     resolve_display_full: Any,
     job_to_response: Any,
@@ -428,7 +479,7 @@ async def assemble_snapshot(
 
     diff = await _build_diff(job, svc, diff_service)
 
-    approvals = await _build_approvals(approval_repo, job_id)
+    approvals = await _build_approvals(decision_repo, job_id)
 
     plan_steps = [
         PlanStepPayload(**p)
@@ -441,10 +492,11 @@ async def assemble_snapshot(
     ]
 
     turn_summaries = _build_turn_summaries(
-        turn_summary_events,
+        await _current_turn_summaries(job, turn_summary_events, transcript_events),
         job_id,
         deduplicate=deduplicate_turn_summaries,
     )
+    _apply_turn_summary_reassignments(turn_summaries, reassign_events)
 
     # Secondary sessions (preflight, sidecars, monitors)
     secondary_sessions: list[SecondarySessionResponse] = []
@@ -486,7 +538,7 @@ async def assemble_snapshot(
                         output=row.output,
                         input_tokens=row.input_tokens or 0,
                         output_tokens=row.output_tokens or 0,
-                        # The legacy secondary-session number carries no currency proof.
+                        # The stored secondary-session number carries no currency proof.
                         cost_usd=None,
                         entries=entries,
                     )

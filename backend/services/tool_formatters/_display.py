@@ -220,7 +220,7 @@ _SIMPLE_SPECS: dict[str, _FormatSpec] = {
     "editFile": _FormatSpec(("filePath", "file_path"), "Edit", "Edit file", use_path=True),
     "listDir": _FormatSpec(("path",), "List", "List directory", use_path=True),
     "Agent": _FormatSpec(("description",), "Agent:", "Run agent", truncate=50),
-    # ---- Legacy / rare aliases (humanize_tool_name fallback is fine) --------
+    # ---- Rare tool names (humanize_tool_name fallback is fine) --------------
     "cat": _FormatSpec(("path",), "Read", "Read file", use_path=True),
     "find": _FormatSpec(("pattern", "path"), "Find:", "Find", truncate=40),
     "rg": _FormatSpec(("pattern",), "Ripgrep:", "Ripgrep", truncate=40, quote=True),

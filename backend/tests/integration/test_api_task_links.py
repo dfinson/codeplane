@@ -129,6 +129,43 @@ class TestListTaskLinks:
         assert resp.status_code == 404
 
 
+class TestListOpenTaskLinks:
+    @pytest.mark.asyncio
+    async def test_global_and_scoped_lists_refresh_dependencies_in_one_batch(
+        self, client: AsyncClient, tmp_path: Path, session_factory: async_sessionmaker[AsyncSession]
+    ) -> None:
+        from backend.persistence.task_link_repo import TaskLinkRepository
+
+        project_ids: list[str] = []
+        for name in ("alpha", "beta"):
+            repo = tmp_path / name
+            repo.mkdir()
+            created = await client.post("/api/settings/projects", json={"name": name, "repoPaths": [str(repo)]})
+            project_ids.append(created.json()["id"])
+            async with session_factory() as session:
+                await TaskLinkRepository(session).upsert_many(
+                    project_ids[-1],
+                    [
+                        {"repo_path": str(repo), "story_node_id": "root", "depends_on": []},
+                        {"repo_path": str(repo), "story_node_id": "child", "depends_on": [f"{repo}::root"]},
+                    ],
+                )
+                await session.commit()
+
+        everything = await client.get("/api/task-links")
+        assert everything.status_code == 200
+        states = {(item["projectId"], item["storyNodeId"]): item["state"] for item in everything.json()["items"]}
+        assert states == {
+            (pid, story): ("ready" if story == "root" else "waiting")
+            for pid in project_ids
+            for story in ("root", "child")
+        }
+
+        scoped = await client.get("/api/task-links", params={"projectId": project_ids[1]})
+        assert {item["projectId"] for item in scoped.json()["items"]} == {project_ids[1]}
+        assert (await client.get("/api/task-links", params={"projectId": "nope"})).status_code == 404
+
+
 class TestCreateManualTaskLink:
     @pytest.mark.asyncio
     async def test_create_and_later_list_manual_task_link(

@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { MessageSquare } from "lucide-react";
 import { fetchJobGraph } from "../api/client";
 import type { JobGraphNode, JobGraphResponse } from "../api/types";
 import { StateBadge } from "./StateBadge";
@@ -94,11 +93,6 @@ export function JobGraphTree({ jobId, refreshKey }: JobGraphTreeProps) {
           {current
             ? <span aria-current="page" className="truncate font-semibold">{label(node, node.id)} (this job)</span>
             : <Link className={`${linkClass} truncate`} to={`/jobs/${encodeURIComponent(node.id)}`}>{label(node, node.id)}</Link>}
-          {node.chatId && (node.parentJobId === null || byId.get(node.parentJobId)?.chatId !== node.chatId) && (
-            <Link className={`${linkClass} inline-flex shrink-0 items-center gap-1 text-muted-foreground`} to={`/chats/${encodeURIComponent(node.chatId)}`}>
-              <MessageSquare size={11} aria-hidden /> Source chat
-            </Link>
-          )}
           {node.depth >= graph.depthCap && (
             <span className="shrink-0 text-xs text-muted-foreground">Depth limit reached, no further child jobs</span>
           )}

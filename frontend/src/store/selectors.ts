@@ -8,6 +8,7 @@
 import type { DiffFileModel, StoryResponse, TrackerOperationResponse } from "../api/types";
 import type {
   AppState,
+  ApprovalRequest,
   JobSummary,
   LogLine,
   TranscriptEntry,
@@ -69,6 +70,23 @@ export const selectReconnectAttempt = (state: AppState) =>
   state.reconnectAttempt;
 export const selectApprovals = (state: AppState) => state.approvals;
 export const selectBatchApprovals = (state: AppState) => state.batchApprovals;
+
+const pendingDecisionIndex = new WeakMap<AppState["approvals"], Map<string, ApprovalRequest>>();
+
+/** A job's first unresolved decision, indexed once per approvals snapshot. */
+export const selectPendingDecision = (jobId: string) => (state: AppState) => {
+  let index = pendingDecisionIndex.get(state.approvals);
+  if (!index) {
+    index = new Map();
+    for (const approval of Object.values(state.approvals)) {
+      if (!approval.resolvedAt && !index.has(approval.jobId)) {
+        index.set(approval.jobId, approval);
+      }
+    }
+    pendingDecisionIndex.set(state.approvals, index);
+  }
+  return index.get(jobId);
+};
 
 export const selectJobLogs = (jobId: string) => (state: AppState) =>
   state.logs[jobId] ?? EMPTY_LOGS;
@@ -166,7 +184,6 @@ export const selectJobPlan = (jobId: string) => (state: AppState) =>
 const EMPTY_ACTIVITY_TIMELINE: ActivityTimelineState = { activities: [] };
 export const selectActivityTimeline = (jobId: string) => (state: AppState) =>
   state.activityTimelines[jobId] ?? EMPTY_ACTIVITY_TIMELINE;
-export const selectHoveredPlanItemId = (state: AppState) => state.hoveredPlanItemId;
 
 const EMPTY_SECONDARY_SESSIONS: Record<string, import("./types").SecondarySession> = {};
 export const selectSecondarySessions = (jobId: string) => (state: AppState) =>
@@ -183,8 +200,6 @@ export const selectOrchestrationEvents = (jobId: string) => (state: AppState) =>
 export const selectGraphVersion = (jobId: string | null | undefined) => (state: AppState) =>
   (jobId ? state.graphVersions[jobId] : undefined) ?? 0;
 
-export const selectChatJobVersion = (chatId: string | null | undefined) => (state: AppState) =>
-  (chatId ? state.chatJobVersions[chatId] : undefined) ?? 0;
 
 export const selectTaskLinkVersion = (projectId: string | null | undefined) => (state: AppState) =>
   (projectId ? state.taskLinkVersions[projectId] : undefined) ?? 0;

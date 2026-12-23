@@ -168,13 +168,13 @@ async def test_archive_preserves_pending_tracker_operation_evidence(
 ):
     from backend.models.db import CredentialRow, TrackerLinkRow
     from backend.persistence.tracker_operation_repo import TrackerOperationRepository
-    from backend.services.job.approval_service import ApprovalService
+    from backend.services.job.decision_service import DecisionService
     from backend.services.job.job_service import JobService
     from backend.services.tracker_write_service import TrackerWriteAction, TrackerWriteRequest, TrackerWriteService
 
     old = datetime.now(UTC) - timedelta(days=30)
     config.retention.auto_archive_days = 7
-    service = TrackerWriteService(ApprovalService(session_factory), session_factory=session_factory)
+    service = TrackerWriteService(DecisionService(session_factory), session_factory=session_factory)
     async with session_factory() as session:
         session.add(
             ProjectRow(

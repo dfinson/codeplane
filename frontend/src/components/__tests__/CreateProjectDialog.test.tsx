@@ -160,7 +160,7 @@ describe("CreateProjectDialog", () => {
         "clone",
       ),
     );
-    expect(await screen.findByText("/home/user/cloned-repo")).toBeInTheDocument();
+    expect(await screen.findByText("cloned-repo")).toBeInTheDocument();
   });
 
   it("creates a local repository from a selected parent directory", async () => {
@@ -173,7 +173,7 @@ describe("CreateProjectDialog", () => {
     fireEvent.click(screen.getByRole("button", { name: "Create repository" }));
 
     await waitFor(() => expect(createRepo).toHaveBeenCalledWith("/home/user", "new-repo"));
-    expect(await screen.findByText("/home/user/new-repo")).toBeInTheDocument();
+    expect(await screen.findByText("new-repo")).toBeInTheDocument();
   });
 
   it("surfaces an error and does not call onCreated when project creation fails", async () => {
@@ -206,7 +206,7 @@ describe("CreateProjectDialog", () => {
     });
     await selectCurrentFolder();
     fireEvent.click(screen.getAllByRole("button", { name: "Clone repository" })[1]!);
-    await screen.findByText("/home/user/cloned-repo");
+    await screen.findByText("cloned-repo");
     fireEvent.change(screen.getByLabelText("Project name"), { target: { value: "My Project" } });
     fireEvent.click(screen.getByRole("button", { name: "Create Project" }));
 

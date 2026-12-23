@@ -10,7 +10,7 @@ from backend.models.session_event import EventMetadata
 from backend.persistence.database import serialized_write
 from backend.persistence.event_repo import EventRepository
 from backend.services.events import reenrich
-from backend.tests.unit.test_approval_service import session_factory as session_factory
+from backend.tests.unit.test_decision_service import session_factory as session_factory
 
 
 @pytest.fixture(autouse=True)

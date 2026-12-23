@@ -1,11 +1,11 @@
 /**
  * OrchestrationEventCard: one line in the job feed for a child job, sub-agent,
- * peer note or chat launch, so the timeline shows how this job relates to others.
+ * or peer note, so the timeline shows how this job relates to others.
  */
 
 import { memo, type ReactNode } from "react";
 import { Link } from "react-router-dom";
-import { Bot, CircleAlert, CircleCheck, GitBranch, MessageSquare, Send } from "lucide-react";
+import { Bot, CircleAlert, CircleCheck, GitBranch, Send } from "lucide-react";
 import { cn } from "../lib/utils";
 import type { OrchestrationEntry } from "../store/types";
 
@@ -76,14 +76,6 @@ function describe(entry: OrchestrationEntry, agentName: string): { icon: typeof 
         icon: Send,
         tone: "text-blue-400/80 border-blue-500/20",
         body: <>{received ? "Received a peer note from" : "Sent a peer note to"} {other ? jobLink(other) : "(unknown)"}{status ? ` (${status})` : ""}</>,
-      };
-    }
-    case "chat.job_launched": {
-      const chat = text(p.chatId);
-      return {
-        icon: MessageSquare,
-        tone: "text-sky-400/80 border-sky-500/20",
-        body: <>Launched from chat {chat ? <Link className="text-primary underline" to={`/chats/${encodeURIComponent(chat)}`}>{shortId(chat)}</Link> : "(unknown)"}</>,
       };
     }
     default:

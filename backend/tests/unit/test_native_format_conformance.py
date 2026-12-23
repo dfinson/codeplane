@@ -26,7 +26,7 @@ from backend.services.ingest._base import _advance_prefix, _canonical_record, _v
 from backend.services.ingest.history_registration import HistoryRegistration
 from backend.services.ingest.mapping import NATIVE_FORMATS, NativeMappingDecoder, resolve_mapping_path
 from backend.services.ingest.record_service import ObservationRecords
-from backend.tests.unit.test_approval_service import session_factory as session_factory
+from backend.tests.unit.test_decision_service import session_factory as session_factory
 from backend.tests.unit.test_native_mapping import _assert_standalone_native_imports
 
 if TYPE_CHECKING:

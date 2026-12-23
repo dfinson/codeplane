@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from backend.config import CPLConfig, RuntimeConfig
 from backend.models.db import Base, ProjectRow
-from backend.models.domain import ApprovalResolution, Job, JobState, StateConflictError
+from backend.models.domain import DecisionResolution, Job, JobState, StateConflictError
 from backend.models.events import EventKind, SessionEvent
 from backend.persistence import database
 from backend.persistence.database import _set_sqlite_pragmas
@@ -25,7 +25,7 @@ from backend.services.adapters.integration_policy import IntegrationDisabledErro
 from backend.services.adapters.native_gates._optional import load_sdk
 from backend.services.events.event_bus import EventBus
 from backend.services.git.git_service import GitService
-from backend.services.job.approval_service import ApprovalService
+from backend.services.job.decision_service import DecisionService
 from backend.services.runtime.service import RuntimeService
 from backend.tests.native_gates.producers import make_producer
 
@@ -40,13 +40,13 @@ async def composed_runtime(tmp_path, monkeypatch):
     factory = async_sessionmaker(engine, expire_on_commit=False)
     config = CPLConfig(runtime=RuntimeConfig(copilot_only=False, utility_sdk="unavailable-local-qualification"))
     events = EventBus()
-    approvals = ApprovalService(factory)
+    approvals = DecisionService(factory)
     host = RuntimeService(
         factory,
         events,
         AdapterRegistry(config=config),
         config,
-        approval_service=approvals,
+        decision_service=approvals,
         git_service=GitService(config),
     )
     governance = StandaloneGovernance(host, tmp_path)
@@ -144,7 +144,7 @@ async def test_real_runtime_admission_authority_and_native_tool(family, composed
     assert event.metadata.attempt_id is None
     assert host._adapter_registry._adapters == {}
     assert job.id not in host._agent_sessions
-    await approvals.resolve(event.payload["approval_id"], ApprovalResolution.approved)
+    await approvals.resolve(event.payload["approval_id"], DecisionResolution.approved)
     result = await asyncio.wait_for(running, 10)
     assert result is not None
     assert len(producer.calls) == 1
@@ -223,7 +223,7 @@ async def test_cancel_retires_only_exact_native_approval(composed_runtime):
         job.id, "Independent orchestration request", '{"kind":"recipe_gate"}', requires_explicit_approval=True
     )
     await host._native_executions.cancel_job(job.id)
-    assert (await approvals.get(native_approval.id)).resolution == ApprovalResolution.rejected
+    assert (await approvals.get(native_approval.id)).resolution == DecisionResolution.rejected
     assert (await approvals.get(sibling.id)).resolution is None
     assert execution.cancel_requested and not execution.gates.binding.active
     await asyncio.gather(task, return_exceptions=True)
@@ -255,7 +255,7 @@ async def test_sync_worker_is_retained_until_actual_completion(composed_runtime)
         job.id, family="langchain", target=tool, invoke=partial(tool.invoke, {}), synchronous=True
     )
     approval = await asyncio.wait_for(requested.get(), 10)
-    await approvals.resolve(approval.payload["approval_id"], ApprovalResolution.approved)
+    await approvals.resolve(approval.payload["approval_id"], DecisionResolution.approved)
     assert await asyncio.to_thread(started.wait, 5)
     try:
         await host.cancel(job.id)
@@ -272,7 +272,7 @@ async def test_sync_worker_is_retained_until_actual_completion(composed_runtime)
     assert "_codeplane_native_gate" not in vars(tool)
 
 
-@pytest.mark.parametrize("resolution", [ApprovalResolution.approved, ApprovalResolution.rejected])
+@pytest.mark.parametrize("resolution", [DecisionResolution.approved, DecisionResolution.rejected])
 async def test_real_failure_counts_once_and_denial_does_not_count(resolution, composed_runtime):
     tools = load_sdk("langchain_core.tools")
 
@@ -298,10 +298,10 @@ async def test_real_failure_counts_once_and_denial_does_not_count(resolution, co
     )
     event = await asyncio.wait_for(requested.get(), 10)
     await approvals.resolve(event.payload["approval_id"], resolution)
-    expected_error = ValueError if resolution == ApprovalResolution.approved else tools.ToolException
+    expected_error = ValueError if resolution == DecisionResolution.approved else tools.ToolException
     with pytest.raises(expected_error):
         await task
-    expected_count = int(resolution == ApprovalResolution.approved)
+    expected_count = int(resolution == DecisionResolution.approved)
     assert len(calls) == expected_count
     for event in await events_for(host, job.id):
         await governance.observe(event)
@@ -325,7 +325,7 @@ async def test_native_detach_while_waiting_does_not_release_late_approval(compos
     assert await host.detach_native(execution.identity) == "cancel-requested"
     await asyncio.gather(task, return_exceptions=True)
     assert not producer.calls
-    assert (await approvals.get(event.payload["approval_id"])).resolution == ApprovalResolution.rejected
+    assert (await approvals.get(event.payload["approval_id"])).resolution == DecisionResolution.rejected
     assert (await governance._ledger.job_totals(job.id)).executed_calls == 0
     with pytest.raises(StateConflictError):
         await host.detach_native(execution.identity)

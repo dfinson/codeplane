@@ -16,8 +16,8 @@ import structlog
 from sqlalchemy.exc import DBAPIError
 
 from backend.config import DEFAULT_SELF_REVIEW_PROMPT, DEFAULT_VERIFY_PROMPT
-from backend.models.api_schemas import ExecutionPhase
 from backend.models.events import EventKind, new_event
+from backend.models.schemas.base import ExecutionPhase
 
 if TYPE_CHECKING:
     from backend.models.domain import Job, SessionConfig

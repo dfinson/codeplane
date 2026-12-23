@@ -30,21 +30,26 @@ from backend.services.adapters.agent_adapter import validate_sdk_model
 from backend.services.adapters.integration_policy import IntegrationPolicy
 from backend.services.completers.naming_service import NamingError
 from backend.services.git.git_service import GitError
+from backend.services.profiles.profile_service import apply_profile, inherited_profile
 from backend.services.project.repo_membership import normalize_repo_path
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
     from backend.config import CPLConfig
+    from backend.models.domain import Project
     from backend.models.events import EventKind, SessionEvent
     from backend.persistence.credential_repo import CredentialRepository
+    from backend.persistence.decision_repo import DecisionRepository
     from backend.persistence.event_repo import EventRepository
+    from backend.persistence.execution_profile_repo import ExecutionProfileRepository
     from backend.persistence.job_repo import JobRepository
     from backend.persistence.project_repo import ProjectRepository
     from backend.services.completers.naming_service import NamingService
     from backend.services.events.event_bus import EventBus
     from backend.services.git.git_service import GitService
     from backend.services.merge_service import MergeService
+    from backend.services.profiles.profile_service import ResolvedProfile
     from backend.services.recipe.run_service import RecipeRunService
 
 log = structlog.get_logger()
@@ -56,6 +61,12 @@ _MAX_COUNT_LIMIT = 10_000  # upper bound for count queries that scan all jobs
 class ProgressPreview:
     headline: str
     summary: str
+
+
+@dataclass(frozen=True)
+class BoardAnnotation:
+    profile_name: str | None
+    open_decision_count: int
 
 
 class JobService:
@@ -72,6 +83,8 @@ class JobService:
         project_repo: ProjectRepository | None = None,
         credential_repo: CredentialRepository | None = None,
         recipe_runs: RecipeRunService | None = None,
+        profile_repo: ExecutionProfileRepository | None = None,
+        decision_repo: DecisionRepository | None = None,
     ) -> None:
         self._job_repo = job_repo
         self._git = git_service
@@ -82,6 +95,8 @@ class JobService:
         self._project_repo = project_repo
         self._credential_repo = credential_repo
         self._recipe_runs = recipe_runs
+        self._profile_repo = profile_repo
+        self._decision_repo = decision_repo
 
     @classmethod
     def from_session(
@@ -95,7 +110,9 @@ class JobService:
     ) -> JobService:
         """Construct from a DB session."""
         from backend.persistence.credential_repo import CredentialRepository
+        from backend.persistence.decision_repo import DecisionRepository
         from backend.persistence.event_repo import EventRepository
+        from backend.persistence.execution_profile_repo import ExecutionProfileRepository
         from backend.persistence.job_repo import JobRepository
         from backend.persistence.project_repo import ProjectRepository
         from backend.persistence.recipe_repo import RecipeRepository
@@ -122,6 +139,8 @@ class JobService:
             recipe_runs=RecipeRunService(
                 RecipeDefinitionService(RecipeRepository(session)), RecipeRunRepository(session)
             ),
+            profile_repo=ExecutionProfileRepository(session),
+            decision_repo=DecisionRepository(session),
         )
 
     async def validate_repo_async(self, repo: str) -> str:
@@ -192,6 +211,20 @@ class JobService:
         return {
             job_id: ProgressPreview(headline=headline, summary=summary)
             for job_id, (headline, summary) in previews.items()
+        }
+
+    async def board_annotations(self, jobs: list[Job]) -> dict[str, BoardAnnotation]:
+        """Profile name and open decision count the board shows on each job card."""
+        if self._profile_repo is None or self._decision_repo is None:
+            raise ServiceInitError("JobService was created without profile and decision repositories")
+        names = await self._profile_repo.names([j.profile_id for j in jobs if j.profile_id])
+        counts = await self._decision_repo.open_counts([j.id for j in jobs])
+        return {
+            j.id: BoardAnnotation(
+                profile_name=names.get(j.profile_id) if j.profile_id else None,
+                open_decision_count=counts.get(j.id, 0),
+            )
+            for j in jobs
         }
 
     async def _list_worktree_names(self, resolved_repo: str) -> set[str]:
@@ -308,6 +341,32 @@ class JobService:
             payload={"title": title, "description": description},
         )
 
+    async def start_coordinator(self, project: Project, pin: ResolvedProfile, prompt: str | None) -> tuple[Job, bool]:
+        """Return the project's running coordinator, or create one in its first repository.
+
+        The boolean is True when an existing coordinator was returned.
+        """
+        if pin.spec.role != "coordinator":
+            raise StateConflictError(f"Profile {pin.name!r} is not a coordinator profile")
+        existing = await self._job_repo.get_active_coordinator(project.id)
+        if existing is not None:
+            return existing, True
+        if not project.repo_paths:
+            raise StateConflictError(f"Project {project.name!r} has no repositories")
+        spec = JobSpec(
+            repo=project.repo_paths[0],
+            prompt=prompt
+            or (
+                f"Coordinate project {project.name}. Recover its existing sessions, report its state, "
+                "and surface decisions that need me."
+            ),
+            project_id=project.id,
+            # Named for its role, not its profile: the profile is the methodology agent running it.
+            title=f"{project.name} orchestrator",
+            worktree_name=f"{pin.profile_id}-{project.id[:8]}",
+        )
+        return await self.create_job(apply_profile(spec, pin, explicit=())), False
+
     async def create_job(self, spec: JobSpec) -> Job:
         """Prepare and persist a new Job, retaining caller-owned commit behavior.
 
@@ -316,10 +375,10 @@ class JobService:
         closed read session between preparation and its attachment transaction.
         """
         selection = None
-        if spec.recipe is not None:
+        if spec.workflow is not None:
             if self._recipe_runs is None:
-                raise ServiceInitError("Recipe admission is unavailable.")
-            selection = await self._recipe_runs.prepare_job_selection(spec.recipe, spec.prompt)
+                raise ServiceInitError("Workflow admission is unavailable.")
+            selection = await self._recipe_runs.prepare_job_selection(spec.workflow, spec.prompt)
         job = await self.persist_prepared_job(
             await self.prepare_job(spec),
             revalidate_project=False,
@@ -393,7 +452,6 @@ class JobService:
                 model=spec.model,
                 failure_reason=f"Naming failed: {exc}",
                 parent_job_id=spec.parent_job_id,
-                chat_id=spec.chat_id,
             )
 
         assert worktree_name is not None
@@ -432,8 +490,11 @@ class JobService:
             enable_stall_detection=spec.enable_stall_detection,
             enable_plan_tracking=spec.enable_plan_tracking,
             parent_job_id=spec.parent_job_id,
-            chat_id=spec.chat_id,
             mode=spec.mode,
+            role=spec.role,
+            agent=spec.agent,
+            profile_id=spec.profile_id,
+            profile_revision_id=spec.profile_revision_id,
         )
 
     async def persist_prepared_job(
@@ -451,7 +512,7 @@ class JobService:
         ``align_generated_branch`` is for task-generated ``feat/<slug>`` names;
         explicitly supplied non-task branches retain their existing behavior.
         ``recipe_admission`` is explicit because the run is inserted later in
-        this transaction; temporary run absence must not select a legacy pin.
+        this transaction; temporary run absence must not select a non-recipe pin.
         """
         if revalidate_project:
             await self._resolve_job_project_id(prepared.execution_repo, prepared.project_id)
@@ -474,7 +535,7 @@ class JobService:
             log.warning("naming_collision_suffixed", job_id=job_id)
         await self._job_repo.create(job)
         if not recipe_admission:
-            await self._job_repo.declare_initial_legacy_admission(job.id)
+            await self._job_repo.declare_initial_admission(job.id)
         log.info(
             "job_created",
             job_id=job.id,
@@ -519,6 +580,17 @@ class JobService:
                 )
 
         await _emit_progress("creating_workspace")
+
+        if job.role == "coordinator":
+            # Coordinators read the project checkout and delegate; capabilities
+            # exclude writes and shell, so they never get a worktree of their own.
+            now = datetime.now(UTC)
+            await self._job_repo.finish_workspace_setup(job_id, repo_path, None, now)
+            log.info("coordinator_workspace_ready", job_id=job_id, path=repo_path)
+            job = await self._job_repo.get(job_id)
+            if job is None:
+                raise JobNotFoundError(f"Job {job_id} disappeared after state update")
+            return job
 
         try:
             worktree_path, branch_name = await self._git.create_worktree(
@@ -570,6 +642,8 @@ class JobService:
         limit: int = 50,
         cursor: str | None = None,
         archived: bool | None = None,
+        project_id: str | None = None,
+        repo: str | None = None,
     ) -> tuple[list[Job], str | None, bool]:
         """List jobs with optional filtering and pagination.
 
@@ -589,6 +663,8 @@ class JobService:
             limit=limit + 1,
             cursor=cursor,
             include_archived=include_archived,
+            project_id=project_id,
+            repo=repo,
         )
         has_more = len(jobs) > limit
         if has_more:
@@ -713,6 +789,7 @@ class JobService:
                 model=original.model,
                 sdk=original.sdk,
                 copilot_credential_id=original.copilot_credential_id,
+                **inherited_profile(original),
             )
         )
 

@@ -50,18 +50,9 @@ import type {
   ProjectListSummaryResponse,
   ProjectListResponse,
   ProjectResponse,
-  Chat,
-  ChatListResponse,
-  ChatMessage,
-  CreateChatRequest,
   TaskLinkListResponse,
   TaskLinkInspection,
   TelemetryToolCall,
-  ProjectBoard,
-  ProjectBoardPage,
-  ProjectBoardColumn,
-  ProjectApprovalPage,
-  ProjectDeliveryPage,
   TrackerLinkListResponse,
   TrackerLinkResponse,
   TrackerSummaryResponse,
@@ -75,10 +66,8 @@ import type {
   SidecarTemplateListResponse,
   UpdateSidecarTemplateRequest,
   WorkspaceListResponse,
-  ChatTurnResponse,
   CreateManualTaskLinkRequest,
   JobMotivationsResponse,
-  LaunchJobFromChatRequest,
   RepoSummaryResponse,
   StoryResponse,
   StoryVersionSummary,
@@ -89,6 +78,13 @@ import type {
   UpdateReviewCommentRequest,
   SuggestNamesResponse,
   TaskLinkResponse,
+  InboxResponse,
+  ExecutionProfile,
+  ExecutionProfileListResponse,
+  CreateExecutionProfileRequest,
+  UpdateExecutionProfileRequest,
+  StartCoordinatorRequest,
+  StartCoordinatorResponse,
 } from "./types";
 
 const BASE = "/api";
@@ -100,34 +96,44 @@ export function fetchTaskLinkInspection(projectId: string, taskId: string): Prom
   return request(`/settings/projects/${encodeURIComponent(projectId)}/task-links/${encodeURIComponent(taskId)}`);
 }
 
-export function fetchProjectBoard(projectId: string, signal?: AbortSignal): Promise<ProjectBoard> {
-  return request(`/settings/projects/${encodeURIComponent(projectId)}/board`, { signal });
+export function fetchInbox(projectId?: string | null, signal?: AbortSignal): Promise<InboxResponse> {
+  const query = projectId ? `?${new URLSearchParams({ projectId })}` : "";
+  return request(`/inbox${query}`, { signal });
 }
 
-export function fetchProjectBoardPage(
-  projectId: string, column: ProjectBoardColumn, after: string, signal?: AbortSignal,
-): Promise<ProjectBoardPage> {
-  return request(`/settings/projects/${encodeURIComponent(projectId)}/board/columns/${column}?${new URLSearchParams({ after })}`, { signal });
+export function fetchExecutionProfiles(signal?: AbortSignal): Promise<ExecutionProfileListResponse> {
+  return request("/execution-profiles", { signal });
 }
 
-export function fetchProjectBoardApprovals(projectId: string, after = "", signal?: AbortSignal): Promise<ProjectApprovalPage> {
-  return request(`/settings/projects/${encodeURIComponent(projectId)}/board/approvals?${new URLSearchParams({ after })}`, { signal });
+export function createExecutionProfile(body: CreateExecutionProfileRequest): Promise<ExecutionProfile> {
+  return request("/execution-profiles", { method: "POST", body: JSON.stringify(body) });
 }
 
-export function fetchProjectBoardDeliveries(projectId: string, after = "", signal?: AbortSignal): Promise<ProjectDeliveryPage> {
-  return request(`/settings/projects/${encodeURIComponent(projectId)}/board/deliveries?${new URLSearchParams({ after })}`, { signal });
+export function updateExecutionProfile(profileId: string, body: UpdateExecutionProfileRequest): Promise<ExecutionProfile> {
+  return request(`/execution-profiles/${encodeURIComponent(profileId)}`, { method: "PUT", body: JSON.stringify(body) });
+}
+
+export function deleteExecutionProfile(profileId: string): Promise<void> {
+  return request(`/execution-profiles/${encodeURIComponent(profileId)}`, { method: "DELETE" });
+}
+
+export function startProjectCoordinator(projectId: string, body: Partial<StartCoordinatorRequest> = {}): Promise<StartCoordinatorResponse> {
+  return request(`/settings/projects/${encodeURIComponent(projectId)}/coordinator`, {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
 }
 
 function recipeRunPath(jobId: string, runId: string): string {
-  return `/jobs/${encodeURIComponent(jobId)}/recipe/runs/${encodeURIComponent(runId)}`;
+  return `/jobs/${encodeURIComponent(jobId)}/workflow/runs/${encodeURIComponent(runId)}`;
 }
 
 export function fetchCurrentRecipeRun(jobId: string): Promise<RecipeCurrentRun> {
-  return request(`/jobs/${encodeURIComponent(jobId)}/recipe/current`);
+  return request(`/jobs/${encodeURIComponent(jobId)}/workflow/current`);
 }
 
 export function fetchJobPendingDecisions(jobId: string, after = ""): Promise<JobPendingDecisionPage> {
-  return request(`/jobs/${encodeURIComponent(jobId)}/recipe/decisions?${new URLSearchParams({ after })}`);
+  return request(`/jobs/${encodeURIComponent(jobId)}/workflow/decisions?${new URLSearchParams({ after })}`);
 }
 
 export function resumeSelectedRecipeRun(jobId: string, expectedRunId: string, startRequestKey: string, instruction: string): Promise<RecipeResumeResponse> {
@@ -159,7 +165,7 @@ export function fetchRecipeRunHistory(
 ): Promise<RecipeRunList> {
   const query = new URLSearchParams();
   for (const [key, value] of Object.entries(params)) if (value !== undefined) query.set(key, String(value));
-  return request(`/jobs/${encodeURIComponent(jobId)}/recipe/runs?${query}`);
+  return request(`/jobs/${encodeURIComponent(jobId)}/workflow/runs?${query}`);
 }
 
 export function fetchRecipeRunSteps(
@@ -252,14 +258,82 @@ function sanitize(text: string): string {
   return text.replace(/<[^>]*>/g, "");
 }
 
+const CSRF_COOKIE = "cpl_csrf";
+const LAUNCH_TOKEN_PARAM = "ui_token";
+let csrfPromise: Promise<string | null> | null = null;
+
+/**
+ * Take the launch token from the URL `cpl up` printed, removing it from the
+ * address bar and history so it is not bookmarked or shared.
+ */
+function takeLaunchToken(): string | null {
+  if (typeof window === "undefined") return null;
+  const url = new URL(window.location.href);
+  const token = url.searchParams.get(LAUNCH_TOKEN_PARAM);
+  if (!token) return null;
+  url.searchParams.delete(LAUNCH_TOKEN_PARAM);
+  window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
+  return token;
+}
+
+let launchToken = takeLaunchToken();
+
+function readCsrfCookie(): string | null {
+  if (typeof document === "undefined") return null;
+  const match = document.cookie.split("; ").find((part) => part.startsWith(`${CSRF_COOKIE}=`));
+  return match ? decodeURIComponent(match.slice(CSRF_COOKIE.length + 1)) : null;
+}
+
+/**
+ * The UI session's CSRF value. The server starts a session only in exchange
+ * for the launch token and otherwise renews an existing one. `refresh` ignores
+ * the cookie so an expired or rotated session is reissued.
+ */
+async function csrfToken(refresh = false): Promise<string | null> {
+  const existing = refresh ? null : readCsrfCookie();
+  if (existing) return existing;
+  const query = launchToken ? `?${LAUNCH_TOKEN_PARAM}=${encodeURIComponent(launchToken)}` : "";
+  csrfPromise ??= fetch(`${BASE}/auth/csrf${query}`, { credentials: "same-origin" })
+    .then(async (res) => {
+      if (!res.ok) return null;
+      launchToken = null;
+      return ((await res.json()) as { csrfToken?: string }).csrfToken ?? readCsrfCookie();
+    })
+    .catch(() => null)
+    .finally(() => {
+      csrfPromise = null;
+    });
+  return csrfPromise;
+}
+
+if (launchToken) void csrfToken(true);
+
+/** The server's refusal when the UI session cookie or its CSRF header is stale. */
+function isStaleUiSession(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 403 && /human UI session/i.test(error.detail);
+}
+
 export async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const isIdempotent = !init?.method || init.method === "GET" || init.method === "HEAD";
+  try {
+    return await send<T>(path, init, isIdempotent, false);
+  } catch (e) {
+    if (isIdempotent || !isStaleUiSession(e)) throw e;
+    return send<T>(path, init, isIdempotent, true);
+  }
+}
+
+async function send<T>(path: string, init: RequestInit | undefined, isIdempotent: boolean, refreshCsrf: boolean): Promise<T> {
   const headers: Record<string, string> = {};
   if (init?.body) {
     headers["Content-Type"] = "application/json";
   }
 
   let lastError: unknown;
-  const isIdempotent = !init?.method || init.method === "GET" || init.method === "HEAD";
+  if (!isIdempotent) {
+    const csrf = await csrfToken(refreshCsrf);
+    if (csrf) headers["X-CSRF-Token"] = csrf;
+  }
 
   for (let attempt = 0; attempt <= (isIdempotent ? MAX_RETRIES : 0); attempt++) {
     if (attempt > 0) {
@@ -331,28 +405,6 @@ export function fetchHealth(): Promise<HealthResponse> {
   return request("/health");
 }
 
-export interface SidecarSessionMetrics {
-  global: {
-    totalCalls: number;
-    avgLatencyMs: number;
-    activeJobs: number;
-    poolSize: number;
-    warmTokens: number;
-  };
-  jobs: Record<string, {
-    callCount: number;
-    avgLatencyMs: number;
-    totalLatencyMs: number;
-    inputTokens: number;
-    outputTokens: number;
-    costUsd: CurrencyValue;
-  }>;
-}
-
-export function fetchSidecarSessionMetrics(): Promise<SidecarSessionMetrics> {
-  return request("/sidecar-sessions/metrics");
-}
-
 // --- Jobs ---
 
 export function fetchJobs(params?: {
@@ -360,12 +412,16 @@ export function fetchJobs(params?: {
   limit?: number;
   cursor?: string;
   archived?: boolean;
+  projectId?: string;
+  repo?: string;
 }): Promise<JobListResponse> {
   const qs = new URLSearchParams();
   if (params?.state) qs.set("state", params.state);
   if (params?.limit) qs.set("limit", String(params.limit));
   if (params?.cursor) qs.set("cursor", params.cursor);
   if (params?.archived !== undefined) qs.set("archived", String(params.archived));
+  if (params?.projectId) qs.set("projectId", params.projectId);
+  if (params?.repo) qs.set("repo", params.repo);
   const query = qs.toString();
   return request(`/jobs${query ? `?${query}` : ""}`);
 }
@@ -438,7 +494,7 @@ export function fetchJobSnapshot(jobId: string): Promise<{
   diff: DiffFileModel[];
   approvals: import("../store").ApprovalRequest[];
   timeline: import("../store").TimelineEntry[];
-  steps?: Array<{ planStepId?: string; label: string; status: string; summary?: string; toolCount?: number; filesWritten?: string[]; durationMs?: number }>;
+  steps?: Array<{ planStepId?: string; label: string; status: string; order?: number; summary?: string; toolCount?: number; filesWritten?: string[]; durationMs?: number }>;
   turnSummaries?: Array<Record<string, unknown>>;
 }> {
   return request(`/jobs/${encodeURIComponent(jobId)}/snapshot`);
@@ -447,49 +503,45 @@ export function fetchJobSnapshot(jobId: string): Promise<{
 export function fetchRecipes(after = 0, highWater?: number): Promise<RecipeDraftList> {
   const query = new URLSearchParams({ after: String(after), limit: "30" });
   if (highWater !== undefined) query.set("highWater", String(highWater));
-  return request(`/recipes?${query}`);
+  return request(`/workflows?${query}`);
 }
 
 export function fetchRecipe(id: string): Promise<RecipeDraft> {
-  return request(`/recipes/${encodeURIComponent(id)}`);
+  return request(`/workflows/${encodeURIComponent(id)}`);
 }
 
 export function fetchRecipeRevisions(id: string, after = 0, highWater?: number): Promise<RecipeRevisionList> {
   const query = new URLSearchParams({ after: String(after), limit: "30" });
   if (highWater !== undefined) query.set("highWater", String(highWater));
-  return request(`/recipes/${encodeURIComponent(id)}/revisions?${query}`);
+  return request(`/workflows/${encodeURIComponent(id)}/revisions?${query}`);
 }
 
 export function fetchRecipeRevision(id: string): Promise<RecipeRevision> {
-  return request(`/recipes/revisions/${encodeURIComponent(id)}`);
-}
-
-export function resolveDefaultRecipe(planFirst: boolean): Promise<RecipeRevision> {
-  return request("/recipes/resolve-default", { method: "POST", body: JSON.stringify({ planFirst }) });
+  return request(`/workflows/revisions/${encodeURIComponent(id)}`);
 }
 
 export function createRecipeDraft(definition: RecipeDefinition): Promise<RecipeDraft> {
-  return request("/recipes", { method: "POST", body: JSON.stringify(definition) });
+  return request("/workflows", { method: "POST", body: JSON.stringify(definition) });
 }
 
 export function saveRecipeDraft(id: string, expectedVersion: number, definition: RecipeDefinition): Promise<RecipeDraft> {
-  return request(`/recipes/${encodeURIComponent(id)}`, {
+  return request(`/workflows/${encodeURIComponent(id)}`, {
     method: "PUT", body: JSON.stringify({ expectedVersion, definition }),
   });
 }
 
 export function validateRecipe(definition: RecipeDefinition): Promise<RecipeValidationResult> {
-  return request("/recipes/validate", { method: "POST", body: JSON.stringify(definition) });
+  return request("/workflows/validate", { method: "POST", body: JSON.stringify(definition) });
 }
 
 export function publishRecipe(id: string, expectedVersion: number): Promise<RecipeRevision> {
-  return request(`/recipes/${encodeURIComponent(id)}/publish`, {
+  return request(`/workflows/${encodeURIComponent(id)}/publish`, {
     method: "POST", body: JSON.stringify({ expectedVersion }),
   });
 }
 
 export function copyRecipeRevision(id: string, name: string): Promise<RecipeDraft> {
-  return request(`/recipes/revisions/${encodeURIComponent(id)}/copy`, { method: "POST", body: JSON.stringify({ name }) });
+  return request(`/workflows/revisions/${encodeURIComponent(id)}/copy`, { method: "POST", body: JSON.stringify({ name }) });
 }
 
 export function createJob(body: CreateJobRequest): Promise<CreateJobResponse> {
@@ -736,6 +788,12 @@ export function fetchProjectTaskLinks(projectId: string): Promise<TaskLinkListRe
   return request(`/settings/projects/${encodeURIComponent(projectId)}/task-links`);
 }
 
+/** Planned work: task links not yet started, for one Project or all of them. */
+export function fetchOpenTaskLinks(projectId?: string): Promise<TaskLinkListResponse> {
+  const query = projectId ? `?projectId=${encodeURIComponent(projectId)}` : "";
+  return request(`/task-links${query}`);
+}
+
 export function createManualTaskLink(
   projectId: string,
   body: CreateManualTaskLinkRequest,
@@ -754,67 +812,6 @@ export function startTaskLink(
     `/settings/projects/${encodeURIComponent(projectId)}/task-links/${encodeURIComponent(taskLinkId)}/start`,
     { method: "POST" },
   );
-}
-
-export function fetchChats(projectId?: string): Promise<ChatListResponse> {
-  const query = projectId ? `?project_id=${encodeURIComponent(projectId)}` : "";
-  return request(`/chats${query}`);
-}
-
-export function createChat(body: CreateChatRequest): Promise<Chat> {
-  return request("/chats", { method: "POST", body: JSON.stringify(body) });
-}
-
-export function fetchChat(chatId: string): Promise<Chat> {
-  return request(`/chats/${encodeURIComponent(chatId)}`);
-}
-
-export function addChatMessage(chatId: string, content: string): Promise<ChatMessage> {
-  return request(`/chats/${encodeURIComponent(chatId)}/messages`, {
-    method: "POST",
-    body: JSON.stringify({ content }),
-  });
-}
-
-export function sendChatTurn(chatId: string, content: string): Promise<ChatTurnResponse> {
-  return request(`/chats/${encodeURIComponent(chatId)}/turns`, {
-    method: "POST",
-    body: JSON.stringify({ role: "user", content }),
-  });
-}
-
-export function fetchChatMessages(chatId: string): Promise<ChatMessage[]> {
-  return request(`/chats/${encodeURIComponent(chatId)}/messages`);
-}
-
-export function fetchChatJobs(chatId: string): Promise<Job[]> {
-  return request(`/chats/${encodeURIComponent(chatId)}/jobs`);
-}
-
-export function launchJobFromChat(
-  chatId: string,
-  body: LaunchJobFromChatRequest,
-): Promise<CreateJobResponse> {
-  return request(`/chats/${encodeURIComponent(chatId)}/launch-job`, {
-    method: "POST",
-    body: JSON.stringify(body),
-  });
-}
-
-export function attachChatToChain(
-  chatId: string,
-  taskLinkId: string,
-): Promise<Chat> {
-  return request(`/chats/${encodeURIComponent(chatId)}/attach-chain`, {
-    method: "POST",
-    body: JSON.stringify({ taskLinkId }),
-  });
-}
-
-export function detachChatFromChain(chatId: string): Promise<Chat> {
-  return request(`/chats/${encodeURIComponent(chatId)}/detach-chain`, {
-    method: "POST",
-  });
 }
 
 export function fetchRepoDetail(repoPath: string): Promise<RepoDetailResponse> {
@@ -917,7 +914,7 @@ export function workspaceFileRawUrl(jobId: string, path: string): string {
 // --- Approvals ---
 
 export function fetchApprovals(jobId: string): Promise<ApprovalRequest[]> {
-  return request<{ items: ApprovalRequest[] }>(`/jobs/${encodeURIComponent(jobId)}/approvals`).then((r) => r.items);
+  return request<{ items: ApprovalRequest[] }>(`/jobs/${encodeURIComponent(jobId)}/decisions`).then((r) => r.items);
 }
 
 export function resolveApproval(
@@ -927,14 +924,14 @@ export function resolveApproval(
 ): Promise<ApprovalRequest> {
   const body: Record<string, string> = { resolution };
   if (notes) body.notes = notes;
-  return request(`/approvals/${encodeURIComponent(approvalId)}/resolve`, {
+  return request(`/decisions/${encodeURIComponent(approvalId)}/resolve`, {
     method: "POST",
     body: JSON.stringify(body),
   });
 }
 
 export function trustJob(jobId: string): Promise<{ resolved: number }> {
-  return request(`/jobs/${encodeURIComponent(jobId)}/approvals/trust`, {
+  return request(`/jobs/${encodeURIComponent(jobId)}/decisions/trust`, {
     method: "POST",
   });
 }

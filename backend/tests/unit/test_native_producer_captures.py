@@ -18,7 +18,7 @@ from backend.persistence.project_repo import ProjectRepository
 from backend.services.events.event_bus import EventBus
 from backend.services.ingest.history_registration import HistoryRegistration
 from backend.services.ingest.record_service import ObservationRecords
-from backend.tests.unit.test_approval_service import session_factory as session_factory
+from backend.tests.unit.test_decision_service import session_factory as session_factory
 from backend.tests.unit.test_native_format_conformance import _decoder, _semantic
 
 FIXTURES = Path(__file__).parents[1] / "fixtures" / "native_formats" / "produced"

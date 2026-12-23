@@ -129,6 +129,7 @@ class PlanStep:
     start_sha: str | None = None
     end_sha: str | None = None
     native_id: str | None = None  # stable ID from agent's manage_todo_list
+    turn_ids: list[str] = field(default_factory=list)
 
     def to_event_payload(self) -> dict[str, Any]:
         return {
@@ -202,10 +203,14 @@ class TrailJobState:
     activities: list[Activity] = field(default_factory=list)
     activity_steps: list[ActivityStep] = field(default_factory=list)
     last_classified_plan_item: str = ""
+    # True once the sidecar has filed at least one turn under the plan.
+    plan_classified: bool = False
 
     # Sidecar session circuit breaker
     sidecar_consecutive_failures: int = 0
     _inferring_plan: bool = False
+    # Beats since the sidecar last restructured an inferred plan; damps churn.
+    beats_since_plan_edit: int = 0
 
     def to_snapshot(self) -> dict[str, Any]:
         """Serialize transient state for persistence (§13.5)."""
@@ -224,6 +229,7 @@ class TrailJobState:
             "tool_call_count": self.tool_call_count,
             "last_classified_plan_item": self.last_classified_plan_item,
             "sidecar_consecutive_failures": self.sidecar_consecutive_failures,
+            "plan_classified": self.plan_classified,
             "plan_steps": [
                 {
                     "plan_step_id": s.plan_step_id,
@@ -237,6 +243,7 @@ class TrailJobState:
                     "start_sha": s.start_sha,
                     "end_sha": s.end_sha,
                     "native_id": s.native_id,
+                    "turn_ids": list(s.turn_ids),
                 }
                 for s in self.plan_steps
             ],
@@ -276,6 +283,7 @@ class TrailJobState:
         state.tool_call_count = data.get("tool_call_count", 0)
         state.last_classified_plan_item = data.get("last_classified_plan_item", "")
         state.sidecar_consecutive_failures = data.get("sidecar_consecutive_failures", 0)
+        state.plan_classified = data.get("plan_classified", False)
         state.plan_steps = [
             PlanStep(
                 plan_step_id=s["plan_step_id"],
@@ -289,6 +297,7 @@ class TrailJobState:
                 start_sha=s.get("start_sha"),
                 end_sha=s.get("end_sha"),
                 native_id=s.get("native_id"),
+                turn_ids=s.get("turn_ids", []),
             )
             for s in data.get("plan_steps", [])
         ]

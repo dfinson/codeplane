@@ -6,14 +6,14 @@ import pytest
 
 from backend.config import CPLConfig
 from backend.models.api_schemas import PeerMessageRequest
-from backend.models.domain import ApprovalResolution, JobState, StateConflictError
+from backend.models.domain import DecisionResolution, JobState, StateConflictError
 from backend.models.events import EventKind, new_event
 from backend.persistence.job_repo import JobRepository
 from backend.persistence.project_repo import ProjectRepository
 from backend.services.adapters.agent_adapter import AgentAdapterInterface
 from backend.services.copilot_adapter._adapter import CopilotAdapter
 from backend.services.events.event_bus import EventBus
-from backend.services.job.approval_service import ApprovalService
+from backend.services.job.decision_service import DecisionService
 from backend.services.runtime.attempt_bindings import AttemptBindings
 from backend.services.runtime.execution_control import ExecutionControl
 from backend.services.runtime.service import AgentSession, RuntimeService
@@ -382,18 +382,18 @@ async def test_sender_change_during_recipient_validation_rejects_dispatch(sessio
     runtime.publish_peer_note.assert_not_called()
 
 
-@pytest.mark.parametrize("resolution", [ApprovalResolution.approved, ApprovalResolution.rejected])
+@pytest.mark.parametrize("resolution", [DecisionResolution.approved, DecisionResolution.rejected])
 async def test_approval_fence_spans_entry_restoration_and_publication(
     session_factory, seed_job, monkeypatch, resolution
 ):
     await seed_job(job_id="target")
-    approvals = ApprovalService(session_factory)
+    approvals = DecisionService(session_factory)
     runtime = RuntimeService(
         session_factory=session_factory,
         event_bus=EventBus(),
         adapter_registry=MagicMock(),
         config=CPLConfig(),
-        approval_service=approvals,
+        decision_service=approvals,
     )
     target = live_session()
     runtime._agent_sessions["target"] = target
@@ -440,7 +440,7 @@ async def test_approval_fence_spans_entry_restoration_and_publication(
         assert (await runtime._get_job("target")).state == JobState.running
         allow_entry.set()
         await approvals.resolve(approval.id, resolution)
-        if resolution == ApprovalResolution.approved:
+        if resolution == DecisionResolution.approved:
             await asyncio.wait_for(restoring.wait(), 5)
             assert runtime.current_peer_session("target") is None
             assert (await runtime._get_job("target")).state == JobState.waiting_for_approval
@@ -450,7 +450,7 @@ async def test_approval_fence_spans_entry_restoration_and_publication(
             assert runtime.current_peer_session("target") is None
             allow_publish.set()
         assert await asyncio.wait_for(handler, 5) == resolution
-        if resolution == ApprovalResolution.approved:
+        if resolution == DecisionResolution.approved:
             assert runtime.current_peer_session("target") is target
         else:
             assert "target" in runtime._waiting_for_approval

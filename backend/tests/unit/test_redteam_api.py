@@ -32,7 +32,7 @@ from backend.services.adapters.platform_adapter import PlatformRegistry
 from backend.services.completers.voice_service import VoiceService
 from backend.services.events.event_bus import EventBus
 from backend.services.events.sse_manager import SSEManager
-from backend.services.job.approval_service import ApprovalService
+from backend.services.job.decision_service import DecisionService
 from backend.services.merge_service import MergeService
 from backend.services.runtime import RuntimeService
 from backend.services.sidecar.session import SidecarSessionManager
@@ -43,8 +43,8 @@ from backend.tests.schema import create_schema
 async def _client() -> AsyncGenerator[Any, None]:
     """Yield an async client wired to the ASGI app with in-memory DB."""
     from backend.api import (
-        approvals,
         artifacts,
+        decisions,
         events,
         health,
         job_telemetry,
@@ -68,7 +68,7 @@ async def _client() -> AsyncGenerator[Any, None]:
     app.include_router(jobs.router, prefix="/api")
     app.include_router(job_telemetry.router, prefix="/api")
     app.include_router(events.router, prefix="/api")
-    app.include_router(approvals.router, prefix="/api")
+    app.include_router(decisions.router, prefix="/api")
     app.include_router(artifacts.router, prefix="/api")
     app.include_router(workspace.router, prefix="/api")
     app.include_router(voice.router, prefix="/api")
@@ -83,7 +83,7 @@ async def _client() -> AsyncGenerator[Any, None]:
             async_sessionmaker: session_factory,
             EventBus: EventBus(),
             SSEManager: SSEManager(),
-            ApprovalService: AsyncMock(spec=ApprovalService),
+            DecisionService: AsyncMock(spec=DecisionService),
             RuntimeService: AsyncMock(spec=RuntimeService),
             MergeService: AsyncMock(spec=MergeService),
             PlatformRegistry: Mock(spec=PlatformRegistry),
@@ -203,8 +203,9 @@ class TestStubRoutes:
     @pytest.mark.asyncio
     async def test_post_jobs_returns_error_without_db(self, client: AsyncClient) -> None:
         resp = await client.post("/api/jobs", json={"repo": "x", "prompt": "y"})
-        # Routes are wired but the test lacks a real DB session
-        assert resp.status_code in (400, 500)
+        # Routes are wired but the test lacks a real DB session. Without lifespan the
+        # built-in profiles are not seeded, so the default profile lookup returns 422.
+        assert resp.status_code in (400, 422, 500)
 
     @pytest.mark.asyncio
     async def test_get_jobs_returns_error_without_db(self, client: AsyncClient) -> None:
@@ -232,14 +233,14 @@ class TestStubRoutes:
             await asyncio.wait_for(client.get("/api/events"), timeout=1.0)
 
     @pytest.mark.asyncio
-    async def test_get_approvals_returns_error(self, client: AsyncClient) -> None:
-        resp = await client.get("/api/jobs/fake/approvals")
-        # With mocked ApprovalService, the route succeeds and returns an empty list.
+    async def test_get_decisions_returns_error(self, client: AsyncClient) -> None:
+        resp = await client.get("/api/jobs/fake/decisions")
+        # With mocked DecisionService, the route succeeds and returns an empty list.
         assert resp.status_code in (200, 404, 405, 422, 500)
 
     @pytest.mark.asyncio
-    async def test_resolve_approval_returns_error(self, client: AsyncClient) -> None:
-        resp = await client.post("/api/approvals/fake/resolve", json={"resolution": "approved"})
+    async def test_resolve_decision_returns_error(self, client: AsyncClient) -> None:
+        resp = await client.post("/api/decisions/fake/resolve", json={"resolution": "approved"})
         assert resp.status_code in (404, 405, 422, 500)
 
     @pytest.mark.asyncio

@@ -112,8 +112,8 @@ async function setupJobDetailMocks(
   await page.route(`**/api/jobs/${jobId}/diff*`, async (route) => {
     await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ items: [] }) });
   });
-  await page.route(`**/api/jobs/${jobId}/approvals*`, async (route) => {
-    await route.fulfill({ status: 200, contentType: "application/json", body: "[]" });
+  await page.route(`**/api/jobs/${jobId}/decisions*`, async (route) => {
+    await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ items: [] }) });
   });
 
   await page.route("**/api/settings", async (route) => {

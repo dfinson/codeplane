@@ -6,7 +6,7 @@
  */
 
 import type { Page, Route } from "@playwright/test";
-import type { Job, ProjectBoard, ProjectBoardColumn, ProjectResponse, RecipeCurrentRun } from "../src/api/types";
+import type { Job, ProjectResponse, RecipeCurrentRun } from "../src/api/types";
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -43,43 +43,19 @@ export function makeJob(overrides: Record<string, unknown> = {}) {
 }
 
 export async function mockLegacyRecipe(page: Page, jobId: string) {
-  await page.route(`**/api/jobs/${encodeURIComponent(jobId)}/recipe/current`, async (route) => {
+  await page.route(`**/api/jobs/${encodeURIComponent(jobId)}/workflow/current`, async (route) => {
     if (route.request().method() !== "GET") return route.fallback();
     const response: RecipeCurrentRun = { run: null };
     await route.fulfill({ json: response });
   });
 }
 
-export function makeProjectBoard(
-  project: ProjectResponse,
-  jobsByColumn: Partial<Record<ProjectBoardColumn, Job[]>> = {},
-): ProjectBoard {
-  const board: ProjectBoard = {
-    project,
-    totals: {
-      taskCount: 0, linkedJobCount: 0, standaloneJobCount: 0, reviewJobCount: 0,
-      pendingApprovalCount: 0, deliveryAttentionCount: 0,
-      workCounts: { ready_blocked: 0, in_progress: 0, needs_decision: 0, failed: 0 },
-    },
-    columns: {
-      ready_blocked: { items: [], nextCursor: null }, in_progress: { items: [], nextCursor: null },
-      needs_decision: { items: [], nextCursor: null }, failed: { items: [], nextCursor: null },
-    },
-  };
-  for (const column of ["ready_blocked", "in_progress", "needs_decision", "failed"] as const) {
-    const jobs = jobsByColumn[column] ?? [];
-    board.columns[column]!.items = jobs.map((job) => ({
-      id: `job:${job.id}`, column, job, tasks: [], taskCount: 0,
-      pendingApprovalCount: 0, deliveryAttentionCount: 0, recipe: null, hasFailure: job.state === "failed",
-    }));
-    board.totals.workCounts[column] = jobs.length;
-    board.totals.standaloneJobCount += jobs.length;
-    board.totals.reviewJobCount += jobs.filter((job) => job.state === "review").length;
-  }
-  return board;
-}
-
-export async function setupProjectBoardMocks(page: Page, project: ProjectResponse, read: () => ProjectBoard) {
+/**
+ * Mocks what the project board reads: the Project, its open task links (none)
+ * and the job list. `readJobs` is called on every job-list read, so a test can
+ * change what the next load returns, or return a status code to fail it.
+ */
+export async function setupProjectBoardMocks(page: Page, project: ProjectResponse, readJobs: () => Job[] | number) {
   await page.route("**/api/settings/projects", async (route) => {
     if (route.request().method() !== "GET") return route.fallback();
     await route.fulfill({ json: { items: [project] } });
@@ -88,16 +64,16 @@ export async function setupProjectBoardMocks(page: Page, project: ProjectRespons
     if (route.request().method() !== "GET") return route.fallback();
     await route.fulfill({ json: project });
   });
-  await page.route(`**/api/settings/projects/${project.id}/board`, async (route) => {
+  await page.route("**/api/task-links?*", async (route) => {
     if (route.request().method() !== "GET") return route.fallback();
-    await route.fulfill({ json: read() });
+    await route.fulfill({ json: { items: [] } });
   });
-  for (const collection of ["approvals", "deliveries"]) {
-    await page.route(`**/api/settings/projects/${project.id}/board/${collection}?*`, async (route) => {
-      if (route.request().method() !== "GET") return route.fallback();
-      await route.fulfill({ json: { items: [], nextCursor: null } });
-    });
-  }
+  await page.route("**/api/jobs?*", async (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    const jobs = readJobs();
+    if (typeof jobs === "number") return route.fulfill({ status: jobs, json: { detail: "Fixture job list unavailable" } });
+    await route.fulfill({ json: { items: jobs, cursor: null, hasMore: false } });
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -306,11 +282,11 @@ export async function setupJobDetailMocks(
     });
   });
 
-  await page.route(`**/api/jobs/${jobId}/approvals*`, async (route) => {
+  await page.route(`**/api/jobs/${jobId}/decisions*`, async (route) => {
     await route.fulfill({
       status: 200,
       contentType: "application/json",
-      body: JSON.stringify(approvals),
+      body: JSON.stringify({ items: approvals }),
     });
   });
 

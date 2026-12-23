@@ -8,13 +8,9 @@ from dishka.integrations.fastapi import DishkaRoute, FromDishka
 from fastapi import APIRouter
 
 from backend import __version__
-from backend.models.api_schemas import (
-    HealthResponse,
-    HealthStatus,
-    SidecarSessionMetricsResponse,
-)
+from backend.models.api_schemas import HealthResponse
+from backend.models.schemas.base import HealthStatus
 from backend.services.job.job_service import JobService
-from backend.services.sidecar.session import SidecarSessionManager
 
 router = APIRouter(tags=["health"], route_class=DishkaRoute)
 
@@ -38,11 +34,3 @@ async def health(
         active_jobs=active,
         queued_jobs=queued,
     )
-
-
-@router.get("/sidecar-sessions/metrics", response_model=SidecarSessionMetricsResponse)
-def sidecar_session_metrics(
-    sidecar_sessions: FromDishka[SidecarSessionManager],
-) -> SidecarSessionMetricsResponse:
-    """Return sidecar session metrics (global + per-job)."""
-    return SidecarSessionMetricsResponse.model_validate(sidecar_sessions.get_metrics())

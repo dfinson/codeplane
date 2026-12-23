@@ -11,6 +11,7 @@ import type { ProjectResponse } from "../api/types";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { DirectoryField } from "./DirectoryField";
+import { pathBasename } from "../lib/paths";
 import {
   Dialog,
   DialogContent,
@@ -119,7 +120,7 @@ export function CreateProjectDialog({ open, onClose, onCreated }: CreateProjectD
     if (stagedRepoPaths.includes(path)) {
       setStagedRepoPaths((items) => items.filter((item) => item !== path));
       void compensateRegistrations([path]).then((failed) => {
-        if (failed.length > 0) toast.error(`Could not undo repository registration for ${path}.`);
+        if (failed.length > 0) toast.error(`Could not undo repository registration for ${pathBasename(path)}.`);
       });
     }
   }
@@ -162,9 +163,9 @@ export function CreateProjectDialog({ open, onClose, onCreated }: CreateProjectD
       if (!currentRepoOperation(operation)) {
         if (res.registered) {
           const failed = await compensateRegistrations([res.path]);
-          if (failed.length) toast.error(`Could not undo repository registration for ${res.path}.`);
+          if (failed.length) toast.error(`Could not undo repository registration for ${pathBasename(res.path)}.`);
         }
-        toast.info(`Clone completed at ${res.path}. Files remain, but the changed Project form was not updated.`);
+        toast.info(`Clone completed in ${pathBasename(res.path)}. Files remain, but the changed Project form was not updated.`);
         return;
       }
       addRepoPath(res.path);
@@ -199,8 +200,8 @@ export function CreateProjectDialog({ open, onClose, onCreated }: CreateProjectD
       const res = await createRepo(initPath.trim(), initName.trim() || undefined);
       if (!currentRepoOperation(operation)) {
         const failed = await compensateRegistrations([res.path]);
-        if (failed.length) toast.error(`Could not undo repository registration for ${res.path}.`);
-        toast.info(`Repository created at ${res.path}. Files remain, but the changed Project form was not updated.`);
+        if (failed.length) toast.error(`Could not undo repository registration for ${pathBasename(res.path)}.`);
+        toast.info(`Repository created in ${pathBasename(res.path)}. Files remain, but the changed Project form was not updated.`);
         return;
       }
       addRepoPath(res.path);
@@ -238,7 +239,7 @@ export function CreateProjectDialog({ open, onClose, onCreated }: CreateProjectD
       const cleanupFailures = await compensateRegistrations(stagedRepoPaths);
       if (cleanupFailures.length > 0) {
         toast.error(
-          `Project saved, but legacy registration remains for: ${cleanupFailures.join(", ")}`,
+          `Project saved, but standalone repository registration remains for: ${cleanupFailures.join(", ")}`,
         );
       }
       if (formGeneration.current !== generation) {
@@ -291,7 +292,7 @@ export function CreateProjectDialog({ open, onClose, onCreated }: CreateProjectD
             New Project
           </DialogTitle>
           <DialogDescription>
-            Group one or more repositories under a single Project so their board, chats, and
+            Group one or more repositories under a single Project so their board, agents, and
             settings can be managed together.
           </DialogDescription>
         </DialogHeader>
@@ -324,10 +325,10 @@ export function CreateProjectDialog({ open, onClose, onCreated }: CreateProjectD
                     key={path}
                     className="flex items-center gap-1 rounded-full bg-muted px-2 py-1 text-[0.6875rem] font-mono"
                   >
-                    <span className="truncate max-w-[16rem]">{path}</span>
+                    <span className="truncate max-w-[16rem]" title={`Repository: ${pathBasename(path)}`}>{pathBasename(path)}</span>
                     <button
                       type="button"
-                      aria-label={`Remove ${path}`}
+                      aria-label={`Remove ${pathBasename(path)}`}
                       className="text-muted-foreground hover:text-foreground"
                       onClick={() => removeRepoPath(path)}
                     >

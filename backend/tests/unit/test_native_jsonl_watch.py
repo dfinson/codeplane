@@ -21,7 +21,7 @@ from backend.services.events.event_processor import EventProcessor
 from backend.services.events.tool_pairing import ToolPairing
 from backend.services.ingest._base import TraceForgeIngestBase
 from backend.services.ingest.jsonl_source import MAX_RECORD_BYTES, NativeJsonlSource
-from backend.tests.unit.test_approval_service import session_factory as session_factory
+from backend.tests.unit.test_decision_service import session_factory as session_factory
 
 
 @pytest.fixture(autouse=True)
@@ -122,7 +122,19 @@ async def test_fresh_tail_keeps_physical_decoded_emitted_and_storage_counts(fram
         ).hexdigest()
         expected = uuid.uuid5(
             uuid.NAMESPACE_URL,
-            json.dumps(["codeplane-native-v1", framework, "source", 1, 0, digest], separators=(",", ":")),
+            json.dumps(
+                [
+                    "codeplane-native-v2",
+                    {"job_id": "native", "binding_id": None, "scope": "job"},
+                    framework,
+                    "source",
+                    1,
+                    0,
+                    digest,
+                ],
+                sort_keys=True,
+                separators=(",", ":"),
+            ),
         )
         assert first.id == str(expected)
         assert first.raw_event == records[0]
@@ -317,41 +329,6 @@ async def test_job_lifecycle_history_does_not_block_first_native_observation(ses
     checkpoint = await _checkpoint(session_factory, 1)
     assert checkpoint["version"] == 2
     watcher._finalize_session.assert_awaited_once()
-
-
-async def test_legacy_checkpoint_stays_readable_and_requires_the_transition_reader(
-    session_factory, tmp_path, monkeypatch
-):
-    import builtins
-
-    original_import = builtins.__import__
-
-    def no_legacy(name, *args, **kwargs):
-        if name == "traceforge" or name.startswith("traceforge."):
-            raise ModuleNotFoundError("legacy deliberately unavailable", name="traceforge")
-        return original_import(name, *args, **kwargs)
-
-    monkeypatch.setattr(builtins, "__import__", no_legacy)
-    watcher = await _watcher(session_factory, "copilot")
-    checkpoint = {
-        "version": 1,
-        "record_count": 1,
-        "external_session_id": "source",
-        "mapping_sha256": "legacy-parser",
-        "prefix_sha256": "legacy-prefix",
-    }
-    async with serialized_write(session_factory) as session:
-        await JobRepository(session).update_ingest_checkpoint("native", checkpoint, 1)
-        await EventRepository(session).append(new_event("native", "message.assistant", {"content": "Legacy retained"}))
-    path = tmp_path / "events.jsonl"
-    path.write_text('{"type":"session.shutdown","data":{}}\n')
-    await watcher._tail_traceforge_events("source", "native", path)
-    async with session_factory() as session:
-        assert await JobRepository(session).get_ingest_checkpoint("native") == checkpoint
-        events = await EventRepository(session).list_after(0, job_id="native")
-    assert events[0].event.payload["content"] == "Legacy retained"
-    assert "transition release 287483a7" in events[-1].event.payload["message"]
-    watcher._finalize_session.assert_not_called()
 
 
 @pytest.mark.parametrize("framework", ["copilot", "claude"])

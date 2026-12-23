@@ -401,7 +401,7 @@ def _authorize_helper(profile: LaunchProfile) -> None:
     if not profile.remote:
         return
     source = profile.password_source
-    if profile.effective_auth_mode == "access_only":
+    if profile.auth_mode == "access_only":
         raise HelperAbort(RestartPhase.failed, "access_only_helper_requires_authenticated_handoff")
     if source.kind != "resolvable" or source.provider != "environment" or source.reference != "CPL_PASSWORD":
         raise HelperAbort(RestartPhase.failed, "restart_password_unavailable")
@@ -634,7 +634,7 @@ def _start_replacement(
     default) so a non-default recorded provider (e.g. cloudflare) is
     reproduced exactly. ``--tunnel-ownership`` is likewise replayed exactly
     from ``profile.tunnel_ownership`` when remote access was recorded (AD-8)
-    so the replacement never re-derives ownership through the legacy
+    so the replacement never re-derives ownership through the default
     auto-detect/process-scan path. Resolvable secret
     references (Dev Notes) need no extra flag: every defined
     ``SecretSource`` kind is either an inherited environment variable
@@ -661,7 +661,7 @@ def _start_replacement(
     ]
     if profile.dev:
         args.append("--dev")
-    if profile.effective_auth_mode == "access_only":
+    if profile.auth_mode == "access_only":
         args.append("--access-only")
     if profile.remote:
         args.append("--remote")
@@ -675,7 +675,7 @@ def _start_replacement(
         if profile.tunnel_ownership:
             # Replay the exact ownership recorded at original launch time
             # (managed vs. external, AD-8) so the replacement never falls
-            # back to the legacy auto-detect/process-scan path for what
+            # back to the default auto-detect/process-scan path for what
             # was originally an externally-owned connector.
             args.extend(["--tunnel-ownership", profile.tunnel_ownership])
 
@@ -797,7 +797,7 @@ def _run_claimed(
     access_only = False
     try:
         request = _claim_request(request_path, paths, request_id, helper_pid, helper_process_time)
-        access_only = request.launch_profile.effective_auth_mode == "access_only"
+        access_only = request.launch_profile.auth_mode == "access_only"
         if access_only:
             deadline = time.monotonic() + request.timeouts.adoption_seconds
             channel = sys.stdin

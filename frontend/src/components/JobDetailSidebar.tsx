@@ -136,6 +136,7 @@ export function JobDetailSidebar({
           <Tooltip key={id} content={label}>
             <button
               onClick={() => onTabChange(id)}
+              aria-label={label}
               className={cn(
                 "flex items-center justify-center w-9 h-9 rounded-md transition-colors",
                 activeTab === id
@@ -153,6 +154,7 @@ export function JobDetailSidebar({
             <Tooltip content={jobTerminalCount > 0 ? `Open new terminal (${jobTerminalCount} open)` : "Open terminal in worktree"}>
               <button
                 onClick={onOpenTerminal}
+                aria-label="Open terminal"
                 className="flex items-center justify-center w-9 h-9 rounded-md text-muted-foreground hover:text-foreground hover:bg-accent/50 transition-colors relative"
               >
                 <TerminalSquare size={18} />
@@ -167,6 +169,7 @@ export function JobDetailSidebar({
         <Tooltip content={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}>
           <button
             onClick={() => setSidebarCollapsed((c) => !c)}
+            aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
             className="flex items-center justify-center w-9 h-9 rounded-md text-muted-foreground hover:text-foreground hover:bg-accent/50 transition-colors"
           >
             {sidebarCollapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
@@ -186,6 +189,7 @@ export function JobDetailSidebar({
           <Tooltip content="Expand sidebar" side="left">
             <button
               onClick={() => setSidebarCollapsed(false)}
+              aria-label="Expand sidebar"
               className="flex items-center justify-center h-full text-muted-foreground hover:text-foreground hover:bg-accent/50 transition-colors"
             >
               <PanelLeftOpen size={18} />
@@ -354,9 +358,11 @@ export function JobDetailSidebar({
                       <Icon size={15} className="shrink-0" />
                       <span className="truncate">{label}</span>
                       {id === "artifacts" && artifactCount > 0 && (
-                        <span className="ml-auto text-[0.6875rem] leading-none bg-muted text-muted-foreground rounded-full px-1.5 py-0.5 font-normal">
-                          {artifactCount}
-                        </span>
+                        <Tooltip content={`${artifactCount} artifact${artifactCount === 1 ? "" : "s"}`}>
+                          <span className="ml-auto text-[0.6875rem] leading-none bg-muted text-muted-foreground rounded-full px-1.5 py-0.5 font-normal">
+                            {artifactCount}
+                          </span>
+                        </Tooltip>
                       )}
                     </button>
                   ))}
@@ -368,7 +374,9 @@ export function JobDetailSidebar({
                       <TerminalSquare size={15} className="shrink-0" />
                       <span>Terminal</span>
                       {jobTerminalCount > 0 && (
-                        <span className="ml-auto text-[0.6875rem] font-semibold text-primary">×{jobTerminalCount}</span>
+                        <Tooltip content={`${jobTerminalCount} terminal${jobTerminalCount === 1 ? "" : "s"} open for this job`}>
+                          <span className="ml-auto text-[0.6875rem] font-semibold text-primary">×{jobTerminalCount}</span>
+                        </Tooltip>
                       )}
                     </button>
                   )}
@@ -378,26 +386,19 @@ export function JobDetailSidebar({
 
             <div className="h-px bg-border mx-2" />
 
-            {/* ── Activity timeline — collapsible, takes remaining space ── */}
-            <button
-              onClick={() => setActivityExpanded((e) => !e)}
-              className="flex items-center gap-1.5 px-3 py-1.5 w-full text-left hover:bg-accent/50 transition-colors shrink-0"
-            >
-              {activityExpanded ? <ChevronDown size={12} className="text-muted-foreground shrink-0" /> : <ChevronRight size={12} className="text-muted-foreground shrink-0" />}
-              <span className="text-[0.75rem] font-semibold text-muted-foreground uppercase tracking-wide">Activity</span>
-            </button>
-            {activityExpanded && (
-              <div className="flex-1 overflow-hidden">
-                <ActivityTimeline
-                  jobId={jobId}
-                  jobState={job.state}
-                  onStepClick={onStepClick}
-                  selectedTurnId={selectedTurnId}
-                  searchActive={searchActive}
-                  visibleStepTurnId={visibleStepTurnId}
-                />
-              </div>
-            )}
+            {/* Progress: collapsible, takes remaining space */}
+            <div className={cn("overflow-hidden", activityExpanded ? "flex-1" : "shrink-0")}>
+              <ActivityTimeline
+                jobId={jobId}
+                jobState={job.state}
+                onStepClick={onStepClick}
+                selectedTurnId={selectedTurnId}
+                searchActive={searchActive}
+                visibleStepTurnId={visibleStepTurnId}
+                collapsed={!activityExpanded}
+                onToggleCollapsed={() => setActivityExpanded((e) => !e)}
+              />
+            </div>
           </>
         )}
       </div>

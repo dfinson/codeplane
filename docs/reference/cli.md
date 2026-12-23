@@ -83,7 +83,7 @@ cpl doctor
 
 ### `cpl info`
 
-Print server connection details and QR code.
+Print server connection details and QR code. The printed URL and QR code carry the UI launch token, so the browser that opens them can resolve decisions. Share them only with devices you control.
 
 ```bash
 cpl info [options]

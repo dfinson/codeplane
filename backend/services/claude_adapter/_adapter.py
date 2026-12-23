@@ -35,7 +35,7 @@ if TYPE_CHECKING:
     from backend.models.domain import SessionConfig
     from backend.models.events import SessionEvent
     from backend.services.events.event_bus import EventBus
-    from backend.services.job.approval_service import ApprovalService
+    from backend.services.job.decision_service import DecisionService
 
 log = structlog.get_logger()
 
@@ -54,12 +54,12 @@ class ClaudeAdapter(BaseAgentAdapter):
 
     def __init__(
         self,
-        approval_service: ApprovalService | None = None,
+        decision_service: DecisionService | None = None,
         event_bus: EventBus | None = None,
         session_factory: async_sessionmaker[AsyncSession] | None = None,
     ) -> None:
         super().__init__(
-            approval_service=approval_service,
+            decision_service=decision_service,
             event_bus=event_bus,
             session_factory=session_factory,
         )
@@ -576,7 +576,7 @@ class ClaudeAdapter(BaseAgentAdapter):
                 EventKind.session_ended,
                 {"result": getattr(message, "result", None)},
             )
-        # Legacy sessions still end through the queue sentinel.
+        # Sessions without an attempt end through the queue sentinel.
 
     async def _process_stream_event(
         self,
@@ -642,6 +642,24 @@ class ClaudeAdapter(BaseAgentAdapter):
 
         from backend.services.action_policy.session_policy import SessionPolicy
 
+        # Sidecar/preflight sessions define their own identity — skip the
+        # main-agent CODEPLANE_SYSTEM_PROMPT entirely.
+        system_prompt = config.system_prompt_override or CODEPLANE_SYSTEM_PROMPT
+
+        # Claude has no main-agent selection, so the profile's agent runs as instructions.
+        # Load it before allocating session state so a missing agent leaks nothing.
+        if config.agent and not config.system_prompt_override:
+            from backend.services.profiles.agents import agent_instructions
+
+            instructions = agent_instructions("claude", config.agent)
+            if instructions is None:
+                raise RuntimeError(f"Agent {config.agent!r} is not installed for Claude")
+            system_prompt = system_prompt + "\n\n## Agent Instructions\n\n" + instructions
+
+        # Workspace memory — curated context hidden from transcript
+        if config.memory_context:
+            system_prompt = system_prompt + "\n\n## Workspace Memory\n\n" + config.memory_context
+
         session_id = str(uuid.uuid4())
         queue: asyncio.Queue[SessionEvent | None] = asyncio.Queue()
         self._queues[session_id] = queue
@@ -661,14 +679,6 @@ class ClaudeAdapter(BaseAgentAdapter):
         stderr_file = os.fdopen(stderr_fd, "w")
         self._stderr_files[session_id] = stderr_path
         self._stderr_file_objects[session_id] = stderr_file
-
-        # Sidecar/preflight sessions define their own identity — skip the
-        # main-agent CODEPLANE_SYSTEM_PROMPT entirely.
-        system_prompt = config.system_prompt_override or CODEPLANE_SYSTEM_PROMPT
-
-        # Workspace memory — curated context hidden from transcript
-        if config.memory_context:
-            system_prompt = system_prompt + "\n\n## Workspace Memory\n\n" + config.memory_context
 
         # Build options
         options = ClaudeCodeOptions(

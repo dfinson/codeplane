@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 
 from backend.models.db import JobRow, ProjectRow
 from backend.persistence.database import _set_sqlite_pragmas
-from backend.services.job.approval_service import ApprovalService
+from backend.services.job.decision_service import DecisionService
 from backend.tests.schema import create_schema
 
 if TYPE_CHECKING:
@@ -64,9 +64,9 @@ async def session_factory() -> AsyncGenerator[async_sessionmaker[AsyncSession], 
 
 class TestRuntimeContract:
     async def test_recovered_hard_gate_is_not_bulk_trusted(self, session_factory):
-        initial = ApprovalService(session_factory)
+        initial = DecisionService(session_factory)
         approval = await initial.create_request("job-1", "Fixture hard gate", requires_explicit_approval=True)
-        recovered = ApprovalService(session_factory)
+        recovered = DecisionService(session_factory)
         await recovered.recover_pending_approvals()
         count = await recovered.trust_job("job-1")
         assert count == 0
@@ -80,12 +80,12 @@ class TestApprovalRecovery:
     async def test_recover_recreates_futures(self, session_factory: async_sessionmaker[AsyncSession]) -> None:
         """Simulate: create approvals, destroy service, create new service, recover."""
         # Phase 1: Create pending approvals
-        svc1 = ApprovalService(session_factory)
+        svc1 = DecisionService(session_factory)
         a1 = await svc1.create_request("job-1", "Deploy?")
         a2 = await svc1.create_request("job-2", "Restart?")
 
         # Phase 2: Simulate server restart — create fresh service (no futures)
-        svc2 = ApprovalService(session_factory)
+        svc2 = DecisionService(session_factory)
         assert len(svc2._pending_futures) == 0
 
         # Phase 3: Recover
@@ -97,11 +97,11 @@ class TestApprovalRecovery:
     @pytest.mark.asyncio
     async def test_recovered_future_can_be_resolved(self, session_factory: async_sessionmaker[AsyncSession]) -> None:
         """After recovery, resolving an approval unblocks the future."""
-        svc1 = ApprovalService(session_factory)
+        svc1 = DecisionService(session_factory)
         a1 = await svc1.create_request("job-1", "OK?")
 
         # New service after restart
-        svc2 = ApprovalService(session_factory)
+        svc2 = DecisionService(session_factory)
         await svc2.recover_pending_approvals()
 
         # Resolve through the new service
@@ -117,14 +117,14 @@ class TestApprovalRecovery:
     @pytest.mark.asyncio
     async def test_already_resolved_not_recovered(self, session_factory: async_sessionmaker[AsyncSession]) -> None:
         """Approvals that were resolved before restart are not recovered."""
-        svc1 = ApprovalService(session_factory)
+        svc1 = DecisionService(session_factory)
         a1 = await svc1.create_request("job-1", "OK?")
         await svc1.resolve(a1.id, "approved")
 
         a2 = await svc1.create_request("job-2", "Check?")
 
         # New service
-        svc2 = ApprovalService(session_factory)
+        svc2 = DecisionService(session_factory)
         recovered = await svc2.recover_pending_approvals()
         assert recovered == 1  # Only a2 (unresolved)
         assert a2.id in svc2._pending_futures
@@ -133,11 +133,11 @@ class TestApprovalRecovery:
     @pytest.mark.asyncio
     async def test_recovery_is_idempotent(self, session_factory: async_sessionmaker[AsyncSession]) -> None:
         """Calling recover twice doesn't duplicate futures."""
-        svc = ApprovalService(session_factory)
+        svc = DecisionService(session_factory)
         await svc.create_request("job-1", "OK?")
 
         # Simulate restart
-        svc2 = ApprovalService(session_factory)
+        svc2 = DecisionService(session_factory)
         count1 = await svc2.recover_pending_approvals()
         count2 = await svc2.recover_pending_approvals()
         assert count1 == 1

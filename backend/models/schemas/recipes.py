@@ -6,9 +6,9 @@ Recipe nodes are not transcript turns or independently managed TaskLinks.
 from __future__ import annotations
 
 from datetime import datetime  # noqa: TC003
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import ConfigDict, Field, JsonValue
+from pydantic import ConfigDict, Field, JsonValue, model_validator
 
 from backend.models.schemas.base import CamelModel
 
@@ -268,10 +268,6 @@ class RecipeSelection(RecipeModel):
     parameters: dict[str, JsonValue] = Field(default_factory=dict, max_length=64)
 
 
-class ResolveDefaultRecipeRequest(RecipeModel):
-    plan_first: bool = False
-
-
 class RecipeInputReceipt(RecipeModel):
     type: RecipeValueType
     present: bool
@@ -337,9 +333,22 @@ class RecipeAgentResult(RecipeModel):
 
 class RecipeHumanResult(RecipeModel):
     kind: Literal["human"] = "human"
-    approval_id: str | None
+    decision_id: str | None
     decision: str | None
     input_checksum: str
+
+    @model_validator(mode="before")
+    @classmethod
+    def _accept_legacy_approval_id(cls, data: Any) -> Any:
+        """Read evidence retained before migration 0099 renamed approvals to decisions."""
+        if isinstance(data, dict):
+            for legacy in ("approval_id", "approvalId"):
+                if legacy in data:
+                    data = dict(data)
+                    legacy_value = data.pop(legacy)
+                    if "decision_id" not in data and "decisionId" not in data:
+                        data["decision_id"] = legacy_value
+        return data
 
 
 class RecipeGateProposal(RecipeModel):
@@ -354,7 +363,7 @@ class RecipeGateProposal(RecipeModel):
 
 class RecipeGateBinding(RecipeModel):
     attempt_id: str
-    approval_id: str
+    decision_id: str
     input_checksum: str
     proposed_action: str
     next_steps: dict[str, list[str]]
@@ -580,7 +589,7 @@ class RecipeReconcileRequest(RecipeModel):
 
 class RecipeGateDecisionRequest(RecipeModel):
     expected_version: int = Field(ge=1)
-    approval_id: str = Field(min_length=1, max_length=128)
+    decision_id: str = Field(min_length=1, max_length=128)
     input_checksum: str = Field(pattern=r"^[a-f0-9]{64}$")
     decision: Literal["approved", "rejected"]
     outputs: dict[str, JsonValue] = Field(default_factory=dict, max_length=64)

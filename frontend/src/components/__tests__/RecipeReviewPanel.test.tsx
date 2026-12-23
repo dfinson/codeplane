@@ -39,9 +39,9 @@ beforeEach(() => {
   }));
 });
 
-it("records rationale against retained evidence without messaging, delivery, or invented legacy recipe identity", async () => {
+it("records rationale against retained evidence without messaging, delivery, or an invented recipe identity", async () => {
   render(<RecipeReviewPanel jobId="job" />);
-  await screen.findByText("Legacy Job: no recipe identity is invented.");
+  await screen.findByText("No recipe run: this Job was started without a recipe.");
   expect(screen.getByText("Record review rationale")).toBeDisabled();
   fireEvent.click(screen.getByText("Retain selected review evidence"));
   await screen.findByText(/Selected code and evidence retained/);
@@ -60,7 +60,7 @@ it("records rationale against retained evidence without messaging, delivery, or 
 it("retries a lost review response with the same idempotency key and unchanged evidence", async () => {
   vi.mocked(recordReview).mockRejectedValueOnce(new Error("Response lost"));
   render(<RecipeReviewPanel jobId="job" />);
-  await screen.findByText("Legacy Job: no recipe identity is invented.");
+  await screen.findByText("No recipe run: this Job was started without a recipe.");
   fireEvent.click(screen.getByText("Retain selected review evidence"));
   await screen.findByText(/Selected code and evidence retained/);
   fireEvent.change(screen.getByLabelText("Review rationale"), { target: { value: "Retained rationale" } });
@@ -80,7 +80,7 @@ it("unlocks explicit recapture after a confirmed stale rejection without losing 
     rejectRecord = reject;
   }));
   render(<RecipeReviewPanel jobId="job" />);
-  await screen.findByText("Legacy Job: no recipe identity is invented.");
+  await screen.findByText("No recipe run: this Job was started without a recipe.");
   fireEvent.click(screen.getByText("Retain selected review evidence"));
   await screen.findByText(/Selected code and evidence retained/);
   fireEvent.change(screen.getByLabelText("Review rationale"), { target: { value: "Keep my reasoning" } });

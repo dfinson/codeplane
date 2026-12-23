@@ -1,8 +1,63 @@
-import { memo, Component, Children, isValidElement, cloneElement, type ReactNode, type ReactElement } from "react";
+import { memo, Component, Children, isValidElement, cloneElement, useContext, useMemo, type ReactNode, type ReactElement } from "react";
+import { WorktreeRootContext } from "../lib/worktreeRootContext";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import SyntaxHighlighter from "react-syntax-highlighter/dist/esm/prism-async-light";
 import { oneDark } from "react-syntax-highlighter/dist/esm/styles/prism";
+import { hideAbsolutePaths, splitAbsolutePaths } from "../lib/pathDisplay";
+
+/** Minimal HAST shapes walked by {@link rehypeHideAbsolutePaths}. */
+interface HastText { type: "text"; value: string }
+interface HastElement {
+  type: "element";
+  tagName: string;
+  properties?: Record<string, unknown>;
+  children: HastNode[];
+}
+type HastNode = HastText | HastElement | { type: string; children?: HastNode[] };
+
+const PATH_CHIP_CLASS = "inline-flex items-center gap-0.5 px-1 py-0 rounded bg-muted/40 border border-border/30 text-[0.75rem] font-mono text-primary/80 hover:text-primary hover:bg-primary/10 transition-colors cursor-default";
+
+/**
+ * Shorten absolute paths in rendered prose after parsing, keeping the full path
+ * in a tooltip. Fenced code and link destinations stay verbatim; inline code is
+ * shortened only when it is nothing but a path.
+ */
+function rehypeHideAbsolutePaths(worktreeRoot: string | null | undefined) {
+  const visit = (node: HastNode) => {
+    if (!("children" in node) || !node.children) return;
+    if (node.type === "element") {
+      const el = node as HastElement;
+      if (el.tagName === "pre") return;
+      if (el.tagName === "code") {
+        const first = el.children.length === 1 ? el.children[0] : undefined;
+        const only = first?.type === "text" ? (first as HastText) : null;
+        if (!only) return;
+        const segments = splitAbsolutePaths(only.value.trim(), worktreeRoot);
+        const lone = segments.length === 1 ? segments[0] : undefined;
+        if (lone?.raw) {
+          only.value = lone.text;
+          el.properties = { ...el.properties, title: lone.raw, dataRawPath: "" };
+        }
+        return;
+      }
+    }
+    node.children = node.children.flatMap((child): HastNode[] => {
+      if (child.type !== "text") {
+        visit(child);
+        return [child];
+      }
+      const segments = splitAbsolutePaths((child as HastText).value, worktreeRoot);
+      if (!segments.some((s) => s.raw)) return [child];
+      return segments.map((s): HastNode => s.raw
+        ? { type: "element", tagName: "span", properties: { title: s.raw, className: PATH_CHIP_CLASS, dataRawPath: "" }, children: [{ type: "text", value: s.text }] }
+        : { type: "text", value: s.text });
+    });
+  };
+  return () => (tree: HastNode) => visit(tree);
+}
+
+/** Job worktree used to show agent-written paths relative to the repository. */
 
 /** Error boundary for markdown rendering — shows raw text on crash. */
 class MarkdownErrorBoundary extends Component<{ fallback: string; children: ReactNode }, { hasError: boolean }> {
@@ -63,11 +118,12 @@ function linkifyFilePaths(text: string): ReactNode {
 }
 
 /** Recursively walk React children, applying highlighter to string nodes. */
-function mapChildren(children: ReactNode, mapper: (text: string) => ReactNode): ReactNode {
+function mapChildren(children: ReactNode, mapper: (text: string) => ReactNode, skipPathChips = false): ReactNode {
   return Children.map(children, (child) => {
     if (typeof child === "string") return mapper(child);
     if (isValidElement(child) && child.props.children) {
-      return cloneElement(child as ReactElement<{ children?: ReactNode }>, {}, mapChildren(child.props.children, mapper));
+      if (skipPathChips && (child.props as Record<string, unknown>)["data-raw-path"] !== undefined) return child;
+      return cloneElement(child as ReactElement<{ children?: ReactNode }>, {}, mapChildren(child.props.children, mapper, skipPathChips));
     }
     return child;
   });
@@ -89,9 +145,12 @@ export const AgentMarkdown = memo(function AgentMarkdown({ content, highlight, h
   highlight?: string;
   headingOffset?: number;
 }) {
+  const worktreeRoot = useContext(WorktreeRootContext);
+  const fallback = useMemo(() => hideAbsolutePaths(content, worktreeRoot), [content, worktreeRoot]);
+  const rehypePlugins = useMemo(() => [rehypeHideAbsolutePaths(worktreeRoot)], [worktreeRoot]);
   // Build a text processing pipeline: file path linkification → search highlight
   const processText = (children: ReactNode) => {
-    let result = mapChildren(children, linkifyFilePaths);
+    let result = mapChildren(children, linkifyFilePaths, true);
     if (highlight) {
       result = mapChildren(result, (t) => highlightText(t, highlight));
     }
@@ -102,9 +161,10 @@ export const AgentMarkdown = memo(function AgentMarkdown({ content, highlight, h
     return <Tag className={HEADING_CLASSES[level - 1]}>{level <= 3 ? processText(children) : children}</Tag>;
   };
   return (
-    <MarkdownErrorBoundary fallback={content}>
+    <MarkdownErrorBoundary fallback={fallback}>
     <ReactMarkdown
       remarkPlugins={[remarkGfm]}
+      rehypePlugins={rehypePlugins}
       components={{
         p: ({ children }) => <p className="mb-2 last:mb-0">{processText(children)}</p>,
         ul: ({ children }) => <ul className="mb-2 pl-4 list-disc space-y-0.5">{children}</ul>,
@@ -119,7 +179,7 @@ export const AgentMarkdown = memo(function AgentMarkdown({ content, highlight, h
             {children}
           </blockquote>
         ),
-        code: ({ className, children }) => {
+        code: ({ className, children, title }) => {
           const match = /language-(\w+)/.exec(className ?? "");
           const lang = match ? match[1] : undefined;
           const code = String(children).replace(/\n$/, "");
@@ -145,7 +205,7 @@ export const AgentMarkdown = memo(function AgentMarkdown({ content, highlight, h
               <code>{children}</code>
             </pre>
           ) : (
-            <code className="bg-background border border-border rounded px-1 py-0.5 text-[0.8125rem] sm:text-xs font-mono">
+            <code title={title} className="bg-background border border-border rounded px-1 py-0.5 text-[0.8125rem] sm:text-xs font-mono">
               {children}
             </code>
           );

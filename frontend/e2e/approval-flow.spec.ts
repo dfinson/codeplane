@@ -72,11 +72,11 @@ async function setupApprovalMocks(
   await page.route("**/api/jobs/job-1/diff*", async (route) => {
     await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ items: [] }) });
   });
-  await page.route("**/api/jobs/job-1/approvals*", async (route) => {
+  await page.route("**/api/jobs/job-1/decisions*", async (route) => {
     await route.fulfill({
       status: 200,
       contentType: "application/json",
-      body: JSON.stringify(approvals),
+      body: JSON.stringify({ items: approvals }),
     });
   });
 }
@@ -124,7 +124,7 @@ test.describe("Approve Action", () => {
     await setupApprovalMocks(page);
 
     let resolveApiCalled = false;
-    await page.route("**/api/approvals/approval-1/resolve", async (route) => {
+    await page.route("**/api/decisions/approval-1/resolve", async (route) => {
       resolveApiCalled = true;
       const body = route.request().postDataJSON();
       expect(body.resolution).toBe("approved");
@@ -149,7 +149,7 @@ test.describe("Reject Action", () => {
     await setupApprovalMocks(page);
 
     let resolveApiCalled = false;
-    await page.route("**/api/approvals/approval-1/resolve", async (route) => {
+    await page.route("**/api/decisions/approval-1/resolve", async (route) => {
       resolveApiCalled = true;
       const body = route.request().postDataJSON();
       expect(body.resolution).toBe("rejected");
@@ -163,9 +163,14 @@ test.describe("Reject Action", () => {
     await page.goto("/jobs/job-1");
     await expect(page.getByText("Agent wants to run: npm install lodash")).toBeVisible({ timeout: 8_000 });
     await page.locator("button", { hasText: "Reject" }).first().click();
+    // Reject opens a note composer first; nothing is sent until the user confirms.
+    const note = page.getByRole("textbox", { name: "What the agent should do instead" });
+    await expect(note).toBeVisible();
+    expect(resolveApiCalled).toBe(false);
+    await note.fill("Use the existing helper instead");
+    await page.locator("button", { hasText: "Reject" }).first().click();
 
-    await page.waitForTimeout(500);
-    expect(resolveApiCalled).toBe(true);
+    await expect.poll(() => resolveApiCalled).toBe(true);
   });
 });
 
@@ -236,11 +241,13 @@ test.describe("SSE-Driven Approval Events", () => {
     await page.route("**/api/jobs/job-1/diff*", async (route) => {
       await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ items: [] }) });
     });
-    await page.route("**/api/jobs/job-1/approvals*", async (route) => {
-      await route.fulfill({ status: 200, contentType: "application/json", body: "[]" });
+    await page.route("**/api/jobs/job-1/decisions*", async (route) => {
+      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ items: [] }) });
     });
 
     await page.goto("/jobs/job-1");
-    await expect(page.getByText("Agent wants to execute: rm -rf /tmp/cache")).toBeVisible({ timeout: 8_000 });
+    // Absolute paths are shortened in the UI; the verbatim command stays in the preview's tooltip.
+    await expect(page.getByText("Agent wants to execute: rm -rf cache")).toBeVisible({ timeout: 8_000 });
+    await expect(page.getByTitle("rm -rf /tmp/cache", { exact: true })).toBeVisible();
   });
 });

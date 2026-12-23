@@ -41,7 +41,7 @@ _DENIED_TABLES = frozenset(
         "custom_metrics",
         "metrics_chat_messages",
         "cost_observations",
-        "approvals",
+        "decisions",
         "alembic_version",
         "sidecar_templates",
     }

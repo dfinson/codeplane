@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 
 from sqlalchemy import exists, func, select
 
-from backend.models.db import ApprovalRow, JobRow, ProjectRow, TaskLinkRow, TrackerLinkRow
+from backend.models.db import DecisionRow, JobRow, ProjectRow, TaskLinkRow, TrackerLinkRow
 from backend.models.domain import Project, ProjectMembershipImpact
 from backend.persistence.repository import BaseRepository
 from backend.services.project.repo_membership import (
@@ -175,9 +175,9 @@ class ProjectRepository(BaseRepository):
         if not project_ids:
             return {}
         pending = exists(
-            select(ApprovalRow.id).where(
-                ApprovalRow.job_id == JobRow.id,
-                ApprovalRow.resolution.is_(None),
+            select(DecisionRow.id).where(
+                DecisionRow.job_id == JobRow.id,
+                DecisionRow.resolution.is_(None),
             )
         )
         stmt = select(

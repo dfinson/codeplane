@@ -2,7 +2,7 @@
 
 Only the Job/TaskLink attachment transaction accepts a start. Git discovery
 and naming do not reserve a task, and workspace setup belongs to the runtime
-after commit. ApprovalService calls never run inside our locks or sessions.
+after commit. DecisionService calls never run inside our locks or sessions.
 """
 
 from __future__ import annotations
@@ -18,9 +18,9 @@ import structlog
 
 from backend.models.api_schemas import TaskDependencyStatus, TaskLinkInspectionResponse, TaskLinkResponse
 from backend.models.domain import (
-    Approval,
-    ApprovalResolution,
     ChildDepthExceededError,
+    Decision,
+    DecisionResolution,
     Job,
     JobSpec,
     JobState,
@@ -32,9 +32,8 @@ from backend.models.domain import (
     TaskLinkState,
 )
 from backend.models.events import EventKind, new_event
-from backend.persistence.approval_repo import ApprovalRepository
-from backend.persistence.chat_repo import ChatRepository
 from backend.persistence.database import serialized_write
+from backend.persistence.decision_repo import DecisionRepository
 from backend.persistence.job_repo import JobRepository
 from backend.persistence.project_repo import ProjectRepository
 from backend.persistence.task_link_repo import TaskLinkRepository
@@ -50,7 +49,7 @@ if TYPE_CHECKING:
     from backend.config import CPLConfig
     from backend.services.events.event_bus import EventBus
     from backend.services.git.git_service import GitService
-    from backend.services.job.approval_service import ApprovalService
+    from backend.services.job.decision_service import DecisionService
     from backend.services.tracker_write_service import TrackerWriteService
 
 log = structlog.get_logger()
@@ -60,36 +59,22 @@ _RETRYABLE_STATES = frozenset({TaskLinkState.ready, TaskLinkState.waiting, TaskL
 
 
 class SpawnAction(TypedDict):
-    """Normalized action; legacy actions have version 0 and unknown attempt."""
+    """Normalized chain-approval action for one predecessor attempt."""
 
     schemaVersion: int
     kind: Literal["spawn_task"]
     taskLinkId: str
-    predecessorJobId: str | None
-    sessionCount: int | None
+    predecessorJobId: str
+    sessionCount: int
 
 
 def parse_spawn_action(proposed_action: str | None) -> SpawnAction | None:
-    """Parse v1 JSON or legacy ``spawn_task:<id>`` without inventing history.
+    """Parse a version 1 ``spawn_task`` JSON action.
 
-    Returns a SpawnAction dict with exactly schemaVersion, kind, taskLinkId,
-    predecessorJobId and sessionCount. Legacy version is 0 and its last two
-    fields are None; callers use the Approval's job_id for that association.
     Malformed, unsupported-version and unrelated actions return None.
     """
     if not isinstance(proposed_action, str):
         return None
-    if proposed_action.startswith("spawn_task:"):
-        legacy_task_id = proposed_action.removeprefix("spawn_task:")
-        if not legacy_task_id or legacy_task_id != legacy_task_id.strip():
-            return None
-        return {
-            "schemaVersion": 0,
-            "kind": "spawn_task",
-            "taskLinkId": legacy_task_id,
-            "predecessorJobId": None,
-            "sessionCount": None,
-        }
     try:
         value = json.loads(proposed_action)
     except (ValueError, TypeError):
@@ -121,6 +106,10 @@ def _successful(job: Job | None) -> bool:
     return job is not None and job.state == JobState.completed and str(job.resolution or "") in _SUCCESSFUL_RESOLUTIONS
 
 
+def _is_unstarted(link: TaskLink) -> bool:
+    return link.job_id is None and link.state != TaskLinkState.completed
+
+
 def _utc(value: datetime) -> datetime:
     return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
 
@@ -130,8 +119,7 @@ class _Snapshot:
     task: TaskLink
     links: list[TaskLink]
     jobs: dict[str, Job]
-    approvals: list[Approval]
-    gated: bool
+    approvals: list[Decision]
 
     def dependencies(self) -> list[Job] | None:
         by_id = {link.id: link for link in self.links}
@@ -145,34 +133,21 @@ class _Snapshot:
             result.append(job)
         return result
 
-    def decisions(self, *, legacy_root_parent_id: str | None = None) -> list[Approval]:
-        """Validate graph attempts or an explicitly associated legacy root gate."""
+    def decisions(self) -> list[Decision]:
+        """Chain approvals that match a current predecessor attempt."""
         dependencies = self.dependencies()
         if dependencies is None:
             return []
         parents = {job.id: job for job in dependencies}
-        result: list[Approval] = []
+        result: list[Decision] = []
         for approval in self.approvals:
             action = parse_spawn_action(approval.proposed_action)
             if action is None or action["taskLinkId"] != self.task.id:
                 continue
             parent = parents.get(approval.job_id)
-            if (
-                parent is None
-                and not self.task.depends_on
-                and action["schemaVersion"] == 0
-                and approval.job_id == legacy_root_parent_id
-            ):
-                # Legacy root gates used the approval's Job as an evidence owner,
-                # not as a dependency. Do not invent a graph edge or attempt.
-                owner = self.jobs.get(approval.job_id)
-                if owner is not None and owner.project_id == self.task.project_id:
-                    parent = owner
             if parent is None:
                 continue
-            if action["schemaVersion"] == 1 and (
-                action["predecessorJobId"] != parent.id or action["sessionCount"] != parent.session_count
-            ):
+            if action["predecessorJobId"] != parent.id or action["sessionCount"] != parent.session_count:
                 continue
             result.append(approval)
         return sorted(result, key=lambda a: (_utc(a.requested_at), a.id))
@@ -192,19 +167,19 @@ class TaskExecutionService:
         config: CPLConfig,
         *,
         git_service: GitService | None = None,
-        approval_service: ApprovalService | None = None,
+        decision_service: DecisionService | None = None,
         tracker_write_service: TrackerWriteService | None = None,
         event_bus: EventBus | None = None,
     ) -> None:
         self._session_factory = session_factory
         self._config = config
         self._git = git_service
-        self._approvals = approval_service
+        self._decision_service = decision_service
         self._tracker = tracker_write_service
         self._event_bus = event_bus
         self._task_locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
         # A synchronous reservation coalesces gate provisioning without holding
-        # a lock across ApprovalService's independently committed transaction.
+        # a lock across DecisionService's independently committed transaction.
         self._gates_inflight: dict[str, asyncio.Event] = {}
 
     async def _publish_task_link(self, task: TaskLink | None) -> None:
@@ -253,8 +228,6 @@ class TaskExecutionService:
         session: AsyncSession,
         project_id: str,
         task_id: str,
-        *,
-        approved_parent_job_id: str | None = None,
     ) -> _Snapshot:
         if await ProjectRepository(session).get(project_id) is None:
             raise ProjectNotFoundError(f"Project '{project_id}' does not exist.")
@@ -263,32 +236,17 @@ class TaskExecutionService:
         if task is None:
             raise TaskLinkNotFoundError(f"TaskLink '{task_id}' does not exist in Project '{project_id}'.")
         jobs: dict[str, Job] = {}
-        approvals: dict[str, Approval] = {}
-        job_repo, approval_repo = JobRepository(session), ApprovalRepository(session)
+        approvals: dict[str, Decision] = {}
+        job_repo, decision_repo = JobRepository(session), DecisionRepository(session)
         for link in links:
             if link.job_id is None:
                 continue
             job = await job_repo.get(link.job_id)
             if job is not None and job.project_id == project_id:
                 jobs[job.id] = job
-                for approval in await approval_repo.list_for_job(job.id):
+                for approval in await decision_repo.list_for_job(job.id):
                     approvals[approval.id] = approval
-        if approved_parent_job_id is not None and approved_parent_job_id not in jobs:
-            owner = await job_repo.get(approved_parent_job_id)
-            if owner is not None and owner.project_id == project_id:
-                jobs[owner.id] = owner
-                for approval in await approval_repo.list_for_job(owner.id):
-                    approvals[approval.id] = approval
-        # Preserve direct-start protection for legacy pending actions, including
-        # manually assigned roots that are not graph dependency targets.
-        for approval in await approval_repo.list_pending():
-            action = parse_spawn_action(approval.proposed_action)
-            if action is not None and action["taskLinkId"] == task_id:
-                approvals[approval.id] = approval
-        gated = bool(task.depends_on) and (
-            await ChatRepository(session).get_attached_open_chat_for_chain(task.chain_root_id or task.id) is not None
-        )
-        return _Snapshot(task, links, jobs, list(approvals.values()), gated)
+        return _Snapshot(task, links, jobs, list(approvals.values()))
 
     @staticmethod
     def _decision(
@@ -297,7 +255,7 @@ class TaskExecutionService:
         mode: Literal["direct", "automatic", "approved"],
         parent_job_id: str | None,
         recovery: bool,
-    ) -> tuple[Literal["start", "gate", "skip"], Approval | None]:
+    ) -> tuple[Literal["start", "gate", "skip"], Decision | None]:
         task = snapshot.task
         if task.job_id is not None or task.state not in _RETRYABLE_STATES or snapshot.dependencies() is None:
             return "skip", None
@@ -309,20 +267,18 @@ class TaskExecutionService:
         if mode == "direct":
             if any(a.resolution is None for a in matching):
                 raise StateConflictError(f"TaskLink '{task.id}' has a pending chain approval.")
-            if snapshot.gated:
-                raise StateConflictError(f"TaskLink '{task.id}' belongs to a gated chain and requires approval.")
             return "start", None
-        decisions = snapshot.decisions(legacy_root_parent_id=parent_job_id if mode == "approved" else None)
+        decisions = snapshot.decisions()
         if any(a.resolution is None for a in decisions):
             return "skip", None
         latest = decisions[-1] if decisions else None
-        if latest is not None and latest.resolution == ApprovalResolution.approved:
+        if latest is not None and latest.resolution == DecisionResolution.approved:
             if mode == "approved" and latest.job_id != parent_job_id:
                 return "skip", None
             return "start", latest
         if mode == "approved":
             return "skip", None
-        if latest is not None and latest.resolution == ApprovalResolution.rejected:
+        if latest is not None and latest.resolution == DecisionResolution.rejected:
             # Startup is replay, not an operator request. A later real completion
             # may request again, but an older sibling's delayed event may not.
             if recovery:
@@ -333,14 +289,12 @@ class TaskExecutionService:
             for approval in decisions:
                 action = parse_spawn_action(approval.proposed_action)
                 assert action is not None
-                if approval.job_id == parent.id and (
-                    action["sessionCount"] is None or action["sessionCount"] == parent.session_count
-                ):
+                if approval.job_id == parent.id and action["sessionCount"] == parent.session_count:
                     return "skip", None
             if _utc(parent.completed_at or parent.updated_at) <= _utc(latest.requested_at):
                 return "skip", None
             return "gate", None
-        return ("gate", None) if snapshot.gated else ("start", None)
+        return "start", None
 
     async def inspect_task_link(self, project_id: str, task_id: str) -> TaskLinkInspectionResponse:
         from backend.services.recipe.recipe_service import RecipeService
@@ -410,12 +364,11 @@ class TaskExecutionService:
                 and (action := parse_spawn_action(approval.proposed_action)) is not None
                 and action["taskLinkId"] == task_id
             ],
-            requires_chain_approval=snapshot.gated,
             sdk=spec.sdk or IntegrationPolicy(self._config).default_sdk,
             model=spec.model,
             preset=spec.preset,
             mode=spec.mode,
-            recipe_revision_id=spec.recipe.revision_id if spec.recipe else None,
+            recipe_revision_id=spec.workflow.revision_id if spec.workflow else None,
         )
 
     async def _canceled_lineage_refusal(self, session: AsyncSession, task_id: str, parent_job_id: str) -> str | None:
@@ -462,12 +415,7 @@ class TaskExecutionService:
                     raise StateConflictError(f"TaskLink '{task_id}' has a chain approval being persisted.")
                 return None
             async with self._session_factory() as session:
-                before = await self._snapshot(
-                    session,
-                    project_id,
-                    task_id,
-                    approved_parent_job_id=parent_job_id if mode == "approved" else None,
-                )
+                before = await self._snapshot(session, project_id, task_id)
                 decision, approval = self._decision(
                     before,
                     mode=mode,
@@ -479,8 +427,8 @@ class TaskExecutionService:
                         raise StateConflictError(f"TaskLink '{task_id}' is not ready or already has a Job.")
                     return None
                 if decision == "gate":
-                    if self._approvals is None:
-                        raise StateConflictError("ApprovalService is required for a gated task chain.")
+                    if self._decision_service is None:
+                        raise StateConflictError("DecisionService is required for a gated task chain.")
                     parent = before.jobs.get(parent_job_id or "")
                     if parent is None or not _successful(parent):
                         return None
@@ -519,24 +467,14 @@ class TaskExecutionService:
                 self._gates_inflight[task_id] = asyncio.Event()
             elif refusal is not None:
                 async with serialized_write(self._session_factory) as session:
-                    current = await self._snapshot(
-                        session,
-                        project_id,
-                        task_id,
-                        approved_parent_job_id=parent_job_id if mode == "approved" else None,
-                    )
+                    current = await self._snapshot(session, project_id, task_id)
                     final, _ = self._decision(current, mode=mode, parent_job_id=parent_job_id, recovery=recovery)
                     if final == "start":
                         refused = await self._fail_unstarted(session, current.task)
             else:
                 # The read session above is closed before this writer is acquired.
                 async with serialized_write(self._session_factory) as session:
-                    current = await self._snapshot(
-                        session,
-                        project_id,
-                        task_id,
-                        approved_parent_job_id=parent_job_id if mode == "approved" else None,
-                    )
+                    current = await self._snapshot(session, project_id, task_id)
                     final, final_approval = self._decision(
                         current,
                         mode=mode,
@@ -597,13 +535,13 @@ class TaskExecutionService:
             await self._publish_task_link(refused)
             return None
         # No task lock, database session, or writer transaction survives here.
-        assert gate is not None and self._approvals is not None
+        assert gate is not None and self._decision_service is not None
         task, parent = gate
         try:
-            await self._approvals.create_request(
+            await self._decision_service.create_request(
                 job_id=parent.id,
                 description=(
-                    f"Chain is gated by an attached Chat: dependent task "
+                    f"Chain approval required: dependent task "
                     f"'{task.story_node_id or task.tracker_ticket_ref}' is ready to "
                     "spawn. Approve to start its job."
                 ),
@@ -645,8 +583,6 @@ class TaskExecutionService:
         self,
         session: AsyncSession,
         links: list[TaskLink],
-        *,
-        reset_legacy: bool = False,
     ) -> list[TaskLink]:
         repo, jobs = TaskLinkRepository(session), JobRepository(session)
         by_id = {link.id: link for link in links}
@@ -660,9 +596,6 @@ class TaskExecutionService:
                     desired = TaskLinkState.completed if _successful(job) else TaskLinkState.failed
                 else:
                     desired = TaskLinkState.running
-            elif link.state == TaskLinkState.starting and not reset_legacy:
-                refreshed.append(link)
-                continue
             else:
                 satisfied = True
                 for predecessor_id in link.depends_on:
@@ -688,6 +621,15 @@ class TaskExecutionService:
             if await ProjectRepository(session).get(project_id) is None:
                 raise ProjectNotFoundError(f"Project '{project_id}' does not exist.")
             return await self._refresh(session, await TaskLinkRepository(session).list_by_project(project_id))
+
+    async def list_unstarted_task_links(self, project_id: str | None) -> list[TaskLink]:
+        """Planned work with no job yet, for one Project or every Project, in one transaction."""
+        async with serialized_write(self._session_factory) as session:
+            if project_id is not None and await ProjectRepository(session).get(project_id) is None:
+                raise ProjectNotFoundError(f"Project '{project_id}' does not exist.")
+            scope = [project_id] if project_id is not None else None
+            links = await self._refresh(session, await TaskLinkRepository(session).list_by_projects(scope))
+            return [link for link in links if _is_unstarted(link)]
 
     async def _enqueue_tracker(self, session: AsyncSession, task: TaskLink, job: Job) -> bool:
         if self._tracker is None or "tracker_write" not in (task.output_routes or []):
@@ -787,17 +729,15 @@ class TaskExecutionService:
         await self._publish_task_link(failed)
 
     async def recover_on_startup(self) -> None:
-        """Repair legacy claims and missed successors before runtime admission.
+        """Spawn missed successors before runtime admission.
 
         Never call this as a periodic sweep, never start agents here, and never
         backfill tracker notifications for historical task completions.
         """
         async with serialized_write(self._session_factory) as session:
             repo = TaskLinkRepository(session)
-            legacy = await repo.list_legacy_unlinked_starting()
-            projects = await ProjectRepository(session).list()
-            for project in projects:
-                await self._refresh(session, await repo.list_by_project(project.id), reset_legacy=True)
+            for project in await ProjectRepository(session).list():
+                await self._refresh(session, await repo.list_by_project(project.id))
             linked = await repo.list_linked()
             completed = []
             for task in linked:
@@ -805,23 +745,5 @@ class TaskExecutionService:
                 if _successful(job):
                     assert job is not None
                     completed.append(job)
-            legacy_roots = [
-                (task, owner_job_id)
-                for task, owner_job_id in await repo.list_approved_legacy_starts()
-                if not task.depends_on
-            ]
-        if legacy:
-            log.info("legacy_task_starts_reconciled", count=len(legacy))
         for job in completed:
             await self._completed(job.id, resolution=str(job.resolution), recovery=True)
-        for task, owner_job_id in legacy_roots:
-            try:
-                await self._run(
-                    task.project_id,
-                    task.id,
-                    mode="approved",
-                    parent_job_id=owner_job_id,
-                    recovery=True,
-                )
-            except Exception:
-                log.exception("legacy_root_spawn_failed", task_link_id=task.id, parent_job_id=owner_job_id)

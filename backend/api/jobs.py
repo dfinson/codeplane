@@ -32,7 +32,13 @@ from backend.models.api_schemas import (
 from backend.services.completers.naming_service import NamingService
 from backend.services.events.event_bus import EventBus
 from backend.services.events.ingest_service import IngestService
-from backend.services.job.job_service import JobService, ProgressPreview
+from backend.services.job.job_service import BoardAnnotation, JobService, ProgressPreview
+from backend.services.profiles.profile_service import (
+    CoordinatorProfileError,
+    ExecutionProfileService,
+    ProfileNotFoundError,
+    apply_profile,
+)
 from backend.services.runtime import RuntimeService
 from backend.services.tool_formatters import format_tool_display, format_tool_display_full
 
@@ -107,9 +113,13 @@ def job_to_response(
     input_tokens: float | int | None = None,
     output_tokens: float | int | None = None,
     cost_usage: list[UsageAmount] | None = None,
+    board: BoardAnnotation | None = None,
 ) -> JobResponse:
     """Map a domain Job to a JobResponse."""
     overrides: dict[str, Any] = {}
+    if board is not None:
+        overrides["profile_name"] = board.profile_name
+        overrides["open_decision_count"] = board.open_decision_count
     if progress_preview is not None:
         overrides["progress_headline"] = progress_preview.headline
         overrides["progress_summary"] = progress_preview.summary
@@ -179,6 +189,7 @@ async def create_job(
     event_bus: FromDishka[EventBus],
     session_factory: FromDishka[async_sessionmaker[AsyncSession]],
     config: FromDishka[CPLConfig],
+    profiles: FromDishka[ExecutionProfileService],
 ) -> CreateJobResponse:
     """Create a new job.
 
@@ -212,8 +223,18 @@ async def create_job(
         enable_stall_detection=body.enable_stall_detection,
         enable_plan_tracking=body.enable_plan_tracking,
         mode=body.mode or JobMode.standard,
-        recipe=body.recipe,
+        workflow=body.workflow,
     )
+    if body.workflow is None:
+        try:
+            pin = await profiles.resolve_for_job(body.profile_id)
+        except ProfileNotFoundError as exc:
+            raise HTTPException(status_code=422, detail=f"Unknown execution profile {exc.args[0]!r}") from exc
+        except CoordinatorProfileError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        # An explicit null means "no preference", so the profile still applies.
+        explicit = {name for name in body.model_fields_set if getattr(body, name) is not None}
+        spec = apply_profile(spec, pin, explicit)
 
     job = await svc.create_job(spec)
 
@@ -265,8 +286,10 @@ async def list_jobs(
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
     cursor: Annotated[str | None, Query()] = None,
     archived: Annotated[bool | None, Query()] = None,
+    project_id: Annotated[str | None, Query(alias="projectId", min_length=1)] = None,
+    repo: Annotated[str | None, Query(min_length=1)] = None,
 ) -> JobListResponse:
-    """List jobs with optional state filter and cursor pagination.
+    """List jobs with optional state, project and repository filters and cursor pagination.
 
     Pass archived=true to list only archived jobs, archived=false to
     exclude them. Default (None) returns all jobs.
@@ -276,6 +299,8 @@ async def list_jobs(
         limit=limit,
         cursor=cursor,
         archived=archived,
+        project_id=project_id,
+        repo=repo,
     )
     job_ids = [job.id for job in jobs]
     progress_by_job = await svc.list_latest_progress_previews(job_ids)
@@ -284,6 +309,7 @@ async def list_jobs(
 
     cost_by_job = await TelemetrySummaryRepository(session).batch_cost_tokens(job_ids)
     usage_by_job = await TelemetrySummaryRepository(session).batch_cost_usage(job_ids)
+    board = await svc.board_annotations(jobs)
 
     items = []
     for j in jobs:
@@ -297,6 +323,7 @@ async def list_jobs(
                 input_tokens=ct.get("input_tokens"),
                 output_tokens=ct.get("output_tokens"),
                 cost_usage=usage_by_job.get(j.id, []),
+                board=board[j.id],
             )
         )
     return JobListResponse(items=items, cursor=next_cursor, has_more=has_more)
@@ -325,6 +352,7 @@ async def get_job(
         input_tokens=ct.get("input_tokens"),
         output_tokens=ct.get("output_tokens"),
         cost_usage=usage,
+        board=(await svc.board_annotations([job]))[job.id],
     )
 
 
@@ -359,7 +387,6 @@ async def _graph_nodes(session: AsyncSession, rows: list[tuple[Job, int, int]]) 
             title=job.title,
             state=job.state.value,
             parent_job_id=job.parent_job_id,
-            chat_id=job.chat_id,
             depth=depth,
             child_count=child_count,
             total_cost_usd=costs.get(job.id, {}).get("total_cost_usd"),
@@ -489,7 +516,7 @@ async def resume_job(
             body.instruction,
             expected_run_id=body.expected_run_id,
             start_request_key=body.start_request_key,
-            selection=body.recipe,
+            selection=body.workflow,
         )
         return RecipeResumeResponse(**job_to_response(job).model_dump(), recipe_run=run)
     job = await runtime_service.resume_job(job_id, body.instruction if body is not None else None)

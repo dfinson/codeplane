@@ -21,6 +21,7 @@ from backend.services.action_policy.credential_filter import filter_credentials
 from backend.services.adapters.agent_adapter import UtilityCompletionError
 from backend.services.adapters.completion_context import CompletionContext, completion_context
 from backend.services.adapters.inference_utility_adapter import InferenceUtilityAdapter
+from backend.services.events.activity_projection import tool_call_title
 
 if TYPE_CHECKING:
     from backend.models.execution_contracts import ExecutionContractPin
@@ -80,9 +81,7 @@ class TitleRefinement:
             if event.kind not in {EventKind.message_user, EventKind.message_assistant, EventKind.tool_call_started}:
                 return
             value = (
-                event.payload.get("tool_name")
-                if event.kind == EventKind.tool_call_started
-                else event.payload.get("content")
+                tool_call_title(event) if event.kind == EventKind.tool_call_started else event.payload.get("content")
             )
             if isinstance(value, str) and value.strip():
                 snippet = filter_credentials(value[:4096]).text[:256]
@@ -99,12 +98,20 @@ class TitleRefinement:
                     self._snippets.setdefault(key, deque(maxlen=12)).append(snippet)
             return
         if event.kind == EventKind.turn_summary and event.payload.get("activity_status") == "active":
+            if not event.payload.get("is_new_activity") and key in self._active:
+                # A later turn of the same activity; its snippets keep accumulating.
+                return
             plan = event.payload.get("plan_item_id")
             self._active[key] = plan if isinstance(plan, str) else None
             pending = self._pending_boundary.pop(key, None)
             self._snippets[key] = deque([pending] if pending is not None else [], maxlen=12)
             return
-        if event.kind != EventKind.turn_summary or event.payload.get("activity_status") != "closed":
+        if event.kind != EventKind.turn_summary or event.payload.get("activity_status") != "done":
+            return
+        if event.payload.get("label_source") == "plan":
+            # The plan step already names this work in the agent's own words.
+            self._snippets.pop(key, None)
+            self._active.pop(key, None)
             return
         activity_id = event.payload.get("activity_id")
         if not isinstance(activity_id, str) or not activity_id:
@@ -189,7 +196,7 @@ class TitleRefinement:
                 if filter_credentials(title).redactions:
                     raise ValueError("Title contains a credential-shaped value")
             payload = dict(event.payload)
-            payload.update({"title": title, "activity_label": title, "version": 3, "title_version": self.version})
+            payload.update({"activity_label": title, "version": 3, "title_version": self.version})
             refined = new_event(
                 event.session_id,
                 EventKind.turn_summary,

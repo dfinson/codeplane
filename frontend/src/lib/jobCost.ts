@@ -14,7 +14,7 @@ export interface UsageLabelOptions {
 /**
  * Native cost evidence as one readable figure, for example "3.40 Copilot cost units"
  * or "$1.20 + 2.00 premium requests". Units are kept apart, never converted, and
- * legacy totals without a currency contract are withheld rather than guessed.
+ * totals without a currency contract are withheld rather than guessed.
  */
 export function usageCostLabel(
   usage: readonly UsageAmount[] | null | undefined,

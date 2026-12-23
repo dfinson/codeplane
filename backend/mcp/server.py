@@ -17,9 +17,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 import structlog
-from mcp.server.fastmcp import FastMCP
+from mcp.server.fastmcp import Context, FastMCP
 from mcp.types import CallToolResult, ContentBlock, TextContent, ToolAnnotations
 from pydantic import ValidationError
+from starlette.requests import Request
 from typing_extensions import TypedDict
 
 from backend import __version__
@@ -27,30 +28,31 @@ from backend.config import (
     CPLConfig,
     load_config,
 )
-from backend.models.api_schemas import (  # type: ignore[attr-defined]
-    ApprovalResolution,
-    ApprovalResponse,
+from backend.models.api_schemas import (
     ArtifactResponse,
     CreateJobResponse,
+    DecisionResponse,
     HealthResponse,
-    HealthStatus,
     JobListResponse,
     JobResponse,
     SendMessageResponse,
     UpdateSettingsRequest,
     WorkspaceEntry,
-    WorkspaceEntryType,
     WorkspaceListResponse,
 )
 from backend.models.domain import (
+    DecisionCategory,
+    DecisionResolution,
     JobNotFoundError,
     JobState,
     RepoNotAllowedError,
     SDKModelMismatchError,
     StateConflictError,
 )
+from backend.models.schemas.base import HealthStatus, WorkspaceEntryType
 from backend.persistence.tracker_operation_repo import TrackerOperationNotFoundError
 from backend.services.artifacts.artifact_service import ArtifactService
+from backend.services.auth.principals import has_operator_token
 from backend.services.git.git_service import GitError, GitService
 from backend.services.job.job_service import JobService
 from backend.services.settings_service import apply_settings_update, config_to_settings_response
@@ -66,7 +68,7 @@ if TYPE_CHECKING:
 
     from backend.config import CPLConfig
     from backend.models.domain import Job
-    from backend.services.job.approval_service import ApprovalService
+    from backend.services.job.decision_service import DecisionService
     from backend.services.merge_service import MergeService
     from backend.services.runtime import RuntimeService
     from backend.services.sidecar.session import SidecarSessionManager
@@ -127,7 +129,7 @@ class MCPState:
 
     session_factory: async_sessionmaker[AsyncSession]
     runtime_service: RuntimeService
-    approval_service: ApprovalService
+    decision_service: DecisionService
     merge_service: MergeService
     sidecar_sessions: SidecarSessionManager | None = None
     tracker_write_service: TrackerWriteService | None = None
@@ -182,7 +184,7 @@ def create_mcp_server(
     *,
     session_factory: async_sessionmaker[AsyncSession],
     runtime_service: RuntimeService,
-    approval_service: ApprovalService,
+    decision_service: DecisionService,
     merge_service: MergeService,
     sidecar_sessions: SidecarSessionManager | None = None,
     tracker_write_service: TrackerWriteService | None = None,
@@ -198,12 +200,12 @@ def create_mcp_server(
     state = MCPState(
         session_factory=session_factory,
         runtime_service=runtime_service,
-        approval_service=approval_service,
+        decision_service=decision_service,
         merge_service=merge_service,
         sidecar_sessions=sidecar_sessions,
         tracker_write_service=tracker_write_service
         or TrackerWriteService(
-            approval_service,
+            decision_service,
             session_factory=session_factory,
         ),
         task_execution_service=task_execution_service,
@@ -243,7 +245,8 @@ def _register_job_tool(mcp: FastMCP, mcp_state: MCPState) -> None:
         description=(
             "Manage coding jobs. Actions: create, list, get, cancel, rerun, message."
             "\n\n"
-            "- create: repo (required), prompt (required), base_ref, branch"
+            "- create: repo (required), prompt (required), base_ref, branch, model, sdk, profile_id"
+            " (execution profile such as direct, factory, review or investigation; default profile when omitted)"
             "\n- list: state (filter), limit (default 50), cursor"
             "\n- get: job_id (required)"
             "\n- cancel: job_id (required)"
@@ -261,6 +264,7 @@ def _register_job_tool(mcp: FastMCP, mcp_state: MCPState) -> None:
         branch: str | None = None,
         model: str | None = None,
         sdk: str | None = None,
+        profile_id: str | None = None,
         state: str | None = None,
         limit: int = 50,
         cursor: str | None = None,
@@ -278,15 +282,34 @@ def _register_job_tool(mcp: FastMCP, mcp_state: MCPState) -> None:
                 svc = _make_job_service(mcp_state, session, config)
                 try:
                     from backend.models.domain import JobSpec
+                    from backend.persistence.execution_profile_repo import ExecutionProfileRepository
+                    from backend.services.profiles.profile_service import (
+                        ExecutionProfileService,
+                        ProfileNotFoundError,
+                        apply_profile,
+                    )
 
+                    try:
+                        pin = await ExecutionProfileService(
+                            ExecutionProfileRepository(session), config
+                        ).resolve_for_job(profile_id)
+                    except ProfileNotFoundError as exc:
+                        return {"error": f"Unknown execution profile {exc.args[0]!r}"}
+                    except StateConflictError as exc:
+                        return {"error": str(exc)}
+                    explicit = {name for name, value in (("model", model), ("sdk", sdk)) if value is not None}
                     job = await svc.create_job(
-                        JobSpec(
-                            repo=repo,
-                            prompt=prompt,
-                            base_ref=base_ref,
-                            branch=branch,
-                            model=model,
-                            sdk=sdk,
+                        apply_profile(
+                            JobSpec(
+                                repo=repo,
+                                prompt=prompt,
+                                base_ref=base_ref,
+                                branch=branch,
+                                model=model,
+                                sdk=sdk,
+                            ),
+                            pin,
+                            explicit,
                         )
                     )
                 except RepoNotAllowedError as exc:
@@ -540,6 +563,17 @@ def _register_tracker_tool(mcp: FastMCP, mcp_state: MCPState) -> None:
 # ---------------------------------------------------------------------------
 
 
+def _http_request(ctx: Context[Any, Any, Any] | None) -> Request | None:
+    """Return the HTTP request behind an MCP tool call, if any (None for in-process calls)."""
+    if ctx is None:
+        return None
+    try:
+        request = ctx.request_context.request
+    except (AttributeError, ValueError, LookupError):
+        return None
+    return request if isinstance(request, Request) else None
+
+
 def _register_approval_tool(mcp: FastMCP, mcp_state: MCPState) -> None:
     @mcp.tool(
         name="codeplane_approval",
@@ -549,68 +583,59 @@ def _register_approval_tool(mcp: FastMCP, mcp_state: MCPState) -> None:
             "Manage approval requests. Actions: list, resolve."
             "\n\n"
             "- list: job_id (required)"
-            "\n- resolve: approval_id (required), resolution ('approved' or 'rejected')"
+            "\n- resolve: decision_id (required), resolution ('approved' or 'rejected')"
         ),
     )
     async def codeplane_approval(
         action: Literal["list", "resolve"],
+        ctx: Context[Any, Any, Any],
         job_id: str | None = None,
-        approval_id: str | None = None,
+        decision_id: str | None = None,
         resolution: str | None = None,
     ) -> McpToolResult:
-        svc = mcp_state.approval_service
+        svc = mcp_state.decision_service
+        request = _http_request(ctx)
 
         if action == "list":
             if not job_id:
                 return {"error": "job_id is required for list"}
             approvals = await svc.list_for_job(job_id)
-            return {
-                "items": [
-                    ApprovalResponse(
-                        id=a.id,
-                        job_id=a.job_id,
-                        description=a.description,
-                        proposed_action=a.proposed_action,
-                        requested_at=a.requested_at,
-                        resolved_at=a.resolved_at,
-                        resolution=a.resolution,
-                        requires_explicit_approval=a.requires_explicit_approval,
-                    ).model_dump(mode="json")
-                    for a in approvals
-                ]
-            }
+            return {"items": [DecisionResponse.from_domain(a).model_dump(mode="json") for a in approvals]}
 
         if action == "resolve":
-            if not approval_id or not resolution:
-                return {"error": "approval_id and resolution are required for resolve"}
-            if resolution not in (ApprovalResolution.approved, ApprovalResolution.rejected):
+            if not decision_id or not resolution:
+                return {"error": "decision_id and resolution are required for resolve"}
+            if resolution not in (DecisionResolution.approved, DecisionResolution.rejected):
                 return {"error": "Resolution must be 'approved' or 'rejected'"}
             from backend.models.domain import (
-                ApprovalAlreadyResolvedError,
-                ApprovalNotFoundError,
+                DecisionAlreadyResolvedError,
+                DecisionNotFoundError,
             )
 
+            existing = await svc.get(decision_id)
+            if (
+                existing is not None
+                and existing.category == DecisionCategory.authorization
+                and (request is None or not has_operator_token(request))
+            ):
+                return {"error": "Forbidden: authorization decisions require the operator MCP token", "status": 403}
             try:
-                a = await svc.resolve(approval_id, ApprovalResolution(resolution))
-            except ApprovalNotFoundError as exc:
+                a = await svc.resolve(
+                    decision_id,
+                    DecisionResolution(resolution),
+                    resolved_by="mcp-operator",
+                    channel="mcp-operator",
+                )
+            except DecisionNotFoundError as exc:
                 return {"error": str(exc)}
-            except ApprovalAlreadyResolvedError as exc:
+            except DecisionAlreadyResolvedError as exc:
                 return {"error": str(exc)}
             if mcp_state.tracker_write_service is not None:
                 mcp_state.tracker_write_service.notify_approval_resolved(a)
-            response = ApprovalResponse(
-                id=a.id,
-                job_id=a.job_id,
-                description=a.description,
-                proposed_action=a.proposed_action,
-                requested_at=a.requested_at,
-                resolved_at=a.resolved_at,
-                resolution=a.resolution,
-                requires_explicit_approval=a.requires_explicit_approval,
-            ).model_dump(mode="json")
+            response = DecisionResponse.from_domain(a).model_dump(mode="json")
             # The decision is already persisted; spawn failures must not mask it.
             spawn_action = parse_spawn_action(a.proposed_action)
-            if a.resolution == ApprovalResolution.approved and spawn_action is not None:
+            if a.resolution == DecisionResolution.approved and spawn_action is not None:
                 execution = mcp_state.task_execution_service
                 if execution is None:
                     response["spawn_error"] = "Task execution service is not configured"
@@ -621,7 +646,7 @@ def _register_approval_tool(mcp: FastMCP, mcp_state: MCPState) -> None:
                         parent_job_id=a.job_id,
                     )
                 except Exception as exc:
-                    log.exception("mcp_task_spawn_link_failed", approval_id=a.id)
+                    log.exception("mcp_task_spawn_link_failed", decision_id=a.id)
                     response["spawn_error"] = f"Approval recorded but task spawn failed: {exc}"
                     return response
                 if job is not None:

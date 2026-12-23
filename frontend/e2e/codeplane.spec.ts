@@ -7,7 +7,7 @@
 
 import { test, expect } from "@playwright/test";
 import type { Job, ProjectResponse } from "../src/api/types";
-import { makeProjectBoard, setupProjectBoardMocks, sseStreamOnce } from "./helpers";
+import { setupProjectBoardMocks, sseStreamOnce } from "./helpers";
 
 test.describe("Health & Navigation", () => {
   test("loads the jobs dashboard", async ({ page }) => {
@@ -35,7 +35,7 @@ test.describe("Health & Navigation", () => {
     await page.goto("/");
     // Open the nav menu slideout, then click Settings
     await page.getByLabel("Open navigation menu").click();
-    await page.getByText("Settings").click();
+    await page.getByRole("dialog").getByRole("link", { name: "Settings", exact: true }).click();
     await expect(page).toHaveURL(/\/settings/);
   });
 });
@@ -43,13 +43,13 @@ test.describe("Health & Navigation", () => {
 test.describe("Project board", () => {
   test("shows kanban columns on a project board", async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 });
-    await page.goto("/projects");
-    await page.locator('[aria-label="Project list"] a').first().click();
-    await page.waitForURL(/\/projects\/id\/[^/]+$/);
-    await page.getByRole("button", { name: "Board", exact: true }).click();
-    await page.waitForURL(/\/projects\/id\/.+\/board/);
+    await setupProjectBoardMocks(page, BOARD_PROJECT, () => []);
+    await page.goto("/");
+    await page.getByRole("link", { name: /^example-app/ }).first().click();
+    await page.waitForURL(/\/projects\/id\/e2e-project-1\/board/);
+    await expect(page.getByRole("heading", { name: "example-app" })).toBeVisible();
     await expect(page.getByRole("region", { name: "In Progress" })).toBeVisible();
-    await expect(page.getByRole("region", { name: "Needs a decision" })).toBeVisible();
+    await expect(page.getByRole("region", { name: "Awaiting Input" })).toBeVisible();
     await expect(page.getByRole("region", { name: "Failed" })).toBeVisible();
   });
 });
@@ -101,6 +101,9 @@ const JOB_FIXTURE: Job = {
   source: "managed",
   mode: "standard",
   observationOnly: false,
+  sessionCount: 1,
+  role: "worker",
+  openDecisionCount: 0,
   baseRef: "main",
   worktreePath: null,
   branch: "refactor/auth",
@@ -136,7 +139,7 @@ test.describe("React #185 – kanban renders job cards without infinite loop", (
     });
 
     // Send one buffered heartbeat, then keep the disconnected state stable
-    // while the legitimate failed board read completes its bounded retries.
+    // so the cards can only come from the REST job list.
     let streams = 0;
     await page.route("**/api/events*", async (route) => {
       if (streams++ > 0) return route.abort();
@@ -151,45 +154,24 @@ test.describe("React #185 – kanban renders job cards without infinite loop", (
       });
     });
 
-    let board = makeProjectBoard(BOARD_PROJECT);
-    await setupProjectBoardMocks(page, BOARD_PROJECT, () => board);
-    await page.clock.install();
+    // The first job-list read fails: the alert appears over an empty board.
+    let jobs: Job[] | number = 503;
+    await setupProjectBoardMocks(page, BOARD_PROJECT, () => jobs);
     await page.goto(BOARD_PROJECT_URL);
-    await expect(page.getByLabel("Persisted Project totals")).toContainText("0 standalone jobs");
-    await expect(page.getByText("No work here yet.")).toHaveCount(4);
-    await expect(page.getByText("Something went wrong")).not.toBeVisible();
-
-    // The 30 s background refresh fails: the alert appears and the last
-    // persisted board stays on screen.
-    const boardUrl = "**/api/settings/projects/e2e-project-1/board";
-    await page.route(boardUrl, async (route) => {
-      await route.fulfill({ status: 503, json: { detail: "Fixture board temporarily unavailable" } });
-    });
-    await page.clock.fastForward(30_000);
-    const boardAlert = page.getByRole("alert").filter({ hasText: "Couldn't refresh the board" });
+    const boardAlert = page.getByRole("alert").filter({ hasText: "Couldn't load jobs" });
     await expect(boardAlert).toBeVisible({ timeout: 15_000 });
-    await expect(page.getByLabel("Persisted Project totals")).toContainText("0 standalone jobs");
+    await expect(page.getByRole("region", { name: "In Progress" }).getByText("No jobs running")).toBeVisible();
+    await expect(page.getByRole("region", { name: "Failed" }).getByText("All clear")).toBeVisible();
     await expect(page.getByText("Something went wrong")).not.toBeVisible();
-    await page.unroute(boardUrl);
-    board = makeProjectBoard(BOARD_PROJECT, { in_progress: [JOB_FIXTURE], failed: [COMPLETED_JOB_FIXTURE] });
-    await page.route(boardUrl, async (route) => { await route.fulfill({ json: board }); });
+
+    jobs = [JOB_FIXTURE, COMPLETED_JOB_FIXTURE];
     await boardAlert.getByRole("button", { name: "Retry" }).click();
+    await expect(boardAlert).toHaveCount(0);
 
-    // The running job appears in the kanban board card. Use .first() to guard
-    // against Playwright's strict-mode violation if the id also appears elsewhere.
-    await expect(page.getByText(JOB_FIXTURE.id).first()).toBeVisible({
-      timeout: 5_000,
-    });
-
-    // The failed job appears in the Failed kanban column.
-    await expect(page.getByText(COMPLETED_JOB_FIXTURE.id).first()).toBeVisible({
-      timeout: 5_000,
-    });
-    await expect(page.getByLabel("Persisted Project totals")).toContainText("2 standalone jobs");
-    await expect(page.getByRole("region", { name: "In Progress" }).getByRole("link", { name: "Open Job" }))
-      .toHaveAttribute("href", `/jobs/${JOB_FIXTURE.id}`);
-    await expect(page.getByRole("region", { name: "Failed" }).getByRole("link", { name: "Open Job" }))
-      .toHaveAttribute("href", `/jobs/${COMPLETED_JOB_FIXTURE.id}`);
+    await expect(page.getByRole("region", { name: "In Progress" }).getByRole("button", { name: `Job: ${JOB_FIXTURE.id}, Running` }))
+      .toBeVisible({ timeout: 5_000 });
+    await expect(page.getByRole("region", { name: "Failed" }).getByRole("button", { name: `Job: ${COMPLETED_JOB_FIXTURE.id}, Failed` }))
+      .toBeVisible({ timeout: 5_000 });
 
     // If React #185 fires the ErrorBoundary catches it and shows this heading.
     // Check AFTER the job cards have appeared so we catch late-firing crashes
@@ -217,9 +199,7 @@ test.describe("React #185 – kanban renders job cards without infinite loop", (
       if (msg.type() === "error") consoleErrors.push(msg.text());
     });
 
-    let board = makeProjectBoard(BOARD_PROJECT);
-    let reads = 0;
-    await setupProjectBoardMocks(page, BOARD_PROJECT, () => { reads++; return board; });
+    await setupProjectBoardMocks(page, BOARD_PROJECT, () => []);
     let releaseEvents!: () => void;
     const released = new Promise<void>((resolve) => { releaseEvents = resolve; });
     await page.route(`**/api/jobs/${JOB_FIXTURE.id}`, async (route) => {
@@ -230,7 +210,7 @@ test.describe("React #185 – kanban renders job cards without infinite loop", (
       { event: "snapshot", data: { jobs: [JOB_FIXTURE, COMPLETED_JOB_FIXTURE], pendingApprovals: [] } },
       { event: "job.state_changed", data: {
         id: "board-state-1", session_id: JOB_FIXTURE.id, kind: "job.state_changed",
-        timestamp: JOB_FIXTURE.updatedAt, payload: { state: "running" }, metadata: {},
+        timestamp: JOB_FIXTURE.updatedAt, payload: { state: "running", new_state: "running" }, metadata: {},
       } },
     ]);
     await page.route("**/api/events*", async (route) => {
@@ -239,23 +219,15 @@ test.describe("React #185 – kanban renders job cards without infinite loop", (
     });
 
     await page.goto(BOARD_PROJECT_URL);
-    await expect(page.getByLabel("Persisted Project totals")).toContainText("0 standalone jobs");
-    await expect(page.getByText("No work here yet.")).toHaveCount(4);
-    const readsBeforeEvents = reads;
-    board = makeProjectBoard(BOARD_PROJECT, { in_progress: [JOB_FIXTURE], failed: [COMPLETED_JOB_FIXTURE] });
+    await expect(page.getByRole("region", { name: "In Progress" }).getByText("No jobs running")).toBeVisible();
+    await expect(page.getByRole("region", { name: "Failed" }).getByText("All clear")).toBeVisible();
     releaseEvents();
 
-    // Buffered SSE invalidates the persisted board rather than deriving cards from the Job page.
-    await expect(page.getByText(JOB_FIXTURE.id).first()).toBeVisible({
-      timeout: 8_000,
-    });
-    await expect(page.getByText(COMPLETED_JOB_FIXTURE.id).first()).toBeVisible({
-      timeout: 8_000,
-    });
-    expect(reads).toBeGreaterThan(readsBeforeEvents);
-    await expect(page.getByLabel("Persisted Project totals")).toContainText("2 standalone jobs");
-    await expect(page.getByRole("region", { name: "In Progress" })).toContainText("Job: running");
-    await expect(page.getByRole("region", { name: "Failed" })).toContainText("Job: failed");
+    // The buffered snapshot fills the board without a REST reload.
+    await expect(page.getByRole("region", { name: "In Progress" }).getByRole("button", { name: `Job: ${JOB_FIXTURE.id}, Running` }))
+      .toBeVisible({ timeout: 8_000 });
+    await expect(page.getByRole("region", { name: "Failed" }).getByRole("button", { name: `Job: ${COMPLETED_JOB_FIXTURE.id}, Failed` }))
+      .toBeVisible({ timeout: 8_000 });
 
     // Check for ErrorBoundary AFTER the transition, so we catch late crashes.
     await expect(page.getByText("Something went wrong")).not.toBeVisible();

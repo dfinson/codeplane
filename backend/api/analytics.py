@@ -11,7 +11,8 @@ from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.models.api_schemas import (
+from backend.models.currency import optional_float, sum_known
+from backend.models.schemas.telemetry import (
     ActionPurposeCell,
     ActionPurposeMatrixResponse,
     ActivityPhaseCell,
@@ -59,7 +60,6 @@ from backend.models.api_schemas import (
     YieldCategoryRow,
     YieldResponse,
 )
-from backend.models.currency import optional_float, sum_known
 from backend.services.analytics.analytics_service import AnalyticsService
 from backend.services.analytics.model_pricing import ModelPricingService
 
@@ -314,7 +314,7 @@ async def turn_economics_for_job(
     svc: FromDishka[AnalyticsService],
 ) -> TurnEconomicsResponse:
     """Per-turn cost curve for a specific job, enriched with activity tags."""
-    from backend.models.api_schemas import TelemetryCostBucket
+    from backend.models.schemas.telemetry import TelemetryCostBucket
     from backend.persistence.telemetry_spans_repo import TelemetrySpansRepository
     from backend.services.analytics.telemetry_query_service import TelemetryQueryService
 

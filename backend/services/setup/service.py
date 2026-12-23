@@ -1,8 +1,7 @@
 """Setup, preflight, and doctor for CodePlane.
 
-Facade module that re-exports the public API from the split sub-modules
-(``setup_checks``, ``setup_wizard``) and provides preflight / doctor
-entry points plus their inline-fix helpers.
+Preflight and doctor entry points plus their inline-fix helpers. Checks live
+in ``checks`` and the interactive wizard in ``wizard``.
 """
 
 from __future__ import annotations
@@ -17,16 +16,9 @@ from rich.panel import Panel
 
 from backend import config as backend_config
 from backend.config import init_config, load_config, save_config
-
-# Re-export everything that external callers import from this module.
-from backend.services.setup.checks import (  # noqa: F401
-    DEPENDENCIES,
-    HOST_PLATFORM,
-    AgentAuthStatus,
-    AgentCLIStatus,
+from backend.services.setup.checks import (
     CheckResult,
     CheckStatus,
-    Dependency,
     _console,
     _render_check_line,
     check_agent_auth,
@@ -35,13 +27,9 @@ from backend.services.setup.checks import (  # noqa: F401
     render_summary,
     verify_requirements,
 )
-from backend.services.setup.wizard import (  # noqa: F401
-    execute_setup_wizard,
-)
 
 __all__ = [
     "diagnose_configuration",
-    "execute_setup_wizard",
     "validate_preflight",
 ]
 

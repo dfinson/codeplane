@@ -1,8 +1,7 @@
 """Pydantic request/response schemas — single source of truth for the API contract.
 
 Base model, enums, and telemetry schemas live in ``backend.models.schemas``
-sub-modules for navigability. Everything is re-exported here so existing
-``from backend.models.api_schemas import X`` imports continue to work.
+sub-modules; import them from their defining module.
 """
 
 from __future__ import annotations
@@ -14,61 +13,49 @@ from typing import TYPE_CHECKING, Any, Literal
 from pydantic import ConfigDict, Field, field_validator, model_validator
 
 from backend.models.domain import (  # noqa: TC001 — Pydantic resolves annotations at runtime
-    ApprovalResolution,
+    DecisionCategory,
+    DecisionKind,
+    DecisionResolution,
     GitMergeOutcome,
     JobMode,
     JobState,
     Preset,
+    PullRequestChecks,
+    PullRequestReview,
+    PullRequestState,
     Resolution,
+    present_failure_reason,
 )
-
-# Domain-grouped sub-modules — canonical definitions for base types and telemetry.
-# Re-exported here for backward compatibility.
-from backend.models.schemas.base import *  # noqa: E402,F401,F403
-from backend.models.schemas.external_gate import *  # noqa: E402,F401,F403
-from backend.models.schemas.integrations import *  # noqa: E402,F401,F403
-from backend.models.schemas.metrics import *  # noqa: E402,F401,F403
-from backend.models.schemas.recipes import *  # noqa: E402,F401,F403
-from backend.models.schemas.reviews import *  # noqa: E402,F401,F403
-from backend.models.schemas.telemetry import *  # noqa: E402,F401,F403
-from backend.models.schemas.tracker_operations import (
-    ReconcileTrackerOperationRequest as ReconcileTrackerOperationRequest,
+from backend.models.schemas.base import (
+    ArtifactType,
+    CamelModel,
+    DiffFileStatus,
+    DiffLineType,
+    ExecutionPhase,
+    HealthStatus,
+    LogLevel,
+    ResolutionAction,
+    WorkspaceEntryType,
 )
-from backend.models.schemas.tracker_operations import (
-    RetryTrackerOperationRequest as RetryTrackerOperationRequest,
-)
-from backend.models.schemas.tracker_operations import (
-    TrackerApprovalSnapshot as TrackerApprovalSnapshot,
-)
-from backend.models.schemas.tracker_operations import (
-    TrackerOperationListResponse as TrackerOperationListResponse,
-)
-from backend.models.schemas.tracker_operations import (
-    TrackerOperationResponse as TrackerOperationResponse,  # noqa: TC001 -- Pydantic resolves this at runtime.
-)
-from backend.models.schemas.tracker_operations import (
-    TrackerOperationState as TrackerOperationState,
-)
-from backend.models.schemas.tracker_operations import (
-    TrackerProviderReceipt as TrackerProviderReceipt,
-)
-from backend.models.schemas.tracker_operations import (
-    TrackerReconciliation as TrackerReconciliation,
-)
-from backend.models.schemas.tracker_operations import (
-    TrackerTargetKind as TrackerTargetKind,
+from backend.models.schemas.recipes import (  # noqa: TC001 - Pydantic resolves annotations at runtime.
+    RecipeRunResponse,
+    RecipeSelection,
 )
 from backend.models.session_event import EventMetadata  # noqa: TC001 - Pydantic resolves annotations at runtime.
 from backend.models.usage import UsageAmount  # noqa: TC001 - Pydantic resolves annotations at runtime.
+from backend.services.action_policy.classifier import present_proposed_action
 
 if TYPE_CHECKING:
-    from backend.models.domain import Job
+    from backend.models.domain import Decision, Job
 
 
 # --- Request Models ---
 
 
 class CreateJobRequest(CamelModel):
+    # Unknown keys fail loudly so a misspelled or retired field never silently changes what launches.
+    model_config = ConfigDict(extra="forbid")
+
     repo: str
     prompt: str
     project_id: str | None = None
@@ -90,7 +77,14 @@ class CreateJobRequest(CamelModel):
     enable_plan_tracking: bool | None = None
     session_token: str | None = Field(None, max_length=64)
     mode: JobMode | None = None
-    recipe: RecipeSelection | None = None
+    profile_id: str | None = Field(None, min_length=1, max_length=128)
+    workflow: RecipeSelection | None = None
+
+    @model_validator(mode="after")
+    def _profile_or_workflow(self) -> CreateJobRequest:
+        if self.profile_id is not None and self.workflow is not None:
+            raise ValueError("Choose an execution profile or a workflow, not both.")
+        return self
 
     @model_validator(mode="before")
     @classmethod
@@ -118,12 +112,12 @@ class ResumeJobRequest(CamelModel):
     instruction: str | None = Field(default=None, max_length=50_000)
     expected_run_id: str | None = Field(default=None, min_length=1, max_length=128)
     start_request_key: str | None = Field(default=None, min_length=1, max_length=128)
-    recipe: RecipeSelection | None = None
+    workflow: RecipeSelection | None = None
 
     @model_validator(mode="after")
     def _require_recipe_target(self) -> ResumeJobRequest:
-        if (self.start_request_key is not None or self.recipe is not None) and self.expected_run_id is None:
-            raise ValueError("Recipe continuation requires the expected run identity.")
+        if (self.start_request_key is not None or self.workflow is not None) and self.expected_run_id is None:
+            raise ValueError("Workflow continuation requires the expected run identity.")
         return self
 
 
@@ -144,8 +138,8 @@ class ContinueJobRequest(CamelModel):
         return self
 
 
-class ResolveApprovalRequest(CamelModel):
-    resolution: ApprovalResolution
+class ResolveDecisionRequest(CamelModel):
+    resolution: DecisionResolution
     notes: str | None = Field(None, max_length=10_000)
 
 
@@ -274,6 +268,17 @@ class CreateJobResponse(CamelModel):
     created_at: datetime
 
 
+class StartCoordinatorRequest(CamelModel):
+    prompt: str | None = Field(None, max_length=20_000)
+    profile_id: str = Field("foreman", min_length=1, max_length=100)
+
+
+class StartCoordinatorResponse(CamelModel):
+    job_id: str
+    # True when the project's running coordinator was returned instead of a new one.
+    existing: bool
+
+
 class JobResponse(CamelModel):
     id: str
     repo: str | None
@@ -311,7 +316,6 @@ class JobResponse(CamelModel):
     enable_stall_detection: bool | None = None
     enable_plan_tracking: bool | None = None
     parent_job_id: str | None = None
-    chat_id: str | None = None
     source: str = "managed"
     external_session_id: str | None = None
     sdk_session_id: str | None = None
@@ -321,10 +325,19 @@ class JobResponse(CamelModel):
     mode: JobMode = JobMode.standard
     total_cost_usd: float | None = None
     cost_usage: list[UsageAmount] | None = None
-    """Source-typed cost totals. The legacy total_cost_usd field alone proves no currency."""
+    """Source-typed cost totals. The bare total_cost_usd field alone proves no currency."""
     total_tokens: int | None = None
     input_tokens: int | None = None
     output_tokens: int | None = None
+    role: str = "worker"
+    agent: str | None = None
+    profile_id: str | None = None
+    profile_revision_id: str | None = None
+    pr_state: PullRequestState | None = None
+    pr_checks: PullRequestChecks | None = None
+    pr_review_decision: PullRequestReview | None = None
+    profile_name: str | None = None
+    open_decision_count: int = 0
 
     @field_validator("project_id", mode="before")
     @classmethod
@@ -362,7 +375,7 @@ class JobResponse(CamelModel):
             merge_status=job.merge_status,
             resolution=job.resolution,
             archived_at=job.archived_at,
-            failure_reason=job.failure_reason,
+            failure_reason=present_failure_reason(job.failure_reason),
             model=job.model,
             sdk=job.sdk,
             copilot_credential_id=job.copilot_credential_id,
@@ -376,7 +389,6 @@ class JobResponse(CamelModel):
             enable_stall_detection=job.enable_stall_detection,
             enable_plan_tracking=job.enable_plan_tracking,
             parent_job_id=job.parent_job_id,
-            chat_id=job.chat_id,
             sdk_session_id=job.sdk_session_id,
             session_count=job.session_count,
             source=job.source,
@@ -384,6 +396,13 @@ class JobResponse(CamelModel):
             integration_binding_id=job.integration_binding_id,
             observation_only=job.observation_only,
             mode=JobMode(job.mode) if isinstance(job.mode, str) else JobMode.standard,
+            role=job.role,
+            agent=job.agent,
+            profile_id=job.profile_id,
+            profile_revision_id=job.profile_revision_id,
+            pr_state=job.pr_state,
+            pr_checks=job.pr_checks,
+            pr_review_decision=job.pr_review_decision,
             **overrides,
         )
 
@@ -466,7 +485,6 @@ class JobGraphNode(CamelModel):
     title: str | None
     state: str
     parent_job_id: str | None
-    chat_id: str | None
     depth: int  # graph: distance from lineage root; cancel-preview: distance from the canceled job
     child_count: int
     total_cost_usd: float | None = None
@@ -503,21 +521,59 @@ class SessionResumedPayload(CamelModel):
     timestamp: datetime
 
 
-class ApprovalResponse(CamelModel):
+class DecisionResponse(CamelModel):
     id: str
     job_id: str
     description: str
     proposed_action: str | None
     requested_at: datetime
     resolved_at: datetime | None
-    resolution: ApprovalResolution | None
+    resolution: DecisionResolution | None
     # True when this approval was triggered by a hard-blocked operation (e.g.
     # git reset --hard) that cannot be auto-resolved by a trust grant.
     requires_explicit_approval: bool = False
     notes: str | None = None
+    kind: DecisionKind = DecisionKind.tool_approval
+    project_id: str = ""
+    category: DecisionCategory = DecisionCategory.authorization
+    question: str | None = None
+    why: str | None = None
+    recommendation: str | None = None
+    alternatives: list[str] = Field(default_factory=list)
+    binding: dict[str, Any] | None = None
+    requested_by: str = "runtime"
+    resolved_by: str | None = None
+    resolution_channel: str | None = None
+    applied_at: datetime | None = None
     # Set by resolve when an approved gated spawn fails after the decision is persisted.
     spawn_error: str | None = None
     spawned_job_id: str | None = None
+
+    @classmethod
+    def from_domain(cls, decision: Decision) -> DecisionResponse:
+        return cls(
+            id=decision.id,
+            job_id=decision.job_id,
+            description=decision.description,
+            proposed_action=present_proposed_action(decision.proposed_action),
+            requested_at=decision.requested_at,
+            resolved_at=decision.resolved_at,
+            resolution=decision.resolution,
+            requires_explicit_approval=decision.requires_explicit_approval,
+            notes=decision.notes,
+            kind=decision.kind,
+            project_id=decision.project_id,
+            category=decision.category,
+            question=decision.question,
+            why=decision.why,
+            recommendation=decision.recommendation,
+            alternatives=list(decision.alternatives),
+            binding=decision.binding,
+            requested_by=decision.requested_by,
+            resolved_by=decision.resolved_by,
+            resolution_channel=decision.resolution_channel,
+            applied_at=decision.applied_at,
+        )
 
 
 class ArtifactResponse(CamelModel):
@@ -562,12 +618,12 @@ class TimelineListResponse(CamelModel):
     items: list[ProgressHeadlinePayload]
 
 
-class ApprovalListResponse(CamelModel):
-    items: list[ApprovalResponse]
+class DecisionListResponse(CamelModel):
+    items: list[DecisionResponse]
 
 
 class JobPendingDecision(CamelModel):
-    approval: ApprovalResponse
+    approval: DecisionResponse
     recipe_run_id: str | None
     step_instance_id: str | None
     attempt_id: str | None
@@ -734,83 +790,11 @@ class TaskLinkInspectionResponse(CamelModel):
     can_start: bool
     disabled_reason: str | None
     pending_approval_ids: list[str]
-    requires_chain_approval: bool
     sdk: str
     model: str | None
     preset: Preset
     mode: JobMode
     recipe_revision_id: str | None
-
-
-ProjectBoardColumn = Literal["ready_blocked", "in_progress", "needs_decision", "failed"]
-
-
-class ProjectBoardTotals(CamelModel):
-    task_count: int
-    linked_job_count: int
-    standalone_job_count: int
-    pending_approval_count: int
-    review_job_count: int
-    delivery_attention_count: int
-    work_counts: dict[ProjectBoardColumn, int]
-
-
-class ProjectRecipeStep(CamelModel):
-    id: str
-    title: str
-    state: str
-    reason: str | None
-
-
-class ProjectRecipeSummary(CamelModel):
-    run_id: str
-    revision: int
-    name: str
-    state: str
-    reason: str | None
-    steps: list[ProjectRecipeStep]
-    remaining_step_count: int
-
-
-class ProjectTaskSummary(CamelModel):
-    id: str
-    repo_path: str
-    story_node_id: str | None
-    tracker_ticket_ref: str | None
-    state: str
-
-
-class ProjectBoardItem(CamelModel):
-    id: str
-    column: ProjectBoardColumn
-    job: JobResponse | None
-    tasks: list[ProjectTaskSummary]
-    task_count: int
-    pending_approval_count: int
-    delivery_attention_count: int
-    recipe: ProjectRecipeSummary | None
-    has_failure: bool
-
-
-class ProjectBoardPage(CamelModel):
-    items: list[ProjectBoardItem]
-    next_cursor: str | None
-
-
-class ProjectBoardResponse(CamelModel):
-    project: ProjectResponse
-    totals: ProjectBoardTotals
-    columns: dict[ProjectBoardColumn, ProjectBoardPage]
-
-
-class ProjectApprovalPage(CamelModel):
-    items: list[ApprovalResponse]
-    next_cursor: str | None
-
-
-class ProjectDeliveryPage(CamelModel):
-    items: list[TrackerOperationResponse]
-    next_cursor: str | None
 
 
 class RepoSummaryResponse(CamelModel):
@@ -984,8 +968,10 @@ class ApprovalRequestedPayload(CamelModel):
 class ApprovalResolvedPayload(CamelModel):
     job_id: str
     approval_id: str
-    resolution: ApprovalResolution
+    resolution: DecisionResolution
     timestamp: datetime
+    resolved_by: str | None = None
+    notes: str | None = None
 
 
 class DiffUpdatePayload(CamelModel):
@@ -1196,13 +1182,6 @@ class PeerMessageSentPayload(CamelModel):
     status: Literal["accepted", "unknown"]
 
 
-class ChatJobLaunchedPayload(CamelModel):
-    """``chat.job_launched``: published on the launched job's stream."""
-
-    chat_id: str
-    job_id: str
-
-
 class TaskLinkUpdatedPayload(CamelModel):
     """``task_link.updated``: broadcast (no job scope) on task-chain progress."""
 
@@ -1225,7 +1204,6 @@ class OrchestrationEventSchemas(CamelModel):
     agent_completed: AgentCompletedPayload | None = None
     agent_failed: AgentFailedPayload | None = None
     peer_message_sent: PeerMessageSentPayload | None = None
-    chat_job_launched: ChatJobLaunchedPayload | None = None
     task_link_updated: TaskLinkUpdatedPayload | None = None
 
 
@@ -1243,7 +1221,7 @@ class OrchestrationEventEntry(CamelModel):
 
 class SnapshotPayload(CamelModel):
     jobs: list[JobResponse]
-    pending_approvals: list[ApprovalResponse]
+    pending_approvals: list[DecisionResponse]
 
 
 class SecondarySessionEntryResponse(CamelModel):
@@ -1295,7 +1273,7 @@ class JobSnapshotResponse(CamelModel):
     logs: list[LogLinePayload]
     transcript: list[TranscriptPayload]
     diff: list[DiffFileModel]
-    approvals: list[ApprovalResponse]
+    approvals: list[DecisionResponse]
     timeline: list[ProgressHeadlinePayload]
     steps: list[PlanStepPayload] = []
     turn_summaries: list[TurnSummaryPayload] = []
@@ -1362,6 +1340,12 @@ class TerminalAskResponse(CamelModel):
 
 
 # --- Typed response models for previously untyped dict endpoints ---
+
+
+class UiSessionResponse(CamelModel):
+    """CSRF token paired with the human UI session cookie."""
+
+    csrf_token: str
 
 
 class TrustJobResponse(CamelModel):
@@ -1559,7 +1543,7 @@ class StoryBlock(CamelModel):
     level: int | None = None  # heading depth (2 = ##, 3 = ###)
     # Beat fields
     beat_kind: str | None = None  # decide | backtrack | insight | verify
-    # Reference fields (coerce int→str for legacy cached payloads)
+    # Reference fields (span ids are integer telemetry_spans keys, serialized as str)
     span_id: str | None = None
 
     @field_validator("span_id", mode="before")
@@ -1844,77 +1828,6 @@ class SidecarTemplateResponse(CamelModel):
 
 class SidecarTemplateListResponse(CamelModel):
     items: list[SidecarTemplateResponse]
-
-
-class CreateChatRequest(CamelModel):
-    """Create a new Chat. ``project_id`` is always user-overridable at creation."""
-
-    title: str = Field(min_length=1, max_length=200)
-    project_id: str | None = None
-
-
-class ChatResponse(CamelModel):
-    id: str
-    project_id: str | None
-    title: str
-    created_at: datetime
-    last_message_at: datetime
-    status: str
-    task_link_id: str | None = None
-
-
-class ChatListResponse(CamelModel):
-    items: list[ChatResponse]
-
-
-class AddChatMessageRequest(CamelModel):
-    """Append a message to a Chat's transcript."""
-
-    role: Literal["user"] = "user"
-    content: str = Field(min_length=1, max_length=50_000)
-
-
-class ChatMessageResponse(CamelModel):
-    id: str
-    chat_id: str
-    role: str
-    content: str
-    created_at: datetime
-
-
-class ChatTurnResponse(CamelModel):
-    """One user message plus its assistant completion or explicit failure."""
-
-    user_message: ChatMessageResponse
-    assistant_message: ChatMessageResponse | None = None
-    state: Literal["assistant", "error"]
-    error: str | None = None
-
-
-class LaunchJobFromChatRequest(CamelModel):
-    """Launch a Job from a Chat, seeded from its transcript (CAP-12/AD-12, Story 5.2)."""
-
-    repo: str = Field(min_length=1)
-    base_ref: str | None = None
-    branch: str | None = None
-    model: str | None = None
-    sdk: str | None = None
-
-
-class AttachChatToChainRequest(CamelModel):
-    """Attach a Chat to a Task Recipe chain via its entry TaskLink (Story 5.3)."""
-
-    task_link_id: str = Field(min_length=1)
-
-
-class ChatChainStatusResponse(CamelModel):
-    """Read-only narration snapshot of a Chat's attached chain (Story 5.3)."""
-
-    task_link_id: str
-    story_node_id: str | None
-    repo_path: str
-    job_id: str | None
-    job_state: str | None
 
 
 # ---------------------------------------------------------------------------

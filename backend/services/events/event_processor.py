@@ -274,10 +274,7 @@ class EventProcessor:
                 if self._attempt_scope is not None or self._trail_service is None:
                     event.payload["step_id"] = current.step_id
             # TrailService is the sole step_id authority (ps-* IDs)
-            if self._trail_service is not None:
-                plan_step_id = self._trail_service.get_active_plan_step_id(job_id)
-                if plan_step_id:
-                    event.payload["step_id"] = plan_step_id
+            self._stamp_plan_step(job_id, event)
 
         await self._event_bus.publish(event)
         if self._activity_projection is not None:
@@ -354,10 +351,7 @@ class EventProcessor:
                 event.payload["step_number"] = current.step_number
                 if self._attempt_scope is not None or self._trail_service is None:
                     event.payload["step_id"] = current.step_id
-            if self._trail_service is not None:
-                plan_step_id = self._trail_service.get_active_plan_step_id(job_id)
-                if plan_step_id:
-                    event.payload["step_id"] = plan_step_id
+            self._stamp_plan_step(job_id, event)
 
         await self._event_bus.publish(event)
         if self._activity_projection is not None:
@@ -374,6 +368,19 @@ class EventProcessor:
                 )
 
         return event
+
+    def _stamp_plan_step(self, job_id: str, event: SessionEvent) -> None:
+        """Attach the active plan step so activities group and label by plan step."""
+        if self._trail_service is None:
+            return
+        active = self._trail_service.get_active_plan_step(job_id)
+        if active is None:
+            return
+        plan_step_id, label = active
+        event.payload["step_id"] = plan_step_id
+        event.payload["plan_step_id"] = plan_step_id
+        if label:
+            event.payload["plan_label"] = label
 
     async def _reconstruct(self, event: SessionEvent) -> None:
         enriched = self._enricher.process(event) if self._enricher is not None else event

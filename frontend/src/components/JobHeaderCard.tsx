@@ -43,7 +43,7 @@ interface JobHeaderCardProps {
   onNavigateHome: () => void;
   onCostClick: () => void;
   actionProps: Omit<JobActionsProps, "layout">;
-  /** Where this job came from (project, repository, task, chat, parent job). */
+  /** Where this job came from (project, repository, task, parent job). */
   contextLinks?: ReactNode;
 }
 
@@ -257,12 +257,14 @@ export function JobHeaderCard({
       <div className={`hidden md:block shrink-0 mx-3 mt-1.5 rounded-lg border-t-[3px] ${accent} border border-border ring-1 ring-white/[0.04] bg-card shadow-md`}>
         {/* ── Row 1: identity bar ── */}
         <div className="flex items-center gap-3 px-4 pt-3 pb-1.5">
-          <button onClick={toggleDesktop} className="flex items-center gap-2 min-w-0 group">
-            {expanded
-              ? <ChevronDown size={16} className="text-muted-foreground shrink-0 group-hover:text-foreground transition-colors" />
-              : <ChevronRight size={16} className="text-muted-foreground shrink-0 group-hover:text-foreground transition-colors" />}
-            <h1 className="text-base lg:text-lg font-semibold text-foreground truncate">{job.title || job.id}</h1>
-          </button>
+          <Tooltip content={expanded ? "Hide job details" : "Show job details"}>
+            <button onClick={toggleDesktop} className="flex items-center gap-2 min-w-0 group" aria-expanded={expanded}>
+              {expanded
+                ? <ChevronDown size={16} className="text-muted-foreground shrink-0 group-hover:text-foreground transition-colors" />
+                : <ChevronRight size={16} className="text-muted-foreground shrink-0 group-hover:text-foreground transition-colors" />}
+              <h1 className="text-base lg:text-lg font-semibold text-foreground truncate" title={job.title || job.id}>{job.title || job.id}</h1>
+            </button>
+          </Tooltip>
 
           <span aria-live="polite"><StateBadge state={job.observationOnly ? "observing" : job.state} /></span>
           <SdkBadge sdk={job.sdk} />

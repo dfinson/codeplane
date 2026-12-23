@@ -623,7 +623,7 @@ class TestSSEManager:
     @pytest.mark.asyncio
     async def test_replay_snapshot_includes_pending_approvals(self) -> None:
         """Snapshot sent to a reconnecting client includes pending approvals."""
-        from backend.models.domain import Approval
+        from backend.models.domain import Decision
 
         mgr = SSEManager()
         conn = SSEConnection(job_id="job-1")
@@ -648,9 +648,9 @@ class TestSSEManager:
         job_repo = AsyncMock()
         job_repo.get.return_value = _make_job_domain("job-1")
 
-        approval_repo = AsyncMock()
-        approval_repo.list_pending.return_value = [
-            Approval(
+        decision_repo = AsyncMock()
+        decision_repo.list_pending.return_value = [
+            Decision(
                 id="apr-1",
                 job_id="job-1",
                 description="Delete file?",
@@ -664,7 +664,7 @@ class TestSSEManager:
             event_repo,
             job_repo,
             last_event_id=0,
-            approval_repo=approval_repo,
+            decision_repo=decision_repo,
         )
 
         frames = _frames(conn)
@@ -674,4 +674,4 @@ class TestSSEManager:
         assert snapshot_data["pendingApprovals"][0]["id"] == "apr-1"
         assert snapshot_data["pendingApprovals"][0]["description"] == "Delete file?"
         assert snapshot_data["pendingApprovals"][0]["proposedAction"] == "rm file.txt"
-        approval_repo.list_pending.assert_called_once_with(job_id="job-1")
+        decision_repo.list_pending.assert_called_once_with(job_id="job-1")

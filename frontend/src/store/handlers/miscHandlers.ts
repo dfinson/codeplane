@@ -16,7 +16,7 @@ const trackerCorrelations = [
   ["jobId", "jobRef"],
   ["taskLinkId", "taskLinkRef"],
   ["trackerLinkId", "trackerLinkRef"],
-  ["approvalId", "approvalRef"],
+  ["decisionId", "decisionRef"],
 ] as const;
 
 /** FK deletion can null a live correlation without advancing operation version. */
@@ -36,8 +36,8 @@ export function mergeTrackerOperations(
     if (previous) {
       for (const [liveKey, refKey] of trackerCorrelations) {
         const reference = previous[refKey];
-        // A null approvalId without an approvalRef is not a deletion: the
-        // canonical approval can still be provisioned by a newer version.
+        // A null decisionId without a decisionRef is not a deletion: the
+        // canonical decision can still be provisioned by a newer version.
         if (reference == null || reference !== operation[refKey]) continue;
         if ((previous[liveKey] === null || operation[liveKey] === null) && merged[liveKey] !== null) {
           merged = { ...merged, [liveKey]: null };
@@ -61,8 +61,19 @@ export function handleTrackerOperationUpdated(state: AppState, payload: Record<s
 export function handleSnapshot(_state: AppState, payload: Record<string, unknown>): Partial<AppState> | null {
   const jobs = (payload.jobs as JobSummary[]) ?? [];
   const rawApprovals =
-    (payload.pendingApprovals as ApprovalRequest[]) ?? [];
-  const jobMap = Object.fromEntries(jobs.map((j) => [j.id, enrichJob(j)]));
+    ((payload.pendingApprovals as ApprovalRequest[]) ?? []).filter((a) => _state.decisionMarks[a.id] !== "resolved");
+  // Snapshot jobs carry no decision counts; derive them from the pending rows,
+  // matching the REST list, so the board banner survives a reconnect.
+  const openDecisions = new Map<string, number>();
+  const decisionMarks = { ..._state.decisionMarks };
+  for (const a of rawApprovals) {
+    openDecisions.set(a.jobId, (openDecisions.get(a.jobId) ?? 0) + 1);
+    // Counted even when filtered from display below, so a replayed request is not counted twice.
+    decisionMarks[a.id] = "open";
+  }
+  const jobMap = Object.fromEntries(
+    jobs.map((j) => [j.id, { ...enrichJob(j), openDecisionCount: openDecisions.get(j.id) ?? 0 }]),
+  );
   // Drop approvals whose job is no longer in waiting_for_approval.
   // This covers the server-restart recovery path where the backend resets
   // the job to running without resolving its pending approval in the DB,
@@ -77,6 +88,7 @@ export function handleSnapshot(_state: AppState, payload: Record<string, unknown
   const mergedJobs = { ..._state.jobs, ...jobMap };
   return {
     jobs: mergedJobs,
+    decisionMarks,
     approvals: { ..._state.approvals, ...Object.fromEntries(approvals.map((a) => [a.id, a])) },
   };
 }
@@ -163,7 +175,7 @@ export function handleTelemetryUpdated(state: AppState, payload: Record<string, 
       ...state.jobs,
       [jobId]: {
         ...existingJob,
-        // A legacy aggregate update cannot re-certify the previously loaded typed totals.
+        // A bare totalCostUsd update carries no currency contract, so it cannot re-certify the previously loaded typed totals.
         ...(payload.totalCostUsd !== undefined ? {
           totalCostUsd: payload.totalCostUsd as number,
           ...(payload.totalCostUsd !== existingJob.totalCostUsd ? { costUsage: null } : {}),

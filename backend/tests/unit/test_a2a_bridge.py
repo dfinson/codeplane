@@ -11,7 +11,7 @@ import uvicorn
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
-from backend.models.domain import ApprovalResolution
+from backend.models.domain import DecisionResolution
 from backend.models.events import EventKind
 from backend.services.adapters.native_gates.binding import NativeGateDeniedError
 from backend.services.adapters.profile_bridges.a2a import (
@@ -187,7 +187,7 @@ async def test_real_runtime_a2a_submit_stream_get_state_input_cancel_and_history
 
     async def approve(event):
         if event.kind == EventKind.approval_requested:
-            await approvals.resolve(event.payload["approval_id"], ApprovalResolution.approved)
+            await approvals.resolve(event.payload["approval_id"], DecisionResolution.approved)
 
     host._event_bus.subscribe(approve)
 
@@ -238,7 +238,7 @@ async def test_a2a_identity_and_preflight_precede_actual_transport(composed_runt
 
     async def deny(event):
         if event.kind == EventKind.approval_requested:
-            await approvals.resolve(event.payload["approval_id"], ApprovalResolution.rejected)
+            await approvals.resolve(event.payload["approval_id"], DecisionResolution.rejected)
 
     host._event_bus.subscribe(deny)
     job = await create()
@@ -258,7 +258,7 @@ async def test_a2a_response_loss_is_not_retried_or_promoted_to_remote_admission(
 
     async def approve(event: SessionEvent):
         if event.kind == EventKind.approval_requested:
-            await approvals.resolve(event.payload["approval_id"], ApprovalResolution.approved)
+            await approvals.resolve(event.payload["approval_id"], DecisionResolution.approved)
 
     host._event_bus.subscribe(approve)
     job = await create()
@@ -286,7 +286,7 @@ async def test_a2a_known_uncertain_request_requires_get_reconciliation(composed_
 
     async def approve(event):
         if event.kind == EventKind.approval_requested:
-            await approvals.resolve(event.payload["approval_id"], ApprovalResolution.approved)
+            await approvals.resolve(event.payload["approval_id"], DecisionResolution.approved)
 
     host._event_bus.subscribe(approve)
     job = await create()
@@ -315,7 +315,7 @@ async def test_a2a_new_stream_reconciles_the_task_learned_before_response_loss(c
 
     async def approve(event):
         if event.kind == EventKind.approval_requested:
-            await approvals.resolve(event.payload["approval_id"], ApprovalResolution.approved)
+            await approvals.resolve(event.payload["approval_id"], DecisionResolution.approved)
 
     host._event_bus.subscribe(approve)
     job = await create()
@@ -349,7 +349,7 @@ async def test_a2a_message_only_stream_requires_a_complete_valid_result(composed
 
     async def approve(event):
         if event.kind == EventKind.approval_requested:
-            await approvals.resolve(event.payload["approval_id"], ApprovalResolution.approved)
+            await approvals.resolve(event.payload["approval_id"], DecisionResolution.approved)
 
     host._event_bus.subscribe(approve)
     job = await create()
@@ -390,7 +390,7 @@ async def test_a2a_get_cannot_clear_uncertainty_when_the_lost_submission_had_no_
 
     async def approve(event):
         if event.kind == EventKind.approval_requested:
-            await approvals.resolve(event.payload["approval_id"], ApprovalResolution.approved)
+            await approvals.resolve(event.payload["approval_id"], DecisionResolution.approved)
 
     host._event_bus.subscribe(approve)
     job = await create()
@@ -416,7 +416,7 @@ async def test_a2a_stream_cannot_attach_another_tasks_updates(composed_runtime, 
 
     async def approve(event):
         if event.kind == EventKind.approval_requested:
-            await approvals.resolve(event.payload["approval_id"], ApprovalResolution.approved)
+            await approvals.resolve(event.payload["approval_id"], DecisionResolution.approved)
 
     host._event_bus.subscribe(approve)
     job = await create()
@@ -449,7 +449,7 @@ async def test_a2a_small_stream_updates_persist_before_close_and_local_cancel_is
 
     async def approve(event):
         if event.kind == EventKind.approval_requested:
-            await approvals.resolve(event.payload["approval_id"], ApprovalResolution.approved)
+            await approvals.resolve(event.payload["approval_id"], DecisionResolution.approved)
 
     host._event_bus.subscribe(approve)
     job = await create()

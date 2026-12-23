@@ -8,9 +8,13 @@ interface SheetProps {
   title?: React.ReactNode;
   children: React.ReactNode;
   side?: "left" | "right";
+  /** Overrides the default narrow width (e.g. the job inspector). */
+  className?: string;
+  bodyClassName?: string;
+  headerActions?: React.ReactNode;
 }
 
-export function Sheet({ open, onClose, title, children, side = "right" }: SheetProps) {
+export function Sheet({ open, onClose, title, children, side = "right", className, bodyClassName, headerActions }: SheetProps) {
   return (
     <DialogPrimitive.Root open={open} onOpenChange={(o) => !o && onClose()}>
       <DialogPrimitive.Portal>
@@ -25,18 +29,22 @@ export function Sheet({ open, onClose, title, children, side = "right" }: SheetP
             side === "left"
               ? "left-0 border-r border-border data-[state=closed]:slide-out-to-left data-[state=open]:slide-in-from-left"
               : "right-0 border-l border-border data-[state=closed]:slide-out-to-right data-[state=open]:slide-in-from-right",
+            className,
           )}
         >
           <div className="flex items-center justify-between px-4 py-3 border-b border-border shrink-0">
             <DialogPrimitive.Title className="font-semibold text-sm text-foreground">
               {title}
             </DialogPrimitive.Title>
+            <div className="flex items-center gap-1">
+            {headerActions}
             <DialogPrimitive.Close className="rounded-md p-1 text-muted-foreground hover:text-foreground hover:bg-accent transition-colors focus:outline-none focus:ring-1 focus:ring-ring">
               <X size={16} />
               <span className="sr-only">Close</span>
             </DialogPrimitive.Close>
+            </div>
           </div>
-          <div className="flex-1 overflow-y-auto p-4">{children}</div>
+          <div className={cn("flex-1 overflow-y-auto p-4", bodyClassName)}>{children}</div>
         </DialogPrimitive.Content>
       </DialogPrimitive.Portal>
     </DialogPrimitive.Root>

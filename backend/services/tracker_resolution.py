@@ -7,8 +7,8 @@ from typing import TYPE_CHECKING
 
 import httpx
 
-from backend.persistence.approval_repo import ApprovalRepository
 from backend.persistence.credential_repo import CredentialRepository
+from backend.persistence.decision_repo import DecisionRepository
 from backend.persistence.job_repo import JobRepository
 from backend.persistence.project_repo import ProjectRepository
 from backend.persistence.task_link_repo import TaskLinkRepository
@@ -102,19 +102,19 @@ async def validate_operation_dependencies(
         ):
             raise TrackerResolutionError("The originating TaskLink route has changed", code="route_changed")
     if require_approval:
-        if not operation.approval_id or operation.approval_id != operation.approval_ref:
+        if not operation.decision_id or operation.decision_id != operation.decision_ref:
             raise TrackerResolutionError("The canonical tracker approval was deleted")
-        approval = await ApprovalRepository(session).get(operation.approval_id)
+        approval = await DecisionRepository(session).get(operation.decision_id)
         if approval is None:
             raise TrackerResolutionError("The canonical tracker approval was deleted")
         if (
             approval.job_id != operation.job_ref
             or approval.resolution != "approved"
             or not approval.requires_explicit_approval
-            or operation.approval_snapshot is None
-            or approval.proposed_action != operation.approval_snapshot.proposed_action
+            or operation.decision_snapshot is None
+            or approval.proposed_action != operation.decision_snapshot.proposed_action
             or approval.requested_at.replace(tzinfo=None)
-            != operation.approval_snapshot.requested_at.replace(tzinfo=None)
+            != operation.decision_snapshot.requested_at.replace(tzinfo=None)
         ):
             raise TrackerResolutionError(
                 "The canonical approval no longer authorizes this request",

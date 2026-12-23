@@ -149,7 +149,11 @@ def get_cached_access_token(profile: LaunchProfile) -> str:
     try:
         result = subprocess.run(
             [executable, "access", "token", "--app", origin],
-            capture_output=True, text=True, encoding="utf-8", timeout=30, check=False,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=30,
+            check=False,
         )
     except (OSError, subprocess.TimeoutExpired, UnicodeError):
         raise DevRestartError("access_token_retrieval_failed") from None
@@ -339,11 +343,15 @@ def run_parent(args: argparse.Namespace) -> int:
         paths, request_id, timeouts = prepare_restart_request(args)
         profile = LaunchProfile.from_dict(read_json_file(paths.pending).get("launchProfile"))
         handoff = None
-        if profile.effective_auth_mode == "access_only":
+        if profile.auth_mode == "access_only":
             handoff = {
-                "version": 1, "kind": "credential", "requestId": request_id,
-                "serverPid": profile.started_pid, "serverProcessTime": profile.started_process_time,
-                "origin": profile.tunnel_origin, "jwt": get_cached_access_token(profile),
+                "version": 1,
+                "kind": "credential",
+                "requestId": request_id,
+                "serverPid": profile.started_pid,
+                "serverProcessTime": profile.started_process_time,
+                "origin": profile.tunnel_origin,
+                "jwt": get_cached_access_token(profile),
             }
         log_path = get_restart_log_path()
         rotate_restart_log_if_needed(log_path)
@@ -356,8 +364,12 @@ def run_parent(args: argparse.Namespace) -> int:
             if handoff is not None:
                 try:
                     helper = spawn_detached_helper(
-                        Path(sys.executable), Path(__file__).resolve(), paths.pending, log_handle,
-                        handoff=handoff, adoption_seconds=timeouts.adoption_seconds,
+                        Path(sys.executable),
+                        Path(__file__).resolve(),
+                        paths.pending,
+                        log_handle,
+                        handoff=handoff,
+                        adoption_seconds=timeouts.adoption_seconds,
                     )
                 finally:
                     handoff.clear()
@@ -376,7 +388,8 @@ def run_parent(args: argparse.Namespace) -> int:
     print(f"  Helper spawned (PID {helper_pid}); waiting up to {timeouts.adoption_seconds:.0f}s for adoption…")
     try:
         adopted = (
-            helper.commit(paths) if isinstance(helper, HandoffProcess)
+            helper.commit(paths)
+            if isinstance(helper, HandoffProcess)
             else await_adoption(paths, request_id, timeouts.adoption_seconds)
         )
     except (OSError, RestartProtocolError):

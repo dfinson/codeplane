@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { useStore } from "../../store";
 import type { JobSummary } from "../../store";
 
@@ -32,7 +32,6 @@ vi.mock("../../api/client", () => ({
   fetchCurrentRecipeRun: vi.fn().mockResolvedValue({ run: null }),
   fetchJobPendingDecisions: vi.fn().mockResolvedValue({ items: [], nextCursor: null }),
   fetchReviewHistory: vi.fn().mockResolvedValue({ items: [], nextCursor: null, highWater: 0 }),
-  fetchChat: vi.fn(),
   ApiError: class ApiError extends Error {
     constructor(public status: number, public detail: string) {
       super(detail);
@@ -85,7 +84,6 @@ import { toast } from "sonner";
 import {
   ApiError,
   fetchArtifacts,
-  fetchChat,
   fetchJob,
   fetchJobDiff,
   fetchProject,
@@ -104,7 +102,7 @@ function makeJob(overrides: Partial<JobSummary> = {}): JobSummary {
     projectId: "project-1",
     title: "Fix bug",
     state: "review",
-    sessionCount: 1,
+    sessionCount: 1, role: "worker", openDecisionCount: 0,
     baseRef: "main",
     worktreePath: "/repos/test/.cpl-worktrees/job-1",
     branch: "fix/bug",
@@ -239,7 +237,7 @@ describe("JobDetailScreen", () => {
     );
     expect(screen.getByRole("link", { name: "test" })).toHaveAttribute(
       "href",
-      "/projects/id/project-1/repos/%2Frepos%2Ftest/jobs",
+      "/projects/id/project-1/history?repo=%2Frepos%2Ftest",
     );
     expect(await screen.findByRole("link", { name: "5-1-chat" })).toHaveAttribute(
       "href",
@@ -328,60 +326,6 @@ describe("JobDetailScreen", () => {
 
     await waitFor(() => expect(fetchJob).toHaveBeenCalledWith("parent-1"));
     expect(await screen.findByRole("link", { name: "Parent job: parent-1" })).toHaveAttribute("href", "/jobs/parent-1");
-  });
-
-  it("links a chat-launched job back to its project chat", async () => {
-    useStore.setState({ jobs: { "job-1": makeJob({ chatId: "chat-1" }) } });
-    vi.mocked(fetchJob).mockResolvedValue(makeJob({ chatId: "chat-1" }) as any);
-    vi.mocked(fetchChat).mockResolvedValue({ id: "chat-1", title: "Architecture", projectId: "project-1" } as any);
-
-    render(
-      <MemoryRouter initialEntries={["/jobs/job-1"]}>
-        <Routes>
-          <Route path="/jobs/:jobId" element={<JobDetailScreen />} />
-        </Routes>
-      </MemoryRouter>,
-    );
-
-    expect(await screen.findByRole("link", { name: "From chat: Architecture" })).toHaveAttribute(
-      "href",
-      "/projects/id/project-1/chats/chat-1",
-    );
-  });
-
-  it("keeps a generic chat link when the chat cannot be fetched", async () => {
-    useStore.setState({ jobs: { "job-1": makeJob({ chatId: "chat-1" }) } });
-    vi.mocked(fetchJob).mockResolvedValue(makeJob({ chatId: "chat-1" }) as any);
-    vi.mocked(fetchChat).mockRejectedValue(new Error("network down"));
-
-    render(
-      <MemoryRouter initialEntries={["/jobs/job-1"]}>
-        <Routes>
-          <Route path="/jobs/:jobId" element={<JobDetailScreen />} />
-        </Routes>
-      </MemoryRouter>,
-    );
-
-    await waitFor(() => expect(fetchChat).toHaveBeenCalledWith("chat-1"));
-    expect(await screen.findByRole("link", { name: "From chat: Chat (details unavailable)" })).toHaveAttribute("href", "/chats/chat-1");
-    expect(screen.queryByText(/chat-1/)).not.toBeInTheDocument();
-  });
-
-  it("shows a deleted source chat as plain text", async () => {
-    useStore.setState({ jobs: { "job-1": makeJob({ chatId: "chat-1" }) } });
-    vi.mocked(fetchJob).mockResolvedValue(makeJob({ chatId: "chat-1" }) as any);
-    vi.mocked(fetchChat).mockRejectedValue(new ApiError(404, "Chat not found"));
-
-    render(
-      <MemoryRouter initialEntries={["/jobs/job-1"]}>
-        <Routes>
-          <Route path="/jobs/:jobId" element={<JobDetailScreen />} />
-        </Routes>
-      </MemoryRouter>,
-    );
-
-    expect(await screen.findByText("From a deleted chat")).toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: /From chat/ })).not.toBeInTheDocument();
   });
 
   it("keeps the Artifacts tab visible and refetches after artifacts.updated", async () => {
@@ -734,5 +678,34 @@ describe("JobDetailScreen", () => {
       expect(rerunJob).not.toHaveBeenCalled();
       expect(useStore.getState().jobs["job-1"]?.state).toBe("running");
     });
+  });
+
+  it.each([
+    { embedded: true, start: "/projects/id/p/board", expected: "/projects/id/p/board" },
+    { embedded: false, start: "/projects/id/p/jobs/job-1", expected: "/jobs/job-1" },
+  ])("resume navigation when embedded=$embedded", async ({ start, expected }) => {
+    const failed = makeJob({ state: "failed", resolution: null, mergeStatus: "not_merged" });
+    useStore.setState({ jobs: { "job-1": failed } });
+    vi.mocked(fetchJob).mockResolvedValueOnce(failed as any);
+    vi.mocked(resumeJob).mockResolvedValueOnce({ ...failed, state: "running" } as any);
+    function Location() {
+      return <output data-testid="location">{useLocation().pathname}</output>;
+    }
+
+    render(
+      <MemoryRouter initialEntries={[start]}>
+        <Location />
+        <Routes>
+          <Route path="/projects/id/p/board" element={<JobDetailScreen embeddedJobId="job-1" />} />
+          <Route path="/projects/id/p/jobs/:jobId" element={<JobDetailScreen />} />
+          <Route path="/jobs/:jobId" element={null} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: "Resume" }));
+
+    await waitFor(() => expect(resumeJob).toHaveBeenCalledWith("job-1"));
+    await waitFor(() => expect(screen.getByTestId("location")).toHaveTextContent(expected));
   });
 });

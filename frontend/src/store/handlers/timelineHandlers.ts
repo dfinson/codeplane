@@ -2,7 +2,8 @@
  * Timeline and plan step SSE event handlers.
  */
 
-import type { PlanStep, ActivityTimelineStep } from "../types";
+import type { PlanStep, ActivityTimelineActivity, ActivityTimelineStep } from "../types";
+import { PLAN_STEP_STATUSES } from "../types";
 import type { SSEHandler, AppState } from "./types";
 
 // ---------------------------------------------------------------------------
@@ -67,9 +68,8 @@ export function handlePlanStepUpdated(state: AppState, payload: Record<string, u
   const planStepId = payload.planStepId as string;
   const label = payload.label as string;
   if (!jobId || !planStepId || !label) return null;
-  const validStatuses = ["done", "active", "pending", "skipped"] as const;
   const rawStatus = payload.status as string;
-  const status: PlanStep["status"] = (validStatuses as readonly string[]).includes(rawStatus)
+  const status: PlanStep["status"] = (PLAN_STEP_STATUSES as readonly string[]).includes(rawStatus)
     ? (rawStatus as PlanStep["status"])
     : "pending";
   const summary = payload.summary as string | undefined;
@@ -84,6 +84,7 @@ export function handlePlanStepUpdated(state: AppState, payload: Record<string, u
     planStepId,
     label,
     status,
+    order,
     summary,
     toolCount,
     filesWritten,
@@ -92,7 +93,6 @@ export function handlePlanStepUpdated(state: AppState, payload: Record<string, u
 
   let newPlan: PlanStep[];
   if (idx >= 0) {
-    // Update existing step in place
     newPlan = [...existing];
     newPlan[idx] = updated;
   } else if (order === 0 && existing.length > 0) {
@@ -102,6 +102,11 @@ export function handlePlanStepUpdated(state: AppState, payload: Record<string, u
   } else {
     newPlan = [...existing, updated];
   }
+  // Sections can be inserted mid-run, so keep the list in plan order.
+  newPlan = newPlan
+    .map((s, i) => ({ s, i }))
+    .sort((a, b) => (a.s.order ?? a.i) - (b.s.order ?? b.i) || a.i - b.i)
+    .map(({ s }) => s);
   return {
     plans: { ...state.plans, [jobId]: newPlan },
   };
@@ -147,69 +152,17 @@ export function handleTurnSummary(state: AppState, payload: Record<string, unkno
     // If old step not found, fall through to normal add logic
   }
 
-  // Dedup: skip if this turnId was already recorded.
-  // Exception: if the title changed, this is a merge update — patch in place.
-  const alreadyExists = freshTimeline.activities.some((a) =>
-    a.steps.some((s) => s.turnId === turnId),
-  );
-  if (alreadyExists) {
-    // Check if the title differs (merge update from backend)
-    const needsTitleUpdate = freshTimeline.activities.some((a) =>
-      a.steps.some((s) => s.turnId === turnId && s.title !== title),
-    );
-    if (!needsTitleUpdate) return null;
-
-    // Patch the existing step's title in place
-    const activities = freshTimeline.activities.map((a) => ({
-      ...a,
-      steps: a.steps.map((s) =>
-        s.turnId === turnId ? { ...s, title } : s,
-      ),
-    }));
-    return {
-      activityTimelines: {
-        ...state.activityTimelines,
-        [jobId]: { activities },
-      },
-    };
-  }
-
-  const activities = [...freshTimeline.activities];
-
-  const step: ActivityTimelineStep = { turnId, title, activityId, planItemId };
-
-  if (isNewActivity || activities.length === 0) {
-    // Mark previous activity as done
-    const prev = activities[activities.length - 1];
-    if (prev) {
-      activities[activities.length - 1] = { ...prev, status: "done" };
-    }
-    activities.push({
-      activityId,
-      // Native-only: an activity_label is set solely from an activity-kind
-      // turn_summary. A leading step (or any update without a native label)
-      // leaves the header blank rather than fabricating one from the step
-      // title — blank is acceptable until a native activity update arrives.
-      label: activityLabel || "",
-      status: activityStatus,
-      steps: [step],
-      planItemId,
-    });
-  } else {
-    // Add step to the last activity. A missing OR blank activity_label means
-    // "no opinion" — preserve the label already established by the parent
-    // activity update; never overwrite it or synthesize from the step title.
-    const last = activities[activities.length - 1];
-    if (last) {
-      activities[activities.length - 1] = {
-        ...last,
-        label: activityLabel || last.label,
-        status: activityStatus,
-        steps: [...last.steps, step],
-      };
-    }
-  }
-
+  const activities = applyTurnSummary(freshTimeline.activities, {
+    turnId,
+    title,
+    activityId,
+    activityLabel,
+    activityStatus,
+    isNewActivity,
+    planItemId,
+    version: payload.version as number | null | undefined,
+  });
+  if (activities === freshTimeline.activities) return null;
   return {
     activityTimelines: {
       ...state.activityTimelines,
@@ -218,6 +171,98 @@ export function handleTurnSummary(state: AppState, payload: Record<string, unkno
   };
 }
 
+export interface TurnSummaryInput {
+  turnId: string;
+  title: string;
+  activityId: string;
+  activityLabel?: string | null;
+  activityStatus?: "active" | "done" | null;
+  isNewActivity?: boolean | null;
+  planItemId?: string | null;
+  version?: number | null;
+}
+
+/**
+ * Fold one turn summary into the timeline. Live SSE and snapshot hydration
+ * share this so both produce the same table of contents.
+ *
+ * - A step belongs to the activity named by its activityId, wherever that
+ *   activity sits, so late updates never land on the wrong heading.
+ * - A step already shown keeps its position and takes the newer title.
+ * - "done" is final: an older live update for another step cannot reopen it.
+ * - The label from the highest summary version wins, so a refined label is
+ *   not replaced by a later step's live label.
+ */
+export function applyTurnSummary(
+  activities: ActivityTimelineActivity[],
+  input: TurnSummaryInput,
+): ActivityTimelineActivity[] {
+  const { turnId, title } = input;
+  if (!turnId) return activities;
+  const version = input.version ?? 0;
+  const label = input.activityLabel || "";
+  const status = input.activityStatus === "done" ? "done" : "active";
+  const planItemId = input.planItemId ?? null;
+
+  // A summary without an activity ID continues the latest activity, which may
+  // itself have an empty ID, so it is matched by position rather than by ID.
+  const continuesLatest = !input.activityId && activities.length > 0 && !input.isNewActivity;
+  const index = continuesLatest
+    ? activities.length - 1
+    : input.activityId
+      ? activities.findIndex((a) => a.activityId === input.activityId)
+      : -1;
+  const activityId = continuesLatest ? activities[index]!.activityId : input.activityId;
+
+  if (index >= 0) {
+    const current = activities[index]!;
+    const stepIndex = current.steps.findIndex((s) => s.turnId === turnId);
+    let steps = current.steps;
+    if (stepIndex >= 0) {
+      if (title && steps[stepIndex]!.title !== title) {
+        steps = steps.map((s, i) => (i === stepIndex ? { ...s, title } : s));
+      }
+    } else if (title) {
+      steps = [...steps, { turnId, title, activityId, planItemId }];
+    }
+    const takeLabel = Boolean(label) && version >= (current.labelVersion ?? 0);
+    const nextStatus = current.status === "done" ? "done" : status;
+    const next: ActivityTimelineActivity = {
+      ...current,
+      steps,
+      label: takeLabel ? label : current.label,
+      labelVersion: takeLabel ? version : current.labelVersion,
+      status: nextStatus,
+      planItemId: current.planItemId ?? planItemId,
+    };
+    if (
+      next.steps === current.steps &&
+      next.label === current.label &&
+      next.labelVersion === current.labelVersion &&
+      next.status === current.status &&
+      next.planItemId === current.planItemId
+    ) {
+      return activities;
+    }
+    return activities.map((a, i) => (i === index ? next : a));
+  }
+
+  if (!title && !label) return activities;
+  const closed = activities.map((a, i) =>
+    i === activities.length - 1 && a.status !== "done" ? { ...a, status: "done" as const } : a,
+  );
+  return [
+    ...closed,
+    {
+      activityId,
+      label,
+      labelVersion: version,
+      status,
+      steps: title ? [{ turnId, title, activityId, planItemId }] : [],
+      planItemId,
+    },
+  ];
+}
 export function handleStepEntriesReassigned(state: AppState, payload: Record<string, unknown>, getFresh: () => AppState): Partial<AppState> | null {
   // Classifier moved a turn to a different plan item — update planItemId
   const jobId = payload.jobId as string;

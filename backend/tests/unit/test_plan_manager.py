@@ -163,6 +163,115 @@ class TestInferPlan:
         assert job_state["j1"].plan_established is True
         assert job_state["j1"].plan_steps[0].label == "Step A"
 
+    @pytest.mark.asyncio
+    async def test_concurrent_triggers_infer_once(
+        self, manager: PlanManager, job_state: dict[str, TrailJobState]
+    ) -> None:
+        import asyncio
+
+        job_state["j1"] = _state(job_prompt="Task", recent_messages=["First msg"])
+        release = asyncio.Event()
+
+        async def complete(_prompt: str) -> str:
+            await release.wait()
+            return json.dumps({"items": ["Step A"]})
+
+        sidecar = AsyncMock()
+        sidecar.complete.side_effect = complete
+
+        first = asyncio.create_task(manager.infer_plan("j1", sidecar))
+        await asyncio.sleep(0)
+        await manager.infer_plan("j1", sidecar)
+        release.set()
+        await first
+
+        assert sidecar.complete.await_count == 1
+        assert [s.label for s in job_state["j1"].plan_steps] == ["Step A"]
+        assert job_state["j1"]._inferring_plan is False
+
+    @pytest.mark.asyncio
+    async def test_native_plan_published_during_inference_wins(
+        self, manager: PlanManager, job_state: dict[str, TrailJobState]
+    ) -> None:
+        import asyncio
+
+        job_state["j1"] = _state(job_prompt="Task", recent_messages=["First msg"])
+        release = asyncio.Event()
+
+        async def complete(_prompt: str) -> str:
+            await release.wait()
+            return json.dumps({"items": ["Guessed step"]})
+
+        sidecar = AsyncMock()
+        sidecar.complete.side_effect = complete
+
+        inference = asyncio.create_task(manager.infer_plan("j1", sidecar))
+        await asyncio.sleep(0)
+        await manager.feed_native_plan("j1", [{"id": "1", "title": "Agent step", "status": "in-progress"}])
+        release.set()
+        await inference
+
+        assert [s.label for s in job_state["j1"].plan_steps] == ["Agent step"]
+
+
+# ---------------------------------------------------------------------------
+# progress.headline publication
+# ---------------------------------------------------------------------------
+
+
+class TestCardHeadline:
+    @staticmethod
+    def _record(event_bus: EventBus) -> list[SessionEvent]:
+        headlines: list[SessionEvent] = []
+
+        async def _handler(e: SessionEvent) -> None:
+            if e.kind == EventKind.progress_headline:
+                headlines.append(e)
+
+        event_bus.subscribe(_handler)
+        return headlines
+
+    @pytest.mark.asyncio
+    async def test_inferred_plan_never_names_the_work(
+        self, manager: PlanManager, job_state: dict[str, TrailJobState], event_bus: EventBus
+    ) -> None:
+        steps = [PlanStep(plan_step_id="ps-1", label="Explore ledger-web", status="active", order=0)]
+        job_state["j1"] = _state(plan_steps=steps, active_idx=0, plan_established=True)
+        headlines = self._record(event_bus)
+        sidecar = AsyncMock()
+        sidecar.complete.return_value = json.dumps({"assign_to": 1, "summary": "Read files", "status": "active"})
+
+        await manager.classify_and_update_plan(
+            "j1",
+            sidecar,
+            steps,
+            agent_msg="Looking around",
+            tool_count=1,
+            files_written=[],
+            duration_ms=10,
+            start_sha=None,
+            end_sha=None,
+        )
+
+        assert headlines == []
+
+    @pytest.mark.asyncio
+    async def test_native_plan_names_the_active_step(
+        self, manager: PlanManager, job_state: dict[str, TrailJobState], event_bus: EventBus
+    ) -> None:
+        job_state["j1"] = _state()
+        headlines = self._record(event_bus)
+
+        await manager.feed_native_plan(
+            "j1",
+            [
+                {"id": "1", "title": "Read the ledger", "status": "completed"},
+                {"id": "2", "title": "Format balances", "status": "in-progress"},
+            ],
+        )
+
+        assert [e.payload["headline"] for e in headlines] == ["Format balances"]
+
 
 # ---------------------------------------------------------------------------
 # classify_and_update_plan
@@ -292,6 +401,184 @@ class TestClassifyAndUpdatePlan:
         assert len(events) == 1
         assert events[0].payload["old_step_id"] == "ps-1"
         assert events[0].payload["new_step_id"] == "ps-2"
+
+
+class TestPlanEdits:
+    @staticmethod
+    async def _beat(manager: PlanManager, steps: list[PlanStep], response: dict[str, object], turn_id: str) -> None:
+        sidecar = AsyncMock()
+        sidecar.complete.return_value = json.dumps(response)
+        await manager.classify_and_update_plan(
+            "j1",
+            sidecar,
+            steps,
+            agent_msg="msg",
+            tool_count=1,
+            files_written=[],
+            duration_ms=10,
+            start_sha=None,
+            end_sha=None,
+            turn_id=turn_id,
+        )
+
+    @staticmethod
+    def _collect(event_bus: EventBus, kind: EventKind) -> list[SessionEvent]:
+        events: list[SessionEvent] = []
+
+        async def _handler(e: SessionEvent) -> None:
+            if e.kind == kind:
+                events.append(e)
+
+        event_bus.subscribe(_handler)
+        return events
+
+    @pytest.mark.asyncio
+    async def test_merge_moves_turns_and_drops_source(
+        self, manager: PlanManager, job_state: dict[str, TrailJobState], event_bus: EventBus
+    ) -> None:
+        steps = [
+            PlanStep(plan_step_id="ps-1", label="Read code", status="active", order=0, turn_ids=["t0"]),
+            PlanStep(plan_step_id="ps-2", label="Read tests", status="pending", order=1),
+        ]
+        job_state["j1"] = _state(plan_steps=steps, active_idx=0, beats_since_plan_edit=5)
+        reassigned = self._collect(event_bus, EventKind.step_entries_reassigned)
+
+        await self._beat(
+            manager,
+            steps,
+            {"assign_to": 1, "summary": "s", "status": "active", "edit": {"op": "merge", "index": 1, "into": 2}},
+            "t1",
+        )
+
+        assert steps[0].status == "skipped"
+        assert steps[0].turn_ids == []
+        assert steps[1].status == "active"
+        assert steps[1].turn_ids == ["t0", "t1"]
+        moves = {(e.payload["turn_id"], e.payload["old_step_id"], e.payload["new_step_id"]) for e in reassigned}
+        assert moves == {("t0", "ps-1", "ps-2"), ("t1", "ps-1", "ps-2")}
+        assert job_state["j1"].beats_since_plan_edit == 0
+
+    @pytest.mark.asyncio
+    async def test_insert_adds_section_with_stable_ids(
+        self, manager: PlanManager, job_state: dict[str, TrailJobState]
+    ) -> None:
+        steps = [
+            PlanStep(plan_step_id="ps-1", label="Fix bug", status="active", order=0),
+            PlanStep(plan_step_id="ps-2", label="Write docs", status="pending", order=1),
+        ]
+        job_state["j1"] = _state(plan_steps=steps, active_idx=0, beats_since_plan_edit=5)
+
+        await self._beat(
+            manager,
+            steps,
+            {
+                "assign_to": 1,
+                "summary": "s",
+                "status": "done",
+                "edit": {"op": "insert", "label": "Add regression test"},
+            },
+            "t1",
+        )
+
+        assert [s.plan_step_id for s in steps][0::2] == ["ps-1", "ps-2"]
+        assert steps[1].label == "Add regression test"
+        assert steps[1].turn_ids == ["t1"]
+        assert steps[0].status == "done"
+        assert [s.order for s in steps] == [0, 1, 2]
+
+    @pytest.mark.asyncio
+    async def test_edits_are_damped(self, manager: PlanManager, job_state: dict[str, TrailJobState]) -> None:
+        steps = [PlanStep(plan_step_id="ps-1", label="A", status="active", order=0)]
+        job_state["j1"] = _state(plan_steps=steps, active_idx=0)
+        insert = {"assign_to": 1, "summary": "s", "status": "active", "edit": {"op": "insert", "label": "B"}}
+
+        await self._beat(manager, steps, insert, "t1")
+        await self._beat(manager, steps, insert, "t2")
+        assert len(steps) == 1
+        await self._beat(manager, steps, insert, "t3")
+        assert len(steps) == 2
+
+    @pytest.mark.asyncio
+    async def test_native_plan_ignores_edits_and_renames(
+        self, manager: PlanManager, job_state: dict[str, TrailJobState]
+    ) -> None:
+        steps = [
+            PlanStep(plan_step_id="ps-1", label="Agent step", status="active", order=0),
+            PlanStep(plan_step_id="ps-2", label="Agent step 2", status="pending", order=1),
+        ]
+        job_state["j1"] = _state(plan_steps=steps, active_idx=0, native_plan_active=True, beats_since_plan_edit=5)
+
+        await self._beat(
+            manager,
+            steps,
+            {
+                "assign_to": 1,
+                "summary": "s",
+                "status": "active",
+                "updated_label": "Renamed",
+                "edit": {"op": "drop", "index": 2},
+            },
+            "t1",
+        )
+
+        assert [s.label for s in steps] == ["Agent step", "Agent step 2"]
+        assert steps[1].status == "pending"
+
+    @pytest.mark.asyncio
+    async def test_drop_refuses_sections_with_work(
+        self, manager: PlanManager, job_state: dict[str, TrailJobState]
+    ) -> None:
+        steps = [
+            PlanStep(plan_step_id="ps-1", label="A", status="active", order=0),
+            PlanStep(plan_step_id="ps-2", label="B", status="pending", order=1, turn_ids=["t0"]),
+        ]
+        job_state["j1"] = _state(plan_steps=steps, active_idx=0, beats_since_plan_edit=5)
+
+        await self._beat(
+            manager,
+            steps,
+            {"assign_to": 1, "summary": "s", "status": "active", "edit": {"op": "drop", "index": 2}},
+            "t1",
+        )
+
+        assert steps[1].status == "pending"
+
+
+class TestFinalize:
+    @pytest.mark.asyncio
+    async def test_unstarted_sections_are_skipped_once_turns_were_classified(
+        self, manager: PlanManager, job_state: dict[str, TrailJobState]
+    ) -> None:
+        steps = [
+            PlanStep(plan_step_id="ps-1", label="A", status="active", order=0),
+            PlanStep(plan_step_id="ps-2", label="B", status="pending", order=1),
+        ]
+        job_state["j1"] = _state(plan_steps=steps, active_idx=0, plan_classified=True)
+
+        await manager.finalize("j1", succeeded=True)
+
+        assert [s.status for s in steps] == ["done", "skipped"]
+
+    @pytest.mark.asyncio
+    async def test_unclassified_plan_completes_on_success_and_stays_visible_on_failure(
+        self, manager: PlanManager, job_state: dict[str, TrailJobState]
+    ) -> None:
+        done = [
+            PlanStep(plan_step_id="ps-1", label="A", status="active", order=0),
+            PlanStep(plan_step_id="ps-2", label="B", status="pending", order=1),
+        ]
+        failed = [
+            PlanStep(plan_step_id="ps-3", label="A", status="active", order=0),
+            PlanStep(plan_step_id="ps-4", label="B", status="pending", order=1),
+        ]
+        job_state["j1"] = _state(plan_steps=done, active_idx=0)
+        job_state["j2"] = _state(plan_steps=failed, active_idx=0)
+
+        await manager.finalize("j1", succeeded=True)
+        await manager.finalize("j2", succeeded=False)
+
+        assert [s.status for s in done] == ["done", "done"]
+        assert [s.status for s in failed] == ["failed", "pending"]
 
 
 # ---------------------------------------------------------------------------

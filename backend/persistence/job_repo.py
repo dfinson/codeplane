@@ -23,6 +23,9 @@ from backend.models.domain import (
     JobNotFoundError,
     JobState,
     Preset,
+    PullRequestChecks,
+    PullRequestReview,
+    PullRequestState,
     Resolution,
     StateConflictError,
 )
@@ -61,11 +64,11 @@ class IngestCheckpointState:
 class JobRepository(BaseRepository):
     """Database access for job records."""
 
-    async def declare_initial_legacy_admission(self, job_id: str) -> ExecutionAdmission:
+    async def declare_initial_admission(self, job_id: str) -> ExecutionAdmission:
         """Join the caller's new-Job transaction without owning its commit."""
         import uuid
 
-        from backend.models.execution_contracts import ExecutionAdmission, LegacyStartIntent
+        from backend.models.execution_contracts import ExecutionAdmission, StartIntent
         from backend.persistence.execution_admission_repo import ExecutionAdmissionRepository
 
         job = await self.get(job_id)
@@ -75,7 +78,7 @@ class JobRepository(BaseRepository):
             id=str(uuid.uuid4()),
             job_id=job_id,
             origin="creation",
-            start_intent=LegacyStartIntent(
+            start_intent=StartIntent(
                 instruction=job.prompt,
                 dispatch_prompt=job.prompt,
                 target_session_number=job.session_count,
@@ -83,7 +86,7 @@ class JobRepository(BaseRepository):
             if job.state in {JobState.preparing, JobState.queued}
             else None,
         )
-        return await ExecutionAdmissionRepository(self._session).declare_legacy(admission, expected_current=None)
+        return await ExecutionAdmissionRepository(self._session).declare(admission, expected_current=None)
 
     async def _update_row(self, job_id: str, **updates: Any) -> None:
         """Fetch a job row by ID and apply field updates with optimistic locking.
@@ -96,6 +99,15 @@ class JobRepository(BaseRepository):
         row = result.scalar_one_or_none()
         if row is None:
             raise JobNotFoundError(f"Job {job_id!r} not found — cannot update a deleted or non-existent row")
+        if "pr_url" in updates and updates["pr_url"] != row.pr_url:
+            # Observations belong to the previous PR; a MERGED state would also stop polling the new one.
+            updates = {
+                "pr_state": None,
+                "pr_checks": None,
+                "pr_review_decision": None,
+                "pr_checked_at": None,
+                **updates,
+            }
         for field, value in updates.items():
             setattr(row, field, value)
         row.version = (row.version if row.version is not None else 0) + 1
@@ -190,7 +202,6 @@ class JobRepository(BaseRepository):
             enable_plan_tracking=row.enable_plan_tracking,
             version=row.version or 1,
             parent_job_id=row.parent_job_id,
-            chat_id=row.chat_id,
             source=row.source or "managed",
             external_session_id=row.external_session_id,
             integration_binding_id=row.integration_binding_id,
@@ -201,6 +212,14 @@ class JobRepository(BaseRepository):
             artifact_collection_error=row.artifact_collection_error,
             artifact_collection_session_count=row.artifact_collection_session_count or 0,
             artifact_collection_updated_at=row.artifact_collection_updated_at,
+            role=row.role or "worker",
+            agent=row.agent,
+            profile_id=row.profile_id,
+            profile_revision_id=row.profile_revision_id,
+            pr_state=PullRequestState(row.pr_state) if row.pr_state else None,
+            pr_checks=PullRequestChecks(row.pr_checks) if row.pr_checks else None,
+            pr_review_decision=PullRequestReview(row.pr_review_decision) if row.pr_review_decision else None,
+            pr_checked_at=row.pr_checked_at,
         )
 
     async def create(self, job: Job) -> Job:
@@ -223,7 +242,7 @@ class JobRepository(BaseRepository):
             title=job.title,
             description=job.description,
             worktree_name=job.worktree_name,
-            permission_mode=job.preset.value,  # legacy column — just store the preset name
+            permission_mode=job.preset.value,  # column stores the preset name
             preset=job.preset,
             session_count=job.session_count,
             sdk_session_id=job.sdk_session_id,
@@ -241,7 +260,6 @@ class JobRepository(BaseRepository):
             enable_stall_detection=job.enable_stall_detection,
             enable_plan_tracking=job.enable_plan_tracking,
             parent_job_id=job.parent_job_id,
-            chat_id=job.chat_id,
             source=job.source,
             external_session_id=job.external_session_id,
             integration_binding_id=job.integration_binding_id,
@@ -252,6 +270,10 @@ class JobRepository(BaseRepository):
             artifact_collection_error=job.artifact_collection_error,
             artifact_collection_session_count=job.artifact_collection_session_count,
             artifact_collection_updated_at=job.artifact_collection_updated_at,
+            role=job.role,
+            agent=job.agent,
+            profile_id=job.profile_id,
+            profile_revision_id=job.profile_revision_id,
         )
         self._session.add(row)
         await self._session.flush()
@@ -346,22 +368,42 @@ class JobRepository(BaseRepository):
             return None
         return self._to_domain(row)
 
+    async def get_active_coordinator(self, project_id: str) -> Job | None:
+        """The project's non-terminal coordinator, which ``ux_jobs_active_coordinator`` keeps unique."""
+        result = await self._session.execute(
+            select(JobRow).where(
+                JobRow.project_id == project_id,
+                JobRow.role == "coordinator",
+                JobRow.state.not_in(["completed", "failed", "canceled"]),
+            )
+        )
+        row = result.scalar_one_or_none()
+        return self._to_domain(row) if row is not None else None
+
     async def list(  # noqa: A003
         self,
         state: str | None = None,
         limit: int = 50,
         cursor: str | None = None,
         include_archived: bool | None = None,
+        project_id: str | None = None,
+        repo: str | None = None,
     ) -> builtins.list[Job]:
         """List jobs, optionally filtered by state, with cursor-based pagination.
 
         Args:
             include_archived: None = all jobs, False = exclude archived, True = only archived.
+            project_id: only jobs owned by this project.
+            repo: only jobs targeting this repository path.
         """
         stmt = select(JobRow).order_by(JobRow.created_at.desc(), JobRow.id.desc())
         if state is not None:
             states = [s.strip() for s in state.split(",")]
             stmt = stmt.where(JobRow.state.in_(states))
+        if project_id is not None:
+            stmt = stmt.where(JobRow.project_id == project_id)
+        if repo is not None:
+            stmt = stmt.where(JobRow.repo == repo)
         if include_archived is False:
             stmt = stmt.where(JobRow.archived_at.is_(None))
         elif include_archived is True:
@@ -524,12 +566,6 @@ class JobRepository(BaseRepository):
         result = await self._session.execute(stmt)
         return [self._to_domain(row) for row in result.scalars().all()]
 
-    async def list_by_chat(self, chat_id: str) -> builtins.list[Job]:
-        """List jobs launched from a chat, newest first."""
-        stmt = select(JobRow).where(JobRow.chat_id == chat_id).order_by(JobRow.created_at.desc(), JobRow.id.desc())
-        result = await self._session.execute(stmt)
-        return [self._to_domain(row) for row in result.scalars().all()]
-
     async def update_state(
         self,
         job_id: str,
@@ -638,7 +674,9 @@ class JobRepository(BaseRepository):
         """Update the worktree path and branch after workspace setup."""
         await self._update_row(job_id, worktree_path=worktree_path, branch=branch)
 
-    async def finish_workspace_setup(self, job_id: str, worktree_path: str, branch: str, updated_at: datetime) -> bool:
+    async def finish_workspace_setup(
+        self, job_id: str, worktree_path: str, branch: str | None, updated_at: datetime
+    ) -> bool:
         from sqlalchemy import update
 
         result = await self._session.execute(

@@ -39,9 +39,8 @@ import {
   transcribeAudio,
   fetchModels,
   fetchSDKs,
-  launchJobFromChat,
-  attachChatToChain,
-  detachChatFromChain,
+  fetchInbox,
+  startProjectCoordinator,
   detachTrackerLink,
   fetchTrackerOperations,
   fetchTrackerOperation,
@@ -93,9 +92,11 @@ beforeEach(() => {
   // Re-stub fetch for each test
   globalThis.fetch = mockFetch;
   mockFetch.mockReset();
+  document.cookie = "cpl_csrf=test-csrf; path=/";
 });
 
 afterEach(() => {
+  document.cookie = "cpl_csrf=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/";
   vi.restoreAllMocks();
   // Restore real fetch so Vitest worker communication is not broken
   globalThis.fetch = originalFetch;
@@ -398,28 +399,67 @@ describe("unregisterRepo", () => {
     expect(getFirstFetchInit().method).toBe("DELETE");
   });
 
-  describe("Project Chat actions", () => {
-    it("launches a Job from a Chat", async () => {
-      mockFetch.mockResolvedValueOnce(jsonResponse({ jobId: "job-1" }));
-      await launchJobFromChat("chat/1", { repo: "/repos/a" });
-
-      expect(getFirstFetchUrl()).toBe("/api/chats/chat%2F1/launch-job");
-      expect(getFirstFetchInit().method).toBe("POST");
-      expect(JSON.parse(getFirstFetchInit().body as string)).toEqual({ repo: "/repos/a" });
+  describe("project control plane", () => {
+    it("scopes the inbox to a project", async () => {
+      mockFetch.mockResolvedValueOnce(jsonResponse({ items: [] }));
+      await fetchInbox("proj/1");
+      expect(getFirstFetchUrl()).toBe("/api/inbox?projectId=proj%2F1");
     });
 
-    it("attaches and detaches a Chat chain", async () => {
+    it("requests the global inbox without a project", async () => {
+      mockFetch.mockResolvedValueOnce(jsonResponse({ items: [] }));
+      await fetchInbox();
+      expect(getFirstFetchUrl()).toBe("/api/inbox");
+    });
+
+    it("starts a project coordinator", async () => {
+      mockFetch.mockResolvedValueOnce(jsonResponse({ jobId: "job-1", existing: false }));
+      await expect(startProjectCoordinator("proj/1")).resolves.toEqual({ jobId: "job-1", existing: false });
+      expect(getFirstFetchUrl()).toBe("/api/settings/projects/proj%2F1/coordinator");
+      expect(getFirstFetchInit().method).toBe("POST");
+    });
+
+    it("sends the UI session CSRF token on mutating requests", async () => {
+      mockFetch.mockResolvedValueOnce(jsonResponse({ jobId: "job-1", existing: true }));
+      await startProjectCoordinator("p");
+      expect((getFirstFetchInit().headers as Record<string, string>)["X-CSRF-Token"]).toBe("test-csrf");
+    });
+
+    it("issues the UI session before a mutating request when the cookie is absent", async () => {
+      document.cookie = "cpl_csrf=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/";
       mockFetch
-        .mockResolvedValueOnce(jsonResponse({ id: "chat-1", attachedTaskLinkId: "task/1" }))
-        .mockResolvedValueOnce(jsonResponse({ id: "chat-1", attachedTaskLinkId: null }));
+        .mockResolvedValueOnce(jsonResponse({ csrfToken: "issued" }))
+        .mockResolvedValueOnce(jsonResponse({ jobId: "job-1", existing: false }));
+      await startProjectCoordinator("p");
+      expect(mockFetch.mock.calls[0]![0]).toBe("/api/auth/csrf");
+      expect((mockFetch.mock.calls[1]![1] as RequestInit).headers).toMatchObject({ "X-CSRF-Token": "issued" });
+    });
 
-      await attachChatToChain("chat-1", "task/1");
-      expect(getFirstFetchUrl()).toBe("/api/chats/chat-1/attach-chain");
-      expect(JSON.parse(getFirstFetchInit().body as string)).toEqual({ taskLinkId: "task/1" });
+    it("reissues a stale UI session once and retries the mutation", async () => {
+      mockFetch
+        .mockResolvedValueOnce(jsonResponse({ detail: "Trusting a session requires a human UI session" }, 403))
+        .mockResolvedValueOnce(jsonResponse({ csrfToken: "fresh" }))
+        .mockResolvedValueOnce(jsonResponse({ resolved: 1 }));
+      await expect(trustJob("j-1")).resolves.toEqual({ resolved: 1 });
+      expect(mockFetch.mock.calls[1]![0]).toBe("/api/auth/csrf");
+      expect((mockFetch.mock.calls[2]![1] as RequestInit).headers).toMatchObject({ "X-CSRF-Token": "fresh" });
+    });
 
-      await detachChatFromChain("chat-1");
-      expect(String(mockFetch.mock.calls[1]?.[0])).toBe("/api/chats/chat-1/detach-chain");
-      expect(mockFetch.mock.calls[1]?.[1]).toEqual(expect.objectContaining({ method: "POST" }));
+    it("does not retry a mutation refused for another reason", async () => {
+      mockFetch.mockResolvedValueOnce(jsonResponse({ detail: "Forbidden" }, 403));
+      await expect(trustJob("j-1")).rejects.toMatchObject({ status: 403 });
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+    });
+
+    it("exchanges the launch token from the URL once and strips it from the address bar", async () => {
+      window.history.replaceState(null, "", "/jobs/j-1?ui_token=launch%2Fsecret&tab=diff#top");
+      vi.resetModules();
+      mockFetch.mockResolvedValue(jsonResponse({ csrfToken: "started" }));
+      await import("../client");
+
+      expect(window.location.pathname + window.location.search + window.location.hash).toBe("/jobs/j-1?tab=diff#top");
+      expect(mockFetch.mock.calls[0]![0]).toBe("/api/auth/csrf?ui_token=launch%2Fsecret");
+      window.history.replaceState(null, "", "/");
     });
   });
 
@@ -460,7 +500,7 @@ describe("trustJob", () => {
     mockFetch.mockResolvedValueOnce(jsonResponse({ resolved: 3 }));
     const result = await trustJob("j-1");
     expect(result.resolved).toBe(3);
-    expect(getFirstFetchUrl()).toBe("/api/jobs/j-1/approvals/trust");
+    expect(getFirstFetchUrl()).toBe("/api/jobs/j-1/decisions/trust");
   });
 });
 

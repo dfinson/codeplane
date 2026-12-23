@@ -245,7 +245,7 @@ async def test_real_native_gate_progress_with_one_default_executor_worker(synchr
             await asyncio.wait({task}, timeout=0.1)
             assert not task.done() and not finished.is_set()
             assert host._native_executions.for_job(job.id)
-            assert job.id in host._legacy_runner_slots
+            assert job.id in host._runner_slots
             assert not any(event.kind == "execution.native.released" for event in await events_for(host, job.id))
             release.set()
             with pytest.raises(asyncio.CancelledError):

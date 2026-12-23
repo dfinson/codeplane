@@ -6,20 +6,18 @@
  */
 
 import { create } from "zustand";
-
-// ---------------------------------------------------------------------------
-// Types — re-exported from ./types for backward compatibility.
-// ---------------------------------------------------------------------------
-
-import { fetchSDKs, fetchModels, fetchTrackerOperations, createTerminalSession as apiCreateTerminalSession, deleteTerminalSession as apiDeleteTerminalSession } from "../api/client";
+import { fetchJob, fetchSDKs, fetchModels, fetchTrackerOperations, createTerminalSession as apiCreateTerminalSession, deleteTerminalSession as apiDeleteTerminalSession } from "../api/client";
 import { sseHandlers, enrichJob, mergeTrackerOperations } from "./sseHandlers";
 export { enrichJob } from "./sseHandlers";
 import { deepSnakeToCamel, deriveJobStateFrame } from "./sseNormalize";
 import { isOrchestrationKind, mergeOrchestrationEntries } from "./handlers/orchestrationHandlers";
+import { applyTurnSummary } from "./handlers/timelineHandlers";
 import { pathBasename } from "../lib/paths";
+import { queryClient } from "../lib/queryClient";
+import { INBOX_QUERY_KEY } from "../lib/queryKeys";
 import { mergeTranscriptEntries, removePairedToolStarts } from "../lib/transcriptIdentity";
 
-// Re-export all types so existing `import { ... } from "../store"` still works
+// Public store API: state types and selectors are consumed via `../store`.
 export type {
   ConnectionStatus,
   JobSummary,
@@ -66,28 +64,26 @@ export {
   selectJobTimeline,
   selectJobPlan,
   selectActivityTimeline,
-  selectHoveredPlanItemId,
   selectSecondarySessions,
   selectContextHandoffs,
   selectOrchestrationEvents,
   selectGraphVersion,
-  selectChatJobVersion,
   selectTaskLinkVersion,
 } from "./selectors";
 
 import type {
   AppState,
+  JobSummary,
   PlanStep,
   TimelineEntry,
   ActivityTimelineState,
-  ActivityTimelineStep,
-  ActivityTimelineActivity,
   TerminalSession,
   SecondarySession,
   SecondarySessionEntry,
   ContextHandoff,
   OrchestrationEntry,
 } from "./types";
+import { PLAN_STEP_STATUSES } from "./types";
 
 function pickDefaultModelId(models: Array<{ value: string; isDefault: boolean }>): string | null {
   const flagged = models.find((m) => m.isDefault);
@@ -172,7 +168,8 @@ function planStepsFromSnapshot(steps: HydratedJobSnapshot["steps"]): PlanStep[] 
     .map((p) => ({
       planStepId: p.planStepId,
       label: p.label,
-      status: (["done", "active", "pending", "skipped"].includes(p.status) ? p.status as PlanStep["status"] : "pending"),
+      status: ((PLAN_STEP_STATUSES as readonly string[]).includes(p.status) ? p.status as PlanStep["status"] : "pending"),
+      order: p.order,
       summary: p.summary,
       toolCount: p.toolCount,
       filesWritten: p.filesWritten,
@@ -207,6 +204,39 @@ function secondarySessionsFromSnapshot(
 /** Frequent job-record updates that never change lifecycle fields. */
 const NON_ORDERING_JOB_EVENTS = new Set(["progress.headline"]);
 
+// Inbox rows are open decisions, failed jobs, PRs needing attention and
+// tracker deliveries needing a human (backend/persistence/inbox_repo.py).
+const INBOX_EVENT = /^(permission\.|tracker\.|job\.(state_changed|failed|archived|resolved|pr_status_changed|title_updated))/;
+const INBOX_REFRESH_DELAY_MS = 500;
+let _inboxRefreshTimer: ReturnType<typeof setTimeout> | null = null;
+
+/** Coalesce bursts of inbox-affecting events into one refetch. */
+function scheduleInboxRefresh(): void {
+  if (_inboxRefreshTimer !== null) return;
+  _inboxRefreshTimer = setTimeout(() => {
+    _inboxRefreshTimer = null;
+    void queryClient.invalidateQueries({ queryKey: INBOX_QUERY_KEY });
+  }, INBOX_REFRESH_DELAY_MS);
+}
+
+// Decision events shift openDecisionCount by a delta for immediate feedback,
+// but a REST read that already counted the decision can land just before the
+// event. Re-reading the job afterwards makes the server count authoritative.
+const DECISION_COUNT_REFRESH_DELAY_MS = 500;
+const _decisionCountRefreshTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+function scheduleDecisionCountRefresh(jobId: string): void {
+  if (_decisionCountRefreshTimers.has(jobId)) return;
+  _decisionCountRefreshTimers.set(jobId, setTimeout(() => {
+    _decisionCountRefreshTimers.delete(jobId);
+    if (!useStore.getState().jobs[jobId]) return;
+    const readSeq = beginJobRead();
+    fetchJob(jobId)
+      .then((job) => useStore.getState().upsertJobs([job as JobSummary], readSeq))
+      .catch(() => { /* best-effort: the delta count stands until the next read */ });
+  }, DECISION_COUNT_REFRESH_DELAY_MS));
+}
+
 let _jobOrderClock = 0;
 const _jobAppliedSeq = new Map<string, number>();
 
@@ -219,6 +249,8 @@ export function beginJobRead(): number {
 export function resetJobReadOrder(): void {
   _jobOrderClock = 0;
   _jobAppliedSeq.clear();
+  for (const timer of _decisionCountRefreshTimers.values()) clearTimeout(timer);
+  _decisionCountRefreshTimers.clear();
 }
 
 function markJobEventApplied(jobId: string): void {
@@ -327,66 +359,29 @@ function _rebuildActivityTimeline(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   summaries: Array<Record<string, any>>,
 ): ActivityTimelineState {
-  const activities: ActivityTimelineActivity[] = [];
-  const seenTurnIds = new Set<string>();
-  // Track which old turnIds have been replaced by merges so we can skip them
+  // A merge points later summaries at a new turn; the replaced turn is not shown.
   const replacedTurnIds = new Set<string>();
   for (const s of summaries) {
     const replaces = s.replacesTurnId as string | null;
     if (replaces) replacedTurnIds.add(replaces);
   }
+  let activities: ActivityTimelineState["activities"] = [];
   for (const s of summaries) {
-    const turnId = s.turnId ?? "";
-    if (seenTurnIds.has(turnId)) continue;
-    // Skip entries whose turnId was replaced by a later merge
+    const turnId = (s.turnId as string | undefined) ?? "";
     if (replacedTurnIds.has(turnId)) continue;
-    seenTurnIds.add(turnId);
-    const planItemId = (s.planItemId as string | null) ?? null;
-    const step: ActivityTimelineStep = {
+    activities = applyTurnSummary(activities, {
       turnId,
-      title: s.title ?? "",
-      activityId: s.activityId ?? "",
-      planItemId,
-    };
-    const isNew = s.isNewActivity as boolean;
-    // When a turn references an activityId we already built, append to that
-    // activity rather than creating a duplicate (handles resumed plan steps).
-    const existingById = activities.find((a) => a.activityId === (s.activityId ?? ""));
-    if (existingById && !isNew) {
-      existingById.steps.push(step);
-      // Missing OR blank activity_label = "no opinion": keep the established
-      // label; never synthesize from the step title.
-      existingById.label = (s.activityLabel as string | undefined) || existingById.label;
-      existingById.status = (s.activityStatus as "active" | "done") ?? existingById.status;
-    } else if (existingById && isNew) {
-      // isNewActivity was set but this activityId already exists — resume it
-      existingById.steps.push(step);
-      existingById.status = (s.activityStatus as "active" | "done") ?? existingById.status;
-    } else if (isNew || activities.length === 0) {
-      const prev = activities[activities.length - 1];
-      if (prev) prev.status = "done";
-      activities.push({
-        activityId: s.activityId ?? "",
-        // Native-only: leave the header blank when no native activity_label is
-        // present (e.g. a leading step) instead of fabricating from the title.
-        label: (s.activityLabel as string | undefined) || "",
-        status: (s.activityStatus as "active" | "done") ?? "active",
-        steps: [step],
-        planItemId,
-      });
-    } else {
-      const last = activities[activities.length - 1];
-      if (last) {
-        last.steps.push(step);
-        // Missing OR blank activity_label = "no opinion": preserve the label.
-        last.label = (s.activityLabel as string | undefined) || last.label;
-        last.status = (s.activityStatus as "active" | "done") ?? last.status;
-      }
-    }
+      title: (s.title as string | undefined) ?? "",
+      activityId: (s.activityId as string | undefined) ?? "",
+      activityLabel: s.activityLabel as string | undefined,
+      activityStatus: s.activityStatus as "active" | "done" | undefined,
+      isNewActivity: s.isNewActivity as boolean | undefined,
+      planItemId: (s.planItemId as string | null | undefined) ?? null,
+      version: s.version as number | null | undefined,
+    });
   }
   return { activities };
 }
-
 // ---------------------------------------------------------------------------
 // Store creation
 // ---------------------------------------------------------------------------
@@ -405,10 +400,6 @@ export const useStore = create<AppState>((set, get) => ({
   reviewPreparations: {},
   reviewHistoryPages: {},
   recipeAttemptControls: {},
-  projectBoards: {},
-  projectBoardPages: {},
-  projectApprovalPages: {},
-  projectDeliveryPages: {},
   projectBoardVersion: 0,
   taskLinkInspections: {},
   recipeCurrentRuns: {},
@@ -422,6 +413,7 @@ export const useStore = create<AppState>((set, get) => ({
   trackerOperationLoads: {},
   jobs: {},
   approvals: {},
+  decisionMarks: {},
   batchApprovals: {},
   logs: {},
   transcript: {},
@@ -439,11 +431,9 @@ export const useStore = create<AppState>((set, get) => ({
   contextHandoffs: {},
   orchestrationEvents: {},
   graphVersions: {},
-  chatJobVersions: {},
   taskLinkVersions: {},
   connectionStatus: "reconnecting",
   reconnectAttempt: 0,
-  hoveredPlanItemId: null,
   policySettingsVersion: 0,
   jobHeartbeats: {},
 
@@ -641,7 +631,7 @@ export const useStore = create<AppState>((set, get) => ({
         // Approvals the store has never seen are still added while the live
         // job waits for one, so an unrelated event cannot hide a pending request.
         const unseenApprovals = currentJob.state === "waiting_for_approval"
-          ? (snapshot.approvals ?? []).filter((a) => !s.approvals[a.id])
+          ? (snapshot.approvals ?? []).filter((a) => !s.approvals[a.id] && s.decisionMarks[a.id] !== "resolved")
           : [];
         return {
           ...(unseenApprovals.length > 0 && {
@@ -664,9 +654,9 @@ export const useStore = create<AppState>((set, get) => ({
       }
       markJobReadApplied(jobId, readSeq);
 
-      // Snapshot approvals win over the store's entries for this job.
+      // Snapshot approvals win over the store's entries for this job, except ones resolved locally.
       const incomingJobApprovals = Object.fromEntries(
-        (snapshot.approvals ?? []).map((a) => [a.id, a]),
+        (snapshot.approvals ?? []).filter((a) => s.decisionMarks[a.id] !== "resolved").map((a) => [a.id, a]),
       );
       // Drop any in-flight streaming state for this job
       const dropJobKeys = <T,>(entries: Record<string, T>) => Object.fromEntries(
@@ -703,6 +693,10 @@ export const useStore = create<AppState>((set, get) => ({
     }
     if (/^(job|recipe|permission|tracker|task_link)\./.test(eventType)) {
       set((state) => ({ projectBoardVersion: state.projectBoardVersion + 1 }));
+    }
+    if (INBOX_EVENT.test(eventType)) scheduleInboxRefresh();
+    if ((eventType === "permission.requested" || eventType === "permission.resolved") && typeof payload.jobId === "string") {
+      scheduleDecisionCountRefresh(payload.jobId);
     }
 
     // `snapshot` is a passthrough camelCase frame (not a traceforge event) and
@@ -820,7 +814,6 @@ export const useStore = create<AppState>((set, get) => ({
     }
   },
 
-  setHoveredPlanItemId: (id) => set({ hoveredPlanItemId: id }),
 
   setStory: (jobId, story) => set((state) => ({
     stories: { ...state.stories, [jobId]: story },

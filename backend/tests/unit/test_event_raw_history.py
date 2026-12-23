@@ -10,7 +10,7 @@ from backend.models.events import new_event
 from backend.persistence.event_repo import EventRepository
 from backend.persistence.job_repo import JobRepository
 from backend.services.events.sse_manager import SSEConnection, SSEManager
-from backend.tests.unit.test_approval_service import session_factory as session_factory
+from backend.tests.unit.test_decision_service import session_factory as session_factory
 
 
 @pytest.mark.parametrize("raw", [{}, {"zero": 0, "present": False, "nested": {"missing": None, "text": "\u03bb"}}])

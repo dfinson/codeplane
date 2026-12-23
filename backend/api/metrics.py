@@ -12,7 +12,7 @@ from dishka.integrations.fastapi import DishkaRoute, FromDishka
 from fastapi import APIRouter, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from backend.models.api_schemas import (
+from backend.models.schemas.metrics import (
     ConversationListResponse,
     CustomMetricResponse,
     CustomMetricsListResponse,

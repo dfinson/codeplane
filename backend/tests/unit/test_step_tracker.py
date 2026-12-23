@@ -305,3 +305,34 @@ class TestToolResultStorage:
         buf = tracker._transcript_buffers["job-1"]
         tc = [e for e in buf if e["kind"] == EventKind.tool_call_completed][0]
         assert "result" not in tc
+
+
+def _plan_event(sid: str, order: int, ts: float, status: str = "pending") -> SessionEvent:
+    return new_event(
+        session_id="job-1",
+        timestamp=datetime.fromtimestamp(ts, UTC),
+        kind=EventKind.plan_step_updated,
+        payload={"plan_step_id": sid, "label": f"step {sid}", "status": status, "order": order},
+    )
+
+
+def test_hydrate_plan_steps_keeps_only_latest_of_back_to_back_plans() -> None:
+    from backend.services.steps.tracker import hydrate_plan_steps
+
+    events = [_plan_event(f"a{i}", i, 1000.0, "active" if i == 0 else "pending") for i in range(3)]
+    events += [_plan_event(f"b{i}", i, 1001.0, "active" if i == 0 else "pending") for i in range(3)]
+
+    steps = hydrate_plan_steps(events, "job-1")
+
+    assert [s["plan_step_id"] for s in steps] == ["b0", "b1", "b2"]
+
+
+def test_hydrate_plan_steps_keeps_steps_added_after_latest_plan() -> None:
+    from backend.services.steps.tracker import hydrate_plan_steps
+
+    events = [_plan_event(f"a{i}", i, 1000.0) for i in range(3)]
+    events.append(_plan_event("added", 3, 1100.0))
+
+    steps = hydrate_plan_steps(events, "job-1")
+
+    assert [s["plan_step_id"] for s in steps] == ["a0", "a1", "a2", "added"]

@@ -13,7 +13,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from backend.models.api_schemas import TelemetryCostBucket
+from backend.models.schemas.telemetry import TelemetryCostBucket
 from backend.services.analytics.telemetry_query_service import (
     TelemetryQueryService,
     _refine_tool_category,

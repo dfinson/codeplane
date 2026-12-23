@@ -12,8 +12,8 @@ from typing import TYPE_CHECKING, Any
 import structlog
 
 from backend.config import get_codeplane_dir
-from backend.models.api_schemas import ArtifactType, ExecutionPhase
 from backend.models.domain import Artifact
+from backend.models.schemas.base import ArtifactType, ExecutionPhase
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -37,26 +37,12 @@ def get_artifacts_base() -> Path:
 
 
 def resolve_artifact_path(artifact: Artifact, *, job_id: str | None = None) -> Path:
-    """Validate a persisted path for reading, including bounded historical storage.
-
-    The active root retains its existing read policy. A historical default-root
-    file additionally has to belong to the record's job and artifact ID.
-    """
+    """Validate that a persisted artifact path lies under the active artifact root."""
     if job_id is not None and artifact.job_id != job_id:
         raise ValueError("Artifact belongs to another job")
     disk_path = Path(artifact.disk_path).resolve()
     if disk_path.is_relative_to(get_artifacts_base().resolve()):
         return disk_path
-    legacy_home = (Path.home() / ".codeplane").resolve()
-    legacy_base = (legacy_home / "artifacts").resolve()
-    if legacy_base.is_relative_to(legacy_home) and disk_path.is_relative_to(legacy_base):
-        relative = disk_path.relative_to(legacy_base)
-        if (
-            len(relative.parts) == 2
-            and relative.parts[0] == artifact.job_id
-            and relative.name.startswith(f"{artifact.id}-")
-        ):
-            return disk_path
     raise ValueError("Artifact path outside allowed directory")
 
 
@@ -145,25 +131,13 @@ class ArtifactService:
             raise
 
     async def _update_content(self, artifact: Artifact, job_id: str, content: str | bytes) -> Artifact:
-        source = resolve_artifact_path(artifact, job_id=job_id)
-        base = get_artifacts_base().resolve()
-        # An explicit legacy upsert writes the requested content under today's
-        # root; it never overwrites, deletes, or copies the historical original.
-        destination = (
-            source
-            if source.is_relative_to(base)
-            else _new_artifact_path(job_id, artifact.id, source.name[len(artifact.id) + 1 :])
-        )
+        destination = resolve_artifact_path(artifact, job_id=job_id)
         if isinstance(content, bytes):
             destination.write_bytes(content)
         else:
             destination.write_text(content, encoding="utf-8")
         size = destination.stat().st_size
-        if destination != source:
-            await self._repo.update_size_bytes(artifact.id, size, disk_path=str(destination))
-            artifact.disk_path = str(destination)
-        else:
-            await self._repo.update_size_bytes(artifact.id, size)
+        await self._repo.update_size_bytes(artifact.id, size)
         artifact.size_bytes = size
         return artifact
 
@@ -410,8 +384,6 @@ class ArtifactService:
 
         On first call the file is created; on subsequent calls the new
         session entry is appended and the file is overwritten in-place.
-        Any legacy ``session_snapshot`` artifacts for this job are
-        retroactively merged into the unified log.
         """
         import re as _re
 
@@ -466,54 +438,18 @@ class ArtifactService:
             )
             return existing_log
 
-        # --- First time: retroactively merge any old session_snapshot artifacts ---
-        all_artifacts = await self._repo.list_for_job(job_id)
-        old_snapshots = sorted(
-            [a for a in all_artifacts if a.type == ArtifactType.session_snapshot],
-            key=lambda a: a.created_at,
-        )
-
-        sessions: list[dict[str, Any]] = []
-        original_task = session_data.get("original_task", "")
-        merged_files: set[str] = set()
-
-        for snap in old_snapshots:
-            source = resolve_artifact_path(snap, job_id=job_id)
-            try:
-                snap_data = json.loads(source.read_text(encoding="utf-8"))
-                snap_num = snap_data.get("session_number", 0)
-                sessions.append(
-                    {
-                        "session_number": snap_num,
-                        "transcript_turns": snap_data.get("transcript_turns", []),
-                        "changed_files": snap_data.get("changed_files", []),
-                    }
-                )
-                merged_files.update(snap_data.get("changed_files", []))
-                if not original_task:
-                    original_task = snap_data.get("original_task", "")
-            except (json.JSONDecodeError, OSError):
-                log.warning("session_snapshot_migration_failed", artifact_id=snap.id, job_id=job_id)
-
-        # Add the current session (avoid duplicates)
-        existing_nums = {s.get("session_number") for s in sessions}
-        if session_number not in existing_nums:
-            sessions.append(
+        changed_files = session_data.get("changed_files", [])
+        log_contents = {
+            "job_id": job_id,
+            "original_task": session_data.get("original_task", ""),
+            "sessions": [
                 {
                     "session_number": session_number,
                     "transcript_turns": session_data.get("transcript_turns", []),
-                    "changed_files": session_data.get("changed_files", []),
+                    "changed_files": changed_files,
                 }
-            )
-            merged_files.update(session_data.get("changed_files", []))
-
-        sessions.sort(key=lambda s: s.get("session_number", 0))
-
-        log_contents = {
-            "job_id": job_id,
-            "original_task": original_task,
-            "sessions": sessions,
-            "all_changed_files": sorted(merged_files),
+            ],
+            "all_changed_files": sorted(set(changed_files)),
         }
 
         # --- Smart naming from slug ---
@@ -539,34 +475,13 @@ class ArtifactService:
             created_at=datetime.now(UTC),
         )
         created = await self._repo.create(artifact)
-
-        migrated = len(old_snapshots)
-        log.info(
-            "session_log_created",
-            job_id=job_id,
-            session=session_number,
-            total_sessions=len(sessions),
-            migrated_snapshots=migrated,
-        )
+        log.info("session_log_created", job_id=job_id, session=session_number)
         return created
 
-    async def _get_first_artifact_by_type(
-        self,
-        job_id: str,
-        art_type: ArtifactType,
-        *,
-        name_suffix: str = "",
-    ) -> Artifact | None:
-        """Return the first (oldest) artifact of *art_type* for a job, or None.
-
-        When *name_suffix* is provided, only artifacts whose name ends with
-        that string are considered (used to disambiguate ``document`` entries
-        that map to different file kinds, e.g. ``agent.log``).
-        """
+    async def _get_first_artifact_by_type(self, job_id: str, art_type: ArtifactType) -> Artifact | None:
+        """Return the first (oldest) artifact of *art_type* for a job, or None."""
         all_artifacts = await self._repo.list_for_job(job_id)
         matches = [a for a in all_artifacts if a.type == art_type]
-        if name_suffix:
-            matches = [a for a in matches if a.name.endswith(name_suffix)]
         return matches[0] if matches else None
 
     async def _get_session_log_artifact(self, job_id: str) -> Artifact | None:
@@ -607,7 +522,7 @@ class ArtifactService:
         name = f"{tag}-agent.log"
 
         # Sort by canonical TraceForge sequence (or timestamp as fallback).
-        # Events without session_number (legacy) are treated as session 1.
+        # Events without a session_number belong to the first session.
         sorted_events = sorted(
             log_events,
             key=lambda e: (e.get("session_number") or 1, e.get("sequence") or 0, e.get("timestamp") or ""),
@@ -633,12 +548,9 @@ class ArtifactService:
 
         content = f"# CodePlane agent log — job {job_id}\n" + "".join(lines)
 
-        # Upsert: reuse existing log artifact if one exists so we don't accumulate
-        # one file per session completion.  Check both the new agent_log type and the
-        # legacy document type (for jobs created before the type was introduced).
+        # Upsert: reuse the existing log artifact so we don't accumulate one file
+        # per session completion.
         existing = await self._get_first_artifact_by_type(job_id, ArtifactType.agent_log)
-        if existing is None:
-            existing = await self._get_first_artifact_by_type(job_id, ArtifactType.document, name_suffix="agent.log")
         if existing is not None:
             await self._update_content(existing, job_id, content)
             log.info("log_artifact_updated", job_id=job_id, name=existing.name, size=existing.size_bytes)

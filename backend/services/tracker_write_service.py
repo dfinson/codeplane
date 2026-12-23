@@ -16,24 +16,24 @@ import httpx
 import structlog
 
 from backend.models.domain import (
-    Approval,
-    ApprovalAlreadyResolvedError,
-    ApprovalNotFoundError,
-    ApprovalResolution,
+    Decision,
+    DecisionAlreadyResolvedError,
+    DecisionNotFoundError,
+    DecisionResolution,
     StateConflictError,
 )
 from backend.models.events import new_event
 from backend.models.schemas.tracker_operations import (
     ReconcileTrackerOperationRequest,
     RetryTrackerOperationRequest,
-    TrackerApprovalSnapshot,
+    TrackerDecisionSnapshot,
     TrackerOperationResponse,
     TrackerOperationState,
     TrackerProviderReceipt,
     TrackerReconciliation,
 )
-from backend.persistence.approval_repo import ApprovalRepository
 from backend.persistence.database import serialized_write
+from backend.persistence.decision_repo import DecisionRepository
 from backend.persistence.job_repo import JobRepository
 from backend.persistence.project_repo import ProjectRepository
 from backend.persistence.task_link_repo import TaskLinkRepository
@@ -50,7 +50,7 @@ if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
     from backend.services.events.event_bus import EventBus
-    from backend.services.job.approval_service import ApprovalService
+    from backend.services.job.decision_service import DecisionService
 
 log = structlog.get_logger()
 _ACTIVE = ("awaiting_approval", "approved")
@@ -137,7 +137,7 @@ def _action(operation: TrackerOperationResponse) -> dict[str, Any]:
     }
 
 
-def _parse_action(approval: Approval) -> dict[str, Any] | None:
+def _parse_action(approval: Decision) -> dict[str, Any] | None:
     try:
         action = json.loads(approval.proposed_action or "")
     except (ValueError, TypeError):
@@ -149,19 +149,15 @@ def _parse_action(approval: Approval) -> dict[str, Any] | None:
     return action
 
 
-def _matches(operation: TrackerOperationResponse, approval: Approval) -> bool:
+def _matches(operation: TrackerOperationResponse, approval: Decision) -> bool:
     if approval.job_id != operation.job_ref:
         return False
     action = _parse_action(approval)
-    if action is None:
-        return False
-    if operation.source_key == f"legacy:{approval.id}":
-        return bool(action == json.loads(_request(operation).proposed_action()))
-    return action == _action(operation)
+    return action is not None and action == _action(operation)
 
 
-def _snapshot(approval: Approval) -> TrackerApprovalSnapshot:
-    return TrackerApprovalSnapshot(
+def _snapshot(approval: Decision) -> TrackerDecisionSnapshot:
+    return TrackerDecisionSnapshot(
         id=approval.id,
         job_id=approval.job_id,
         description=approval.description,
@@ -201,12 +197,12 @@ def _failure(exc: Exception) -> tuple[TrackerWriteState, str, str]:
 class TrackerWriteService:
     def __init__(
         self,
-        approval_service: ApprovalService,
+        decision_service: DecisionService,
         *,
         session_factory: async_sessionmaker[AsyncSession] | None = None,
         event_bus: EventBus | None = None,
     ) -> None:
-        self._approval_service = approval_service
+        self._decision_service = decision_service
         self._session_factory = session_factory
         self._event_bus = event_bus
         self._worker: asyncio.Task[None] | None = None
@@ -376,7 +372,7 @@ class TrackerWriteService:
         if self._worker is None or self._worker.done():
             self._worker = asyncio.create_task(self._run(), name="tracker-outbox")
 
-    def notify_approval_resolved(self, approval: Approval) -> None:
+    def notify_approval_resolved(self, approval: Decision) -> None:
         if _parse_action(approval) is not None:
             self.wake()
 
@@ -603,15 +599,15 @@ class TrackerWriteService:
         except TrackerResolutionError as exc:
             await self._fail(operation, exc.code, str(exc))
             return
-        if operation.approval_ref is None:
+        if operation.decision_ref is None:
             provisioned = await self._provision(operation)
             if provisioned is None:
                 return
             operation = provisioned
-        if operation.approval_id is None:
+        if operation.decision_id is None:
             await self._fail(operation, "dependency_deleted", "The canonical tracker approval was deleted")
             return
-        decision = await self._approval_service.get(operation.approval_id)
+        decision = await self._decision_service.get(operation.decision_id)
         if decision is None:
             await self._fail(operation, "dependency_deleted", "The canonical tracker approval was deleted")
             return
@@ -620,16 +616,16 @@ class TrackerWriteService:
             return
         if decision.resolution is None:
             return
-        if decision.resolution == ApprovalResolution.rejected:
+        if decision.resolution == DecisionResolution.rejected:
             await self._change(
                 operation,
                 state="rejected",
-                approval_snapshot=_snapshot(decision),
+                decision_snapshot=_snapshot(decision),
                 completed_at=datetime.now(UTC),
             )
             return
         if operation.state == "awaiting_approval":
-            approved = await self._change(operation, state="approved", approval_snapshot=_snapshot(decision))
+            approved = await self._change(operation, state="approved", decision_snapshot=_snapshot(decision))
             if approved is None:
                 return
             operation = approved
@@ -654,7 +650,7 @@ class TrackerWriteService:
         if claimed is None:
             return None
         self._claims[operation.id] = token
-        candidates = await self._approval_service.list_for_job(operation.job_ref)
+        candidates = await self._decision_service.list_for_job(operation.job_ref)
         if not any(_matches(operation, candidate) for candidate in candidates):
             if not create:
                 async with serialized_write(self._factory()) as session:
@@ -665,7 +661,7 @@ class TrackerWriteService:
             if operation.target_kind == "github_issue_state":
                 description += f" GitHub issue state: {operation.normalized_value} (not Project Status)."
             # No open session or writer lock crosses this call.
-            await self._approval_service.create_request(
+            await self._decision_service.create_request(
                 operation.job_ref,
                 description,
                 proposed_action=json.dumps(_action(operation), separators=(",", ":"), sort_keys=True),
@@ -674,22 +670,22 @@ class TrackerWriteService:
         async with serialized_write(self._factory()) as session:
             repo = TrackerOperationRepository(session)
             current = await repo.get(operation.id)
-            candidates = await ApprovalRepository(session).list_for_job(operation.job_ref)
+            candidates = await DecisionRepository(session).list_for_job(operation.job_ref)
             matching = sorted(
                 (candidate for candidate in candidates if _matches(operation, candidate)),
                 key=lambda candidate: (candidate.requested_at.replace(tzinfo=UTC), candidate.id),
             )
             bound = None
-            if current is not None and current.version == claimed.version and current.approval_ref is None and matching:
+            if current is not None and current.version == claimed.version and current.decision_ref is None and matching:
                 canonical = matching[0]
                 bound = await repo.compare_and_set(
                     current,
                     now=datetime.now(UTC),
                     claim_token=token,
                     changes={
-                        "approval_id": canonical.id,
-                        "approval_ref": canonical.id,
-                        "approval_snapshot": _snapshot(canonical),
+                        "decision_id": canonical.id,
+                        "decision_ref": canonical.id,
+                        "decision_snapshot": _snapshot(canonical),
                         "claim_token": None,
                         "claim_expires_at": None,
                     },
@@ -699,24 +695,26 @@ class TrackerWriteService:
             await self._publish(bound)
         # A stale claimant may retire extras, but may not dispatch from its stale result.
         latest = bound or await self.get_operation(operation.id)
-        if latest.approval_ref is not None:
+        if latest.decision_ref is not None:
             await self._reject_extras(latest)
         return bound
 
     async def _reject_extras(self, operation: TrackerOperationResponse) -> None:
-        for candidate in await self._approval_service.list_for_job(operation.job_ref):
+        for candidate in await self._decision_service.list_for_job(operation.job_ref):
             action = _parse_action(candidate)
-            if candidate.id == operation.approval_ref or action is None or action.get("operationId") != operation.id:
+            if candidate.id == operation.decision_ref or action is None or action.get("operationId") != operation.id:
                 continue
             try:
-                await self._approval_service.resolve(
+                await self._decision_service.resolve(
                     candidate.id,
-                    ApprovalResolution.rejected,
-                    notes=f"Superseded by canonical tracker approval {operation.approval_ref}.",
+                    DecisionResolution.rejected,
+                    notes=f"Superseded by canonical tracker approval {operation.decision_ref}.",
+                    resolved_by="policy:tracker_canonical",
+                    channel="policy",
                 )
-            except (ApprovalAlreadyResolvedError, ApprovalNotFoundError):
+            except (DecisionAlreadyResolvedError, DecisionNotFoundError):
                 # Resolve CAS deliberately cannot rewrite an already-recorded operator decision.
-                log.info("tracker_noncanonical_approval_ignored", operation_id=operation.id, approval_id=candidate.id)
+                log.info("tracker_noncanonical_approval_ignored", operation_id=operation.id, decision_id=candidate.id)
 
     async def _dispatch(self, operation: TrackerOperationResponse) -> None:
         async with serialized_write(self._factory()) as session:
@@ -808,57 +806,11 @@ class TrackerWriteService:
         if self._worker is not None and not self._worker.done():
             raise StateConflictError("Tracker recovery must precede starting its worker")
         async with self._factory()() as session:
-            approvals = await TrackerOperationRepository(session).list_approvals()
-        for approval in approvals:
-            action = _parse_action(approval)
-            if action is not None and "operationId" not in action:
-                await self._import_legacy(approval, action)
-        async with self._factory()() as session:
             operations = await TrackerOperationRepository(session).list_states()
         for operation in operations:
             if operation.state == "dispatching":
                 await self._interrupted_dispatch(operation.id)
-            elif operation.state in _ACTIVE and operation.approval_ref is None:
+            elif operation.state in _ACTIVE and operation.decision_ref is None:
                 await self._provision(operation, create=False)
-            if operation.approval_ref is not None:
+            if operation.decision_ref is not None:
                 await self._reject_extras(operation)
-
-    async def _import_legacy(self, approval: Approval, action: dict[str, Any]) -> None:
-        source_key = f"legacy:{approval.id}"
-        async with serialized_write(self._factory()) as session:
-            repo = TrackerOperationRepository(session)
-            if await repo.get_by_source_key(source_key) is not None:
-                return
-            try:
-                operation = await self._new_operation(
-                    session,
-                    approval.job_id,
-                    TrackerWriteRequest(
-                        action["trackerLinkId"],
-                        action["ticketRef"],
-                        TrackerWriteAction(action["action"]),
-                        action["value"],
-                    ),
-                    source_key=source_key,
-                    task_link_id=None,
-                )
-            except (TrackerResolutionError, TrackerAdapterError) as exc:
-                # Legacy JSON did not snapshot provider identity. Never invent or rebind missing routing.
-                log.warning(
-                    "tracker_legacy_import_missing_identity", approval_id=approval.id, error_type=type(exc).__name__
-                )
-                return
-            operation.approval_id = approval.id
-            operation.approval_ref = approval.id
-            operation.approval_snapshot = _snapshot(approval)
-            operation.created_at = approval.requested_at
-            if approval.resolution == ApprovalResolution.approved:
-                operation.state = TrackerWriteState.uncertain
-                operation.error_code = "legacy_delivery_unknown"
-                operation.error_detail = "Legacy approved request has no durable dispatch history"
-                operation.completed_at = datetime.now(UTC)
-            elif approval.resolution == ApprovalResolution.rejected:
-                operation.state = TrackerWriteState.rejected
-                operation.completed_at = approval.resolved_at or datetime.now(UTC)
-            created = await repo.create(operation)
-        await self._publish(created)

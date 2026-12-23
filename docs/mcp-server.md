@@ -85,7 +85,7 @@ CodePlane exposes **10 MCP tools**, each using an `action` parameter to multiple
 | Action | Required Params | Description |
 |--------|----------------|-------------|
 | `list` | `job_id` | List pending approvals for a job |
-| `resolve` | `approval_id`, `resolution` | Approve or reject (`approved` / `rejected`) |
+| `resolve` | `decision_id`, `resolution` | Approve or reject (`approved` / `rejected`) |
 
 ### `codeplane_workspace` — Browse Job Worktree
 
@@ -188,7 +188,7 @@ The server runs in stateless HTTP mode, so it does not push server-initiated not
 {
   "tool": "codeplane_approval",
   "action": "resolve",
-  "approval_id": "abc-123",
+  "decision_id": "abc-123",
   "resolution": "approved"
 }
 

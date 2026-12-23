@@ -9,15 +9,16 @@ import { selectGraphVersion } from "../store/selectors";
 import { useSessionCoordination } from "../store/sessionCoordination";
 import { CopilotAccountInfo } from "./CopilotAccountInfo";
 import { JobGraphTree } from "./JobGraphTree";
+import { pathBasename } from "../lib/paths";
 
 const actionClass = "rounded px-2 py-1 text-xs text-primary hover:bg-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50";
 
-function CopyValue({ label, value }: { label: string; value: string | null | undefined }) {
+function CopyValue({ label, value, display }: { label: string; value: string | null | undefined; display?: string }) {
   if (!value) return null;
   return (
     <div className="flex min-w-0 items-center gap-2">
       <dt className="shrink-0 text-muted-foreground">{label}</dt>
-      <dd className="min-w-0 flex-1 break-all select-text">{value}</dd>
+      <dd className="min-w-0 flex-1 break-all select-text">{display ?? value}</dd>
       <button
         type="button"
         className={actionClass}
@@ -156,7 +157,7 @@ function SessionIdentityDetails({ job, inline }: { job: JobSummary; inline: bool
             <CopyValue label="Job ID" value={job.id} />
             <CopyValue label="Internal link" value={`${window.location.origin}/jobs/${encodeURIComponent(job.id)}`} />
             <CopyValue label="Branch" value={job.branch} />
-            <CopyValue label="Worktree path" value={job.worktreePath} />
+            <CopyValue label="Worktree" value={job.worktreePath} display={pathBasename(job.worktreePath)} />
             <CopyValue label="Current SDK session ID" value={directory?.job.sdkSessionId} />
             <CopyValue label="External session ID" value={directory?.job.externalSessionId} />
           </dl>

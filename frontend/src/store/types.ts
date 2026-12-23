@@ -8,7 +8,7 @@
 import type {
   DiffFileModel, Job, SDKInfo, StoryResponse, TrackerOperationResponse, TranscriptPayload,
   RecipeStepInspection, RecipeAttemptInspection, RecipeRun, RecipeRunList, RecipeStepList,
-  TaskLinkInspection, ProjectBoard, ProjectBoardPage, ProjectApprovalPage, ProjectDeliveryPage,
+  TaskLinkInspection,
   RecipeAttemptControl, ReviewPreparation, ReviewHistoryPage, JobPendingDecisionPage,
 } from "../api/types";
 
@@ -43,6 +43,8 @@ export interface ApprovalRequest {
   resolution: string | null;
   requiresExplicitApproval: boolean;
   notes: string | null;
+  /** "runtime" when CodePlane retired the request itself rather than a person deciding it. */
+  resolvedBy?: string | null;
 }
 
 /** TraceForge governance verdict — surfaced natively (replaces the retired CP tier). */
@@ -116,12 +118,17 @@ export interface TranscriptEntry extends Pick<TranscriptPayload,
 export interface PlanStep {
   planStepId?: string;
   label: string;
-  status: "done" | "active" | "pending" | "skipped";
+  status: PlanStepStatus;
+  /** Position in the plan; the sidecar can insert sections mid-run. */
+  order?: number;
   summary?: string;
   toolCount?: number;
   filesWritten?: string[];
   durationMs?: number;
 }
+
+export type PlanStepStatus = "done" | "active" | "pending" | "skipped" | "failed";
+export const PLAN_STEP_STATUSES: readonly PlanStepStatus[] = ["done", "active", "pending", "skipped", "failed"];
 
 export interface TimelineEntry {
   headline: string;
@@ -148,6 +155,8 @@ export interface ActivityTimelineActivity {
   status: "active" | "done";
   steps: ActivityTimelineStep[];
   planItemId?: string | null;
+  /** Version of the turn summary that set the label; refined labels outrank live ones. */
+  labelVersion?: number;
 }
 
 /** Per-job activity timeline state. */
@@ -216,8 +225,7 @@ export type OrchestrationKind =
   | "agent.spawned"
   | "agent.completed"
   | "agent.failed"
-  | "peer.message_sent"
-  | "chat.job_launched";
+  | "peer.message_sent";
 
 /** A job-scoped orchestration event, live from SSE or replayed from the job snapshot. Payload keys are camelCase. */
 export interface OrchestrationEntry {
@@ -233,10 +241,6 @@ export interface AppState {
   reviewPreparations: Record<string, ReviewPreparation>;
   reviewHistoryPages: Record<string, ReviewHistoryPage>;
   recipeAttemptControls: Record<string, RecipeAttemptControl>;
-  projectBoards: Record<string, ProjectBoard>;
-  projectBoardPages: Record<string, ProjectBoardPage>;
-  projectApprovalPages: Record<string, ProjectApprovalPage>;
-  projectDeliveryPages: Record<string, ProjectDeliveryPage>;
   projectBoardVersion: number;
   taskLinkInspections: Record<string, TaskLinkInspection>;
   recipeCurrentRuns: Record<string, RecipeRun | null>;
@@ -256,6 +260,9 @@ export interface AppState {
   }>;
   jobs: Record<string, JobSummary>;
   approvals: Record<string, ApprovalRequest>;
+  // Decision ids already counted in openDecisionCount ("open") or already resolved,
+  // independent of which approvals are displayed, so replays and late reads stay idempotent.
+  decisionMarks: Record<string, "open" | "resolved">;
   batchApprovals: Record<string, BatchApproval>; // keyed by batchId
   logs: Record<string, LogLine[]>; // keyed by jobId
   transcript: Record<string, TranscriptEntry[]>; // keyed by jobId
@@ -286,12 +293,10 @@ export interface AppState {
 
   /** Context handoffs per job — shows what was passed between sessions. */
   contextHandoffs: Record<string, ContextHandoff[]>;
-  /** Orchestration events per job (child jobs, sub-agents, peer notes, chat launch). */
+  /** Orchestration events per job (child jobs, sub-agents, peer notes). */
   orchestrationEvents: Record<string, OrchestrationEntry[]>;
   /** Bumped when a job's graph gains a child or peer edge, keyed by jobId. */
   graphVersions: Record<string, number>;
-  /** Bumped when a chat launches a job, keyed by chatId. */
-  chatJobVersions: Record<string, number>;
   /** Bumped on task_link.updated, keyed by projectId. */
   taskLinkVersions: Record<string, number>;
 
@@ -313,7 +318,6 @@ export interface AppState {
   connectionStatus: ConnectionStatus;
   reconnectAttempt: number;
   /** Plan item ID being hovered — used to highlight linked activities. */
-  hoveredPlanItemId: string | null;
   /** Incremented when policy settings change via SSE — triggers re-fetch. */
   policySettingsVersion: number;
   /** Per-job heartbeat info — last activity timestamp and active tool. */
@@ -354,7 +358,7 @@ export interface AppState {
     diff: DiffFileModel[];
     approvals: ApprovalRequest[];
     timeline: TimelineEntry[];
-    steps?: Array<{ planStepId?: string; label: string; status: string; summary?: string; toolCount?: number; filesWritten?: string[]; durationMs?: number }>;
+    steps?: Array<{ planStepId?: string; label: string; status: string; order?: number; summary?: string; toolCount?: number; filesWritten?: string[]; durationMs?: number }>;
     turnSummaries?: Array<Record<string, unknown>>;
     secondarySessions?: Array<{ id: string; kind: string; name: string; icon: string; status: string; startedAt: string; completedAt?: string | null; output?: string | null; inputTokens?: number; outputTokens?: number; costUsd?: number; entries?: Array<{ seq: number; kind: string; content: string; toolName?: string | null; toolArgs?: string | null; durationMs?: number | null; toolResult?: string | null; toolDisplay?: string | null; toolDisplayFull?: string | null; toolSuccess?: boolean | null; toolIssue?: string | null; toolVisibility?: string | null }> }>;
     contextHandoffs?: Array<{ source: string; sourceSessionId?: string | null; summary: string; content?: string | null; timestamp: string }>;
@@ -368,7 +372,6 @@ export interface AppState {
   addTerminalSession: (session: TerminalSession) => void;
   removeTerminalSession: (id: string) => void;
   createTerminalSession: (opts?: { cwd?: string; jobId?: string; label?: string }) => void;
-  setHoveredPlanItemId: (id: string | null) => void;
   setStory: (jobId: string, story: StoryResponse) => void;
 
 }

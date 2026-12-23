@@ -17,14 +17,12 @@ from rich.panel import Panel
 from backend import config as backend_config
 from backend.config import init_config, load_config, save_config
 from backend.services.setup.checks import (
-    DEPENDENCIES,
-    HOST_PLATFORM,
-    Dependency,
     _check_command,
     _check_gh_auth,
     _console,
     check_agent_cli,
 )
+from backend.services.setup.dependencies import DEPENDENCIES, HOST_PLATFORM, Dependency
 
 
 def execute_setup_wizard() -> None:

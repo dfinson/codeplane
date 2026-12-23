@@ -111,6 +111,28 @@ async def test_job_list_filter_multi_state(session: AsyncSession) -> None:
 
 
 @pytest.mark.asyncio
+async def test_job_list_filter_by_project_and_repo(session: AsyncSession) -> None:
+    session.add(
+        ProjectRow(
+            id="proj-2",
+            name="Other Project",
+            repo_paths='["/repos/a", "/repos/b"]',
+            created_at=datetime.now(UTC),
+            updated_at=datetime.now(UTC),
+        )
+    )
+    repo = JobRepository(session)
+    await repo.create(make_job(id="job-1", project_id="proj-1", repo="/repos/test"))
+    await repo.create(make_job(id="job-2", project_id="proj-2", repo="/repos/a"))
+    await repo.create(make_job(id="job-3", project_id="proj-2", repo="/repos/b"))
+    await session.commit()
+
+    assert {j.id for j in await repo.list(project_id="proj-2")} == {"job-2", "job-3"}
+    assert [j.id for j in await repo.list(project_id="proj-2", repo="/repos/b")] == ["job-3"]
+    assert await repo.list(project_id="proj-1", repo="/repos/b") == []
+
+
+@pytest.mark.asyncio
 async def test_job_list_cursor_pagination(session: AsyncSession) -> None:
     repo = JobRepository(session)
     for i in range(5):

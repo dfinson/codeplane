@@ -14,6 +14,9 @@ import { Input } from "./ui/input";
 import { Spinner } from "./ui/spinner";
 import { pathBasename } from "../lib/paths";
 import { JobLineage } from "./JobLineage";
+import { useBoardFilters } from "../hooks/useBoardFilters";
+import { scopedPath } from "../hooks/useScope";
+import { RepoFilter } from "./KanbanBoard";
 
 const HISTORY_STATES = "review,completed,failed,canceled";
 
@@ -26,21 +29,38 @@ const RESOLUTION_FILTERS = [
   { value: "canceled", label: "Canceled" },
 ] as const;
 
+const RESOLUTION_HINTS: Record<string, string> = {
+  merged: "changes merged into the base branch",
+  pr_created: "pull request opened for review",
+  discarded: "changes discarded",
+};
+
 export function HistoryScreen() {
   const navigate = useNavigate();
-  const archivedJobs = useStore(useShallow(selectArchivedJobs));
+  const allArchived = useStore(useShallow(selectArchivedJobs));
+  const { scope, repo, setRepo, inScopeOnly } = useBoardFilters();
+  const archivedJobs = useMemo(() => inScopeOnly(allArchived), [allArchived, inScopeOnly]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState("all");
   const [cursor, setCursor] = useState<string | null>(null);
   const [hasMore, setHasMore] = useState(false);
 
-  // Load archived jobs on mount
+  // The server narrows pages to the scope so a busy fleet cannot crowd a project
+  // out of the first page; the client filter above stays as the source of truth.
+  const scopeQuery = useMemo(
+    () => ({ projectId: scope.projectId ?? undefined, repo: repo ?? undefined }),
+    [scope.projectId, repo],
+  );
+
+  // Load archived jobs for the scope
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
+    setCursor(null);
+    setHasMore(false);
     const readSeq = beginJobRead();
-    fetchJobs({ state: HISTORY_STATES, limit: 100, archived: true })
+    fetchJobs({ state: HISTORY_STATES, limit: 100, archived: true, ...scopeQuery })
       .then((result) => {
         if (cancelled) return;
         useStore.getState().upsertJobs(result.items as JobSummary[], readSeq);
@@ -54,7 +74,7 @@ export function HistoryScreen() {
         if (!cancelled) setLoading(false);
       });
     return () => { cancelled = true; };
-  }, []);
+  }, [scopeQuery]);
 
   // The ref guards clicks that land before React re-renders the disabled button.
   const loadingMoreRef = useRef(false);
@@ -65,7 +85,7 @@ export function HistoryScreen() {
     setLoadingMore(true);
     try {
       const readSeq = beginJobRead();
-      const result = await fetchJobs({ state: HISTORY_STATES, limit: 50, cursor, archived: true });
+      const result = await fetchJobs({ state: HISTORY_STATES, limit: 50, cursor, archived: true, ...scopeQuery });
       useStore.getState().upsertJobs(result.items as JobSummary[], readSeq);
       setCursor(result.cursor);
       setHasMore(result.hasMore);
@@ -75,7 +95,7 @@ export function HistoryScreen() {
       loadingMoreRef.current = false;
       setLoadingMore(false);
     }
-  }, [cursor]);
+  }, [cursor, scopeQuery]);
 
   const filtered = useMemo(() => {
     let jobs = archivedJobs;
@@ -101,12 +121,12 @@ export function HistoryScreen() {
 
   return (
     <div className="max-w-4xl mx-auto">
-      <Button variant="ghost" size="sm" onClick={() => navigate("/")} className="mb-4">
+      <Button variant="ghost" size="sm" onClick={() => navigate(scopedPath(scope.projectId, "board"))} className="mb-4">
         <ArrowLeft size={14} />
         Jobs
       </Button>
 
-      <h3 className="text-lg font-semibold text-foreground mb-4">Job History</h3>
+      <h3 className="text-lg font-semibold text-foreground mb-4">{scope.projectId ? `${scope.project?.name ?? "Project"} history` : "Job History"}</h3>
 
       {/* Filters */}
       <div className="flex flex-wrap gap-2 mb-4">
@@ -120,6 +140,7 @@ export function HistoryScreen() {
             aria-label="Search jobs"
           />
         </div>
+        <RepoFilter repoPaths={scope.repoPaths} repo={repo} onChange={setRepo} />
         <div className="flex rounded-lg bg-muted p-0.5 gap-0.5">
           {RESOLUTION_FILTERS.map((f) => (
             <button
@@ -240,14 +261,18 @@ function HistoryRow({ job, onNavigate }: { job: JobSummary; onNavigate: () => vo
           <span className="text-sm font-semibold truncate">{job.title ?? job.id}</span>
           <StateBadge state={job.state} />
           {job.resolution && (
-            <span className={`text-xs font-medium ${resolutionColor[job.resolution] ?? "text-muted-foreground"}`}>
-              {job.resolution}
-            </span>
+            <Tooltip content={`How the job was resolved: ${RESOLUTION_HINTS[job.resolution] ?? job.resolution}`}>
+              <span className={`text-xs font-medium ${resolutionColor[job.resolution] ?? "text-muted-foreground"}`}>
+                {job.resolution}
+              </span>
+            </Tooltip>
           )}
         </div>
         <div className="flex items-center gap-3 text-xs text-muted-foreground">
-          <span>{repoName}</span>
-          <span className="font-mono">{job.id}</span>
+          <span title={repoName ? `Repository: ${repoName}` : undefined}>{repoName}</span>
+          <Tooltip content="Job ID">
+            <span className="font-mono">{job.id}</span>
+          </Tooltip>
           {job.completedAt && <span>{new Date(job.completedAt).toLocaleDateString()}</span>}
         </div>
         <Tooltip content={job.prompt}>

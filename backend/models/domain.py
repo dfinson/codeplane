@@ -10,7 +10,7 @@ if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
     from datetime import datetime
 
-    from backend.models.api_schemas import ArtifactType, ExecutionPhase
+    from backend.models.schemas.base import ArtifactType, ExecutionPhase
     from backend.models.schemas.recipes import RecipeSelection
     from backend.models.usage import UsageAmount
 
@@ -34,6 +34,31 @@ TERMINAL_STATES: frozenset[JobState] = frozenset(
         JobState.canceled,
     }
 )
+
+# Failure reasons recorded when a server restart, not the work itself, ended a job.
+RESTART_MANUAL_RECOVERY_REASON = (
+    "Interrupted by a server restart. This job's execution profile recovers manually: resume it when ready."
+)
+RESTART_PLAN_APPROVAL_LOST_REASON = "Server restarted while plan was awaiting approval. Please re-run the job."
+RESTART_RECOVERY_FAILED_REASON = (
+    "Interrupted by a server restart and could not continue automatically. Resume it to pick up where it left off."
+)
+RESTART_INTERRUPTION_REASONS: frozenset[str] = frozenset(
+    {RESTART_MANUAL_RECOVERY_REASON, RESTART_PLAN_APPROVAL_LOST_REASON, RESTART_RECOVERY_FAILED_REASON}
+)
+
+# Stored reasons are matched exactly, so wording that misdirects the user is replaced only when presented.
+_PRESENTED_FAILURE_REASONS = {
+    RESTART_PLAN_APPROVAL_LOST_REASON: (
+        "Interrupted by a server restart while its plan awaited approval. Resume it to continue."
+    ),
+}
+
+
+def present_failure_reason(reason: str | None) -> str | None:
+    """Return the user-facing wording for a stored failure reason."""
+    return _PRESENTED_FAILURE_REASONS.get(reason, reason) if reason else reason
+
 
 # Active states (job is occupying a worktree)
 ACTIVE_STATES: frozenset[JobState] = frozenset(
@@ -62,11 +87,53 @@ class Resolution(StrEnum):
     conflict = "conflict"
 
 
-class ApprovalResolution(StrEnum):
+class DecisionResolution(StrEnum):
     """Outcome of an operator's approval decision."""
 
     approved = "approved"
     rejected = "rejected"
+
+
+class DecisionKind(StrEnum):
+    tool_approval = "tool_approval"
+    workflow_gate = "workflow_gate"
+    plan_review = "plan_review"
+    question = "question"
+
+
+class DecisionCategory(StrEnum):
+    """Who may answer: authorization needs a proven human session."""
+
+    authorization = "authorization"
+    judgment = "judgment"
+    outside = "outside"
+
+
+class ResolutionChannel(StrEnum):
+    web = "web"
+    mobile = "mobile"
+    mcp_operator = "mcp-operator"
+    policy = "policy"
+
+
+class PullRequestState(StrEnum):
+    OPEN = "OPEN"
+    CLOSED = "CLOSED"
+    MERGED = "MERGED"
+
+
+class PullRequestChecks(StrEnum):
+    """One verdict for all of a pull request's checks."""
+
+    success = "success"
+    failure = "failure"
+    pending = "pending"
+
+
+class PullRequestReview(StrEnum):
+    APPROVED = "APPROVED"
+    CHANGES_REQUESTED = "CHANGES_REQUESTED"
+    REVIEW_REQUIRED = "REVIEW_REQUIRED"
 
 
 class GitMergeOutcome(StrEnum):
@@ -153,12 +220,16 @@ class RepoNotAllowedError(CodePlaneError):
     """Raised when a repo path is not in the allowlist."""
 
 
-class ApprovalNotFoundError(CodePlaneError):
+class DecisionNotFoundError(CodePlaneError):
     """Raised when an approval request is not found."""
 
 
-class ApprovalAlreadyResolvedError(CodePlaneError):
+class DecisionAlreadyResolvedError(CodePlaneError):
     """Raised when attempting to resolve an already-resolved approval."""
+
+
+class DecisionNotResolvedError(CodePlaneError):
+    """Raised when acknowledging a decision that has no answer yet."""
 
 
 class SDKModelMismatchError(CodePlaneError):
@@ -320,52 +391,6 @@ class ReviewComment:
     resolved_at: datetime | None
     created_at: datetime
     updated_at: datetime
-
-
-@dataclass
-class Chat:
-    """A persistent, purely conversational Chat with no git footprint.
-
-    ``project_id`` is nullable — a Chat started from global nav has none
-    until a Job is launched from it or it is attached to a chain, which
-    settles it. When set it references an existing Project (FK). This
-    dataclass and everything that produces it (``chat_service.py``) must
-    never depend on ``GitService`` (AD-12).
-    """
-
-    id: str
-    project_id: str | None
-    title: str
-    created_at: datetime
-    last_message_at: datetime
-    status: str = "open"
-    task_link_id: str | None = None
-
-
-@dataclass
-class ChatMessage:
-    """A single message in a Chat's transcript.
-
-    Append-only: messages are never edited or deleted. Ordered by
-    ``created_at`` to reconstruct the transcript used to seed a Job
-    launched from the Chat (Story 5.2, AD-12).
-    """
-
-    id: str
-    chat_id: str
-    role: str
-    content: str
-    created_at: datetime
-
-
-@dataclass
-class ChatTurnResult:
-    """Persisted result of one conversational Chat turn."""
-
-    user_message: ChatMessage
-    assistant_message: ChatMessage | None
-    state: Literal["assistant", "error"]
-    error: str | None = None
 
 
 @dataclass
@@ -738,6 +763,8 @@ class SessionConfig:
         Callable[[str, str, str, str | None, str | None, str | None], Awaitable[dict[str, Any]]] | None
     ) = None
     execution_capabilities: frozenset[str] | None = None
+    # Agent definition the pinned execution profile names (for example "factory").
+    agent: str | None = None
     recipe_run_id: str | None = None
     recipe_revision: int | None = None
     step_instance_id: str | None = None
@@ -787,9 +814,13 @@ class JobSpec:
     enable_plan_tracking: bool | None = None
     parent_job_id: str | None = None
     parent_job_context: str | None = None
-    chat_id: str | None = None
     mode: JobMode = JobMode.standard
-    recipe: RecipeSelection | None = None
+    workflow: RecipeSelection | None = None
+    # Pinned from the launch profile. A workflow run leaves these unset.
+    role: str = "worker"
+    agent: str | None = None
+    profile_id: str | None = None
+    profile_revision_id: str | None = None
 
 
 @dataclass
@@ -863,23 +894,6 @@ class TaskLink:
 
 
 @dataclass
-class ChatChainStatus:
-    """Read-only narration snapshot for a Chat attached to a Task Recipe chain (Story 5.3).
-
-    Produced entirely by polling existing ``TaskLinkRepository``/``JobRepository``
-    reads — never by calling ``GitService`` or any job-creation function.
-    ``job_id``/``job_state`` are ``None`` when the attached TaskLink has not
-    yet spawned a Job.
-    """
-
-    task_link_id: str
-    story_node_id: str | None
-    repo_path: str
-    job_id: str | None
-    job_state: str | None
-
-
-@dataclass
 class MCPServerConfig:
     command: str
     args: list[str]
@@ -944,7 +958,6 @@ class Job:
     enable_plan_tracking: bool | None = None
     version: int = 1
     parent_job_id: str | None = None
-    chat_id: str | None = None
     source: str = "managed"
     external_session_id: str | None = None
     integration_binding_id: str | None = None
@@ -955,6 +968,14 @@ class Job:
     artifact_collection_error: str | None = None
     artifact_collection_session_count: int = 0
     artifact_collection_updated_at: datetime | None = None
+    role: str = "worker"
+    agent: str | None = None
+    profile_id: str | None = None
+    profile_revision_id: str | None = None
+    pr_state: PullRequestState | None = None
+    pr_checks: PullRequestChecks | None = None
+    pr_review_decision: PullRequestReview | None = None
+    pr_checked_at: datetime | None = None
 
     @property
     def execution_repo(self) -> str:
@@ -975,7 +996,7 @@ class Job:
 
 
 @dataclass
-class Approval:
+class Decision:
     """Domain representation of an approval request."""
 
     id: str
@@ -984,13 +1005,25 @@ class Approval:
     proposed_action: str | None
     requested_at: datetime
     resolved_at: datetime | None = None
-    resolution: ApprovalResolution | None = None
+    resolution: DecisionResolution | None = None
     # When True this approval was triggered by a hard-blocked operation (e.g.
     # git reset --hard) and MUST NOT be auto-resolved by a blanket trust grant.
     # The operator must explicitly click Approve for each occurrence.
     requires_explicit_approval: bool = False
     # Operator notes attached when resolving (e.g. rejection feedback for plan mode)
     notes: str | None = None
+    kind: DecisionKind = field(default_factory=lambda: DecisionKind.tool_approval)
+    project_id: str = ""
+    category: DecisionCategory = field(default_factory=lambda: DecisionCategory.authorization)
+    question: str | None = None
+    why: str | None = None
+    recommendation: str | None = None
+    alternatives: list[str] = field(default_factory=list)
+    binding: dict[str, Any] | None = None
+    requested_by: str = "runtime"
+    resolved_by: str | None = None
+    resolution_channel: str | None = None
+    applied_at: datetime | None = None
 
 
 @dataclass

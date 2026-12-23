@@ -26,6 +26,7 @@ import {
 } from "../store";
 import { Button } from "./ui/button";
 import { Spinner } from "./ui/spinner";
+import { pathBasename } from "../lib/paths";
 
 interface ProjectLinks {
   project: ProjectResponse;
@@ -249,7 +250,7 @@ export function TrackerSyncPanel() {
                                       onChange={(event) => setAssignment({ ...assignment, repoPath: event.target.value })}
                                     >
                                       <option value="">Select repository…</option>
-                                      {project.repoPaths.map((repoPath) => <option key={repoPath} value={repoPath}>{repoPath}</option>)}
+                                      {project.repoPaths.map((repoPath) => <option key={repoPath} value={repoPath}>{pathBasename(repoPath)}</option>)}
                                     </select>
                                   </label>
                                   <label className="flex items-center gap-2 text-[0.75rem] text-muted-foreground">
@@ -456,7 +457,7 @@ export function TrackerOperation({ operation: suppliedOperation }: { operation: 
         </dd></div>
         {operation.taskLinkRef && <div><dt className="inline text-muted-foreground">Task: </dt><dd className="inline">{operation.taskLinkRef}{!operation.taskLinkId && " (deleted)"}</dd></div>}
         {!operation.projectId && <div><dt className="inline text-muted-foreground">Project: </dt><dd className="inline">{operation.projectRef} (deleted)</dd></div>}
-        <div><dt className="inline text-muted-foreground">Approval: </dt><dd className="inline">{operation.approvalRef ?? "Not yet provisioned"}{operation.approvalRef && !operation.approvalId && " (deleted)"}</dd></div>
+        <div><dt className="inline text-muted-foreground">Decision: </dt><dd className="inline">{operation.decisionRef ?? "Not yet provisioned"}{operation.decisionRef && !operation.decisionId && " (deleted)"}</dd></div>
         {operation.retryOfId && <div><dt className="inline text-muted-foreground">Retry of: </dt><dd className="inline">{operation.retryOfId}</dd></div>}
         <div><dt className="inline text-muted-foreground">Updated: </dt><dd className="inline"><time dateTime={operation.updatedAt}>{new Date(operation.updatedAt).toLocaleString()}</time></dd></div>
       </dl>
@@ -470,7 +471,7 @@ export function TrackerOperation({ operation: suppliedOperation }: { operation: 
         <pre className="mt-1 whitespace-pre-wrap break-words text-xs font-sans">{operation.value}</pre>
       </details>
       {operation.state === "awaiting_approval" && (
-        <p className="text-xs text-muted-foreground">Waiting for explicit approval. Review the approval in the related Job. Approval is not proof of delivery.</p>
+        <p className="text-xs text-muted-foreground">Waiting for an explicit decision. Review the decision in the related Job. A decision is not proof of delivery.</p>
       )}
       {operation.errorCode && <p className="text-xs">Reason code: {operation.errorCode}</p>}
       {operation.errorDetail && <p className="text-xs whitespace-pre-wrap break-words">Reason: {operation.errorDetail}</p>}
@@ -500,10 +501,10 @@ export function TrackerOperation({ operation: suppliedOperation }: { operation: 
           </dl>
         </details>
       )}
-      {operation.approvalSnapshot && (
+      {operation.decisionSnapshot && (
         <details>
           <summary className="text-xs cursor-pointer">Retained approval evidence</summary>
-          <pre className="mt-1 whitespace-pre-wrap break-words text-xs">{JSON.stringify(operation.approvalSnapshot, null, 2)}</pre>
+          <pre className="mt-1 whitespace-pre-wrap break-words text-xs">{JSON.stringify(operation.decisionSnapshot, null, 2)}</pre>
         </details>
       )}
       {operation.state === "uncertain" && (

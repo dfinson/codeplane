@@ -45,18 +45,15 @@ def mock_project_service() -> AsyncMock:
 
 class TestListTaskLinks:
     @pytest.mark.asyncio
-    async def test_list_delegates_to_repo_after_project_check(
+    async def test_list_requires_shared_execution_service(
         self, mock_task_link_repo: AsyncMock, mock_project_service: AsyncMock
     ) -> None:
-        mock_project_service.get.return_value = _make_project("proj-1", [])
-        mock_task_link_repo.list_by_project.return_value = []
-
         service = RecipeService(mock_task_link_repo, mock_project_service)
-        result = await service.list_task_links("proj-1")
 
-        mock_project_service.get.assert_awaited_once_with("proj-1")
-        mock_task_link_repo.list_by_project.assert_awaited_once_with("proj-1")
-        assert result == []
+        with pytest.raises(StateConflictError, match="shared TaskExecutionService"):
+            await service.list_task_links("proj-1")
+
+        mock_task_link_repo.list_by_project.assert_not_awaited()
 
 
 class TestCreateManualTaskLink:
@@ -253,8 +250,6 @@ class TestExecutionDelegation:
             assert result is expected
         else:
             assert result is None
-        mock_task_link_repo.claim_ready_and_commit.assert_not_awaited()
-        assert service.pending_tracker_writes == []
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
@@ -266,7 +261,7 @@ class TestExecutionDelegation:
             ("spawn_approved_task_link", ("task-1",), {"parent_job_id": "job-1"}),
         ],
     )
-    async def test_configured_execution_refuses_session_owned_fallback(
+    async def test_missing_execution_service_is_rejected(
         self,
         mock_task_link_repo,
         mock_project_service,
@@ -274,27 +269,7 @@ class TestExecutionDelegation:
         args,
         kwargs,
     ):
-        service = RecipeService(
-            mock_task_link_repo,
-            mock_project_service,
-            job_service=AsyncMock(),
-            job_repo=AsyncMock(),
-        )
+        service = RecipeService(mock_task_link_repo, mock_project_service)
 
         with pytest.raises(StateConflictError, match="shared TaskExecutionService"):
             await getattr(service, method)(*args, **kwargs)
-
-        mock_task_link_repo.claim_ready_and_commit.assert_not_awaited()
-
-    @pytest.mark.asyncio
-    async def test_ingestion_only_service_retains_unconfigured_completion_noops(
-        self,
-        mock_task_link_repo,
-        mock_project_service,
-    ):
-        service = RecipeService(mock_task_link_repo, mock_project_service)
-
-        assert await service.handle_job_completed("job-1", resolution="merged") == []
-        assert await service.spawn_approved_task_link("task-1", parent_job_id="job-1") is None
-        mock_task_link_repo.get_by_job_id.assert_not_awaited()
-        mock_task_link_repo.get.assert_not_awaited()

@@ -25,7 +25,7 @@ from backend.persistence.recipe_run_repo import RecipeRunRepository
 from backend.services.action_policy.classifier import RepoPolicy
 from backend.services.copilot_adapter import CopilotAdapter
 from backend.services.events.event_bus import EventBus
-from backend.services.job.approval_service import ApprovalService
+from backend.services.job.decision_service import DecisionService
 from backend.services.recipe.validation import content_checksum
 from backend.services.runtime import RuntimeService
 from backend.services.runtime.attempt_bindings import AttemptBindingConflictError
@@ -64,8 +64,8 @@ async def _context(sessions, kind):
     async with sessions() as session:
         owner = await ready_attempt(session, run, "gate")
         target = await ready_attempt(session, run, "work")
-    approvals = ApprovalService(sessions)
-    adapter = CopilotAdapter(approval_service=approvals)
+    approvals = DecisionService(sessions)
+    adapter = CopilotAdapter(decision_service=approvals)
 
     async def create(config):
         adapter.set_job_id("target-session", config.job_id)
@@ -82,7 +82,7 @@ async def _context(sessions, kind):
         event_bus=EventBus(),
         adapter_registry=registry,
         config=CPLConfig(),
-        approval_service=approvals,
+        decision_service=approvals,
     )
     runtime._policy_routers[run.job_id] = MagicMock()
     runtime._repo_policies[run.job_id] = RepoPolicy()
@@ -198,12 +198,12 @@ async def test_independent_bound_gate_does_not_block_open_bind_attach_or_dispatc
 
 @pytest.mark.parametrize("kind", ["human", "command"])
 async def test_pending_decision_page_retains_canonical_target_and_human_authority(sessions, kind):
-    from backend.persistence.approval_repo import ApprovalRepository
+    from backend.persistence.decision_repo import DecisionRepository
 
     runtime, _, approvals, run, owner, _, _ = await _context(sessions, kind)
     approval = await _gate(sessions, approvals, run, owner, kind, runtime.execution_epoch)
     async with sessions() as session:
-        page = await ApprovalRepository(session).pending_decisions(run.job_id, limit=1)
+        page = await DecisionRepository(session).pending_decisions(run.job_id, limit=1)
     assert len(page.items) == 1
     assert page.items[0].approval.id == approval.id
     assert page.items[0].attempt_id == owner.id
@@ -245,7 +245,7 @@ async def test_unknown_target_cannot_skip_an_independently_bound_gate(sessions):
 @pytest.mark.parametrize("decision", ["approved", "rejected"])
 async def test_exact_gate_decision_rejects_stale_snapshot_and_resolves_only_bound_approval(sessions, decision):
     from backend.models.schemas.recipes import RecipeGateDecisionRequest
-    from backend.persistence.approval_repo import ApprovalRepository
+    from backend.persistence.decision_repo import DecisionRepository
     from backend.persistence.job_repo import JobRepository
     from backend.services.recipe.control import RecipeControlService
     from backend.services.recipe.inspection import RecipeInspectionService
@@ -257,12 +257,12 @@ async def test_exact_gate_decision_rejects_stale_snapshot_and_resolves_only_boun
         step = await repository.get_step(owner.step_instance_id)
         binding = await repository.get_gate(owner.id)
         service = RecipeControlService(
-            RecipeInspectionService(repository, JobRepository(session), ApprovalRepository(session)),
+            RecipeInspectionService(repository, JobRepository(session), DecisionRepository(session)),
             runtime,
         )
         request = RecipeGateDecisionRequest(
             expected_version=step.version,
-            approval_id=approval.id,
+            decision_id=approval.id,
             input_checksum=binding.input_checksum,
             decision=decision,
             outputs={},
@@ -273,10 +273,12 @@ async def test_exact_gate_decision_rejects_stale_snapshot_and_resolves_only_boun
             step.id,
             owner.id,
             request.model_copy(update={"input_checksum": "f" * 64}),
+            resolved_by="ui-session",
         )
         assert stale.status == "conflict" and (await approvals.get(approval.id)).resolution is None
-        accepted = await service.decide(run.job_id, run.id, step.id, owner.id, request)
+        accepted = await service.decide(run.job_id, run.id, step.id, owner.id, request, resolved_by="ui-session")
         assert accepted.status == "decided"
         resolved = await approvals.get(approval.id)
         assert resolved.resolution == decision
+        assert resolved.resolved_by == "ui-session"
         assert json.loads(resolved.notes)["attempt_id"] == owner.id

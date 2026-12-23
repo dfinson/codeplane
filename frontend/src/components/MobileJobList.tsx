@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import { PlayCircle, CheckCircle2, Search, Plus } from "lucide-react";
 import { useStore, selectJobs, selectActiveJobs, selectSignoffJobs, selectAttentionJobs } from "../store";
@@ -9,6 +9,10 @@ import { KANBAN_COLUMNS } from "../constants/kanban";
 import type { KanbanColumn } from "../constants/kanban";
 import { Input } from "./ui/input";
 import { Button } from "./ui/button";
+import { useBoardFilters } from "../hooks/useBoardFilters";
+import { RepoFilter } from "./KanbanBoard";
+import { useJobCardProps } from "../hooks/useJobCardProps";
+import { newJobPath } from "../hooks/useScope";
 
 const TABS = [
   KANBAN_COLUMNS.IN_PROGRESS,
@@ -29,69 +33,73 @@ function filterForTab(state: AppState, tab: KanbanColumn): JobSummary[] {
   }
 }
 
-export function MobileJobList() {
+export function MobileJobList({ inProgressPrepend, inProgressPrependCount = 0 }: { inProgressPrepend?: ReactNode; inProgressPrependCount?: number } = {}) {
   const navigate = useNavigate();
-  const [tab, setTab] = useState<KanbanColumn>(KANBAN_COLUMNS.IN_PROGRESS);
-  const [query, setQuery] = useState("");
+  const [chosenTab, setTab] = useState<KanbanColumn | null>(null);
+  const filters = useBoardFilters();
+  const { query, process, inScopeOnly, scope, repo } = filters;
+  const { onOpen, projectNameOf, decisionOf } = useJobCardProps(scope.projectId);
   const jobs = useStore(selectJobs);
-  const awaitingCount = useMemo(
-    () => filterForTab({ jobs } as AppState, KANBAN_COLUMNS.AWAITING_INPUT).length,
-    [jobs],
+  const counts = useMemo(
+    () => new Map(TABS.map((t) => [t, inScopeOnly(filterForTab({ jobs } as AppState, t)).length])),
+    [jobs, inScopeOnly],
   );
+  const tabCount = (t: KanbanColumn) =>
+    (counts.get(t) ?? 0) + (t === KANBAN_COLUMNS.IN_PROGRESS ? inProgressPrependCount : 0);
+  // Until the user picks a tab, open on the first one that has something to show.
+  const tab = chosenTab ?? TABS.find((t) => tabCount(t) > 0) ?? KANBAN_COLUMNS.IN_PROGRESS;
 
-  const tabJobs = useMemo(() => filterForTab({ jobs } as AppState, tab), [jobs, tab]);
+  const tabJobs = useMemo(() => inScopeOnly(filterForTab({ jobs } as AppState, tab)), [jobs, tab, inScopeOnly]);
   const filterHidesJobs = !!query.trim() && tabJobs.length > 0;
-
-  const filtered = useMemo(() => {
-    if (!query.trim()) return tabJobs;
-    const q = query.trim().toLowerCase();
-    return tabJobs.filter(
-      (j) =>
-        (j.title ?? "").toLowerCase().includes(q) ||
-        j.id.toLowerCase().includes(q) ||
-        (j.repo ?? "").toLowerCase().includes(q) ||
-        (j.branch ?? "").toLowerCase().includes(q) ||
-        j.prompt.toLowerCase().includes(q),
-    );
-  }, [tabJobs, query]);
+  const filtered = useMemo(() => process(tabJobs), [tabJobs, process]);
+  const prepend = tab === KANBAN_COLUMNS.IN_PROGRESS ? inProgressPrepend : null;
+  const prependCount = tab === KANBAN_COLUMNS.IN_PROGRESS ? inProgressPrependCount : 0;
 
   return (
     <div className="md:hidden" style={{ paddingBottom: "calc(6rem + env(safe-area-inset-bottom, 0px))" }}>
-      <div className="relative mb-3">
+      <div className="flex items-center gap-2 mb-3">
+      <div className="relative flex-1">
         <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none" />
         <Input
           value={query}
-          onChange={(e) => setQuery(e.target.value)}
+          onChange={(e) => filters.setQuery(e.target.value)}
           placeholder="Filter active jobs…"
+          aria-label="Filter active jobs"
           className="pl-8 h-8 text-sm"
         />
       </div>
+      <RepoFilter repoPaths={scope.repoPaths} repo={repo} onChange={filters.setRepo} className="h-8 gap-1.5 text-xs shrink-0" />
+      </div>
       <div className="flex rounded-lg bg-muted p-1 mb-4 gap-0.5" role="group" aria-label="Job status">
         {TABS.map((t) => {
-          const label =
-            t === KANBAN_COLUMNS.AWAITING_INPUT && awaitingCount > 0
-              ? `${KANBAN_COLUMNS.AWAITING_INPUT} (${awaitingCount})`
-              : t;
+          const count = tabCount(t);
           return (
             <button
               key={t}
               type="button"
               aria-pressed={tab === t}
+              aria-label={count > 0 ? `${t}, ${count} ${count === 1 ? "job" : "jobs"}` : t}
               onClick={() => setTab(t)}
               className={cn(
-                "flex-1 rounded-md px-2 py-2 text-xs font-medium transition-colors min-h-[44px] flex items-center justify-center",
+                "flex-1 rounded-md px-2 py-2 text-xs font-medium transition-colors min-h-[44px] flex items-center justify-center gap-1.5",
                 tab === t
                   ? "bg-background text-foreground shadow"
                   : "text-muted-foreground hover:text-foreground",
               )}
             >
-              {label}
+              <span>{t}</span>
+              {count > 0 && (
+                <span className="inline-flex items-center rounded-full border border-border px-1.5 text-[0.6875rem] font-medium text-muted-foreground">
+                  {count}
+                </span>
+              )}
             </button>
           );
         })}
       </div>
       <div className="flex flex-col gap-2">
-        {filtered.length === 0 ? (
+        {prepend}
+        {filtered.length === 0 && prependCount === 0 ? (
           (() => {
             if (filterHidesJobs) {
               return <p className="px-4 py-6 text-center text-sm text-muted-foreground">No jobs match your filter</p>;
@@ -106,7 +114,7 @@ export function MobileJobList() {
                     <p className="text-sm font-medium text-muted-foreground">No jobs running</p>
                     <p className="text-xs text-muted-foreground/70 mt-1">Create a new job to get started</p>
                   </div>
-                  <Button size="sm" onClick={() => navigate("/jobs/new")}>
+                  <Button size="sm" onClick={() => navigate(newJobPath(scope, repo))}>
                     <Plus size={14} />
                     New Job
                   </Button>
@@ -142,7 +150,7 @@ export function MobileJobList() {
             return null;
           })()
         ) : (
-          filtered.map((job) => <JobCard key={job.id} job={job} />)
+          filtered.map((job) => <JobCard key={job.id} job={job} onOpen={onOpen} projectName={projectNameOf(job)} decision={decisionOf(job)} />)
         )}
       </div>
     </div>

@@ -29,10 +29,10 @@ async def reenrich_job_events(
     *,
     force: bool = False,
 ) -> int:
-    """Rebuild display/duration from stored events, preserving legacy evidence.
+    """Rebuild display/duration metadata from stored events.
 
     This does not reclassify risk, rerun titles, emit execution events or alter
-    raw records. Legacy enrichment markers remain historical evidence.
+    raw records.
     """
     lock = _job_locks.setdefault(job_id, asyncio.Lock())
     if lock.locked():

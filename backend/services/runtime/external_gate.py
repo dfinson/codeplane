@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Any
 import structlog
 
 from backend.config import resolve_protected_paths
-from backend.models.domain import ApprovalAlreadyResolvedError, ApprovalResolution, StateConflictError
+from backend.models.domain import DecisionAlreadyResolvedError, DecisionResolution, StateConflictError
 from backend.models.events import new_event
 from backend.models.schemas.external_gate import (
     ExternalGateConsume,
@@ -119,7 +119,7 @@ class ExternalGates:
             or not isinstance(policy, StandalonePolicyRouter)
             or policy.pin != pin
             or host._execution_contracts is None
-            or host._approval_service is None
+            or host._decision_service is None
         ):
             raise StateConflictError("External gates require the current admission-pinned CodePlane authority")
         host._execution_contracts.require_available(pin)
@@ -543,12 +543,14 @@ class ExternalGates:
             if pending is not None and pending.task is not None:
                 results = await asyncio.gather(pending.task, return_exceptions=True)
                 errors.extend(value for value in results if isinstance(value, Exception))
-            if self.host._approval_service is not None:
-                for approval_id in await self.repo.pending_approvals(source.id, request_id):
+            if self.host._decision_service is not None:
+                for decision_id in await self.repo.pending_approvals(source.id, request_id):
                     try:
-                        await self.host._approval_service.resolve(approval_id, ApprovalResolution.rejected, reason)
-                    except ApprovalAlreadyResolvedError:
-                        log.info("external_gate_approval_already_resolved", approval_id=approval_id)
+                        await self.host._decision_service.resolve(
+                            decision_id, DecisionResolution.rejected, reason, resolved_by="runtime"
+                        )
+                    except DecisionAlreadyResolvedError:
+                        log.info("external_gate_approval_already_resolved", decision_id=decision_id)
             if pending is not None:
                 await pending.binding.report_unfinished()
         except Exception as exc:
@@ -715,13 +717,13 @@ class ExternalGates:
                     reason="stale_epoch",
                     metadata=EventMetadata(source_framework="codeplane", namespace=("control", "external-gate")),
                 )
-                if self.host._approval_service is not None:
-                    for approval_id in await self.repo.pending_approvals(source_id, request_id):
+                if self.host._decision_service is not None:
+                    for decision_id in await self.repo.pending_approvals(source_id, request_id):
                         try:
-                            await self.host._approval_service.resolve(
-                                approval_id, ApprovalResolution.rejected, "stale_epoch"
+                            await self.host._decision_service.resolve(
+                                decision_id, DecisionResolution.rejected, "stale_epoch", resolved_by="runtime"
                             )
-                        except ApprovalAlreadyResolvedError:
-                            log.info("external_gate_stale_approval_resolved", job_id=job_id, approval_id=approval_id)
+                        except DecisionAlreadyResolvedError:
+                            log.info("external_gate_stale_approval_resolved", job_id=job_id, decision_id=decision_id)
             await self.repo.disable(source_id)
         self._reconciled = True

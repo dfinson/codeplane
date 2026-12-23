@@ -15,7 +15,7 @@ from sqlalchemy import case, delete, exists, func, literal, select, true, update
 from sqlalchemy.dialects.sqlite import insert
 
 from backend.models.db import (
-    ApprovalRow,
+    DecisionRow,
     EventRow,
     JobRow,
     RecipeAttemptExecutionRow,
@@ -592,7 +592,7 @@ class RecipeRunRepository(BaseRepository):
             if row is None
             else RecipeGateBinding(
                 attempt_id=row.attempt_id,
-                approval_id=row.approval_id,
+                decision_id=row.decision_id,
                 input_checksum=row.input_checksum,
                 proposed_action=row.proposed_action,
                 next_steps=json.loads(row.next_steps_json),
@@ -605,14 +605,14 @@ class RecipeRunRepository(BaseRepository):
         if run is None:
             raise StateConflictError("The gate's owning run is missing.")
         document = case(
-            (func.json_valid(ApprovalRow.proposed_action), ApprovalRow.proposed_action),
+            (func.json_valid(DecisionRow.proposed_action), DecisionRow.proposed_action),
             else_="{}",
         )
         rows = list(
             await self._session.scalars(
-                select(ApprovalRow)
+                select(DecisionRow)
                 .where(
-                    ApprovalRow.job_id == run.job_id,
+                    DecisionRow.job_id == run.job_id,
                     func.coalesce(
                         func.json_extract(document, "$.attempt_id"),
                         func.json_extract(document, "$.attemptId"),
@@ -1526,11 +1526,11 @@ class RecipeRunRepository(BaseRepository):
             mismatch,
         )
 
-    async def bind_gate(self, proposal: RecipeGateProposal, approval_id: str) -> None:
+    async def bind_gate(self, proposal: RecipeGateProposal, decision_id: str) -> None:
         attempt = await self.get_attempt(proposal.attempt_id)
         instance = await self.get_step(proposal.step_instance_id)
         run = await self.get(proposal.recipe_run_id)
-        approval = await self._session.get(ApprovalRow, approval_id)
+        approval = await self._session.get(DecisionRow, decision_id)
         if (
             attempt is None
             or instance is None
@@ -1563,7 +1563,7 @@ class RecipeRunRepository(BaseRepository):
         self._session.add(
             RecipeGateBindingRow(
                 attempt_id=attempt.id,
-                approval_id=approval_id,
+                decision_id=decision_id,
                 input_checksum=proposal.input_checksum,
                 proposed_action=proposal.proposed_action,
                 next_steps_json=json.dumps(proposal.next_steps),
@@ -1585,14 +1585,14 @@ class RecipeRunRepository(BaseRepository):
     async def _validate_human_decision(
         self, attempt: RecipeAttemptResponse, evidence: RecipeHumanResult, outcome: str
     ) -> None:
-        if evidence.approval_id is None:
+        if evidence.decision_id is None:
             raise StateConflictError("The human authority record is unrecorded.")
         binding = await self._session.get(RecipeGateBindingRow, attempt.id)
-        approval = await self._session.get(ApprovalRow, evidence.approval_id)
+        approval = await self._session.get(DecisionRow, evidence.decision_id)
         if (
             binding is None
             or approval is None
-            or binding.approval_id != approval.id
+            or binding.decision_id != approval.id
             or evidence.input_checksum != binding.input_checksum
             or content_checksum(
                 {key: value.model_dump(mode="json", exclude_unset=True) for key, value in attempt.inputs.items()}

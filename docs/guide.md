@@ -240,7 +240,7 @@ The UI is fully responsive — optimized layouts for mobile, tablet, and desktop
 - **Review diffs** in a mobile-optimized single-column view
 - **Create new jobs** and browse history
 
-Scan the QR code from `cpl info` to open CodePlane on your phone instantly.
+Scan the QR code from `cpl info` to open CodePlane on your phone instantly. The link carries the UI launch token, so the phone can approve or reject decisions. Do not share it.
 
 Use `--phone` as a shortcut for `--remote` when you're primarily accessing from a mobile device:
 

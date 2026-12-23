@@ -39,7 +39,7 @@ Latest completed work:
 
 Respond with JSON only:
 {{"assign_to": <index>, "summary": "<brief summary of the specific work done>",
-"status": "<active|done>", "updated_label": "<new label or null>"}}
+"status": "<active|done>", "updated_label": "<new label or null>", "edit": <edit or null>}}
 
 RULES:
 - assign_to is the 1-based index of the plan item this work belongs to.
@@ -49,7 +49,22 @@ RULES:
 - updated_label: only set when the work scope has clearly diverged from the
   original label (e.g. label says "scan" but agent actually fixed bugs).
   Use null when the original label is still accurate.  Concise and specific.
+  Almost never rename an item that is already done.
+{edit_rules}
 """
+
+CLASSIFY_EDIT_RULES = """\
+- edit: the plan is a table of contents that should stay accurate as the work \
+unfolds.  Almost always null.  Propose at most one structural change, and only \
+when the plan clearly no longer describes the work:
+  {"op": "insert", "label": "<label>"} -- this work starts a new section that \
+no item covers; it is placed after the item it follows and this work is assigned to it.
+  {"op": "drop", "index": <n>} -- a pending item that will clearly never happen.
+  {"op": "merge", "index": <n>, "into": <m>} -- item n turned out to be part of item m.
+  {"op": "split", "index": <n>, "label": "<label>"} -- item n covered two \
+distinct pieces of work; this work becomes a new section after it."""
+
+CLASSIFY_NO_EDIT_RULES = "- edit: always null.  The agent maintains this plan itself."
 
 INFER_PLAN_PROMPT = """\
 A coding agent just started working on this task.  Based on the task \

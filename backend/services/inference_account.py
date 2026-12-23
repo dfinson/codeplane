@@ -66,7 +66,7 @@ async def resolve_inference_token(
     if session_factory is None:
         if credential_id:
             raise InferenceAccountError("Credential storage is unavailable for the selected Copilot account")
-        # Standalone adapters without persistence retain legacy ambient behavior.
+        # Without persistence there is no selected account: use the SDK's ambient login.
         return None
     async with session_factory() as session:
         if job_id:

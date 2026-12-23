@@ -45,7 +45,7 @@ class _ConcreteAdapter(BaseAgentAdapter):
 def _make_adapter(**kwargs) -> BaseAgentAdapter:
     """Create a concrete BaseAgentAdapter with mocked collaborators."""
     defaults = {
-        "approval_service": None,
+        "decision_service": None,
         "event_bus": None,
         "session_factory": None,
     }
@@ -184,7 +184,7 @@ class TestSessionState:
         adapter._cleanup_session_state("nonexistent")  # should not raise
 
     def test_set_execution_phase(self) -> None:
-        from backend.models.api_schemas import ExecutionPhase
+        from backend.models.schemas.base import ExecutionPhase
 
         adapter = _make_adapter()
         adapter.set_execution_phase("j1", ExecutionPhase.agent_reasoning)
@@ -341,7 +341,7 @@ class TestEvaluatePermission:
         mock_approval = MagicMock()
         mock_approval.create_request = AsyncMock(return_value=MagicMock(id="a1"))
         mock_approval.wait_for_resolution = AsyncMock(return_value="denied")
-        adapter = _make_adapter(approval_service=mock_approval)
+        adapter = _make_adapter(decision_service=mock_approval)
         adapter._queues["s1"] = asyncio.Queue()
 
         from backend.services.auth.permission_policy import PermissionRequest
@@ -359,7 +359,7 @@ class TestEvaluatePermission:
         mock_approval = MagicMock()
         mock_approval.create_request = AsyncMock(return_value=MagicMock(id="a1"))
         mock_approval.wait_for_resolution = AsyncMock(return_value="approved")
-        adapter = _make_adapter(approval_service=mock_approval)
+        adapter = _make_adapter(decision_service=mock_approval)
         adapter._queues["s1"] = asyncio.Queue()
 
         from backend.services.auth.permission_policy import PermissionRequest

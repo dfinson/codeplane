@@ -1,10 +1,10 @@
 """Bounded Job-owned recipe inspection. GET requests never start runners."""
 
 from dishka.integrations.fastapi import DishkaRoute, FromDishka
-from fastapi import APIRouter, Query, Response
+from fastapi import APIRouter, HTTPException, Query, Request, Response
 
-from backend.models.api_schemas import (
-    JobPendingDecisionPage,
+from backend.models.api_schemas import JobPendingDecisionPage
+from backend.models.schemas.recipes import (
     RecipeAttemptControl,
     RecipeAttemptInspection,
     RecipeAttemptResumeRequest,
@@ -21,12 +21,13 @@ from backend.models.api_schemas import (
     RecipeStepListResponse,
     RecipeStopRequest,
 )
+from backend.services.auth.principals import has_human_session, human_principal
 from backend.services.recipe.control import RecipeControlService
 from backend.services.recipe.inspection import RecipeInspectionService
 
 router = APIRouter(
-    prefix="/jobs/{job_id}/recipe",
-    tags=["recipes"],
+    prefix="/jobs/{job_id}/workflow",
+    tags=["workflows"],
     route_class=DishkaRoute,
 )
 
@@ -188,6 +189,12 @@ async def decide_attempt(
     step_id: str,
     attempt_id: str,
     body: RecipeGateDecisionRequest,
+    request: Request,
     service: FromDishka[RecipeControlService],
 ) -> RecipeOperationReceipt:
-    return await service.decide(job_id, run_id, step_id, attempt_id, body)
+    # Workflow gates are authorization decisions: only a human UI session may answer them.
+    if not has_human_session(request):
+        raise HTTPException(status_code=403, detail="Workflow gate decisions require a human UI session")
+    return await service.decide(
+        job_id, run_id, step_id, attempt_id, body, resolved_by=human_principal(request), channel="web"
+    )

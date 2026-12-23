@@ -13,9 +13,9 @@ import pytest
 from sqlalchemy import event as sa_event
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
-from backend.models.api_schemas import ArtifactType, ExecutionPhase
 from backend.models.domain import Artifact, Job, JobState
 from backend.models.events import EventKind
+from backend.models.schemas.base import ArtifactType, ExecutionPhase
 from backend.persistence.artifact_repo import ArtifactRepository
 from backend.persistence.database import _set_sqlite_pragmas, serialized_write
 from backend.persistence.job_repo import JobRepository
@@ -242,7 +242,7 @@ async def test_completed_zero_artifact_job_is_not_recovered_repeatedly(
 
 
 class TestArtifactHomeIsolation:
-    @pytest.mark.parametrize("existing_location", ["legacy", "active", "default"])
+    @pytest.mark.parametrize("existing_location", ["active", "default"])
     async def test_finalization_persists_same_id_path_and_size_across_sessions(
         self, existing_location, session_factory, tmp_path, monkeypatch
     ):
@@ -250,18 +250,15 @@ class TestArtifactHomeIsolation:
         import backend.services.artifacts.artifact_service as mod
 
         home = tmp_path / "home"
-        legacy = home / ".codeplane" / "artifacts"
         active = tmp_path / "configured" / "artifacts"
         monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
         monkeypatch.setattr(config, "_codeplane_dir", None)
-        monkeypatch.setattr(mod, "_ARTIFACTS_BASE", legacy, raising=False)
         if existing_location == "default":
             monkeypatch.delenv("CODEPLANE_HOME", raising=False)
-            active = legacy
+            active = home / ".codeplane" / "artifacts"
         else:
             monkeypatch.setenv("CODEPLANE_HOME", str(active.parent))
-        root = legacy if existing_location == "legacy" else active
-        original = root / "job-1" / "art-log-history.json"
+        original = active / "job-1" / "art-log-history.json"
         original.parent.mkdir(parents=True)
         original.write_text(
             '{"original_task":"original","sessions":[{"session_number":1,"changed_files":["old.py"]}]}',
@@ -303,11 +300,7 @@ class TestArtifactHomeIsolation:
         assert Path(persisted.disk_path).resolve().is_relative_to(active.resolve())
         assert persisted.size_bytes == Path(persisted.disk_path).stat().st_size
         assert persisted.size_bytes != len(before)
-        if existing_location == "legacy":
-            assert original.read_bytes() == before
-            assert Path(persisted.disk_path) != original
-        else:
-            assert Path(persisted.disk_path) == original
+        assert Path(persisted.disk_path) == original
         content = json.loads(Path(persisted.disk_path).read_text(encoding="utf-8"))
         assert [s["session_number"] for s in content["sessions"]] == [1, 2]
         assert content["all_changed_files"] == ["new.py", "old.py"]

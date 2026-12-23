@@ -9,7 +9,7 @@ from dishka.integrations.fastapi import DishkaRoute, FromDishka
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, ValidationError
 
-from backend.models.api_schemas import (
+from backend.models.schemas.external_gate import (
     ExternalGateConsume,
     ExternalGateDecision,
     ExternalGatePreflight,
@@ -17,7 +17,6 @@ from backend.models.api_schemas import (
     ExternalGateSourceRequest,
     ExternalGateSourceResponse,
 )
-from backend.services.adapters.external_gate_wire import decode_hook
 from backend.services.adapters.native_gates.lifecycle import retain_task
 from backend.services.ingest.otel_decoder import decode_json_body
 from backend.services.runtime.external_gate import ExternalGateAuthenticationError
@@ -168,20 +167,3 @@ async def reported(source_id: str, request_id: str, request: Request, runtime: F
     source = await _source(request, runtime, source_id)
     body = _validate(ExternalGateReport, await _json(request))
     await runtime.external_gates.reported(source, request_id, body)
-
-
-@router.post("/gate/{source_id}/invoke", response_model=ExternalGateDecision)
-async def legacy_invoke(source_id: str, request: Request, runtime: FromDishka[RuntimeService]) -> ExternalGateDecision:
-    source = await _source(request, runtime, source_id)
-    try:
-        action = decode_hook(await _json(request))
-    except (ValueError, ValidationError) as exc:
-        raise HTTPException(422, "Unsupported gate hook envelope") from exc
-    credential = request.headers["authorization"].partition(" ")[2]
-    return await _connected(
-        request,
-        runtime.external_gates,
-        source,
-        action.request_id,
-        runtime.external_gates.before_call(source_id, credential, action),
-    )

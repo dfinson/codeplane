@@ -13,7 +13,7 @@ from sqlalchemy import select
 
 from backend.config import CPLConfig
 from backend.models.db import RecipeWorkspaceLeaseRow
-from backend.models.domain import ApprovalResolution, JobState, SessionConfig, StateConflictError
+from backend.models.domain import DecisionResolution, JobState, SessionConfig, StateConflictError
 from backend.models.execution_contracts import ExecutionContract, ImplementationPin
 from backend.models.schemas.recipes import (
     RecipeBlockRunner,
@@ -44,7 +44,7 @@ from backend.services.adapters.adapter_registry import AdapterRegistry
 from backend.services.artifacts.artifact_service import ArtifactService, resolve_artifact_path
 from backend.services.events.event_bus import EventBus
 from backend.services.git.git_service import GitService
-from backend.services.job.approval_service import ApprovalService
+from backend.services.job.decision_service import DecisionService
 from backend.services.recipe.command_runner import CommandStepRunner
 from backend.services.recipe.definition_service import RecipeDefinitionService
 from backend.services.recipe.workspace import prepare_workspace
@@ -201,7 +201,7 @@ async def command_context(
         adapter_registry=AdapterRegistry(),
         config=config,
         git_service=git,
-        approval_service=ApprovalService(sessions),
+        decision_service=DecisionService(sessions),
     )
     router = SimpleNamespace(route=AsyncMock(return_value=SimpleNamespace(proceed=True)), cleanup_job=MagicMock())
     runtime._policy_routers[run.job_id] = router
@@ -270,7 +270,7 @@ async def test_selected_command_stop_retains_uncertain_effects_until_explicit_re
     sessions, tmp_path, monkeypatch
 ):
     from backend.models.schemas.recipes import RecipeReconcileRequest
-    from backend.persistence.approval_repo import ApprovalRepository
+    from backend.persistence.decision_repo import DecisionRepository
     from backend.services.recipe.control import RecipeControlService
     from backend.services.recipe.inspection import RecipeInspectionService
 
@@ -286,7 +286,7 @@ async def test_selected_command_stop_retains_uncertain_effects_until_explicit_re
             repository = RecipeRunRepository(session)
             step = await repository.get_step_by_path(run.id, "check")
             service = RecipeControlService(
-                RecipeInspectionService(repository, JobRepository(session), ApprovalRepository(session)), host
+                RecipeInspectionService(repository, JobRepository(session), DecisionRepository(session)), host
             )
             context = await service.context(run.job_id, run.id, step.id, step.current_attempt_id)
             assert context.stop.enabled and not context.can_message
@@ -303,7 +303,7 @@ async def test_selected_command_stop_retains_uncertain_effects_until_explicit_re
             assert step.state == "interrupted" and attempt.result.evidence.uncertain
             original_result = attempt.result
             service = RecipeControlService(
-                RecipeInspectionService(repository, JobRepository(session), ApprovalRepository(session)), host
+                RecipeInspectionService(repository, JobRepository(session), DecisionRepository(session)), host
             )
             commit = await host._git_service.capture_worktree_commit(
                 cwd=attempt.workspace.path, snapshot_ref="refs/codeplane/recipe-inputs/operator-reconciled"
@@ -446,7 +446,7 @@ async def test_completed_unrecorded_run_can_explicitly_admit_a_new_pinned_contin
     assert await ExecutionContractRepository(sessions).get(run.job_id, following.id) is not None
 
 
-@pytest.mark.parametrize("decision", [ApprovalResolution.approved, ApprovalResolution.rejected, None])
+@pytest.mark.parametrize("decision", [DecisionResolution.approved, DecisionResolution.rejected, None])
 async def test_actual_command_waits_for_exact_human_gate_before_followup(sessions, tmp_path, monkeypatch, decision):
     check = RecipeStep(
         id="check",
@@ -483,7 +483,7 @@ async def test_actual_command_waits_for_exact_human_gate_before_followup(session
     graph = RecipeDefinition(name="Evidence gate", entry_steps=["check"], steps=[check, gate, followup])
     host, router, run, _, _ = await command_context(sessions, tmp_path, monkeypatch, "", admit=False, graph=graph)
     task = await start_runtime(host, run, sessions, monkeypatch)
-    approvals = host._approval_service
+    approvals = host._decision_service
     try:
         async with asyncio.timeout(10):
             while not (pending := await approvals.list_pending(run.job_id)):
@@ -507,15 +507,15 @@ async def test_actual_command_waits_for_exact_human_gate_before_followup(session
         gate_instance = await repo.get_step_by_path(run.id, "approve")
         gate_attempt = await repo.get_attempt(gate_instance.current_attempt_id)
         followup_instance = await repo.get_step_by_path(run.id, "followup")
-    assert gate_attempt.result.evidence.approval_id == pending[0].id
+    assert gate_attempt.result.evidence.decision_id == pending[0].id
     assert gate_attempt.result.outcome == (decision.value if decision else "canceled")
     assert gate_attempt.executions == []
     assert ended.state == (
-        "canceled" if decision is None else "succeeded" if decision == ApprovalResolution.approved else "failed"
+        "canceled" if decision is None else "succeeded" if decision == DecisionResolution.approved else "failed"
     )
     assert ended.resolved_at is not None
-    assert (followup_instance.current_attempt_id is not None) == (decision == ApprovalResolution.approved)
-    assert router.route.await_count == (2 if decision == ApprovalResolution.approved else 1)
+    assert (followup_instance.current_attempt_id is not None) == (decision == DecisionResolution.approved)
+    assert router.route.await_count == (2 if decision == DecisionResolution.approved else 1)
     assert not host._adapter_registry._adapters
     assert await approvals.list_pending(run.job_id) == []
 
@@ -656,7 +656,7 @@ async def test_real_failed_checks_exhaust_total_attempt_bound_before_human_gate(
     task = await start_runtime(host, run, sessions, monkeypatch)
     try:
         async with asyncio.timeout(10):
-            while not (pending := await host._approval_service.list_pending(run.job_id)):
+            while not (pending := await host._decision_service.list_pending(run.job_id)):
                 await asyncio.sleep(0.01)
         async with sessions() as session:
             repository = RecipeRunRepository(session)
@@ -668,7 +668,7 @@ async def test_real_failed_checks_exhaust_total_attempt_bound_before_human_gate(
         assert all(item.result.outcome == "failed" and item.result.evidence.exit_status == 1 for item in attempts)
         assert consumed.inputs["diagnostic"].producing_attempt_id == attempts[-1].id
         assert consumed.inputs["diagnostic"].producer_outcome == "failed"
-        await host._approval_service.resolve(pending[0].id, ApprovalResolution.rejected)
+        await host._decision_service.resolve(pending[0].id, DecisionResolution.rejected)
         await asyncio.wait_for(task, timeout=15)
     finally:
         if not task.done():
@@ -728,10 +728,10 @@ async def test_parallel_writers_require_actual_code_reconciliation(sessions, tmp
     try:
         if merge_code:
             async with asyncio.timeout(10):
-                while not (pending := await host._approval_service.list_pending(run.job_id)):
+                while not (pending := await host._decision_service.list_pending(run.job_id)):
                     await asyncio.sleep(0.01)
             assert pending[0].requires_explicit_approval
-            await host._approval_service.resolve(pending[0].id, ApprovalResolution.approved)
+            await host._decision_service.resolve(pending[0].id, DecisionResolution.approved)
         await asyncio.wait_for(task, timeout=20)
     finally:
         if not task.done():

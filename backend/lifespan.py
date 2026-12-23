@@ -10,6 +10,7 @@ import asyncio
 import contextlib
 import json
 import os
+import sys
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -38,7 +39,7 @@ from backend.services.completers.voice_service import VoiceService
 from backend.services.events.event_bus import EventBus
 from backend.services.events.sse_manager import SSEManager
 from backend.services.git.git_service import GitService
-from backend.services.job.approval_service import ApprovalService
+from backend.services.job.decision_service import DecisionService
 from backend.services.job.retention_service import RetentionService
 from backend.services.merge_service import MergeService
 from backend.services.runtime import RuntimeService
@@ -371,6 +372,7 @@ def _print_qr_code(url: str) -> None:
         console.print()
     except ImportError:
         log.debug("qrcode_not_available")
+        print(f"Open CodePlane: {url}", file=sys.stderr)  # noqa: T201 - the launch URL carries a secret, so it never goes to the log
 
 
 _EVENT_PERSIST_MAX_ATTEMPTS = 3
@@ -386,7 +388,7 @@ _DEAD_LETTER_MAX_RETRIES = 10
 
 @dataclass(frozen=True)
 class _CoreServices:
-    approval_service: ApprovalService
+    decision_service: DecisionService
     adapter_registry: AdapterRegistry
     platform_registry: PlatformRegistry
     merge_service: MergeService
@@ -411,7 +413,7 @@ def _schedule_execution_recovery(
     services.runtime_service.set_ingest_service(ingest_service)
 
     async def recover() -> None:
-        await services.approval_service.recover_pending_approvals()
+        await services.decision_service.recover_pending_approvals()
         await services.task_execution_service.recover_on_startup()
         await services.tracker_write_service.recover_on_startup()
         await services.runtime_service.recover_on_startup()
@@ -565,9 +567,9 @@ async def _wire_core_services(
     config: CPLConfig,
 ) -> _CoreServices:
     """Instantiate and wire together the core application services."""
-    approval_service = ApprovalService(session_factory=session_factory)
+    decision_service = DecisionService(session_factory=session_factory)
     adapter_registry = AdapterRegistry(
-        approval_service=approval_service,
+        decision_service=decision_service,
         event_bus=event_bus,
         session_factory=session_factory,
         config=config,
@@ -640,7 +642,7 @@ async def _wire_core_services(
         event_bus=event_bus,
         adapter_registry=adapter_registry,
         config=config,
-        approval_service=approval_service,
+        decision_service=decision_service,
         diff_service=diff_service,
         git_service=git_service,
         merge_service=merge_service,
@@ -652,7 +654,7 @@ async def _wire_core_services(
     )
 
     tracker_write_service = TrackerWriteService(
-        approval_service,
+        decision_service,
         session_factory=session_factory,
         event_bus=event_bus,
     )
@@ -660,7 +662,7 @@ async def _wire_core_services(
         session_factory,
         config,
         git_service=git_service,
-        approval_service=approval_service,
+        decision_service=decision_service,
         tracker_write_service=tracker_write_service,
         event_bus=event_bus,
     )
@@ -685,7 +687,7 @@ async def _wire_core_services(
     # would be published before the trail node builder is listening.
 
     return _CoreServices(
-        approval_service=approval_service,
+        decision_service=decision_service,
         adapter_registry=adapter_registry,
         platform_registry=platform_registry,
         merge_service=merge_service,
@@ -789,7 +791,7 @@ async def _init_optional_services(
     mcp_server = create_mcp_server(
         session_factory=session_factory,
         runtime_service=services.runtime_service,
-        approval_service=services.approval_service,
+        decision_service=services.decision_service,
         merge_service=services.merge_service,
         sidecar_sessions=services.sidecar_sessions,
         task_execution_service=services.task_execution_service,
@@ -1204,6 +1206,21 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     )
     tracker_sync_service.start()
 
+    from backend.persistence.database import serialized_write as _profile_write
+    from backend.persistence.execution_profile_repo import ExecutionProfileRepository
+    from backend.services.profiles.profile_service import ExecutionProfileService
+    from backend.services.project.pr_status_poller import PRStatusPoller
+
+    async with _profile_write(session_factory) as _profile_session:
+        await ExecutionProfileService(ExecutionProfileRepository(_profile_session), config).ensure_builtins()
+
+    pr_status_poller = PRStatusPoller(
+        session_factory=session_factory,
+        platform_registry=services.platform_registry,
+        event_bus=event_bus,
+    )
+    pr_status_poller.start()
+
     # Build the dishka DI container with all services as context values
     container = make_async_container(
         AppProvider(),
@@ -1213,7 +1230,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             async_sessionmaker: session_factory,
             EventBus: event_bus,
             SSEManager: sse_manager,
-            ApprovalService: services.approval_service,
+            DecisionService: services.decision_service,
             RuntimeService: services.runtime_service,
             MergeService: services.merge_service,
             PlatformRegistry: services.platform_registry,
@@ -1241,18 +1258,20 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     # Activate the Rich live display — connection info is shown
     # persistently in the dashboard header.  Print the QR code once
     # before the live display takes over the terminal.
+    from backend.services.auth.principals import ui_launch_url
+
     banner_args = getattr(app.state, "banner_args", None)
     if banner_args:
         tunnel_url = banner_args.get("tunnel_url")
         local_url = f"http://{banner_args.get('host', '127.0.0.1')}:{banner_args.get('port', 8080)}"
-        _print_qr_code(tunnel_url or local_url)
+        _print_qr_code(ui_launch_url(tunnel_url or local_url))
     if dashboard is not None:
         if banner_args:
             host = banner_args.get("host", "127.0.0.1")
             port = banner_args.get("port", 8080)
             dashboard.set_server_info(
-                server_url=f"http://{host}:{port}",
-                tunnel_url=banner_args.get("tunnel_url"),
+                server_url=ui_launch_url(f"http://{host}:{port}"),
+                tunnel_url=ui_launch_url(banner_args["tunnel_url"]) if banner_args.get("tunnel_url") else None,
                 password=banner_args.get("password"),
             )
         dashboard.start()
@@ -1287,7 +1306,10 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     # Shutdown in reverse initialisation order.
     # Wrap the entire sequence so individual teardown failures don't produce
     # cascading tracebacks visible to the operator (they still get logged).
-    # Stop the live dashboard first so subsequent log output prints cleanly.
+    # Flag shutdown before anything can raise, so teardown cancellations preserve
+    # running jobs for recovery instead of recording them as canceled.
+    services.runtime_service.begin_shutdown()
+    # Stop the live dashboard next so subsequent log output prints cleanly.
     if dashboard is not None:
         dashboard.stop()
 
@@ -1297,6 +1319,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         await asyncio.gather(_story_drain_task, return_exceptions=True)
         await services.tracker_write_service.close()
         await tracker_sync_service.stop()
+        await pr_status_poller.stop()
         await container.close()
         optional.mcp_stop_event.set()
         await optional.mcp_task

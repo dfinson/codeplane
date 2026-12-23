@@ -122,7 +122,7 @@ export function JobsTable({ period }: { period: number }) {
             return (
               <tr key={j.job_id} className="border-b border-border/50 hover:bg-accent/30 cursor-pointer" onClick={() => navigate(`/jobs/${j.job_id}`)}>
                 <td className="py-1.5 px-2 font-mono text-muted-foreground" title={j.job_id}>{shortId}</td>
-                <td className="py-1.5 px-2 truncate max-w-[120px]" title={j.repo}>{repoName}</td>
+                <td className="py-1.5 px-2 truncate max-w-[120px]" title={repoName ? `Repository: ${repoName}` : undefined}>{repoName}</td>
                 <td className="py-1.5 px-2"><Badge variant="outline" className="text-[0.6875rem]">{j.sdk}</Badge></td>
                 <td className="py-1.5 px-2"><Badge variant="outline" className="text-[0.6875rem]">{j.model || "—"}</Badge></td>
                 <td className="py-1.5 px-2">

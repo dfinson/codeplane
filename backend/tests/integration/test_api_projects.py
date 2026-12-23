@@ -10,6 +10,7 @@ Exercises:
 
 from __future__ import annotations
 
+import asyncio
 import json
 import sqlite3
 from datetime import UTC, datetime
@@ -18,6 +19,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 from httpx import ASGITransport, AsyncClient
+from sqlalchemy import select
 
 from backend.models.db import JobRow
 from backend.persistence.database import create_engine
@@ -139,6 +141,59 @@ class TestProjectCommitBoundary:
             )
         assert response.status_code == (201 if operation == "create" else 200)
         assert observed == [[[_resolved(target)]]]
+
+
+class TestCoordinatorStart:
+    @pytest.fixture
+    async def engine(self, tmp_path: Path) -> AsyncIterator[AsyncEngine]:
+        # A file database gives each request its own connection, so the two
+        # inserts genuinely contend on SQLite's write lock and unique index.
+        engine = create_engine(tmp_path / "coordinator.db")
+        async with engine.begin() as connection:
+            await create_schema(connection)
+        try:
+            yield engine
+        finally:
+            await engine.dispose()
+
+    async def test_concurrent_starts_return_one_coordinator(
+        self, client: AsyncClient, session_factory: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from backend.persistence.job_repo import JobRepository
+
+        monkeypatch.setattr(
+            "backend.services.profiles.profile_service.agent_file", lambda _sdk, _agent: Path("foreman.agent.md")
+        )
+        created = await client.post("/api/settings/projects", json={"name": "Race", "repoPaths": ["/test/repo"]})
+        project_id = created.json()["id"]
+
+        # Both requests pass the "no coordinator yet" check before either inserts.
+        original = JobRepository.get_active_coordinator
+        arrived = 0
+        both = asyncio.Event()
+
+        async def barrier(self: JobRepository, pid: str):  # noqa: ANN202
+            nonlocal arrived
+            found = await original(self, pid)
+            if arrived < 2:
+                arrived += 1
+                if arrived == 2:
+                    both.set()
+                await asyncio.wait_for(both.wait(), timeout=10)
+            return found
+
+        monkeypatch.setattr(JobRepository, "get_active_coordinator", barrier)
+        url = f"/api/settings/projects/{project_id}/coordinator"
+        first, second = await asyncio.gather(
+            client.post(url, json={"profileId": "foreman"}), client.post(url, json={"profileId": "foreman"})
+        )
+
+        assert (first.status_code, second.status_code) == (200, 200), (first.text, second.text)
+        assert first.json()["jobId"] == second.json()["jobId"]
+        assert sorted([first.json()["existing"], second.json()["existing"]]) == [False, True]
+        async with session_factory() as session:
+            roles = (await session.execute(select(JobRow.role).where(JobRow.project_id == project_id))).scalars().all()
+        assert roles == ["coordinator"]
 
 
 class TestListAndGetProject:

@@ -311,7 +311,7 @@ def real_runtime():
         runtime.close()
 
 
-def test_managed_chat_and_restart_evidence(real_runtime):
+def test_managed_job_and_restart_evidence(real_runtime):
     runtime = real_runtime
     failed = subprocess.run([sys.executable, "check.py"], cwd=runtime.repository, capture_output=True, text=True)
     assert failed.returncode != 0
@@ -329,27 +329,11 @@ def test_managed_chat_and_restart_evidence(real_runtime):
     assert snapshot["verificationResults"]
     (runtime.root / "managed-snapshot.json").write_text(json.dumps(snapshot, indent=2), encoding="utf-8")
 
-    chat = runtime.request("POST", "/api/chats", json={"title": "Discussion-only acceptance"})
-    turn = runtime.request(
-        "POST",
-        f"/api/chats/{chat['id']}/turns",
-        json={"content": "Remember the fixture word CITRUS for our discussion. Acknowledge it briefly."},
-    )
-    assert turn["state"] == "assistant"
-    turn = runtime.request(
-        "POST",
-        f"/api/chats/{chat['id']}/turns",
-        json={"content": "What fixture word did I ask you to remember? Reply with that word only."},
-    )
-    assert turn["state"] == "assistant"
-    assert "CITRUS" in turn["assistantMessage"]["content"]
     runtime.stop()
     runtime.start()
     restored = runtime.request("GET", f"/api/jobs/{job_id}/snapshot")
     assert restored["job"]["state"] == "review"
     assert restored["verificationResults"] == snapshot["verificationResults"]
-    messages = runtime.request("GET", f"/api/chats/{chat['id']}/messages")
-    assert len(messages) == 4
     assert runtime._git("rev-parse", "HEAD").strip() == runtime.base
     assert (runtime.repository / "sum.py").read_text(encoding="utf-8") == "def add(a, b):\n    return a - b\n"
 
@@ -373,7 +357,7 @@ def test_approval_recovery_and_mcp_cancellation(real_runtime):
     current = [item for item in pending if item["resolution"] is None]
     assert current and all(item["requiresExplicitApproval"] for item in current)
     for item in current:
-        runtime.request("POST", f"/api/approvals/{item['id']}/resolve", json={"resolution": "approved"})
+        runtime.request("POST", f"/api/decisions/{item['id']}/resolve", json={"resolution": "approved"})
     runtime.wait_state(job_id, {"review"})
     restored = runtime.request("GET", f"/api/jobs/{job_id}/snapshot")
     approvals = runtime.request("GET", f"/api/jobs/{job_id}/approvals")["items"]
@@ -390,7 +374,7 @@ def test_approval_recovery_and_mcp_cancellation(real_runtime):
     approval = next(
         item for item in runtime.request("GET", f"/api/jobs/{denied}/approvals")["items"] if item["resolution"] is None
     )
-    runtime.request("POST", f"/api/approvals/{approval['id']}/resolve", json={"resolution": "rejected"})
+    runtime.request("POST", f"/api/decisions/{approval['id']}/resolve", json={"resolution": "rejected"})
     runtime.wait_state(denied, {"failed"})
 
     created = runtime.mcp(

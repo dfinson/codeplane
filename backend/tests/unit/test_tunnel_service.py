@@ -1026,7 +1026,7 @@ class TestManagedTunnelOwnership:
                 ownership=TunnelOwnership.managed,
             )
 
-        # Managed ownership must never consult the legacy process-scan heuristic —
+        # Managed ownership must never consult the default process-scan heuristic —
         # it always starts and owns its own connector.
         mock_scan.assert_not_called()
         assert handle.origin == "https://codeplane.example.com"
@@ -1034,8 +1034,8 @@ class TestManagedTunnelOwnership:
         assert handle.externally_managed is False
         assert handle.watchdog is not None
 
-    def test_legacy_none_ownership_preserves_reuse_scan_behavior(self) -> None:
-        """Back-compat: omitting ``ownership`` keeps today's auto-detect behavior."""
+    def test_default_ownership_reuses_running_connector(self) -> None:
+        """Omitting ``ownership`` auto-detects and reuses a running connector."""
         with patch(
             "backend.services.sharing.tunnel_service._cloudflared_already_running", return_value=True
         ) as mock_scan:

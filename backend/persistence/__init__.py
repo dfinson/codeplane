@@ -1,7 +1,7 @@
 """Persistence layer — repository pattern for database access."""
 
 __all__ = [
-    "approval_repo",
+    "decision_repo",
     "artifact_repo",
     "cost_attribution_repo",
     "database",

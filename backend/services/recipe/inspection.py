@@ -20,13 +20,13 @@ from backend.services.recipe.definition_service import RecipeNotFoundError
 if TYPE_CHECKING:
     from backend.models.api_schemas import JobPendingDecisionPage
     from backend.models.schemas.recipes import RecipeRunListResponse, RecipeRunResponse, RecipeStepInstanceResponse
-    from backend.persistence.approval_repo import ApprovalRepository
+    from backend.persistence.decision_repo import DecisionRepository
     from backend.persistence.job_repo import JobRepository
     from backend.persistence.recipe_run_repo import RecipeRunRepository
 
 
 class RecipeInspectionService:
-    def __init__(self, runs: RecipeRunRepository, jobs: JobRepository, approvals: ApprovalRepository) -> None:
+    def __init__(self, runs: RecipeRunRepository, jobs: JobRepository, approvals: DecisionRepository) -> None:
         self._runs = runs
         self._jobs = jobs
         self._approvals = approvals
@@ -138,7 +138,7 @@ class RecipeInspectionService:
         binding = await self._runs.get_gate(attempt.id)
         gate = None
         if binding is not None:
-            approval = await self._approvals.get(binding.approval_id)
+            approval = await self._approvals.get(binding.decision_id)
             if approval is None or approval.job_id != job_id:
                 raise StateConflictError("The retained gate approval is missing or belongs to another Job.")
             gate = RecipeGateInspection(

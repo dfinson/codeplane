@@ -14,13 +14,9 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from backend.models.api_schemas import (
-    ArtifactType,
-    DiffFileModel,
-    DiffFileStatus,
-    ExecutionPhase,
-)
+from backend.models.api_schemas import DiffFileModel
 from backend.models.domain import Artifact
+from backend.models.schemas.base import ArtifactType, DiffFileStatus, ExecutionPhase
 from backend.services.artifacts.artifact_service import ArtifactService, _guess_mime
 
 
@@ -493,7 +489,7 @@ class TestStoreLogArtifactUpsert:
                 artifact_id="art-log",
                 job_id="job-1",
                 name="my-job-agent.log",
-                art_type=ArtifactType.document,
+                art_type=ArtifactType.agent_log,
                 disk_path=str(disk_file),
             )
             mock_repo.list_for_job.return_value = [existing]
@@ -725,20 +721,16 @@ def _link_home_directory(link: Path, target: Path) -> None:
 @pytest.fixture
 def artifact_homes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Path]:
     import backend.config as config
-    import backend.services.artifacts.artifact_service as mod
 
     home = tmp_path / "home"
     active = tmp_path / "configured" / "artifacts"
-    legacy = home / ".codeplane" / "artifacts"
-    legacy.mkdir(parents=True)
+    default = home / ".codeplane" / "artifacts"
+    default.mkdir(parents=True)
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
     monkeypatch.setenv("CODEPLANE_HOME", str(active.parent))
     monkeypatch.delenv("COPILOT_HOME", raising=False)
     monkeypatch.setattr(config, "_codeplane_dir", None)
-    # The unmodified module captured Path.home at import time. Red runs must
-    # write only to this owned legacy stand-in, never the user's real home.
-    monkeypatch.setattr(mod, "_ARTIFACTS_BASE", legacy, raising=False)
-    return {"home": home, "active": active, "legacy": legacy}
+    return {"home": home, "active": active, "default": default}
 
 
 async def _produce_home_artifact(
@@ -811,7 +803,7 @@ class TestArtifactHomeIsolation:
     ):
         if not configured:
             monkeypatch.delenv("CODEPLANE_HOME")
-        expected = artifact_homes["active" if configured else "legacy"]
+        expected = artifact_homes["active" if configured else "default"]
         artifact = await _produce_home_artifact(artifact_service, producer, tmp_path / "inputs")
         path = Path(artifact.disk_path)
         assert path.resolve().is_relative_to(expected.resolve())
@@ -819,7 +811,7 @@ class TestArtifactHomeIsolation:
         assert path.name.startswith(f"{artifact.id}-")
         assert artifact.size_bytes == path.stat().st_size
         if configured:
-            assert list(artifact_homes["legacy"].rglob("*")) == []
+            assert list(artifact_homes["default"].rglob("*")) == []
 
     @pytest.mark.parametrize("producer", _HOME_UPSERTS)
     @pytest.mark.parametrize("configured", [True, False], ids=["configured", "default"])
@@ -828,7 +820,7 @@ class TestArtifactHomeIsolation:
     ):
         if not configured:
             monkeypatch.delenv("CODEPLANE_HOME")
-        root = artifact_homes["active" if configured else "legacy"]
+        root = artifact_homes["active" if configured else "default"]
         existing = _existing_home_artifact(producer, root)
         old_path = existing.disk_path
         before = Path(old_path).read_bytes()
@@ -841,40 +833,19 @@ class TestArtifactHomeIsolation:
         mock_repo.create.assert_not_awaited()
 
     @pytest.mark.parametrize("producer", _HOME_UPSERTS)
-    async def test_explicit_legacy_upsert_writes_new_content_without_touching_original(
-        self, producer, artifact_homes, artifact_service, mock_repo, tmp_path
-    ):
-        existing = _existing_home_artifact(producer, artifact_homes["legacy"])
-        original = Path(existing.disk_path)
-        before = original.read_bytes()
-        mock_repo.list_for_job.return_value = [existing]
-        result = await _produce_home_artifact(artifact_service, producer, tmp_path / "inputs")
-        assert original.read_bytes() == before, "Explicit update must leave the legacy original untouched"
-        assert result.id == "art-existing"
-        assert Path(result.disk_path).resolve().is_relative_to(artifact_homes["active"].resolve())
-        assert Path(result.disk_path).read_bytes() != before
-        assert result.size_bytes == Path(result.disk_path).stat().st_size
-        mock_repo.create.assert_not_awaited()
-        if producer == "session_log":
-            content = json.loads(Path(result.disk_path).read_text(encoding="utf-8"))
-            assert [s["session_number"] for s in content["sessions"]] == [1, 2]
-            assert content["sessions"][0]["transcript_turns"] == ["first turn"]
-            assert content["original_task"] == "original task"
-            assert content["all_changed_files"] == ["file-2.py", "first.py"]
-
-    @pytest.mark.parametrize("producer", _HOME_UPSERTS)
-    @pytest.mark.parametrize("bad_path", ["arbitrary", "traversal", "symlink", "wrong_job", "wrong_artifact"])
+    @pytest.mark.parametrize("bad_path", ["arbitrary", "traversal", "symlink", "wrong_job", "default_home"])
     async def test_rejects_out_of_policy_existing_paths_before_any_write(
         self, producer, bad_path, artifact_homes, artifact_service, mock_repo, tmp_path
     ):
-        existing = _existing_home_artifact(producer, artifact_homes["legacy"])
+        root = artifact_homes["default" if bad_path == "default_home" else "active"]
+        existing = _existing_home_artifact(producer, root)
         outside = tmp_path / "outside" / Path(existing.disk_path).name
         outside.parent.mkdir()
         outside.write_bytes(Path(existing.disk_path).read_bytes())
         if bad_path == "arbitrary":
             existing.disk_path = str(outside)
         elif bad_path == "traversal":
-            existing.disk_path = str(artifact_homes["legacy"] / ".." / ".." / ".." / "outside" / outside.name)
+            existing.disk_path = str(artifact_homes["active"] / ".." / ".." / "outside" / outside.name)
         elif bad_path == "symlink":
             link = Path(existing.disk_path)
             link.unlink()
@@ -882,14 +853,11 @@ class TestArtifactHomeIsolation:
             _link_home_directory(link.parent, outside.parent)
         elif bad_path == "wrong_job":
             existing.job_id = "other-job"
-        else:
-            existing.id = "art-other"
         mock_repo.list_for_job.return_value = [existing]
         before = outside.read_bytes()
         with pytest.raises(ValueError):
             await _produce_home_artifact(artifact_service, producer, tmp_path / "inputs")
         assert outside.read_bytes() == before
-        assert not artifact_homes["active"].exists()
         mock_repo.create.assert_not_awaited()
         mock_repo.update_size_bytes.assert_not_awaited()
 
@@ -908,8 +876,6 @@ class TestArtifactHomeIsolation:
         elif bad_job == "symlink":
             artifact_homes["active"].mkdir(parents=True)
             _link_home_directory(artifact_homes["active"] / "job-link", outside)
-            # Also keep old-product red runs wholly inside owned test storage.
-            _link_home_directory(artifact_homes["legacy"] / "job-link", outside)
             job_id = "job-link"
         with pytest.raises(ValueError):
             await _produce_home_artifact(artifact_service, producer, tmp_path / "inputs", job_id=job_id)
@@ -964,48 +930,3 @@ class TestArtifactHomeIsolation:
         )
         assert len(result) == 2
         assert {Path(a.disk_path).read_text(encoding="utf-8") for a in result} == {selection, f"{selection} nested"}
-
-    async def test_listing_legacy_metadata_never_rehomes_files(self, artifact_homes, artifact_service, mock_repo):
-        existing = _existing_home_artifact("telemetry", artifact_homes["legacy"])
-        before = Path(existing.disk_path).read_bytes()
-        mock_repo.list_for_job.return_value = [existing]
-        assert await artifact_service.list_for_job("job-1") == [existing]
-        assert Path(existing.disk_path).read_bytes() == before
-        assert not artifact_homes["active"].exists()
-        mock_repo.update_size_bytes.assert_not_awaited()
-
-    async def test_session_log_merges_only_bounded_historical_snapshots(
-        self, artifact_homes, artifact_service, mock_repo
-    ):
-        existing = _existing_home_artifact("session_log", artifact_homes["legacy"])
-        existing.type = ArtifactType.session_snapshot
-        path = Path(existing.disk_path)
-        path.write_text('{"session_number": 1, "changed_files": ["old.py"], "original_task": "old"}')
-        before = path.read_bytes()
-        mock_repo.list_for_job.return_value = [existing]
-        result = await artifact_service.upsert_session_log("job-1", {"session_number": 2})
-        assert Path(result.disk_path).resolve().is_relative_to(artifact_homes["active"].resolve())
-        assert path.read_bytes() == before
-        content = json.loads(Path(result.disk_path).read_text())
-        assert [s["session_number"] for s in content["sessions"]] == [1, 2]
-        assert content["all_changed_files"] == ["old.py"]
-        assert content["original_task"] == "old"
-
-    async def test_session_log_rejects_unbounded_snapshot_before_reading(
-        self, artifact_homes, artifact_service, mock_repo, tmp_path, monkeypatch
-    ):
-        existing = _existing_home_artifact("session_log", tmp_path / "arbitrary")
-        existing.type = ArtifactType.session_snapshot
-        mock_repo.list_for_job.return_value = [existing]
-        original_read = Path.read_text
-        reads = []
-
-        def record_read(path, *args, **kwargs):
-            reads.append(path)
-            return original_read(path, *args, **kwargs)
-
-        monkeypatch.setattr(Path, "read_text", record_read)
-        with pytest.raises(ValueError):
-            await artifact_service.upsert_session_log("job-1", {"session_number": 2})
-        assert Path(existing.disk_path) not in reads
-        mock_repo.create.assert_not_awaited()

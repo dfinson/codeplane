@@ -24,7 +24,7 @@ if TYPE_CHECKING:
     from backend.services.adapters.agent_adapter import AgentAdapterInterface, CompletionResult
     from backend.services.adapters.completion_context import CompletionContext
     from backend.services.events.event_bus import EventBus
-    from backend.services.job.approval_service import ApprovalService
+    from backend.services.job.decision_service import DecisionService
 
 log = structlog.get_logger()
 
@@ -187,12 +187,12 @@ class AdapterRegistry:
 
     def __init__(
         self,
-        approval_service: ApprovalService | None = None,
+        decision_service: DecisionService | None = None,
         event_bus: EventBus | None = None,
         session_factory: async_sessionmaker[AsyncSession] | None = None,
         config: CPLConfig | None = None,
     ) -> None:
-        self._approval_service = approval_service
+        self._decision_service = decision_service
         self._event_bus = event_bus
         self._session_factory = session_factory
         self._adapters: dict[AgentSDK, AgentAdapterInterface] = {}
@@ -315,14 +315,14 @@ class AdapterRegistry:
                 from backend.services.adapters.fake_adapter import E2EFakeCopilotAdapter
 
                 return E2EFakeCopilotAdapter(
-                    approval_service=self._approval_service,
+                    decision_service=self._decision_service,
                     event_bus=self._event_bus,
                     session_factory=self._session_factory,
                 )
             from backend.services.copilot_adapter import CopilotAdapter
 
             return CopilotAdapter(
-                approval_service=self._approval_service,
+                decision_service=self._decision_service,
                 event_bus=self._event_bus,
                 session_factory=self._session_factory,
             )
@@ -330,7 +330,7 @@ class AdapterRegistry:
             from backend.services.claude_adapter import ClaudeAdapter
 
             return ClaudeAdapter(
-                approval_service=self._approval_service,
+                decision_service=self._decision_service,
                 event_bus=self._event_bus,
                 session_factory=self._session_factory,
             )

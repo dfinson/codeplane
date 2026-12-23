@@ -1,36 +1,52 @@
-import { memo } from "react";
+import { memo, type ReactNode } from "react";
 import { PlayCircle, CheckCircle2 } from "lucide-react";
 import type { JobSummary } from "../store";
+import type { ApprovalQuestion } from "../lib/policyAction";
 import { JobCard } from "./JobCard";
 import { Button } from "./ui/button";
+import { Tooltip } from "./ui/tooltip";
 
 interface KanbanColumnProps {
   title: string;
   jobs: JobSummary[];
+  onOpen: (jobId: string) => void;
+  projectNameOf: (job: JobSummary) => string | undefined;
+  decisionOf: (job: JobSummary) => ApprovalQuestion | undefined;
   onLoadMore?: () => void;
   hasMore?: boolean;
   /** True when a search filter hides every job this column would otherwise show. */
   filtered?: boolean;
+  /** Cards rendered before the jobs (planned tasks), counted separately in the header. */
+  prepend?: ReactNode;
+  prependCount?: number;
 }
 
 export const KanbanColumn = memo(function KanbanColumn({
   title,
   jobs,
+  onOpen,
+  projectNameOf,
+  decisionOf,
   onLoadMore,
   hasMore,
   filtered,
+  prepend,
+  prependCount = 0,
 }: KanbanColumnProps) {
   return (
     <div className="flex flex-col overflow-hidden h-full rounded-lg border border-border bg-card" role="region" aria-label={title}>
       <div className="flex items-center justify-between px-4 py-3 border-b border-border shrink-0">
         <span className="text-sm font-semibold text-muted-foreground">{title}</span>
-        <span className="inline-flex items-center rounded-full border border-border px-2 py-0.5 text-xs font-medium text-muted-foreground">
-          {jobs.length}
-        </span>
+        <Tooltip content={`${jobs.length} ${jobs.length === 1 ? "job" : "jobs"}${prependCount > 0 ? ` and ${prependCount} planned ${prependCount === 1 ? "task" : "tasks"}` : ""} in this column`}>
+          <span className="inline-flex items-center rounded-full border border-border px-2 py-0.5 text-xs font-medium text-muted-foreground">
+            {jobs.length}{prependCount > 0 && ` + ${prependCount} planned`}
+          </span>
+        </Tooltip>
       </div>
 
       <div className="flex flex-col gap-2 flex-1 min-h-0 overflow-y-auto p-2">
-        {jobs.length === 0 ? (
+        {prepend}
+        {jobs.length === 0 && prependCount === 0 ? (
           (() => {
             if (filtered) {
               return <p className="px-4 py-6 text-center text-sm text-muted-foreground">No jobs match your filter</p>;
@@ -81,7 +97,7 @@ export const KanbanColumn = memo(function KanbanColumn({
             );
           })()
         ) : (
-          jobs.map((job) => <JobCard key={job.id} job={job} />)
+          jobs.map((job) => <JobCard key={job.id} job={job} onOpen={onOpen} projectName={projectNameOf(job)} decision={decisionOf(job)} />)
         )}
         {hasMore && onLoadMore && (
           <Button variant="ghost" size="sm" className="w-full" onClick={onLoadMore}>

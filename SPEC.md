@@ -255,9 +255,9 @@ observed transcript event or remove a real echo.
 identity, and renders a failed tool outcome without terminating its Job or
 agent step. Observed failure is not proof of execution for governance accrual.
 Source control-looking records remain history and cannot dispatch control-plane
-actions on live delivery or SSE replay. Observation events do not trigger legacy
+actions on live delivery or SSE replay. Observation events do not trigger
 sidecars or plan/title inference. Native usage remains retained rather than
-being passed to legacy USD rollups without typed accounting qualification.
+being passed to USD rollups without typed accounting qualification.
 
 The standalone replacement is reviewed against product base
 `871fc81af41fec13de756338aab2715839357af5` (tree
@@ -265,8 +265,8 @@ The standalone replacement is reviewed against product base
 TraceForge/title extra, vendor runtime imports and TF-owned lock edges.
 The tested rollback-capable transition release is preserved at
 `287483a7cd931589ce67140e915116896fa4f39a`, with its exact lock, wheel,
-source and populated transition/backup/checkpoint evidence. Legacy execution
-and old/new parser conversion remain in that release, not in the final package.
+source and populated transition/backup/checkpoint evidence. The final package
+carries no transition execution or parser-conversion code.
 Final package acceptance remains source-bound and separate from removal itself.
 Existing history is never discarded to complete migration.
 Migration 0079 retains producer-supplied canonical `raw_event` through SQLite
@@ -355,20 +355,41 @@ live epochs and tokens are recorded separately and may change on recovery.
 The trusted root catalog distinguishes implementations still available for old
 pins from the selected contract for new admission. Conflicts or unavailable
 pinned implementations require reconciliation rather than silent migration.
+An implementation is unavailable only when a versioned component id differs.
+The activity grouping id is excluded: grouping is a display projection, each
+turn summary records its `grouping_version`, and snapshots regroup older
+summaries from the transcript, so a grouping upgrade never blocks a Job.
+A rebuild that changes only source digests (any local code edit) keeps every
+versioned id, so recovery continues on the original pin and records one
+idempotent `execution.contract.rebuild_resumed` event naming the pinned and
+running contracts. Later fresh admissions pin the rebuilt contract. Server
+restarts therefore resume interrupted sessions automatically instead of
+failing them. A Job that an earlier startup could not continue is retried once
+on each later startup, so an upgrade that restores its implementation resumes
+it without user action. This includes a plan-mode Job whose plan review was
+lost by an earlier startup. Jobs needing manual recovery are not retried. A
+plan-mode Job that was awaiting plan approval when the server
+stopped resumes its planning session and presents a new plan review; the
+stale approval is retired rather than failing the Job. The preflight context
+scout runs only for a Job's first session. Resumed and recovered sessions
+already carry their context, so recovery never waits on a scout or raises
+scout tool approvals.
 
-Non-recipe creation records an internal legacy admission declaration in the same
-transaction as the Job. The explicit `recipe_admission` creation flag suppresses
+Non-recipe creation records an internal admission declaration
+(`declare_initial_admission`) in the same transaction as the Job. The explicit `recipe_admission` creation flag suppresses
 that declaration for recipe-owned admission, including before its run row exists.
 Declarations are not successful-start announcements. Immutable abandonment records
 restore the previous selection without deleting either admission or contract pin.
-Legacy continuation/reset consumers must keep declaration or abandonment atomic
+Continuation/reset consumers must keep declaration or abandonment atomic
 with their corresponding Job reset or restoration.
-With a contract catalog configured, legacy pin preparation runs at reserved
-startup before policy or preflight. Restart recovery only reads the retained pin.
-Fallback handoff generation waits until pin and policy setup, then carries that
+With a contract catalog configured, pin preparation
+(`_prepare_execution_contract_for_start`) runs at reserved startup before
+policy or preflight. Restart recovery only reads the retained pin.
+Deferred handoff generation (`_complete_deferred_handoff`) waits until pin and
+policy setup, then carries that
 contract into utility completion while retaining the old summary-session number.
 Native in-process fallback retains the admission. A previous execution that is
-still releasing the Job prevents a new legacy continuation from being declared.
+still releasing the Job prevents a new continuation from being declared.
 
 Governed utility calls persist metadata-only request/completion records under
 their exact admission contract. They retain requested/observed models and native
@@ -398,7 +419,7 @@ write, shell or delegation capabilities.
 Text-only completion rejects tool attempts and reports provider errors, empty
 responses and output-limit failures explicitly. Returned typed usage distinguishes
 Copilot native cost units from verified USD and retains present zero values.
-Legacy numeric completion fields remain available during migration. The strict
+Numeric token and cost fields on `CompletionResult` treat zero as unknown. The strict
 `cp-action-v1` evidence schema and deterministic credential filters are local
 primitives, not themselves permission authority or a claim of PII detection.
 
@@ -493,21 +514,8 @@ Source removal alone does not establish final-wheel, profile-matrix or live
 workflow acceptance. See `docs/transition-retirement.md` for the retained
 release, cutover and recovery boundaries.
 
-`cpl governance-transition import-legacy` is explicit stopped-runtime maintenance
-for an existing legacy governance database under the active CodePlane home. It
-retains a read-only original backup, source digests and exact counter/processed-key
-comparisons before a replacement writer can activate. Scoped grants keep their
-original TF policy, timestamps and expiry. They do not become AGT waivers.
-Conflicting, reserved or unmapped state requires reconciliation. Legacy spend
-reader values remain estimated or unknown, never verified currency, and imported
-aggregates do not fabricate completed-call receipts. Runtime ownership excludes
-concurrent maintenance. This import command does not switch providers or complete
-forward-preserving provider rollback, and never restores an old application
-database over newer history, approvals or outcomes.
 Unavailable historical currency makes the USD guard abstain with explicit audit
 status. It does not make otherwise complete execution identities incomplete.
-Once import evidence exists, missing or emptied original tables require
-reconciliation rather than being treated as a pristine ledger.
 
 `cpl governance-transition quiesce` blocks new admissions without discarding
 in-flight outcomes or audit delivery. Its generation is required by
@@ -520,15 +528,13 @@ continuations and restarts. An unavailable pinned implementation requires
 reconciliation, not fallback to another provider.
 
 CodePlane's own governance ledger (every `cp_*` table: reason grants, provider
-selection and Job ownership, admission control, retained receipts, legacy import
-evidence) lives in the application database `data.db`. Alembic owns it (0096),
-and job-scoped rows carry foreign keys to `jobs.id`. `governance.db` keeps only
-TraceForge's own tables (`session_state`, `budget_counters`, `processed_events`,
-`trust_grants`) and is attached read-only as schema `legacy`. On first start
-after 0096, rows from an older `governance.db` ledger are merged into `data.db`
-once. Rows for unknown Jobs are kept in `cp_governance_orphans` and a source
-digest is recorded in `cp_governance_merge`. A later change to those source
-rows is refused as a state conflict rather than merged again.
+selection and Job ownership, admission control and usage receipts) lives in
+the application database `data.db`. Alembic owns it (0096), and job-scoped rows
+carry foreign keys to `jobs.id`. CodePlane does not read or attach
+`governance.db`. Migration 0101 drops the former import, merge, orphan and
+retained-receipt tables (`cp_legacy_*`, `cp_governance_orphans`,
+`cp_governance_merge`, `cp_retained_head`, `cp_retained_forward`,
+`cp_reason_grants`); no current code reads them.
 
 In the preserved transition release, the retained provider uses the same working
 `governance.db`. Its registered
@@ -546,8 +552,7 @@ refuses any unresolved receipt. Retained evaluation preserves its own policy
 namespace and configured thresholds, using only verified ledger USD for currency
 guards. Unavailable verified currency explicitly abstains rather than becoming
 zero. Native and historical estimated values remain preserved, not reclassified.
-Verified legacy import provenance retains the original Job's TF policy even
-before its first new-format pin. Native runnable compatibility is checked before
+Native runnable compatibility is checked before
 persisting provider ownership, an admission pin or a start witness, and still
 requires the qualified CP policy. The final package never discovers or loads a
 retained TF distribution, even if one is independently installed. Selected or
@@ -569,25 +574,24 @@ Released 0.1.5 format mappings, preprocessors and Markdown readers are retained
 under `backend/compat/traceformats` with original source hashes and the upstream
 license. New native event and fallback turn identities are scoped by stable
 binding/Job ownership (`codeplane-native-v2`), so reused vendor session labels
-do not collide. Explicit legacy identity mode reproduces retained v1 seeds
-without rewriting history. The decoder rolls back its motivation/turn buffer
+do not collide. The decoder rolls back its motivation/turn buffer
 if a record fails. Configured
-mapping directories override migrated user definitions, legacy user definitions
-and bundled assets in that order. Inbound OTLP JSON is independent of exporter
+mapping directories override user definitions under the CodePlane home and
+bundled assets in that order. Inbound OTLP JSON is independent of exporter
 packages and bounds raw input to 1 MiB/1000 spans, nesting to 32 levels and
 10,000 nodes, and normalized expansion to 8 MiB. Fresh Copilot/Claude JSONL
-watchers use the standalone decoder with the retained `codeplane-native-v1`
+watchers use the standalone decoder with the `codeplane-native-v2`
 identity seed and explicit version-2 acquisition checkpoints. Physical records,
 decoded outputs, emitted events and storage cursors remain separate counts.
-Version-1 checkpoints explicitly require the preserved transition reader.
-The final runtime validates retained conversion receipts and resumes reconciled
-version-2 checkpoints without loading the old parser or resetting an offset.
+Any checkpoint version other than 2 is refused. Migration 0101 drops the
+retired `legacy_checkpoint_json` column; version-2 checkpoints resume without
+resetting an offset.
 Complete format, acquisition and checkpoint-conversion qualification remain
 separate gates.
 
 ### Recipe definitions and publication
 
-Recipes describe configurable intra-Job work. They are distinct from the legacy
+Recipes describe configurable intra-Job work. They are distinct from
 TaskLink chains and from StepTracker's transcript turns. `POST /api/recipes`
 creates a draft only. Saving, validating, copying and publishing definitions
 never creates a Job or dispatches a runner. Draft writes and publication use an
@@ -630,7 +634,7 @@ remain interrupted rather than entering a blind retry.
 its pinned run commit together before background setup starts. Missing or
 mistyped launch parameters create neither record. Recipe Jobs use the existing
 Job queue and shared runner capacity, not a second scheduler. Their graph owns
-Context, planning, verification and review steps, so legacy Scout/planning/
+Context, planning, verification and review steps, so the non-recipe Scout/planning/
 verification paths do not execute a second time. Command and human steps do not
 create SDK sessions.
 
@@ -722,14 +726,11 @@ Claude recipe executions additionally require a successful native terminal resul
 including on recovery. Initialization/status messages and stream exhaustion do not
 qualify as output or completion. A genuine result with no text may still fulfill
 a contract with no model-produced outputs, including code-ref-only steps.
-`POST /api/recipes/resolve-default` validates and retains a content-addressed
-published revision of that actual configuration, without launching a Job.
-Repeated resolution reuses the same revision. A configuration change creates
-another pin and does not rewrite earlier definitions or runs. New Job selects
-that default or an explicit published custom revision, validates typed launch
-inputs and previews resolved steps, capabilities and routes before creation.
-Custom graphs retain their own planning and gates rather than inheriting a
-second legacy Plan First loop.
+A Job runs a Workflow only when the launch names an explicit published
+revision. There is no configured default Workflow: ordinary launches use an
+execution profile. New Job validates typed launch inputs for the selected
+revision and previews resolved steps, capabilities and routes before creation.
+Workflow graphs carry their own planning and gates.
 
 Migration 0078 retains multiple historical runs on the same Job and permits only
 one unresolved run, including canceled runs with uncertain execution effects.
@@ -799,7 +800,7 @@ accept/reject state machine, agent message, approval, merge or tracker command.
 An HTTP 409 rejection invalidates the selected capture and unlocks explicit
 recapture with a new request key while preserving the operator's rationale.
 Uncertain delivery retains the exact request and key for an idempotent retry.
-Legacy Jobs have no fabricated recipe correlation. Review history uses bounded
+Non-recipe Jobs have no fabricated recipe correlation. Review history uses bounded
 storage cursors and a frozen high-water mark, not a reconstruction of unsaved
 Story annotations. Changes and Story remain central, with the selected
 generation, command, result and delivery evidence alongside them.
@@ -868,12 +869,10 @@ Coordinated dispatch uses an exact live-execution token and refuses stale,
 non-running or gated targets. It never implicitly resumes or unpauses a job.
 Admission is distinct from execution, and uncertain delivery is not retried.
 
-Project creation and Chat responses are fenced by their exact target and
-operation generation. A completed request for an old form or conversation
-cannot clear a new draft, change the selected Chat, or navigate a newer view.
-Late clone/init results retain repository files and report registration
-cleanup separately. Chat drafts remain scoped to their conversation, and
-retrying a failed conversation read never resends a Chat or Job command.
+Project creation responses are fenced by their exact target and operation
+generation. A completed request for an old form cannot clear a new draft or
+navigate a newer view. Late clone/init results retain repository files and
+report registration cleanup separately.
 
 Project Boards read persisted Project ownership rather than the browser's Job
 page or a Project's current repository list. The four projected columns are
@@ -945,7 +944,6 @@ transport of an ordinary JWT, not a restart-scoped server credential.
 25. [Ross Review: Open Questions](#25-ross-review-open-questions)
 26. [MCP Orchestration Server](#26-mcp-orchestration-server)
 27. [Projects](#27-projects)
-28. [Chats](#28-chats)
 29. [Task Chains](#29-task-chains)
 
 ---
@@ -1100,46 +1098,40 @@ An LRU eviction policy keeps at most 30 jobs' per-job data (logs, transcript, di
 
 ### 3.4 Component Hierarchy
 
-The UI is project-first. `/` redirects to `/projects`, and every job, chat and board view is reached through its owning Project.
+The UI is one application shell with a global scope and selectable Project scopes. Global and Project views compose the same screens; a Project scope filters them to the Project's repositories. Retired routes have no redirect and render Not Found.
 
 ```
 App (useSSE: single global SSE connection and event dispatcher)
+├── ScopeNav (collapsible desktop sidebar, mobile drawer, project switcher, inbox counts)
 ├── Router
-│   ├── /projects → RepoLayout (project switcher)
-│   │   ├── RepoOverview (/projects, /projects/id/:projectId)
-│   │   ├── RepoBoard (/projects/id/:projectId/board[/task/:taskLinkId])
-│   │   │   ├── BoardColumn → WorkCard → JobLineage (parent link, child count)
-│   │   │   └── TaskLinkInspector
-│   │   ├── ProjectChats (/projects/id/:projectId/chats[/:chatId])
-│   │   ├── RepoSettings (/projects/id/:projectId[/repos/:repoPath]/settings)
-│   │   ├── RepoJobs (/projects/id/:projectId/repos/:repoPath/jobs)
-│   │   └── RepoCost (/projects/id/:projectId/repos/:repoPath/cost)
+│   ├── Global scope
+│   │   ├── ScopedBoard (/) → DashboardScreen → KanbanBoard → KanbanColumn → JobCard
+│   │   ├── InboxScreen (/inbox)
+│   │   ├── AgentsScreen (/agents[/:jobId])
+│   │   ├── HistoryScreen (/history)
+│   │   └── AnalyticsScreen (/analytics)
+│   ├── Project scope (same screens, filtered to the Project)
+│   │   ├── ProjectsOverview (/projects)
+│   │   ├── ProjectRootRedirect (/projects/id/:projectId → board)
+│   │   ├── ScopedBoard (/projects/id/:projectId/board[/task/:taskLinkId]) → TaskLinkCard, TaskLinkInspector
+│   │   ├── InboxScreen, AgentsScreen, HistoryScreen, AnalyticsScreen (/projects/id/:projectId/{inbox,agents[/:jobId],history,analytics})
+│   │   └── RepoSettings (/projects/id/:projectId[/repos/:repoPath]/settings)
 │   ├── JobDetailScreen (/jobs/:jobId)
-│   │   ├── Parent job breadcrumb
 │   │   ├── JobHeaderCard
-│   │   ├── CuratedFeed / ActivityTimeline / ActivityPanel
-│   │   ├── RecipeRunPanel (recipe step tree, nested steps indented)
-│   │   ├── ReviewDashboard
-│   │   │   ├── StorySubView (story blocks can open their files in Changes)
-│   │   │   └── DiffViewer (Monaco, lazy-loaded)
+│   │   ├── CuratedFeed (with StoryTOC) / ActivityPanel
+│   │   ├── RecipeRunPanel (workflow step tree, nested steps indented)
+│   │   ├── ReviewDashboard → StorySubView, DiffViewer (Monaco, lazy-loaded)
 │   │   ├── WorkspaceBrowser
 │   │   ├── ArtifactViewer
 │   │   └── MetricsPanel
-│   ├── JobCreationScreen (/jobs/new)
-│   │   ├── PromptWithVoice
-│   │   ├── RecipeLaunchPicker
-│   │   └── SidecarPicker
-│   ├── HistoryScreen (/history; HistoryRow → JobLineage)
-│   ├── ProjectChats (/chats[/:chatId])
-│   ├── RecipeDefinitionEditor (/recipes/:definitionId?)
-│   ├── AnalyticsScreen (/analytics)
-│   ├── SettingsScreen (/settings)
-│   └── SharedJobView (/shared/:token)
+│   ├── JobCreationScreen (/jobs/new) → PromptWithVoice, RecipeLaunchPicker, SidecarPicker
+│   ├── WorkflowEditor (/workflows/:definitionId?)
+│   ├── SettingsScreen (/settings), ProfilesScreen (/settings/profiles)
+│   └── NotFoundScreen (*)
+├── JobInspector (shared contextual inspector)
 ├── TerminalDrawer (global, persists across navigation)
 └── CommandPalette (global)
 ```
-
-Legacy repo-path routes under `/projects/:repoPath` redirect to the Project-identity routes above.
 
 ### 3.5 SSE Client
 
@@ -1504,7 +1496,7 @@ If the user requests a model incompatible with the selected SDK (e.g., `gpt-4o` 
 
 Settings > Integrations can register a `copilot` credential using the existing
 encrypted credential store. New Job offers either the ambient Copilot login
-(legacy behavior) or an explicit credential. The label is user-supplied, not a
+(the default) or an explicit credential. The label is user-supplied, not a
 verified account or billing identity. Git transport and `gh` authentication are
 unchanged; CodePlane does not mutate process-wide authentication.
 
@@ -1714,7 +1706,6 @@ class ApprovalResponse(CamelModel):
 class ArtifactType(str, Enum):
     diff_snapshot = "diff_snapshot"
     agent_summary = "agent_summary"
-    session_snapshot = "session_snapshot"
     session_log = "session_log"
     agent_plan = "agent_plan"
     telemetry_report = "telemetry_report"
@@ -2546,7 +2537,6 @@ terminal:
   scrollback_size_kb: 500
 
 telemetry:
-  otel_exporter_endpoint: ""        # OTLP collector URL (empty = in-process only)
   claude_monthly_budget_usd: 0.0    # budget cap for analytics dashboard
   copilot_premium_entitlement: 0    # premium request quota (auto-detected from SDK)
   daily_spend_limit_usd: 0.0       # personal daily cost limit (0 = no limit)
@@ -2932,7 +2922,7 @@ Rerunning a job creates a new job record. The original job is not mutated. The n
 - **Depth cap.** Automated task-chain spawns refuse to create a child deeper than `runtime.max_child_depth` (default 5). The TaskLink then fails instead of starting a Job.
 - **Cancel cascade.** `POST /api/jobs/{id}/cancel` also cancels every non-terminal descendant. `GET /api/jobs/{id}/cancel-preview` lists those descendants with their depth below the canceled Job, so the UI can confirm before canceling.
 - **Graph.** `GET /api/jobs/{id}/graph` returns the whole tree containing the Job, rooted at its topmost ancestor. Each node carries its depth, child count and aggregate cost. `edges` lists `parent` links, `peer_message` edges from durable peer receipts and `task_dependency` edges from predecessor task Jobs to dependent task Jobs, limited to Jobs in the tree.
-- **Events.** Creating a child emits `job.child_created` on the parent's stream. SDK sub-agents inside a Job emit `agent.spawned`, `agent.completed` and `agent.failed`. Peer delivery emits `peer.message_sent`, launching a Job from a Chat emits `chat.job_launched` and TaskLink state changes emit `task_link.updated`. `GET /api/events/schema` publishes each payload's shape so frontend types are generated.
+- **Events.** Creating a child emits `job.child_created` on the parent's stream. SDK sub-agents inside a Job emit `agent.spawned`, `agent.completed` and `agent.failed`. Peer delivery emits `peer.message_sent` and TaskLink state changes emit `task_link.updated`. `GET /api/events/schema` publishes each payload's shape so frontend types are generated.
 
 ---
 
@@ -3152,7 +3142,7 @@ CREATE TABLE jobs (
     title TEXT,
     description TEXT,
     worktree_name TEXT,
-    permission_mode TEXT NOT NULL DEFAULT 'full_auto',  -- legacy, retained for migration compatibility
+    permission_mode TEXT NOT NULL DEFAULT 'full_auto',  -- stores the Job's permission preset name
     preset TEXT NOT NULL DEFAULT 'supervised',
     session_count INTEGER NOT NULL DEFAULT 1,
     sdk_session_id TEXT,
@@ -3169,7 +3159,6 @@ CREATE TABLE jobs (
     version INTEGER NOT NULL DEFAULT 0,
     project_id TEXT NOT NULL,
     parent_job_id TEXT,
-    chat_id TEXT,                      -- Chat that launched the job (§28)
     source TEXT NOT NULL DEFAULT 'managed',
     external_session_id TEXT,
     tail_offset INTEGER NOT NULL DEFAULT 0,
@@ -3179,13 +3168,11 @@ CREATE TABLE jobs (
     updated_at TEXT NOT NULL,
     completed_at TEXT,
     FOREIGN KEY (project_id) REFERENCES projects(id),
-    FOREIGN KEY (parent_job_id) REFERENCES jobs(id),
-    CONSTRAINT fk_jobs_chat_id FOREIGN KEY (chat_id) REFERENCES chats(id) ON DELETE SET NULL
+    FOREIGN KEY (parent_job_id) REFERENCES jobs(id)
 );
-CREATE INDEX ix_jobs_chat_id ON jobs(chat_id);
 ```
 
-`parent_job_id` is the only parent/child link between jobs. `chat_id` records the Chat a job was launched from (§28.2); deleting the Chat leaves the job and clears the link.
+`parent_job_id` is the only parent/child link between jobs.
 
 #### job_story_versions
 
@@ -3268,7 +3255,6 @@ CREATE TABLE artifacts (
 |---|---|---|---|---|
 | `diff_snapshot` | Final unified diff of all file changes, serialized as JSON | `store_diff_snapshot()` (manual / test) | `application/json` | No |
 | `agent_summary` | LLM-generated session summary (task, accomplishments, decisions, blockers, resume instructions) | Session end → `summarize()` | `application/json` | No (one per session) |
-| `session_snapshot` | Raw session state: deduplicated transcript turns + changed files _(legacy — superseded by `session_log`)_ | Session end → `store_session_snapshot()` | `application/json` | No |
 | `session_log` | Unified log across all handoff sessions — aggregated transcript turns + changed files per session | Session end → `upsert_session_log()` | `application/json` | Yes — subsequent sessions append |
 | `agent_plan` | Agent's internal plan steps with status (`completed`, `in_progress`, `pending`) | Job completion → `_store_post_completion_artifacts()` | `application/json` | Yes — latest plan replaces previous |
 | `telemetry_report` | Cost, token, and model-call metrics from the telemetry subsystem | Job completion → `_store_post_completion_artifacts()` | `application/json` | Yes |
@@ -3576,13 +3562,13 @@ Job records and events are never deleted. They serve as an audit log.
 
 `TaskExecutionService` is application-scoped and shared by REST, MCP, and completion subscribers. It performs read-only Job preflight before a short serialized transaction that revalidates eligibility, creates the `preparing` Job, and attaches it to its TaskLink. Git discovery and naming do not commit a jobless reservation. Cancellation before commit leaves a retryable task. After commit, the existing runtime recovers the linked Job and prepares its workspace.
 
-Completion projections use conditional state updates. Replayed completion events cannot overwrite a live start. A dependency is satisfied only by a persisted completed Job resolved as `merged` or `pr_created`. Chat gating remains chain-scoped. The task transaction commits and closes before requesting an approval through `ApprovalService`. Structured spawn actions retain the predecessor's Job attempt, and legacy `spawn_task:<id>` approvals remain readable. Startup reconciles abandoned legacy claims and approved starts before admitting new commands, without starting the same Job twice.
+Completion projections use conditional state updates. Replayed completion events cannot overwrite a live start. A dependency is satisfied only by a persisted completed Job resolved as `merged` or `pr_created`. The task transaction commits and closes before requesting an approval through `ApprovalService`. Structured spawn actions retain the predecessor's Job attempt. Only version-1 structured JSON spawn actions are recognized, and the same Job is never started twice.
 
 Tracker approval and delivery are separate durable facts. Each `tracker_operations` row holds an immutable request identity, exact target and content, canonical approval association, dispatch phase, and outcome. Repeated recipe completion for the same Job attempt reuses the same source identity. The managed worker survives a canceled request caller and reconstructs approval associations after restart. Tracker output failure never changes a successfully completed task into a failed task.
 
 Operations progress through `awaiting_approval`, `approved`, and `dispatching`. An acknowledged write becomes `applied`, a denial becomes `rejected`, and a definite nondelivery becomes `failed`. A lost response or interrupted dispatch becomes `uncertain`. Neither restart nor retry automatically repeats an uncertain comment. The operator must record evidence of delivery or nondelivery. Confirmed nondelivery becomes `not_applied`; a subsequent retry is a distinct linked operation requiring fresh explicit approval. Reconciliation and retry use an expected-version compare-and-set.
 
-Live Job, Project, TaskLink, TrackerLink, and Approval correlations use nullable `ON DELETE SET NULL` foreign keys. Immutable references and approval/receipt/reconciliation evidence remain available for history. Missing live dependencies prohibit dispatch; snapshots do not authorize a write or silently bind a replacement target. Existing archive and artifact/worktree retention behavior remains unchanged. Legacy approved tracker requests without dispatch evidence are imported as uncertain, never assumed delivered or replayed.
+Live Job, Project, TaskLink, TrackerLink, and Approval correlations use nullable `ON DELETE SET NULL` foreign keys. Immutable references and approval/receipt/reconciliation evidence remain available for history. Missing live dependencies prohibit dispatch; snapshots do not authorize a write or silently bind a replacement target. Existing archive and artifact/worktree retention behavior remains unchanged.
 
 `tracker.operation_updated` is an allowlisted SSE event delivered after the operation commit. It reaches global connections and the associated Job connection. An operation with a deleted Job uses an unassociated global event rather than inserting an invalid Job-FK event. The frontend stores these records centrally, hydrates them after reconnect, and protects newer versions and deleted correlations from stale replay.
 
@@ -5114,7 +5100,7 @@ The MCP server is always enabled and mounted at `/mcp`. These are hardcoded cons
 
 ### 27.1 Purpose
 
-A Project groups the repositories that belong to one product or workstream. It is the sole owner of repository membership (AD-5): every Job, TaskLink and TrackerLink belongs to exactly one Project, and a Chat belongs to at most one. A single-repository Project is an ordinary Project with one entry in `repo_paths`.
+A Project groups the repositories that belong to one product or workstream. It is the sole owner of repository membership (AD-5): every Job, TaskLink and TrackerLink belongs to exactly one Project. A single-repository Project is an ordinary Project with one entry in `repo_paths`.
 
 ### 27.2 Schema
 
@@ -5146,11 +5132,10 @@ CREATE INDEX ix_tracker_links_project_id ON tracker_links(project_id);
 | `jobs` | `project_id` (NOT NULL) | Rejected by the foreign key while jobs exist |
 | `task_links` | `project_id` (NOT NULL) | Rejected by the foreign key while task links exist |
 | `tracker_links` | `project_id` (NOT NULL) | Cascades: a link has no meaning without its Project |
-| `chats` | `project_id` (nullable) | Set to NULL: the Chat and its transcript survive |
 
 A TrackerLink joins a Project to a stored Credential. Deleting a Credential is rejected while a TrackerLink references it.
 
-A repository path resolves to its owning Project through `repo_paths`. Launching a Job from a Chat (§28.2) uses that lookup to check that the Chat and the Job share a Project.
+A repository path resolves to its owning Project through `repo_paths`.
 
 ### 27.4 API
 
@@ -5169,73 +5154,6 @@ A repository path resolves to its owning Project through `repo_paths`. Launching
 | `GET` | `/api/settings/projects/{project_id}/board/columns/{column}` | One page of a board column |
 | `GET` | `/api/settings/projects/{project_id}/board/approvals` | Pending approvals for the Project |
 | `GET` | `/api/settings/projects/{project_id}/board/deliveries` | Tracker deliveries for the Project |
-
----
-
-## 28. Chats
-
-### 28.1 Purpose
-
-A Chat is a persistent conversation with no git footprint. It never provisions a worktree, branch or Job by itself, and no chat code may reference `GitService` (AD-12). A Chat can launch any number of independent Jobs and can be attached to one task chain (§29).
-
-### 28.2 Schema
-
-```sql
-CREATE TABLE chats (
-    id TEXT PRIMARY KEY,
-    project_id TEXT,                          -- settled on first launch-job or attach-chain
-    title TEXT NOT NULL,
-    created_at TEXT NOT NULL,
-    last_message_at TEXT NOT NULL,
-    status TEXT NOT NULL DEFAULT 'open',
-    task_link_id TEXT,                        -- attached chain entry (§29)
-    CONSTRAINT fk_chats_project_id FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE SET NULL,
-    FOREIGN KEY (task_link_id) REFERENCES task_links(id)
-);
-CREATE INDEX ix_chats_project_id ON chats(project_id);
-CREATE INDEX ix_chats_task_link_id ON chats(task_link_id);
-
-CREATE TABLE chat_messages (
-    id TEXT PRIMARY KEY,
-    chat_id TEXT NOT NULL,
-    role TEXT NOT NULL,                       -- user | assistant
-    content TEXT NOT NULL,
-    created_at TEXT NOT NULL,
-    FOREIGN KEY (chat_id) REFERENCES chats(id)
-);
-CREATE INDEX ix_chat_messages_chat_id ON chat_messages(chat_id);
-```
-
-Messages are append-only. A Chat may start without a Project, for example from global navigation. Its `project_id` is settled by whichever happens first: launching a Job or attaching a chain.
-
-Jobs launched from a Chat record it in `jobs.chat_id` (§15.1), a nullable foreign key with `ON DELETE SET NULL`. A Chat therefore lists its Jobs with one indexed query, and a Job shows the Chat it came from.
-
-`ChatService.launch_job` enforces these rules:
-
-- The repository must belong to a Project. Otherwise the request is rejected with a state conflict.
-- If the Chat already has a Project, the repository's Project must match it. Otherwise the request is rejected.
-- If the Chat has no Project yet, it takes the repository's Project.
-- The Job's prompt is the Chat transcript. The Chat stays `open` and can launch more Jobs.
-
-Attaching a chain follows the same rule: the TaskLink's Project must match the Chat's Project, or settles it.
-
-### 28.3 API
-
-| Method | Path | Description |
-|---|---|---|
-| `POST` | `/api/chats` | Create a Chat, optionally in a Project |
-| `GET` | `/api/chats` | List Chats, optionally filtered by `project_id` |
-| `GET` | `/api/chats/{chat_id}` | Get a Chat |
-| `POST` | `/api/chats/{chat_id}/messages` | Append a message |
-| `GET` | `/api/chats/{chat_id}/messages` | List messages in order |
-| `POST` | `/api/chats/{chat_id}/turns` | Append a user message and generate the assistant reply |
-| `POST` | `/api/chats/{chat_id}/launch-job` | Create a Job from the transcript (returns `CreateJobResponse`, 201) |
-| `GET` | `/api/chats/{chat_id}/jobs` | Jobs launched from the Chat, newest first (`list[JobResponse]`) |
-| `POST` | `/api/chats/{chat_id}/attach-chain` | Attach the Chat to a chain through its entry TaskLink (`taskLinkId`) |
-| `POST` | `/api/chats/{chat_id}/detach-chain` | Detach the Chat from its chain |
-| `GET` | `/api/chats/{chat_id}/chain-status` | Read-only status of the attached TaskLink and its Job |
-
-`JobResponse.chatId` carries the launching Chat on every job read.
 
 ---
 
@@ -5307,7 +5225,7 @@ Both ends of a dependency edge are composite foreign keys over `(project_id, id)
 | `completed` | The Job completed |
 | `failed` | The Job failed |
 
-A predecessor counts as delivered only when its Job is `completed` with resolution `merged` or `pr_created`. When a Job completes, its successors are re-evaluated and move from `waiting` to `ready`. Starting a TaskLink atomically claims it (`ready` → `starting`) so that it cannot start twice. A TaskLink with predecessors in a chain that has an open, attached Chat (§28) is gated behind an operator approval instead of starting directly.
+A predecessor counts as delivered only when its Job is `completed` with resolution `merged` or `pr_created`. When a Job completes, its successors are re-evaluated and move from `waiting` to `ready`. Starting a TaskLink atomically claims it (`ready` → `starting`) so that it cannot start twice.
 
 ### 29.4 API
 

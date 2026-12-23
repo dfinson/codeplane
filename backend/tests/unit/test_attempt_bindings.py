@@ -14,11 +14,11 @@ from backend.services.copilot_adapter import CopilotAdapter
 from backend.services.events.activity_projection import ActivityProjection
 from backend.services.events.event_bus import EventBus
 from backend.services.events.event_processor import EventProcessor
-from backend.services.job.approval_service import ApprovalService
+from backend.services.job.decision_service import DecisionService
 from backend.services.runtime import RuntimeService
 from backend.services.runtime.attempt_bindings import AttemptBindingConflictError, AttemptBindings
 from backend.services.steps.tracker import StepTracker
-from backend.tests.unit.test_approval_service import session_factory as session_factory
+from backend.tests.unit.test_decision_service import session_factory as session_factory
 
 
 def test_binding_replacement_fences_old_token_and_scopes_by_job() -> None:
@@ -59,13 +59,13 @@ def _runtime(session_factory):
     adapter.abort_session = AsyncMock()
     registry = MagicMock()
     registry.get_adapter.return_value = adapter
-    approvals = ApprovalService(session_factory)
+    approvals = DecisionService(session_factory)
     runtime = RuntimeService(
         session_factory=session_factory,
         event_bus=EventBus(),
         adapter_registry=registry,
         config=CPLConfig(),
-        approval_service=approvals,
+        decision_service=approvals,
     )
     primary = SimpleNamespace(session_id="primary", send_message=AsyncMock())
     runtime._agent_sessions["job-1"] = primary
@@ -374,13 +374,13 @@ async def test_sdk_callback_ownership_spans_capability_parser_wait(
     boundary,
     transition,
 ):
-    from backend.models.domain import ApprovalResolution
+    from backend.models.domain import DecisionResolution
     from backend.services.action_policy.syntax import analyze_syntax
     from backend.services.adapters import capability_guard
 
     adapter = CopilotAdapter() if provider == "copilot" else ClaudeAdapter()
     command = "git reset --hard HEAD" if boundary == "hard_gate" else "echo test"
-    adapter._hard_block_approval = AsyncMock(return_value=ApprovalResolution.approved)
+    adapter._hard_block_approval = AsyncMock(return_value=DecisionResolution.approved)
     config = SessionConfig(
         workspace_path=str(tmp_path),
         prompt="",
@@ -489,8 +489,8 @@ async def test_sdk_callback_ownership_spans_capability_parser_wait(
 
 
 def _scoped_permission_adapter(session_factory, *, event_bus=None):
-    approvals = ApprovalService(session_factory)
-    adapter = CopilotAdapter(approval_service=approvals, event_bus=event_bus)
+    approvals = DecisionService(session_factory)
+    adapter = CopilotAdapter(decision_service=approvals, event_bus=event_bus)
     config = SessionConfig(
         workspace_path="/test",
         prompt="",
@@ -518,7 +518,7 @@ def _scoped_permission_adapter(session_factory, *, event_bus=None):
 
 @pytest.mark.parametrize("hard_gate", [False, True])
 async def test_permission_request_event_retains_originating_attempt_metadata(session_factory, hard_gate):
-    from backend.models.domain import ApprovalResolution
+    from backend.models.domain import DecisionResolution
 
     adapter, approvals, _ = _scoped_permission_adapter(session_factory)
     call = (
@@ -536,8 +536,8 @@ async def test_permission_request_event_retains_originating_attempt_metadata(ses
         assert event.metadata.execution_epoch == "epoch"
         assert event.metadata.execution_token == "original-token"
         assert event.metadata.run_id == "same-session"
-        await approvals.resolve(event.payload["approval_id"], ApprovalResolution.approved)
-        assert await asyncio.wait_for(pending, timeout=2) == ApprovalResolution.approved
+        await approvals.resolve(event.payload["approval_id"], DecisionResolution.approved)
+        assert await asyncio.wait_for(pending, timeout=2) == DecisionResolution.approved
     finally:
         pending.cancel()
         await asyncio.gather(pending, return_exceptions=True)
@@ -551,7 +551,7 @@ async def test_stale_approval_creation_is_retired_without_publishing_to_replacem
     hard_gate,
     transition,
 ):
-    from backend.models.domain import ApprovalResolution
+    from backend.models.domain import DecisionResolution
 
     adapter, approvals, config = _scoped_permission_adapter(session_factory)
     create = approvals.create_request
@@ -580,11 +580,11 @@ async def test_stale_approval_creation_is_retired_without_publishing_to_replacem
             adapter.pause_tools("same-session")
             adapter.resume_tools("same-session")
         release.set()
-        assert await asyncio.wait_for(pending, timeout=2) == ApprovalResolution.rejected
+        assert await asyncio.wait_for(pending, timeout=2) == DecisionResolution.rejected
         assert adapter._queues["same-session"].empty()
         assert await approvals.list_pending("job-1") == []
         retired = await approvals.get(created[0])
-        assert retired.resolution == ApprovalResolution.rejected
+        assert retired.resolution == DecisionResolution.rejected
         assert "Originating execution changed" in retired.notes
     finally:
         release.set()

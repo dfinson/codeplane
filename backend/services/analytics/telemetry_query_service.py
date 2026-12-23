@@ -14,7 +14,8 @@ from typing import TYPE_CHECKING, Any, cast
 
 import structlog
 
-from backend.models.api_schemas import (
+from backend.models.currency import optional_float
+from backend.models.schemas.telemetry import (
     JobTelemetryResponse,
     SidecarSessionSummary,
     TelemetryCostBucket,
@@ -33,7 +34,6 @@ from backend.models.api_schemas import (
     TelemetryTurnLatency,
     TurnAction,
 )
-from backend.models.currency import optional_float
 from backend.services.tools.tool_classifier import classify_tool, classify_tool_activity, refine_shell_category
 
 if TYPE_CHECKING:
@@ -332,7 +332,6 @@ class TelemetryQueryService:
         return JobTelemetryResponse(
             cost_usage=(await self._summary_repo.batch_cost_usage([job_id], all_roles=True)).get(job_id, []),
             estimated_cost_usd=optional_float(summary.get("estimated_cost_usd")),
-            legacy_cost_unverified=optional_float(summary.get("legacy_cost_unverified")),
             available=True,
             job_id=job_id,
             sdk=sdk,

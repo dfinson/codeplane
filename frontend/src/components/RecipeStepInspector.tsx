@@ -7,6 +7,7 @@ import { Spinner } from "./ui/spinner";
 import { ViewTabBar } from "./ViewTabBar";
 import { RecipeAttemptMessage } from "./RecipeAttemptMessage";
 import { RecipeGateDecision } from "./RecipeGateDecision";
+import { pathBasename } from "../lib/paths";
 
 function Fact({ label, children }: { label: string; children: ReactNode }) {
   return <div className="grid min-w-0 gap-2 py-[11px] sm:grid-cols-[155px_minmax(0,1fr)] sm:gap-[18px]"><dt className="text-[0.8125rem] leading-relaxed text-muted-foreground">{label}</dt><dd className="min-w-0 break-words text-[0.8125rem] leading-relaxed">{children}</dd></div>;
@@ -53,7 +54,7 @@ function AttemptEvidence({ inspection }: { inspection: RecipeAttemptInspection }
     </>}
     {evidence.kind === "human" && <dl className="divide-y divide-border">
       <Fact label="Decision">{evidence.decision ?? "Not recorded"}</Fact>
-      <Fact label="Approval">{evidence.approvalId ?? "Not bound"}</Fact>
+      <Fact label="Decision">{evidence.decisionId ?? "Not bound"}</Fact>
       <Fact label="Exact input checksum">{evidence.inputChecksum}</Fact>
       {gate?.notes && <Fact label="Decision notes">{gate.notes}</Fact>}
     </dl>}
@@ -218,7 +219,7 @@ function SelectedRecipeStepInspector({ jobId, runId, stepId, initialAttemptId }:
         <Fact label="Capabilities">{(attempt?.attempt.capabilities ?? definition.capabilities)?.join(", ") || "None"}</Fact>
         <Fact label="Workspace policy">{definition.workspace?.mode ?? "snapshot"}</Fact>
         <Fact label="Attempt bound">{definition.retry?.maxAttempts ?? 1} total</Fact>
-        {attempt && <><Fact label="Actual workspace">{attempt.attempt.workspace.path}</Fact><Fact label="Pinned input code">{attempt.attempt.workspace.codeRef}</Fact></>}
+        {attempt && <><Fact label="Actual workspace">{pathBasename(attempt.attempt.workspace.path)}</Fact><Fact label="Pinned input code">{attempt.attempt.workspace.codeRef}</Fact></>}
         {runner.kind === "agent" && <><Fact label="Execution provider">{runner.provider ?? "Launch default"}</Fact><Fact label="Requested model">{runner.model ?? "Provider default (not a served-model claim)"}</Fact><Fact label="Conversation policy">{runner.session ?? "new"}</Fact></>}
         {runner.kind === "block" && <Fact label="Pinned block">{runner.revisionId}</Fact>}
         {runner.kind === "map" && <><Fact label="Items">{typeof runner.items === "string" ? `Array input "${runner.items}"` : `${runner.items.length} literal item${runner.items.length === 1 ? "" : "s"}`}</Fact><Fact label="Iteration label field">{runner.itemKey ?? "Item position"}</Fact><Fact label="Nested step">{runner.step.title}</Fact><Fact label="Iteration limit">{runner.maxIterations}</Fact></>}
@@ -235,7 +236,7 @@ function SelectedRecipeStepInspector({ jobId, runId, stepId, initialAttemptId }:
         {predecessor.stepId && <a className="text-xs text-primary underline" href={`/jobs/${encodeURIComponent(jobId)}?${new URLSearchParams({ run: runId, step: predecessor.stepId, ...(predecessor.attemptId ? { attempt: predecessor.attemptId } : {}) })}`}>Inspect producer and evidence</a>}
       </div>)}
       {(inspection.predecessors ?? []).length === 0 && <p className="text-xs text-muted-foreground">No predecessor bindings.</p>}
-      {attempt?.gate && <dl className="divide-y divide-border"><Fact label="Bound approval">{attempt.gate.binding.approvalId}</Fact><Fact label="Recorded decision">{attempt.gate.resolution ?? "Pending"}</Fact><Fact label="Exact decision inputs">{attempt.gate.binding.inputChecksum}</Fact></dl>}
+      {attempt?.gate && <dl className="divide-y divide-border"><Fact label="Bound decision">{attempt.gate.binding.decisionId}</Fact><Fact label="Recorded decision">{attempt.gate.resolution ?? "Pending"}</Fact><Fact label="Exact decision inputs">{attempt.gate.binding.inputChecksum}</Fact></dl>}
     </div>}
     {tab === "inputs" && <div className="space-y-3">
       {!attemptId && <><p className="text-sm text-muted-foreground">Not started. These are published bindings, not execution receipts.</p><Value value={definition.inputs} /></>}

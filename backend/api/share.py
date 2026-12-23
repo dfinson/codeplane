@@ -11,13 +11,9 @@ from fastapi import APIRouter, Request
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from starlette.responses import StreamingResponse
 
-from backend.models.api_schemas import (
-    JobResponse,
-    JobSnapshotResponse,
-    JobTelemetryResponse,
-    ShareTokenResponse,
-)
-from backend.persistence.approval_repo import ApprovalRepository
+from backend.models.api_schemas import JobResponse, JobSnapshotResponse, ShareTokenResponse
+from backend.models.schemas.telemetry import JobTelemetryResponse
+from backend.persistence.decision_repo import DecisionRepository
 from backend.services.analytics.telemetry_query_service import TelemetryQueryService
 from backend.services.artifacts.diff_service import DiffService
 from backend.services.events.sse_manager import SSEConnection, SSEManager
@@ -158,7 +154,7 @@ async def get_shared_snapshot(
     token: str,
     share_service: FromDishka[ShareService],
     svc: FromDishka[JobService],
-    approval_repo: FromDishka[ApprovalRepository],
+    decision_repo: FromDishka[DecisionRepository],
     diff_service: FromDishka[DiffService],
     session_factory: FromDishka[async_sessionmaker[AsyncSession]],
 ) -> JobSnapshotResponse:
@@ -175,7 +171,7 @@ async def get_shared_snapshot(
         progress_preview=progress_preview,
         svc=svc,
         diff_service=diff_service,
-        approval_repo=approval_repo,
+        decision_repo=decision_repo,
         resolve_display=resolve_tool_display,
         resolve_display_full=resolve_tool_display_full,
         job_to_response=job_to_response,

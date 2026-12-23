@@ -4,11 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from backend.models.api_schemas import (
-    CostAttributionBucket,
-    JobTelemetryReport,
-    ScorecardResponse,
-)
+from backend.models.schemas.telemetry import CostAttributionBucket, JobTelemetryReport, ScorecardResponse
 
 # ---------------------------------------------------------------------------
 # CostAttributionBucket.confidence

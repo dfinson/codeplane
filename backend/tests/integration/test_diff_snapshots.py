@@ -9,8 +9,9 @@ import pytest
 from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 
-from backend.models.api_schemas import DiffFileModel, DiffFileStatus
+from backend.models.api_schemas import DiffFileModel
 from backend.models.db import DiffSnapshotRow, JobRow
+from backend.models.schemas.base import DiffFileStatus
 from backend.persistence.diff_snapshot_repo import DiffSnapshotRepository
 from backend.services.artifacts.diff_service import DiffService
 from backend.services.git.git_service import GitError

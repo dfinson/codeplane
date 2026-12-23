@@ -17,8 +17,10 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    event,
     text,
 )
+from sqlalchemy.engine import Connection  # noqa: TC002 - event listener signature
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 # All DateTime columns use timezone=True so timestamps are stored
@@ -69,6 +71,43 @@ class RecipeRevisionRow(Base):
         UniqueConstraint("definition_id", "revision", name="uq_recipe_revision_number"),
         CheckConstraint("revision >= 1", name="ck_recipe_revision_number"),
     )
+
+
+class ExecutionProfileRow(Base):
+    """A named launch policy: which agent runs, in what workspace, with what outcome.
+
+    Profiles never describe step order. Revisions are immutable and jobs pin
+    the revision they launched with through ``jobs.profile_revision_id``.
+    """
+
+    __tablename__ = "execution_profiles"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    name: Mapped[str] = mapped_column(String, nullable=False, unique=True)
+    builtin: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="0")
+    is_default: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="0")
+    latest_revision: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
+    created_at: Mapped[datetime] = mapped_column(TZDateTime, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(TZDateTime, nullable=False)
+
+    __table_args__ = (
+        Index("ux_execution_profiles_default", "is_default", unique=True, sqlite_where=text("is_default = 1")),
+    )
+
+
+class ExecutionProfileRevisionRow(Base):
+    __tablename__ = "execution_profile_revisions"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    profile_id: Mapped[str] = mapped_column(
+        String, ForeignKey("execution_profiles.id", ondelete="CASCADE"), nullable=False
+    )
+    revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    spec_json: Mapped[str] = mapped_column(Text, nullable=False)
+    checksum: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(TZDateTime, nullable=False)
+
+    __table_args__ = (UniqueConstraint("profile_id", "revision", name="uq_execution_profile_revision"),)
 
 
 class RecipeRunRow(Base):
@@ -237,7 +276,7 @@ class RecipeGateBindingRow(Base):
     attempt_id: Mapped[str] = mapped_column(
         String, ForeignKey("recipe_attempts.id", ondelete="CASCADE"), primary_key=True
     )
-    approval_id: Mapped[str] = mapped_column(String, ForeignKey("approvals.id"), nullable=False, unique=True)
+    decision_id: Mapped[str] = mapped_column(String, ForeignKey("decisions.id"), nullable=False, unique=True)
     input_checksum: Mapped[str] = mapped_column(String(64), nullable=False)
     proposed_action: Mapped[str] = mapped_column(Text, nullable=False)
     next_steps_json: Mapped[str] = mapped_column(Text, nullable=False)
@@ -296,14 +335,6 @@ class JobRow(Base):
     completed_at: Mapped[datetime | None] = mapped_column(TZDateTime, nullable=True)
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
     parent_job_id: Mapped[str | None] = mapped_column(String, ForeignKey("jobs.id"), nullable=True)
-    # The chat that launched this job, if any. SET NULL keeps the job when
-    # its chat is deleted; ChatService enforces chat and job share a project.
-    # use_alter breaks the jobs -> chats -> task_links -> jobs sort cycle.
-    chat_id: Mapped[str | None] = mapped_column(
-        String,
-        ForeignKey("chats.id", ondelete="SET NULL", name="fk_jobs_chat_id", use_alter=True),
-        nullable=True,
-    )
     source: Mapped[str] = mapped_column(String, nullable=False, default="managed", server_default="managed")
     external_session_id: Mapped[str | None] = mapped_column(String, nullable=True)
     integration_binding_id: Mapped[str | None] = mapped_column(
@@ -326,14 +357,37 @@ class JobRow(Base):
         Integer, nullable=False, default=0, server_default="0"
     )
     artifact_collection_updated_at: Mapped[datetime | None] = mapped_column(TZDateTime, nullable=True)
+    # A coordinator is a project's long-lived orchestrating session (Foreman).
+    role: Mapped[str] = mapped_column(String, nullable=False, default="worker", server_default="worker")
+    # Provider agent the session runs as (for example a CohortEX agent name).
+    agent: Mapped[str | None] = mapped_column(String, nullable=True)
+    profile_id: Mapped[str | None] = mapped_column(
+        String, ForeignKey("execution_profiles.id", name="fk_jobs_profile_id"), nullable=True
+    )
+    profile_revision_id: Mapped[str | None] = mapped_column(
+        String,
+        ForeignKey("execution_profile_revisions.id", name="fk_jobs_profile_revision_id"),
+        nullable=True,
+    )
+    # Read back from the hosting platform by the PR status poller.
+    pr_state: Mapped[str | None] = mapped_column(String, nullable=True)
+    pr_checks: Mapped[str | None] = mapped_column(String, nullable=True)
+    pr_review_decision: Mapped[str | None] = mapped_column(String, nullable=True)
+    pr_checked_at: Mapped[datetime | None] = mapped_column(TZDateTime, nullable=True)
 
     __table_args__ = (
+        CheckConstraint("role IN ('worker','coordinator')", name="ck_jobs_role"),
+        Index(
+            "ux_jobs_active_coordinator",
+            "project_id",
+            unique=True,
+            sqlite_where=text("role = 'coordinator' AND state NOT IN ('completed','failed','canceled')"),
+        ),
         CheckConstraint("observation_only = 0 OR source = 'integration'", name="ck_jobs_observation_source"),
         CheckConstraint(
             "(source = 'integration' AND observation_only = 1) OR (repo IS NOT NULL AND base_ref IS NOT NULL)",
             name="ck_jobs_workspace_identity",
         ),
-        Index("ix_jobs_chat_id", "chat_id"),
     )
 
 
@@ -371,7 +425,6 @@ class IntegrationSourceCheckpointRow(Base):
     canonical_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
     parser_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
     buffer_json: Mapped[str] = mapped_column(Text, nullable=False)
-    legacy_checkpoint_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     state: Mapped[str] = mapped_column(String, nullable=False)
     error_code: Mapped[str | None] = mapped_column(String, nullable=True)
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
@@ -490,8 +543,8 @@ class EventRow(Base):
     __table_args__ = (Index("idx_events_job_id", "job_id"),)
 
 
-class ApprovalRow(Base):
-    __tablename__ = "approvals"
+class DecisionRow(Base):
+    __tablename__ = "decisions"
 
     id: Mapped[str] = mapped_column(String, primary_key=True)
     job_id: Mapped[str] = mapped_column(String, ForeignKey("jobs.id"), nullable=False, index=True)
@@ -511,6 +564,37 @@ class ApprovalRow(Base):
     reversible: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     contained: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     checkpoint_ref: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    kind: Mapped[str] = mapped_column(String, nullable=False, server_default="tool_approval")
+    project_id: Mapped[str] = mapped_column(String, nullable=False, index=True)
+    category: Mapped[str] = mapped_column(String, nullable=False, server_default="authorization")
+    question: Mapped[str | None] = mapped_column(Text, nullable=True)
+    why: Mapped[str | None] = mapped_column(Text, nullable=True)
+    recommendation: Mapped[str | None] = mapped_column(Text, nullable=True)
+    alternatives: Mapped[str] = mapped_column(Text, nullable=False, server_default="[]")  # JSON list
+    binding: Mapped[str | None] = mapped_column(Text, nullable=True)  # JSON object
+    requested_by: Mapped[str] = mapped_column(String, nullable=False)
+    resolved_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    resolution_channel: Mapped[str | None] = mapped_column(String, nullable=True)
+    applied_at: Mapped[datetime | None] = mapped_column(TZDateTime, nullable=True)
+
+    __table_args__ = (
+        Index("idx_decisions_job_resolved", "job_id", "resolved_at"),
+        CheckConstraint(
+            "kind IN ('tool_approval', 'workflow_gate', 'plan_review', 'question')", name="ck_decisions_kind"
+        ),
+        CheckConstraint("category IN ('authorization', 'judgment', 'outside')", name="ck_decisions_category"),
+    )
+
+
+@event.listens_for(DecisionRow, "before_insert")
+def _derive_decision_owner(mapper: object, connection: Connection, target: DecisionRow) -> None:
+    """A decision always belongs to its job's project; derive it when the caller omits it."""
+    if target.project_id is None:
+        target.project_id = connection.execute(
+            text("SELECT project_id FROM jobs WHERE id = :id"), {"id": target.job_id}
+        ).scalar()
+    if target.requested_by is None:
+        target.requested_by = "runtime"
 
 
 class ArtifactRow(Base):
@@ -1183,11 +1267,11 @@ class TrackerOperationRow(Base):
     target_kind: Mapped[str] = mapped_column(String, nullable=False)
     value: Mapped[str] = mapped_column(Text, nullable=False)
     normalized_value: Mapped[str | None] = mapped_column(Text, nullable=True)
-    approval_id: Mapped[str | None] = mapped_column(
-        String, ForeignKey("approvals.id", ondelete="SET NULL"), nullable=True, unique=True, index=True
+    decision_id: Mapped[str | None] = mapped_column(
+        String, ForeignKey("decisions.id", ondelete="SET NULL"), nullable=True, unique=True, index=True
     )
-    approval_ref: Mapped[str | None] = mapped_column(String, nullable=True)
-    approval_snapshot: Mapped[str | None] = mapped_column(Text, nullable=True)
+    decision_ref: Mapped[str | None] = mapped_column(String, nullable=True)
+    decision_snapshot: Mapped[str | None] = mapped_column(Text, nullable=True)
     state: Mapped[str] = mapped_column(String, nullable=False)
     claim_token: Mapped[str | None] = mapped_column(String, nullable=True)
     claim_expires_at: Mapped[datetime | None] = mapped_column(TZDateTime, nullable=True)
@@ -1265,51 +1349,6 @@ class SecondarySessionRow(Base):
     __table_args__ = (Index("ix_secondary_sessions_job_id", "job_id"),)
 
 
-class ChatRow(Base):
-    """A persistent, purely conversational chat with no git footprint.
-
-    ``project_id`` is a nullable foreign key to ``projects.id``: a Chat may be
-    started from global navigation with no Project context, and is settled
-    later when a Job is launched from it or it is attached to a task chain.
-    Jobs launched from the Chat point back at it through ``jobs.chat_id``.
-    No column here or in ``ChatRepository``/``ChatService`` may ever
-    reference ``GitService`` (AD-12, NFR8).
-    """
-
-    __tablename__ = "chats"
-
-    id: Mapped[str] = mapped_column(String(36), primary_key=True)
-    project_id: Mapped[str | None] = mapped_column(
-        String,
-        ForeignKey("projects.id", ondelete="SET NULL", name="fk_chats_project_id"),
-        nullable=True,
-    )
-    title: Mapped[str] = mapped_column(String, nullable=False)
-    created_at: Mapped[datetime] = mapped_column(TZDateTime, nullable=False)
-    last_message_at: Mapped[datetime] = mapped_column(TZDateTime, nullable=False)
-    status: Mapped[str] = mapped_column(String, nullable=False, server_default="open")
-    task_link_id: Mapped[str | None] = mapped_column(String, ForeignKey("task_links.id"), nullable=True)
-
-    __table_args__ = (
-        Index("ix_chats_project_id", "project_id"),
-        Index("ix_chats_task_link_id", "task_link_id"),
-    )
-
-
-class ChatMessageRow(Base):
-    """A single append-only message in a Chat's transcript (Story 5.2)."""
-
-    __tablename__ = "chat_messages"
-
-    id: Mapped[str] = mapped_column(String(36), primary_key=True)
-    chat_id: Mapped[str] = mapped_column(String(36), ForeignKey("chats.id"), nullable=False)
-    role: Mapped[str] = mapped_column(String, nullable=False)
-    content: Mapped[str] = mapped_column(Text, nullable=False)
-    created_at: Mapped[datetime] = mapped_column(TZDateTime, nullable=False)
-
-    __table_args__ = (Index("ix_chat_messages_chat_id", "chat_id"),)
-
-
 class SecondarySessionEntryRow(Base):
     __tablename__ = "secondary_session_entries"
 
@@ -1345,12 +1384,10 @@ class PushSubscriptionRow(Base):
 
 
 # ---------------------------------------------------------------------------
-# Governance ledger (migration 0096). The ledger, provider and legacy
-# repositories write these through raw sqlite3 so they keep their
-# BEGIN IMMEDIATE fencing; the models pin the schema to Alembic. Column order
-# matters: the repositories insert positionally. Rows scoped to a Job carry a
-# real foreign key; legacy and retained evidence is keyed by the imported
-# TraceForge session identity and intentionally has none.
+# Governance ledger (migration 0096). The ledger and provider repositories
+# write these through raw sqlite3 so they keep their BEGIN IMMEDIATE fencing;
+# the models pin the schema to Alembic. Column order matters: the repositories
+# insert positionally. Rows scoped to a Job carry a real foreign key.
 # ---------------------------------------------------------------------------
 
 
@@ -1424,18 +1461,6 @@ class GovernanceDecisionOutboxRow(Base):
     __table_args__ = (Index("cp_decision_job", "job_id"),)
 
 
-class GovernanceReasonGrantRow(Base):
-    __tablename__ = "cp_reason_grants"
-
-    job_id: Mapped[str] = mapped_column(String, _job_fk("cp_reason_grants"), primary_key=True)
-    policy_scope: Mapped[str] = mapped_column(String, primary_key=True)
-    reason_code: Mapped[str] = mapped_column(String, primary_key=True)
-    created_at: Mapped[str] = mapped_column(String, nullable=False)
-    expires_at: Mapped[str] = mapped_column(String, nullable=False)
-    execution_epoch: Mapped[str] = mapped_column(String, nullable=False)
-    source_id: Mapped[str] = mapped_column(String, nullable=False)
-
-
 class GovernanceReasonGrantIssuanceRow(Base):
     __tablename__ = "cp_reason_grant_issuances"
 
@@ -1501,101 +1526,3 @@ class GovernanceProviderJobRow(Base):
     job_id: Mapped[str] = mapped_column(String, _job_fk("cp_provider_jobs"), primary_key=True)
     contract_json: Mapped[str] = mapped_column(Text, nullable=False)
     registered_at: Mapped[str] = mapped_column(String, nullable=False)
-
-
-class GovernanceRetainedForwardRow(Base):
-    __tablename__ = "cp_retained_forward"
-
-    receipt_id: Mapped[str] = mapped_column(String, primary_key=True)
-    job_id: Mapped[str] = mapped_column(String, nullable=False)
-    source_sha256: Mapped[str] = mapped_column(String, nullable=False)
-    source_key: Mapped[str] = mapped_column(String, nullable=False, unique=True)
-    input_json: Mapped[str] = mapped_column(Text, nullable=False)
-    before_json: Mapped[str] = mapped_column(Text, nullable=False)
-    receipt_sha256: Mapped[str] = mapped_column(String, nullable=False)
-    after_json: Mapped[str | None] = mapped_column(Text, nullable=True)
-    status: Mapped[str] = mapped_column(String, nullable=False)
-
-    __table_args__ = (CheckConstraint("status IN ('prepared', 'committed')", name="ck_cp_retained_forward_status"),)
-
-
-class GovernanceRetainedHeadRow(Base):
-    __tablename__ = "cp_retained_head"
-
-    singleton: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
-    rows_sha256: Mapped[str] = mapped_column(String, nullable=False)
-
-    __table_args__ = (CheckConstraint("singleton = 1", name="ck_cp_retained_head_singleton"),)
-
-
-class GovernanceLegacyImportRow(Base):
-    __tablename__ = "cp_legacy_import"
-
-    singleton: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
-    source_digest: Mapped[str] = mapped_column(String, nullable=False)
-    backup_path: Mapped[str] = mapped_column(String, nullable=False)
-    backup_sha256: Mapped[str] = mapped_column(String, nullable=False)
-    imported_at: Mapped[str] = mapped_column(String, nullable=False)
-    producer: Mapped[str] = mapped_column(String, nullable=False)
-    comparison_json: Mapped[str] = mapped_column(Text, nullable=False)
-
-    __table_args__ = (CheckConstraint("singleton = 1", name="ck_cp_legacy_import_singleton"),)
-
-
-class GovernanceLegacyRowRow(Base):
-    __tablename__ = "cp_legacy_rows"
-
-    table_name: Mapped[str] = mapped_column(String, primary_key=True)
-    source_key: Mapped[str] = mapped_column(String, primary_key=True)
-    source_digest: Mapped[str] = mapped_column(String, nullable=False)
-    row_sha256: Mapped[str] = mapped_column(String, nullable=False)
-    row_json: Mapped[str] = mapped_column(Text, nullable=False)
-
-
-class GovernanceLegacyBudgetRow(Base):
-    __tablename__ = "cp_legacy_budget"
-
-    job_id: Mapped[str] = mapped_column(String, primary_key=True)
-    source_digest: Mapped[str] = mapped_column(String, nullable=False)
-    executed_calls: Mapped[int] = mapped_column(Integer, nullable=False)
-    destructive_calls: Mapped[int] = mapped_column(Integer, nullable=False)
-    estimated_usd: Mapped[str | None] = mapped_column(String, nullable=True)
-    spend_provenance: Mapped[str] = mapped_column(String, nullable=False)
-
-
-class GovernanceLegacyGrantRow(Base):
-    __tablename__ = "cp_legacy_grants"
-
-    job_id: Mapped[str] = mapped_column(String, primary_key=True)
-    ordinal: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
-    policy_id: Mapped[str] = mapped_column(String, nullable=False)
-    reason_key: Mapped[str] = mapped_column(String, nullable=False)
-    granted_at: Mapped[str] = mapped_column(String, nullable=False)
-    expires_at: Mapped[str] = mapped_column(String, nullable=False)
-    source_digest: Mapped[str] = mapped_column(String, nullable=False)
-
-
-class GovernanceMergeRow(Base):
-    """Receipt of the one-time copy of a pre-0096 ``governance.db`` ledger."""
-
-    __tablename__ = "cp_governance_merge"
-
-    singleton: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
-    source_path: Mapped[str] = mapped_column(String, nullable=False)
-    source_digest: Mapped[str] = mapped_column(String, nullable=False)
-    merged_rows: Mapped[int] = mapped_column(Integer, nullable=False)
-    orphaned_rows: Mapped[int] = mapped_column(Integer, nullable=False)
-    merged_at: Mapped[str] = mapped_column(String, nullable=False)
-
-    __table_args__ = (CheckConstraint("singleton = 1", name="ck_cp_governance_merge_singleton"),)
-
-
-class GovernanceOrphanRow(Base):
-    """A merged ledger row whose Job no longer exists, kept verbatim instead of dropped."""
-
-    __tablename__ = "cp_governance_orphans"
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    table_name: Mapped[str] = mapped_column(String, nullable=False)
-    job_id: Mapped[str] = mapped_column(String, nullable=False)
-    row_json: Mapped[str] = mapped_column(Text, nullable=False)

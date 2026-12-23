@@ -12,7 +12,9 @@ from backend.services.adapters.platform_adapter import (
     GitLabAdapter,
     PlatformRegistry,
     PRResult,
+    PRStatus,
     detect_platform,
+    summarize_checks,
 )
 
 # ---------------------------------------------------------------------------
@@ -122,6 +124,33 @@ class TestGitHubAdapter:
         result = await GitHubAdapter().create_pr(cwd="/tmp", head="feat; rm -rf /", base="main", title="t", body="b")
         assert result.ok is False
         assert "invalid" in (result.error or "").lower()
+
+    @patch("backend.services.adapters.platform_adapter.shutil.which", return_value="gh")
+    async def test_pr_status_reads_state_checks_and_review(self, _mock: object) -> None:
+        stdout = (
+            '{"state":"OPEN","reviewDecision":"CHANGES_REQUESTED",'
+            '"statusCheckRollup":[{"conclusion":"SUCCESS"},{"conclusion":"FAILURE"}]}'
+        )
+        with patch("backend.services.adapters.platform_adapter._run_cli", return_value=(0, stdout, "")):
+            status = await GitHubAdapter().pr_status("https://github.com/o/r/pull/1")
+        assert status == PRStatus(state="OPEN", checks="failure", review_decision="CHANGES_REQUESTED")
+
+    @patch("backend.services.adapters.platform_adapter.shutil.which", return_value="gh")
+    async def test_pr_status_none_when_gh_fails_or_output_is_garbage(self, _mock: object) -> None:
+        with patch("backend.services.adapters.platform_adapter._run_cli", return_value=(1, "", "nope")):
+            assert await GitHubAdapter().pr_status("https://github.com/o/r/pull/1") is None
+        with patch("backend.services.adapters.platform_adapter._run_cli", return_value=(0, "not json", "")):
+            assert await GitHubAdapter().pr_status("https://github.com/o/r/pull/1") is None
+        with patch("backend.services.adapters.platform_adapter._run_cli", return_value=(0, '{"state": ""}', "")):
+            assert await GitHubAdapter().pr_status("https://github.com/o/r/pull/1") is None
+
+
+class TestSummarizeChecks:
+    def test_verdicts(self) -> None:
+        assert summarize_checks([]) is None
+        assert summarize_checks([{"conclusion": "SUCCESS"}, {"state": "SUCCESS"}]) == "success"
+        assert summarize_checks([{"conclusion": "SUCCESS"}, {"status": "IN_PROGRESS"}]) == "pending"
+        assert summarize_checks([{"conclusion": "SUCCESS"}, {"conclusion": "TIMED_OUT"}]) == "failure"
 
 
 # ---------------------------------------------------------------------------

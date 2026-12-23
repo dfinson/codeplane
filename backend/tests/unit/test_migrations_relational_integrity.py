@@ -99,7 +99,6 @@ def _seed_0085(connection: Connection) -> None:
 
 _TOUCHED_TABLES = {
     "artifacts",
-    "chats",
     "diff_snapshots",
     "job_story_versions",
     "jobs",
@@ -155,14 +154,19 @@ def test_relational_integrity_migrations_migrate_rows_and_round_trip(tmp_path: P
         with engine.begin() as connection:
             _seed_0085(connection)
 
-        command.upgrade(config, "head")
+        command.upgrade(config, "0099")
         with engine.connect() as connection:
-            _assert_head(connection)
             # 0087: nullable project ids are nulled, NOT NULL tracker links are deleted.
             assert _rows(connection, "SELECT id, project_id FROM chats ORDER BY id") == [
                 ("chat-ok", "p1"),
                 ("chat-orphan", None),
             ]
+
+        command.upgrade(config, "head")
+        with engine.connect() as connection:
+            _assert_head(connection)
+            # 0100: chats are deleted outright.
+            assert "chats" not in set(inspect(connection).get_table_names())
             assert _rows(connection, "SELECT id FROM tracker_links") == []
             # 0089: dangling step and trail references become NULL.
             assert _rows(connection, "SELECT step_id FROM artifacts") == [(None,)]

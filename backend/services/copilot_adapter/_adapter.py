@@ -69,7 +69,7 @@ if TYPE_CHECKING:
 
     from backend.models.domain import SessionConfig
     from backend.services.events.event_bus import EventBus
-    from backend.services.job.approval_service import ApprovalService
+    from backend.services.job.decision_service import DecisionService
 
 log = structlog.get_logger()
 
@@ -137,12 +137,12 @@ class CopilotAdapter(BaseAgentAdapter):
 
     def __init__(
         self,
-        approval_service: ApprovalService | None = None,
+        decision_service: DecisionService | None = None,
         event_bus: EventBus | None = None,
         session_factory: async_sessionmaker[AsyncSession] | None = None,
     ) -> None:
         super().__init__(
-            approval_service=approval_service,
+            decision_service=decision_service,
             event_bus=event_bus,
             session_factory=session_factory,
         )
@@ -548,7 +548,12 @@ class CopilotAdapter(BaseAgentAdapter):
                         result_text = str(tc.result)
 
                 buffered = self._tool_buf.pop((session_id, tool_id), {})
-                resolved_name = str(buffered.get("tool_name", "tool"))
+                # A call in flight when the server stopped completes after resume
+                # with no buffered start. Use the SDK's own description when it
+                # has one; never invent a placeholder name.
+                tool_description = getattr(tc, "tool_description", None)
+                described = getattr(tool_description, "name", None) if tool_description else None
+                resolved_name = str(buffered.get("tool_name") or described or "")
 
                 # Correct false failures for file-edit tools
                 if not success:
@@ -986,6 +991,12 @@ class CopilotAdapter(BaseAgentAdapter):
 
             available_tools = sorted(SCOUT_AVAILABLE_TOOLS)
 
+        agent_kwargs: dict[str, Any] = {}
+        if config.agent:
+            from backend.services.profiles.agents import copilot_discovery_roots
+
+            agent_roots, skill_roots = copilot_discovery_roots(config.agent)
+            agent_kwargs = {"agent": config.agent, "agent_directories": agent_roots, "skill_directories": skill_roots}
         requested_model = config.model or ""
         if config.model:
             log.info("sdk_session_model_requested", model=config.model)
@@ -1005,6 +1016,7 @@ class CopilotAdapter(BaseAgentAdapter):
                     excluded_tools=_sdk_excluded_tools(excluded_tools or None),
                     available_tools=available_tools,
                     hooks=hooks,
+                    **agent_kwargs,
                 )
                 log.info("sdk_session_resumed", sdk_session_id=_resume_id)
             except (JsonRpcError, ProcessExitedError, ConnectionError, TimeoutError):
@@ -1019,6 +1031,7 @@ class CopilotAdapter(BaseAgentAdapter):
                     tools=peer_tools,
                     excluded_tools=_sdk_excluded_tools(excluded_tools or None),
                     hooks=hooks,
+                    **agent_kwargs,
                 )
         else:
             session = await client.create_session(
@@ -1031,6 +1044,7 @@ class CopilotAdapter(BaseAgentAdapter):
                 tools=peer_tools,
                 excluded_tools=_sdk_excluded_tools(excluded_tools or None),
                 hooks=hooks,
+                **agent_kwargs,
             )
 
         session_id = session.session_id  # Use SDK-assigned ID as CodePlane's session identifier

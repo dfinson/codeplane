@@ -21,7 +21,7 @@ function makeJob(overrides: Partial<JobSummary> = {}): JobSummary {
     repo: "/repos/test",
     prompt: "Fix the bug",
     state: "running",
-    sessionCount: 1,
+    sessionCount: 1, role: "worker", openDecisionCount: 0,
     baseRef: "main",
     worktreePath: "/repos/test",
     branch: "fix/bug",
@@ -39,6 +39,7 @@ describe("AppStore", () => {
     useStore.setState({
       jobs: {},
       approvals: {},
+      decisionMarks: {},
       logs: {},
       transcript: {},
       connectionStatus: "disconnected",
@@ -54,7 +55,7 @@ describe("AppStore", () => {
           provider: "github", baseUrl: "https://github.com", externalRef: "org/project",
           credentialIdRef: "credential-1", ticketRef: "org/repo#1",
           action: "comment", targetKind: "comment", value: "Exact comment", normalizedValue: null, normalizedTarget: null,
-          approvalId: null, approvalRef: null, approvalSnapshot: null,
+          decisionId: null, decisionRef: null, decisionSnapshot: null,
           state: "awaiting_approval", version: 0, retryOfId: null, providerReceipt: null,
           errorCode: null, errorDetail: null, reconciliation: null,
           createdAt: "2026-11-11T12:00:00Z", updatedAt: "2026-11-11T12:00:00Z",
@@ -383,6 +384,36 @@ describe("AppStore", () => {
       const approval = selectApprovals(useStore.getState())["apr-1"]!;
       expect(approval.resolution).toBe("approved");
       expect(approval.resolvedAt).toBe("2025-01-01T01:00:00Z");
+    });
+
+    it("keeps who resolved a live approval so runtime withdrawals stay distinguishable", () => {
+      useStore.setState({
+        approvals: {
+          "apr-1": {
+            id: "apr-1",
+            jobId: "job-1",
+            description: "Run tests?",
+            proposedAction: null,
+            requestedAt: "2025-01-01T00:00:00Z",
+            resolvedAt: null,
+            resolution: null,
+            requiresExplicitApproval: false,
+            notes: null,
+          },
+        },
+      });
+
+      useStore.getState().dispatchSSEEvent("permission.resolved", {
+        approvalId: "apr-1",
+        resolution: "rejected",
+        resolvedBy: "runtime",
+        notes: "Withdrawn after a server restart.",
+        timestamp: "2025-01-01T01:00:00Z",
+      });
+
+      const approval = selectApprovals(useStore.getState())["apr-1"]!;
+      expect(approval.resolvedBy).toBe("runtime");
+      expect(approval.notes).toBe("Withdrawn after a server restart.");
     });
 
     it("ignores approval_resolved for unknown approval", () => {

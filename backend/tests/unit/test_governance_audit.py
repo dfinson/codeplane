@@ -10,7 +10,7 @@ from backend.tests.governance_db import application_db
 
 
 async def _services(tmp_path):
-    ledger = GovernanceLedger(application_db(tmp_path, "job"), legacy_source=tmp_path / "governance.db")
+    ledger = GovernanceLedger(application_db(tmp_path, "job"))
     await ledger.initialize()
     audit = GovernanceAudit(tmp_path / "audit", ledger)
     await audit.initialize()

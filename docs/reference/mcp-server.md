@@ -22,7 +22,7 @@ CodePlane exposes an [MCP](https://modelcontextprotocol.io/) server that lets ex
 | Action | Required Params | Description |
 |--------|----------------|-------------|
 | `list` | `job_id` | List pending approvals for a job |
-| `resolve` | `approval_id`, `resolution` | Approve or reject (`approved` / `rejected`) |
+| `resolve` | `decision_id`, `resolution` | Approve or reject (`approved` / `rejected`) |
 
 ### `codeplane_workspace` — Browse Job Worktree
 
@@ -101,7 +101,7 @@ Updatable settings: `max_concurrent_jobs`, `auto_push`, `cleanup_worktree`, `del
 
 // 3. Approve a pending action
 {"tool": "codeplane_approval", "action": "list", "job_id": "job-1"}
-{"tool": "codeplane_approval", "action": "resolve", "approval_id": "abc-123", "resolution": "approved"}
+{"tool": "codeplane_approval", "action": "resolve", "decision_id": "abc-123", "resolution": "approved"}
 
 // 4. Browse the result
 {"tool": "codeplane_workspace", "action": "list", "job_id": "job-1"}

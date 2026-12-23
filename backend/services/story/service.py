@@ -596,7 +596,7 @@ async def _collect_context(
         text("""
             SELECT description, resolution, requires_explicit_approval,
                    proposed_action
-            FROM approvals WHERE job_id = :jid ORDER BY requested_at ASC
+            FROM decisions WHERE job_id = :jid ORDER BY requested_at ASC
         """),
         {"jid": job_id},
     )

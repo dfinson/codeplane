@@ -1,6 +1,6 @@
 import { memo } from "react";
 import { CheckCircle2, CirclePlay, Clock3, Link2, Loader2, XCircle } from "lucide-react";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import type { TaskLinkResponse } from "../api/types";
 import { pathBasename } from "../lib/paths";
 import { Button } from "./ui/button";
@@ -85,6 +85,7 @@ export const TaskLinkCard = memo(function TaskLinkCard({
   onStart,
 }: TaskLinkCardProps) {
   const navigate = useNavigate();
+  const { search } = useLocation();
   const repoName = pathBasename(taskLink.repoPath) || taskLink.repoPath;
   const label = taskLink.storyNodeId ?? taskLink.trackerTicketRef ?? taskLink.id;
   const source = taskLink.storyNodeId
@@ -147,10 +148,10 @@ export const TaskLinkCard = memo(function TaskLinkCard({
       </dl>
 
       <div className="mt-2 flex items-center justify-between gap-2">
-        <span className="font-mono text-xs text-muted-foreground truncate" title={taskLink.repoPath}>{repoName}</span>
+        <span className="font-mono text-xs text-muted-foreground truncate" title={`Repository: ${repoName}`}>{repoName}</span>
         <Button size="sm" variant="outline" onClick={(event) => {
           event.stopPropagation();
-          navigate(`/projects/id/${encodeURIComponent(taskLink.projectId)}/board/task/${encodeURIComponent(taskLink.id)}`);
+          navigate({ pathname: `/projects/id/${encodeURIComponent(taskLink.projectId)}/board/task/${encodeURIComponent(taskLink.id)}`, search });
         }}>Inspect task</Button>
         {taskLink.state === "ready" && !taskLink.jobId && onStart && (
           <Button

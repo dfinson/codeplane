@@ -9,13 +9,13 @@ from typing import TYPE_CHECKING, Any, TypedDict
 from backend.models.session_event import EventMetadata, SessionEvent
 
 if TYPE_CHECKING:
-    from backend.models.api_schemas import ExecutionPhase
     from backend.models.domain import (
-        ApprovalResolution,
+        DecisionResolution,
         GitMergeOutcome,
         JobState,
         Resolution,
     )
+    from backend.models.schemas.base import ExecutionPhase
 
 __all__ = [
     "TRANSCRIPT_KINDS",
@@ -100,6 +100,7 @@ class EventKind(StrEnum):
     job_resolved = "job.resolved"
     job_archived = "job.archived"
     job_title_updated = "job.title_updated"
+    job_pr_status_changed = "job.pr_status_changed"
     progress_headline = "progress.headline"
     model_downgraded = "model.downgraded"
     model_observed = "model.observed"
@@ -145,7 +146,6 @@ class EventKind(StrEnum):
     agent_completed = "agent.completed"
     agent_failed = "agent.failed"
     peer_message_sent = "peer.message_sent"
-    chat_job_launched = "chat.job_launched"
     task_link_updated = "task_link.updated"
     job_mode_changed = "job.mode_changed"
     # --- Internal housekeeping (not user-visible) ---
@@ -276,8 +276,10 @@ class ApprovalRequestedPayloadDict(_BasePayload, total=False):
 
 class ApprovalResolvedPayloadDict(_BasePayload, total=False):
     approval_id: str
-    resolution: ApprovalResolution
+    resolution: DecisionResolution
     timestamp: str
+    resolved_by: str | None
+    notes: str | None
 
 
 class JobStatePayloadDict(_BasePayload, total=False):
@@ -467,11 +469,6 @@ class PeerMessageSentPayloadDict(_BasePayload, total=False):
     status: str
 
 
-class ChatJobLaunchedPayloadDict(_BasePayload, total=False):
-    chat_id: str
-    job_id: str
-
-
 class TaskLinkUpdatedPayloadDict(_BasePayload, total=False):
     task_link_id: str
     project_id: str
@@ -516,7 +513,6 @@ EventPayload = (
     | AgentCompletedPayloadDict
     | AgentFailedPayloadDict
     | PeerMessageSentPayloadDict
-    | ChatJobLaunchedPayloadDict
     | TaskLinkUpdatedPayloadDict
     | EmptyPayloadDict
     | dict[str, Any]

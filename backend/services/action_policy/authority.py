@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING
 
 import structlog
 
-from backend.models.domain import ApprovalAlreadyResolvedError, ApprovalResolution, StateConflictError
+from backend.models.domain import DecisionAlreadyResolvedError, DecisionResolution, StateConflictError
 from backend.models.events import EventKind, new_event
 from backend.models.session_event import EventMetadata
 from backend.services.action_policy.agt_policy import POLICY_VERSION, AgtPolicy, FactDecision, PolicyInput
@@ -27,6 +27,7 @@ from backend.services.action_policy.classifier import (
     Preset,
     RecommendedAction,
     RepoPolicy,
+    reason_text,
 )
 from backend.services.action_policy.credential_filter import filter_credentials
 from backend.services.action_policy.monitor import MonitorVerdict
@@ -42,7 +43,7 @@ if TYPE_CHECKING:
     from backend.services.action_policy.batcher import ApprovalBatcher
     from backend.services.adapters.contracts import ExecutionIdentity, TextCompletionProvider
     from backend.services.events.event_bus import EventBus
-    from backend.services.job.approval_service import ApprovalService
+    from backend.services.job.decision_service import DecisionService
     from backend.services.runtime.execution_contracts import ExecutionContracts
 
 log = structlog.get_logger()
@@ -70,7 +71,7 @@ class PolicyAuthority:
         *,
         contracts: ExecutionContracts,
         ledger: GovernanceLedger,
-        approvals: ApprovalService,
+        approvals: DecisionService,
         events: EventBus,
         assessments: AssessmentService,
         policy: AgtPolicy,
@@ -160,7 +161,6 @@ class PolicyAuthority:
         is_current: Callable[[], Awaitable[bool]],
     ) -> str | None:
         self._contracts.require_available(pin)
-        await self._ledger.require_policy_scope(pin.job_id, pin.contract.policy.id)
         return await self._ledger.grant_reasons(
             pin.job_id,
             self.policy_scope(pin, settings),
@@ -249,7 +249,6 @@ class PolicyAuthority:
         selected_policy = POLICY_VERSION
         if pin.contract.policy.id != selected_policy:
             raise StateConflictError("The pinned policy cannot be enforced by this authority")
-        await self._ledger.require_policy_scope(execution.job_id, pin.contract.policy.id)
         settings = settings or RepoPolicy(preset=local.preset)
         policy_scope = self.policy_scope(pin, settings)
         grants: frozenset[str] = frozenset()
@@ -403,6 +402,7 @@ class PolicyAuthority:
                     "admission_id": pin.admission_id,
                     "policy": pin.contract.policy.model_dump(mode="json"),
                     "reason_code": decision.reason_code,
+                    "reason_text": reason_text(decision.reason_code),
                     "policy_scope": policy_scope,
                     **({"correlation_id": origin.correlation_id} if origin.correlation_id is not None else {}),
                     "fields": {key: filter_credentials(value).text for key, value in source_fields.items()},
@@ -412,22 +412,24 @@ class PolicyAuthority:
             )
             approval = await self._approvals.create_request(
                 execution.job_id,
-                f"Policy approval required: {decision.reason_code}",
+                reason_text(decision.reason_code),
                 proposed,
-                # Application-owned grants, never ApprovalService's unbounded SDK trust flag,
+                # Application-owned grants, never DecisionService's unbounded SDK trust flag,
                 # determine whether a later policy action is waived.
                 requires_explicit_approval=True,
+                requested_by=f"agent:{execution.job_id}",
             )
             approval_id = approval.id
             if not await is_current():
                 try:
                     await self._approvals.resolve(
                         approval.id,
-                        ApprovalResolution.rejected,
+                        DecisionResolution.rejected,
                         notes="Originating policy invocation is no longer live",
+                        resolved_by="runtime",
                     )
-                except ApprovalAlreadyResolvedError:
-                    log.info("policy_stale_approval_already_resolved", approval_id=approval.id)
+                except DecisionAlreadyResolvedError:
+                    log.info("policy_stale_approval_already_resolved", decision_id=approval.id)
             else:
                 batch_managed = batcher is not None and action is not None and not decision.individual_human
                 requested = new_event(
@@ -491,17 +493,22 @@ class PolicyAuthority:
                                     )
                                 elif approved:
                                     consumed = frozenset()
-                                resolution = ApprovalResolution.approved if approved else ApprovalResolution.rejected
+                                resolution = DecisionResolution.approved if approved else DecisionResolution.rejected
                                 try:
                                     await self._approvals.resolve(
-                                        approval.id, resolution, notes=f"Batch {batch_result.resolution}"
+                                        approval.id,
+                                        resolution,
+                                        notes=f"Batch {batch_result.resolution}",
+                                        # Batches are resolved only through the human-proved REST route.
+                                        resolved_by="user:operator",
+                                        channel="web",
                                     )
-                                except ApprovalAlreadyResolvedError:
+                                except DecisionAlreadyResolvedError:
                                     resolution = await self._approvals.wait_for_resolution(approval.id)
-                                    if resolution == ApprovalResolution.approved:
+                                    if resolution == DecisionResolution.approved:
                                         consumed = frozenset()
                                 human_grant = (
-                                    resolution == ApprovalResolution.approved
+                                    resolution == DecisionResolution.approved
                                     and batch_result.resolution == BatchResolution.approved
                                     and not batch_result.trusted
                                 )
@@ -512,20 +519,21 @@ class PolicyAuthority:
                     else:
                         # Human waits have no machine-decision timeout.
                         resolution = await self._approvals.wait_for_resolution(approval.id)
-                        human_grant = resolution == ApprovalResolution.approved and not decision.individual_human
+                        human_grant = resolution == DecisionResolution.approved and not decision.individual_human
                         consumed = frozenset()
                 except BaseException:
                     if self._preserve_pending_on_cancel is None or not self._preserve_pending_on_cancel():
                         try:
                             await self._approvals.resolve(
                                 approval.id,
-                                ApprovalResolution.rejected,
+                                DecisionResolution.rejected,
                                 notes="Originating policy invocation ended before approval was consumed",
+                                resolved_by="runtime",
                             )
-                        except ApprovalAlreadyResolvedError:
-                            log.info("policy_ended_approval_already_resolved", approval_id=approval.id)
+                        except DecisionAlreadyResolvedError:
+                            log.info("policy_ended_approval_already_resolved", decision_id=approval.id)
                     raise
-                proceed = resolution == ApprovalResolution.approved
+                proceed = resolution == DecisionResolution.approved
         elif decision.action in {"allow", "warn"}:
             proceed = True
         if not await is_current():
@@ -592,10 +600,6 @@ class PolicyAuthority:
                         "unaccounted": totals.unaccounted,
                         "verified_usd": str(totals.verified_usd) if totals.verified_usd_present else None,
                         "usd_guard_status": "verified_only" if totals.verified_usd_present else "abstained_unavailable",
-                        "legacy_estimated_usd": str(totals.legacy_estimated_usd)
-                        if totals.legacy_estimated_usd is not None
-                        else None,
-                        "legacy_currency_unverified": totals.legacy_currency_unverified,
                     },
                 },
             )

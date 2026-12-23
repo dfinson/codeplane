@@ -1,7 +1,12 @@
-import { useState, useEffect, useRef, useCallback } from "react";
+import { useState, useEffect, useRef, useCallback, type ReactNode } from "react";
 import {
   BarChart3, DollarSign, Clock, Wrench, GitBranch, Zap, Loader2, Download,
 } from "lucide-react";
+import { useBoardFilters } from "../hooks/useBoardFilters";
+import { RepoFilter } from "./KanbanBoard";
+import { RepoCost } from "./RepoCost";
+import { Tooltip } from "./ui/tooltip";
+import { pathBasename } from "../lib/paths";
 import {
   fetchScorecard,
   fetchModelComparison,
@@ -68,13 +73,15 @@ function ExportDropdown({ period }: { period: number }) {
 
   return (
     <div className="relative" ref={ref}>
-      <button
-        onClick={() => setOpen(!open)}
-        className="inline-flex items-center gap-1.5 rounded-md border border-border bg-background px-3 py-1.5 text-sm text-foreground hover:bg-accent/50 transition-colors"
-      >
-        <Download size={14} />
-        Export
-      </button>
+      <Tooltip content="Download cost drivers for this period">
+        <button
+          onClick={() => setOpen(!open)}
+          className="inline-flex items-center gap-1.5 rounded-md border border-border bg-background px-3 py-1.5 text-sm text-foreground hover:bg-accent/50 transition-colors"
+        >
+          <Download size={14} />
+          Export
+        </button>
+      </Tooltip>
       {open && (
         <div className="absolute right-0 mt-1 w-32 rounded-md border border-border bg-card shadow-lg z-10">
           <a
@@ -100,6 +107,52 @@ function ExportDropdown({ period }: { period: number }) {
 }
 
 export function AnalyticsScreen() {
+  const { scope, repo, setRepo } = useBoardFilters();
+  if (scope.projectId) {
+    return (
+      <ProjectAnalytics
+        name={scope.project?.name ?? "Project"}
+        repos={repo ? [repo] : scope.repoPaths}
+        filter={<RepoFilter repoPaths={scope.repoPaths} repo={repo} onChange={setRepo} />}
+      />
+    );
+  }
+  if (repo) {
+    // A repository filter in fleet scope is a bookmarkable repository view.
+    return (
+      <ProjectAnalytics
+        name={pathBasename(repo) || repo}
+        repos={[repo]}
+        filter={<RepoFilter repoPaths={[repo]} repo={repo} onChange={setRepo} />}
+      />
+    );
+  }
+  return <FleetAnalytics />;
+}
+
+/**
+ * Project analytics composes the per-repository cost panels, because the fleet
+ * analytics endpoints are not repository-filterable; filtering their charts
+ * client-side would show fleet numbers under a project heading.
+ */
+function ProjectAnalytics({ name, repos, filter }: { name: string; repos: string[]; filter: ReactNode }) {
+  return (
+    <div className="max-w-4xl mx-auto space-y-8">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <h1 className="text-xl font-semibold text-foreground flex items-center gap-2 min-w-0">
+          <BarChart3 size={20} />
+          <span className="truncate">{name} analytics</span>
+        </h1>
+        {filter}
+      </div>
+      {repos.length === 0
+        ? <p className="text-sm text-muted-foreground">This project has no repositories yet.</p>
+        : repos.map((r) => <RepoCost key={r} repo={r} title={pathBasename(r) || r} />)}
+    </div>
+  );
+}
+
+function FleetAnalytics() {
   const [period, setPeriod] = useState(7);
   const [selectedRepo, setSelectedRepo] = useState("");
   const [pinnedRefreshKey, setPinnedRefreshKey] = useState(0);

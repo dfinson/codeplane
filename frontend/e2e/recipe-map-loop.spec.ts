@@ -66,9 +66,9 @@ async function addStep(page: Page, title: string) {
 
 test("map and loop steps persist through save and reload", async ({ page, request }) => {
   const recipeName = `E2E map loop ${Date.now()}`;
-  await page.goto("/recipes");
+  await page.goto("/workflows");
   await expect(page.getByRole("heading", { name: "Step definition" })).toBeVisible();
-  await page.getByLabel("Recipe name", { exact: true }).fill(recipeName);
+  await page.getByLabel("Workflow name", { exact: true }).fill(recipeName);
 
   await addStep(page, "Lint each file");
   await page.getByLabel("Runner kind", { exact: true }).selectOption("map");
@@ -87,12 +87,12 @@ test("map and loop steps persist through save and reload", async ({ page, reques
   const save = page.getByRole("button", { name: "Save draft" });
   await expect(save).toBeEnabled();
   await save.click();
-  await page.waitForURL(/\/recipes\/[^/]+$/);
+  await page.waitForURL(/\/workflows\/[^/]+$/);
   await expect(page.getByText("Draft version 1")).toBeVisible();
   const definitionId = decodeURIComponent(new URL(page.url()).pathname.split("/").pop() ?? "");
   expect(definitionId).not.toBe("");
 
-  const stored = await request.get(`/api/recipes/${encodeURIComponent(definitionId)}`);
+  const stored = await request.get(`/api/workflows/${encodeURIComponent(definitionId)}`);
   expect(stored.ok()).toBeTruthy();
   const body = await stored.json();
   const runners = Object.fromEntries(
@@ -115,7 +115,7 @@ test("map and loop steps persist through save and reload", async ({ page, reques
   });
 
   await page.reload();
-  await expect(page.getByLabel("Recipe name", { exact: true })).toHaveValue(recipeName);
+  await expect(page.getByLabel("Workflow name", { exact: true })).toHaveValue(recipeName);
 
   await page.getByRole("button", { name: /Lint each file/ }).click();
   await expect(page.getByLabel("Runner kind", { exact: true })).toHaveValue("map");
@@ -140,7 +140,7 @@ test("map and loop steps persist through save and reload", async ({ page, reques
 });
 
 test("malformed map items block saving with an inline error", async ({ page }) => {
-  await page.goto("/recipes");
+  await page.goto("/workflows");
   await expect(page.getByRole("heading", { name: "Step definition" })).toBeVisible();
   await addStep(page, "Bad map");
   await page.getByLabel("Runner kind", { exact: true }).selectOption("map");

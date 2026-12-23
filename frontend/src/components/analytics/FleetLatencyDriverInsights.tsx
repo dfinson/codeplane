@@ -100,8 +100,12 @@ export function FleetLatencyDriverInsights({
       {(fleetLatency.p50JobDurationMs > 0 || fleetLatency.avgJobDurationMs > 0) && (
         <div className="flex gap-4 text-xs text-muted-foreground mb-2">
           <span>Avg: {formatDurationCompact(fleetLatency.avgJobDurationMs)}</span>
-          <span>p50: {formatDurationCompact(fleetLatency.p50JobDurationMs)}</span>
-          <span>p95: {formatDurationCompact(fleetLatency.p95JobDurationMs)}</span>
+          <Tooltip content="Median job duration: half of jobs finished faster">
+            <span>p50: {formatDurationCompact(fleetLatency.p50JobDurationMs)}</span>
+          </Tooltip>
+          <Tooltip content="95th percentile job duration: 95% of jobs finished faster">
+            <span>p95: {formatDurationCompact(fleetLatency.p95JobDurationMs)}</span>
+          </Tooltip>
         </div>
       )}
 

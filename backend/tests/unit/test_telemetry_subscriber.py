@@ -12,10 +12,10 @@ from sqlalchemy import event as sa_event
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
-from backend.models.api_schemas import ExecutionPhase
 from backend.models.db import JobRow, ProjectRow
 from backend.models.domain import JobState
 from backend.models.events import EventKind, new_event
+from backend.models.schemas.base import ExecutionPhase
 from backend.models.session_event import EventMetadata, ToolMotivation
 from backend.models.usage import UsageAmount
 from backend.persistence.database import _set_sqlite_pragmas
@@ -127,7 +127,7 @@ async def session_factory() -> AsyncGenerator[async_sessionmaker[AsyncSession], 
 async def test_quota_observations_merge_resources_and_keep_fractional_balances(
     session_factory: async_sessionmaker[AsyncSession],
 ) -> None:
-    from backend.models.api_schemas import TelemetryQuotaSnapshot
+    from backend.models.schemas.telemetry import TelemetryQuotaSnapshot
 
     async with session_factory() as session:
         repo = TelemetrySummaryRepository(session)

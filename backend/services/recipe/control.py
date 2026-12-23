@@ -6,7 +6,7 @@ import asyncio
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
-from backend.models.domain import ApprovalResolution, StateConflictError
+from backend.models.domain import DecisionResolution, StateConflictError
 from backend.models.events import EventKind, EventMetadata, new_event
 from backend.models.schemas.recipes import (
     RecipeAttemptControl,
@@ -333,7 +333,15 @@ class RecipeControlService:
         )
 
     async def decide(
-        self, job_id: str, run_id: str, step_id: str, attempt_id: str, request: RecipeGateDecisionRequest
+        self,
+        job_id: str,
+        run_id: str,
+        step_id: str,
+        attempt_id: str,
+        request: RecipeGateDecisionRequest,
+        *,
+        resolved_by: str,
+        channel: str | None = None,
     ) -> RecipeOperationReceipt:
         host = self._runtime
         async with host._execution_control.hold(job_id):
@@ -355,7 +363,7 @@ class RecipeControlService:
                 or request.decision not in attempt.runner.decisions
                 or gate is None
                 or gate.resolution is not None
-                or gate.binding.approval_id != request.approval_id
+                or gate.binding.decision_id != request.decision_id
                 or gate.binding.input_checksum != request.input_checksum
             ):
                 return RecipeOperationReceipt(
@@ -367,7 +375,7 @@ class RecipeControlService:
                 not value_matches(value, step.definition.outputs[name].type) for name, value in request.outputs.items()
             ):
                 raise StateConflictError("Decision outputs must match the pinned output names and types.")
-            if host._approval_service is None:
+            if host._decision_service is None:
                 raise StateConflictError("Canonical approval decisions are unavailable.")
             receipt = RecipeDecisionReceipt(
                 attempt_id=attempt_id,
@@ -375,10 +383,12 @@ class RecipeControlService:
                 outputs=request.outputs,
                 notes=request.notes,
             )
-            await host._approval_service.resolve(
-                request.approval_id,
-                ApprovalResolution(request.decision),
+            await host._decision_service.resolve(
+                request.decision_id,
+                DecisionResolution(request.decision),
                 notes=receipt.model_dump_json(),
+                resolved_by=resolved_by,
+                channel=channel,
             )
         return RecipeOperationReceipt(
             attempt_id=attempt_id,

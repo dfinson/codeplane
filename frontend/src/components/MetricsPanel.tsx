@@ -24,7 +24,6 @@ import {
   SortHeader,
   FileAccessSection,
   SidecarSessionsSection,
-  SidecarSessionJobMetrics,
   StatCard,
   CompactStat,
   SubAgentGroup,
@@ -73,6 +72,7 @@ export function MetricsPanel({ jobId, isRunning = false }: { jobId: string; isRu
   // Subscribe to the per-job telemetry version counter — bumped whenever a
   // telemetry_updated SSE event arrives (debounced every ~2 s by the backend).
   const telemetryVersion = useStore((s) => s.telemetryVersions[jobId] ?? 0);
+  const worktreeRoot = useStore((s) => s.jobs[jobId]?.worktreePath ?? null);
 
   // Fetch telemetry on mount, when isRunning changes, or when a
   // telemetry_updated SSE event bumps telemetryVersion. No polling needed.
@@ -841,14 +841,12 @@ export function MetricsPanel({ jobId, isRunning = false }: { jobId: string; isRu
 
               {/* WS3: File access visualization */}
               {data.fileAccess && data.fileAccess.stats.totalAccesses > 0 && (
-                <FileAccessSection fileAccess={data.fileAccess} />
+                <FileAccessSection fileAccess={data.fileAccess} worktreeRoot={worktreeRoot} />
               )}
 
               {/* Sidecar session cost breakdown (preflight, memory, etc.) */}
-              {data.sidecarSessions && data.sidecarSessions.length > 0 ? (
+              {data.sidecarSessions && data.sidecarSessions.length > 0 && (
                 <SidecarSessionsSection sessions={data.sidecarSessions} />
-              ) : (
-                <SidecarSessionJobMetrics jobId={jobId} />
               )}
               </SectionGroup>
             </>

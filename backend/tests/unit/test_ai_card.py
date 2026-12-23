@@ -9,7 +9,7 @@ from backend.models.domain import StateConflictError
 from backend.persistence.identity_repo import IdentityRepository
 from backend.persistence.project_repo import ProjectRepository
 from backend.services.adapters.ai_card import ProjectIdentityRegistry, verify_card
-from backend.tests.unit.test_approval_service import session_factory as session_factory
+from backend.tests.unit.test_decision_service import session_factory as session_factory
 
 
 def _signed():

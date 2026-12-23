@@ -1,8 +1,8 @@
 """Permission policy — hard-gated command detection.
 
-Only ``is_git_reset_hard`` and the ``PermissionRequest`` dataclass survive
-from the legacy rule-based permission system.  All runtime policy decisions
-are now made by the action_policy router/classifier.
+Detects the SPEC §18.2 hard-gated git operations and defines the
+``PermissionRequest`` context passed to the action_policy router/classifier,
+which makes every other runtime policy decision.
 """
 
 from __future__ import annotations
@@ -62,16 +62,6 @@ _QUOTED_STRING_RE = re.compile(
 def _strip_quoted_strings(cmd: str) -> str:
     """Replace the contents of every quoted string with an empty placeholder."""
     return _QUOTED_STRING_RE.sub('""', cmd)
-
-
-def is_git_reset_hard(command: str) -> bool:
-    """Return True if *command* contains a ``git reset --hard`` invocation.
-
-    Quoted string contents (e.g. a ``git commit -m "..."`` message) are
-    stripped before matching so that literal text inside arguments does not
-    cause false positives.
-    """
-    return bool(_GIT_RESET_HARD_RE.search(_strip_quoted_strings(command)))
 
 
 # Matches the other SPEC §18.2 hard-gated git operations (merge / pull / rebase /

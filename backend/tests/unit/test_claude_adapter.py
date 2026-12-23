@@ -22,7 +22,7 @@ from backend.models.domain import (
 )
 from backend.models.events import TRANSCRIPT_KINDS, EventKind, SessionEvent, new_event
 from backend.services.adapters.base_adapter import PermissionDecision
-from backend.tests.unit.test_approval_service import session_factory as session_factory
+from backend.tests.unit.test_decision_service import session_factory as session_factory
 from backend.tests.unit.test_recipe_runs import sessions as sessions
 
 if TYPE_CHECKING:
@@ -236,7 +236,7 @@ def adapter_with_services() -> ClaudeAdapter:
     approval = MagicMock()
     approval.is_trusted = MagicMock(return_value=False)
     event_bus = MagicMock()
-    return ClaudeAdapter(approval_service=approval, event_bus=event_bus)
+    return ClaudeAdapter(decision_service=approval, event_bus=event_bus)
 
 
 def _make_config(**overrides: Any) -> SessionConfig:
@@ -518,7 +518,7 @@ class TestBuildCanUseTool:
         approval_svc = MagicMock()
         approval_svc.is_trusted = MagicMock(return_value=True)
 
-        adapter = ClaudeAdapter(approval_service=approval_svc)
+        adapter = ClaudeAdapter(decision_service=approval_svc)
         adapter._session_to_job["sess-1"] = "job-1"
         # Trust bypass is inside _evaluate_permission, so mock the whole chain
         adapter._evaluate_permission = AsyncMock(return_value=PermissionDecision.allow)
@@ -1745,6 +1745,18 @@ class TestCreateSession:
         # All state should be cleaned up
         assert len(adapter._clients) == 0
         assert len(adapter._queues) == 0
+
+    async def test_missing_agent_fails_before_allocating_session_state(self, adapter: ClaudeAdapter) -> None:
+        with (
+            patch("backend.services.profiles.agents.agent_instructions", return_value=None),
+            patch("backend.services.claude_adapter._adapter.tempfile.mkstemp") as mkstemp,
+            pytest.raises(RuntimeError, match="not installed for Claude"),
+        ):
+            await adapter.create_session(_make_config(agent="reviewer"))
+
+        mkstemp.assert_not_called()
+        assert not adapter._queues and not adapter._session_to_job
+        assert not adapter._stderr_files and not adapter._stderr_file_objects
 
 
 # ---------------------------------------------------------------------------

@@ -19,7 +19,7 @@ from backend.services.ingest.history_registration import HistoryRegistration
 from backend.services.ingest.mapping import PARSER_REVISION
 from backend.services.ingest.record_service import ObservationRecords
 from backend.services.steps.persistence import StepPersistenceSubscriber
-from backend.tests.unit.test_approval_service import session_factory as session_factory
+from backend.tests.unit.test_decision_service import session_factory as session_factory
 
 
 async def test_durability_failure_rolls_back_events_checkpoint_and_publication(session_factory, monkeypatch) -> None:

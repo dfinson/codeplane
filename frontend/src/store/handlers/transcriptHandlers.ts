@@ -155,11 +155,6 @@ export function handleTranscriptUpdate(state: AppState, payload: Record<string, 
   };
 }
 
-export function handleSidecarTranscript(): Partial<AppState> | null {
-  // Legacy — no longer emitted. Kept as no-op for backward compat with old SSE replays.
-  return null;
-}
-
 export function handleSecondarySessionStarted(state: AppState, payload: Record<string, unknown>): Partial<AppState> | null {
   const jobId = payload.jobId as string;
   const sessionId = payload.sessionId as string;

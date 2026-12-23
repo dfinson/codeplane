@@ -9,7 +9,8 @@ it("shows a batched permission once and retains an unavailable risk score", () =
     id: "request", kind: "permission.requested", session_id: "job",
     payload: { approval_id: "approval", batch_managed: true }, metadata: null,
   });
-  expect(handleApprovalRequested(state, approval)).toBeNull();
+  // Only the decision mark is recorded: the batch card shows the request, not a standalone approval.
+  expect(handleApprovalRequested(state, approval)?.approvals).toBeUndefined();
   const batch = normalizeTFEvent({
     id: "batch-request", kind: "permission.batch.requested", session_id: "job", metadata: null,
     payload: { batch_id: "batch", actions: [{

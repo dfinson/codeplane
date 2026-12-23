@@ -1,10 +1,10 @@
-"""Tests for is_git_reset_hard (backend.services.auth.permission_policy)."""
+"""Tests for hard-gated command detection (backend.services.auth.permission_policy)."""
 
 from __future__ import annotations
 
 import pytest
 
-from backend.services.auth.permission_policy import is_git_reset_hard, is_hard_gated_argv, is_hard_gated_syntax
+from backend.services.auth.permission_policy import is_hard_gated_argv, is_hard_gated_command, is_hard_gated_syntax
 
 
 @pytest.mark.parametrize(
@@ -35,8 +35,8 @@ def test_wrapper_inspection_does_not_gate_quoted_prose_or_readonly_git(argv):
     assert not is_hard_gated_argv(argv)
 
 
-class TestIsGitResetHard:
-    """is_git_reset_hard must detect all common git reset --hard patterns."""
+class TestGitResetHardGate:
+    """is_hard_gated_command must detect all common git reset --hard patterns."""
 
     @pytest.mark.parametrize(
         "cmd",
@@ -53,7 +53,7 @@ class TestIsGitResetHard:
         ],
     )
     def test_detects_git_reset_hard(self, cmd: str) -> None:
-        assert is_git_reset_hard(cmd), f"Expected detection for: {cmd!r}"
+        assert is_hard_gated_command(cmd), f"Expected detection for: {cmd!r}"
 
     @pytest.mark.parametrize(
         "cmd",
@@ -72,4 +72,4 @@ class TestIsGitResetHard:
         ],
     )
     def test_ignores_non_hard_reset(self, cmd: str) -> None:
-        assert not is_git_reset_hard(cmd), f"Expected no detection for: {cmd!r}"
+        assert not is_hard_gated_command(cmd), f"Expected no detection for: {cmd!r}"

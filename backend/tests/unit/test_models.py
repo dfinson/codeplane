@@ -4,16 +4,10 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from backend.models.api_schemas import (
-    CamelModel,
-    CreateJobRequest,
-    HealthResponse,
-    HealthStatus,
-    JobResponse,
-    JobState,
-)
+from backend.models.api_schemas import CreateJobRequest, HealthResponse, JobResponse, JobState
 from backend.models.domain import Job, MCPServerConfig, SessionConfig
 from backend.models.events import EventKind, new_event
+from backend.models.schemas.base import CamelModel, HealthStatus
 
 
 def test_camel_model_serializes_to_camel_case() -> None:

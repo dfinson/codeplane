@@ -25,7 +25,7 @@ from fastapi.responses import JSONResponse
 
 from backend.api.external_gate import _connected, router
 from backend.app_factory import _configure_middleware
-from backend.models.domain import ApprovalResolution, StateConflictError
+from backend.models.domain import DecisionResolution, StateConflictError
 from backend.models.schemas.external_gate import (
     ExternalGateConsume,
     ExternalGatePhase,
@@ -33,6 +33,7 @@ from backend.models.schemas.external_gate import (
     ExternalGateSourceRequest,
     ExternalGateSourceResponse,
 )
+from backend.services.external_gate_cli import relay
 from backend.services.runtime.external_gate import ExternalGateAuthenticationError
 from backend.services.runtime.service import RuntimeService
 from backend.tests.native_gates.qualify_runtime_integration import composed_runtime as composed_runtime
@@ -161,7 +162,7 @@ async def run_owner(composed_runtime, local_flowise, scenario, *, auto_external=
 
     async def approve(event):
         if event.kind == "permission.requested" and (auto_external or not event.metadata.correlation_id):
-            await approvals.resolve(event.payload["approval_id"], ApprovalResolution.approved)
+            await approvals.resolve(event.payload["approval_id"], DecisionResolution.approved)
 
     host._event_bus.subscribe(approve)
 
@@ -182,7 +183,7 @@ async def run_owner(composed_runtime, local_flowise, scenario, *, auto_external=
     return job, await host.start_native(job.id, family="flowise", target=target, invoke=invoke)
 
 
-async def test_same_request_in_process_http_and_stdin_consumes_only_once(composed_runtime, local_flowise, gate_server):
+async def test_same_request_in_process_and_stdin_consumes_only_once(composed_runtime, local_flowise, gate_server):
     host, approvals, governance, _ = composed_runtime
     pending: asyncio.Queue[SessionEvent] = asyncio.Queue()
     ready = asyncio.Event()
@@ -206,18 +207,6 @@ async def test_same_request_in_process_http_and_stdin_consumes_only_once(compose
             status = await client.get(f"/api/gate/{issued.source_id}/requests/same-request")
             assert status.status_code == 200 and status.json()["phase"] == "pending"
             direct = asyncio.create_task(host.external_gates.before_call(issued.source_id, issued.credential, request))
-            http = asyncio.create_task(
-                client.post(
-                    f"/api/gate/{issued.source_id}/invoke",
-                    json={
-                        "request_id": "same-request",
-                        "tool_name": request.tool_name,
-                        "tool_input": request.tool_input,
-                        "session_id": request.session_id,
-                        "tool_call_id": request.tool_call_id,
-                    },
-                )
-            )
             process = await asyncio.create_subprocess_exec(
                 str(Path(sys.executable).with_name("cpl")),
                 "gate",
@@ -244,13 +233,12 @@ async def test_same_request_in_process_http_and_stdin_consumes_only_once(compose
             ).encode()
             cli = asyncio.create_task(process.communicate(stdin))
             ready.set()
-            direct_result, http_result, (stdout, stderr) = await asyncio.gather(direct, http, cli)
-            assert http_result.status_code == 200, http_result.text
+            direct_result, (stdout, stderr) = await asyncio.gather(direct, cli)
             assert process.returncode == 0, stderr.decode()
             cli_result = json.loads(stdout)
             if cli_result["decision"] == "deny":
                 assert cli_result["reason"] == "single_use", stderr.decode()
-            outcomes.extend((direct_result.decision, http_result.json()["decision"], cli_result["decision"]))
+            outcomes.extend((direct_result.decision, cli_result["decision"]))
         return outcomes.count("allow") == 1
 
     job, owner = await run_owner(composed_runtime, local_flowise, scenario, auto_external=False)
@@ -259,8 +247,8 @@ async def test_same_request_in_process_http_and_stdin_consumes_only_once(compose
     assert not owner.done() and local_flowise[1] == []
     assert issued_source is not None
     state = await host.external_gates.repo.state(issued_source.source_id, "same-request")
-    assert state.approval_id == event.payload["approval_id"]
-    await approvals.resolve(event.payload["approval_id"], ApprovalResolution.approved)
+    assert state.decision_id == event.payload["approval_id"]
+    await approvals.resolve(event.payload["approval_id"], DecisionResolution.approved)
     assert await asyncio.wait_for(owner, 15)
     assert outcomes.count("allow") == 1 and len(local_flowise[1]) == 1
     assert (await governance._ledger.job_totals(job.id)).executed_calls == 1
@@ -314,7 +302,7 @@ async def test_real_stdin_relay_waits_then_allows_exact_action(composed_runtime,
     event = await asyncio.wait_for(requested.get(), 10)
     assert process is not None and process.returncode is None and not owner.done()
     assert local_flowise[1] == []
-    await approvals.resolve(event.payload["approval_id"], ApprovalResolution.approved)
+    await approvals.resolve(event.payload["approval_id"], DecisionResolution.approved)
     assert await asyncio.wait_for(owner, 10)
     assert len(local_flowise[1]) == 1
 
@@ -380,7 +368,7 @@ async def test_server_teardown_retires_pending_stdin_without_touching_ordinary_a
         assert process is not None and process.returncode is None and not owner.done()
     assert await asyncio.wait_for(owner, 10) is False
     assert process.returncode == 0 and not local_flowise[1]
-    assert (await approvals.get(event.payload["approval_id"])).resolution == ApprovalResolution.rejected
+    assert (await approvals.get(event.payload["approval_id"])).resolution == DecisionResolution.rejected
     assert (await approvals.get(ordinary.id)).resolution is None
 
 
@@ -423,12 +411,14 @@ async def test_gate_credentials_do_not_grant_operator_or_sibling_authority(
                 headers={"Authorization": f"Bearer {issued.credential}"},
             )
             assert denied.status_code == 401
-            allowed = await external.post(
-                f"/api/gate/{issued.source_id}/invoke",
-                headers={"Authorization": f"Bearer {issued.credential}"},
-                json={"tool": "external.local", "input": {"value": "local"}, "session_id": "native-hook-session"},
-            )
-            assert allowed.status_code == 200 and allowed.json()["decision"] == "allow"
+        allowed = await asyncio.to_thread(
+            relay,
+            json.dumps({"tool": "external.local", "input": {"value": "local"}, "session_id": "native-hook-session"}),
+            url=gate_server,
+            source=issued.source_id,
+            credential=issued.credential,
+        )
+        assert allowed.decision == "allow"
         return True
 
     _, owner = await run_owner(composed_runtime, local_flowise, scenario)
@@ -501,7 +491,7 @@ async def test_external_pending_decisions_retire_without_execution(
     issued = await asyncio.wait_for(issued_queue.get(), 5)
     event = await asyncio.wait_for(requested.get(), 5)
     if change == "reject":
-        await approvals.resolve(event.payload["approval_id"], ApprovalResolution.rejected)
+        await approvals.resolve(event.payload["approval_id"], DecisionResolution.rejected)
     elif change == "mutate":
         source = await host.external_gates.authenticate(issued.source_id, f"Bearer {issued.credential}")
         with pytest.raises(StateConflictError, match="action changed"):
@@ -519,7 +509,7 @@ async def test_external_pending_decisions_retire_without_execution(
         await asyncio.wait_for(asyncio.gather(owner, return_exceptions=True), 10)
     assert local_flowise[1] == []
     approval = await approvals.get(event.payload["approval_id"])
-    assert approval.resolution == ApprovalResolution.rejected
+    assert approval.resolution == DecisionResolution.rejected
     state = await host.external_gates.repo.state(issued.source_id, "request")
     assert state.phase in {ExternalGatePhase.denied, ExternalGatePhase.retired}
 
@@ -616,7 +606,7 @@ async def test_stale_epoch_retires_durable_request_and_exact_approval(composed_r
     from backend.services.adapters.adapter_registry import AdapterRegistry
     from backend.services.events.event_bus import EventBus
     from backend.services.git.git_service import GitService
-    from backend.services.job.approval_service import ApprovalService
+    from backend.services.job.decision_service import DecisionService
 
     host, approvals, _, _ = composed_runtime
     issued_queue: asyncio.Queue[ExternalGateSourceResponse] = asyncio.Queue()
@@ -642,7 +632,7 @@ async def test_stale_epoch_retires_durable_request_and_exact_approval(composed_r
         EventBus(),
         AdapterRegistry(config=host._config),
         host._config,
-        approval_service=ApprovalService(host._session_factory),
+        decision_service=DecisionService(host._session_factory),
         git_service=GitService(host._config),
     )
     try:
@@ -650,7 +640,7 @@ async def test_stale_epoch_retires_durable_request_and_exact_approval(composed_r
         await restarted.external_gates.reconcile_stale()
         state = await restarted.external_gates.repo.state(issued.source_id, "request")
         assert state.phase == ExternalGatePhase.retired
-        assert (await approvals.get(approval_event.payload["approval_id"])).resolution == ApprovalResolution.rejected
+        assert (await approvals.get(approval_event.payload["approval_id"])).resolution == DecisionResolution.rejected
         assert (await approvals.get(ordinary.id)).resolution is None
         with pytest.raises(ExternalGateAuthenticationError):
             await restarted.external_gates.authenticate(issued.source_id, f"Bearer {issued.credential}")
@@ -748,7 +738,7 @@ async def test_native_hook_facts_reach_real_policy_without_trusting_read_hints(
     async def reject(event):
         if event.kind == "permission.requested" and event.metadata.correlation_id:
             requested.append(event)
-            await approvals.resolve(event.payload["approval_id"], ApprovalResolution.rejected)
+            await approvals.resolve(event.payload["approval_id"], DecisionResolution.rejected)
 
     host._event_bus.subscribe(reject)
 
