@@ -3501,8 +3501,8 @@ class RuntimeService:
                 raise StateConflictError("The session is still starting; send the message again once it is running")
             if not resume_canceled:
                 # A cancel can land between the caller's check and here; its session may still be registered.
-                current = await self._get_job(job_id)
-                if job_id in self._operator_cancels or current is None or current.state == JobState.canceled:
+                live_job = await self._get_job(job_id)
+                if job_id in self._operator_cancels or live_job is None or live_job.state == JobState.canceled:
                     raise StateConflictError("The job was canceled; the message was not delivered")
             if resume_tools:
                 # Lift any tool block from a previous pause before sending. Under the hold so a
