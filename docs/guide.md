@@ -18,8 +18,8 @@ remains readable. Startup records a specific failure for an in-flight managed
 job whose integration is disabled. Normal operator terminals remain shells,
 not provider sandboxes.
 
-Scout remains a governed full-session context brief before primary execution.
-It is distinct from text-only naming, narration and Chat completion. Discussion
+Primary execution starts directly. There is no default preflight context
+brief. Text-only naming, narration and Chat completion stay separate. Discussion
 Chats cannot use tools and do not create a workspace.
 
 Native discovery stays within registered repositories and sessions created after observation starts. It follows the latest valid steering marker, including later enable/disable changes. Already imported sessions recover from their saved checkpoints.

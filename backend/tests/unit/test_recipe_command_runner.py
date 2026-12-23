@@ -221,8 +221,6 @@ async def start_runtime(host, run, sessions, monkeypatch):
 
     host._setup_action_policy = AsyncMock(side_effect=setup_policy)
     host._run_job = AsyncMock()
-    host._preflight_curator = object()
-    host._run_preflight_curator = AsyncMock()
     host._finalize_artifacts_safe = AsyncMock()
     async with sessions() as session:
         job = await JobRepository(session).get(run.job_id)
@@ -332,7 +330,7 @@ async def test_selected_command_stop_retains_uncertain_effects_until_explicit_re
         await host.shutdown()
 
 
-async def test_runtime_drives_the_pinned_command_without_legacy_agent_or_scout(sessions, tmp_path, monkeypatch):
+async def test_runtime_drives_the_pinned_command_without_legacy_agent(sessions, tmp_path, monkeypatch):
     host, router, run, _, _ = await command_context(
         sessions,
         tmp_path,
@@ -353,7 +351,6 @@ async def test_runtime_drives_the_pinned_command_without_legacy_agent_or_scout(s
     assert attempt.result.evidence.stdout_preview == "runtime command evidence\n"
     assert attempt.executions == []
     host._run_job.assert_not_awaited()
-    host._run_preflight_curator.assert_not_awaited()
     router.route.assert_awaited_once()
     assert not host._adapter_registry._adapters
     assert not host._tasks

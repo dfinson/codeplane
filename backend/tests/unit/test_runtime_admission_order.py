@@ -31,21 +31,14 @@ def sidecars(runtime, phases):
     return manager
 
 
-async def test_policy_precedes_all_sidecar_and_scout_startup(runtime, session_factory, config):
+async def test_policy_precedes_all_sidecar_startup(runtime, session_factory, config):
     phases: list[str] = []
     sidecars(runtime, phases)
-    runtime._preflight_curator = object()
-
-    async def scout(job, session_config):
-        phases.append("scout")
-        return session_config
-
-    runtime._run_preflight_curator = AsyncMock(side_effect=scout)
     job = _make_job(repo=config.repos[0])
     await _create_db_job(session_factory, job)
     await runtime.start_or_enqueue(job)
     await asyncio.wait_for(runtime._tasks[job.id], timeout=5)
-    assert phases == ["policy", "builtin", "builtin", "builtin", "preflight", "scout"]
+    assert phases == ["policy", "builtin", "builtin", "builtin", "preflight"]
     assert not runtime._runner_slots
     assert not runtime._starting_tasks
 

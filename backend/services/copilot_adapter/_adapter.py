@@ -302,12 +302,6 @@ class CopilotAdapter(BaseAgentAdapter):
         if possible_paths:
             candidate_paths.extend(possible_paths)
 
-        if config.session_kind == "preflight":
-            from backend.services.tools.preflight_curator import scout_read_allowed
-
-            if full_command_text or not scout_read_allowed(config.workspace_path, kind_val, tool_name, candidate_paths):
-                return PermissionDecisionReject()
-
         # Build tool_input dict for the base method
         tool_input: dict[str, Any] = {}
         if full_command_text:
@@ -422,7 +416,6 @@ class CopilotAdapter(BaseAgentAdapter):
         if kind_str == "assistant.message":
             am = cast("AssistantMessageData", data) if data else None
             content = (am.content or "") if am else ""
-            is_scout = self.get_session_kind(session_id) == "preflight"
             has_tool_requests = bool(getattr(am, "tool_requests", None))
             if content.strip() and not has_tool_requests:
                 self._answered_sessions.add(session_id)
@@ -430,16 +423,13 @@ class CopilotAdapter(BaseAgentAdapter):
             elif content.strip() or has_tool_requests:
                 self._answered_sessions.discard(session_id)
                 self._followup_sessions.discard(session_id)
-            if content.strip() or is_scout or has_tool_requests:
+            if content.strip() or has_tool_requests:
                 title = getattr(am, "title", None) if am else None
                 payload: dict[str, Any] = {"content": content}
                 payload["has_tool_requests"] = has_tool_requests
                 if title:
                     payload["title"] = title
                 self._emit_tf(session_id, job_id, EventKind.message_assistant, payload)
-
-        elif kind_str == "assistant.turn_start" and self.get_session_kind(session_id) == "preflight":
-            self._emit_tf(session_id, job_id, EventKind.turn_started, {})
 
         elif kind_str == "assistant.message_delta":
             md = cast("AssistantMessageDeltaData", data) if data else None
@@ -603,16 +593,7 @@ class CopilotAdapter(BaseAgentAdapter):
                 # Model verification (first call only)
                 if not model_verified[0] and actual_model and (requested_model or is_attempt):
                     model_verified[0] = True
-                    if self.get_session_kind(session_id) == "preflight" and not is_attempt:
-                        log.info(
-                            "preflight_model_observed",
-                            job_id=job_id,
-                            session_id=session_id,
-                            requested_model=requested_model,
-                            actual_model=actual_model,
-                        )
-                    else:
-                        self._verify_and_set_model(session_id, job_id, actual_model, requested_model)
+                    self._verify_and_set_model(session_id, job_id, actual_model, requested_model)
 
                 # Sub-agent detection
                 main_model = self._session_models.get(session_id, self._job_main_models.get(job_id, ""))
@@ -697,14 +678,7 @@ class CopilotAdapter(BaseAgentAdapter):
         elif kind_str == "session.model_change":
             mc = cast("SessionModelChangeData", data) if data else None
             metadata = self._session_metadata.get(session_id)
-            if (
-                mc
-                and mc.new_model
-                and (
-                    self.get_session_kind(session_id) != "preflight"
-                    or (metadata is not None and metadata.attempt_id is not None)
-                )
-            ):
+            if mc and mc.new_model:
                 if metadata is not None and metadata.attempt_id is not None:
                     self._verify_and_set_model(session_id, job_id, mc.new_model, requested_model)
                 else:
@@ -908,16 +882,6 @@ class CopilotAdapter(BaseAgentAdapter):
                     request["toolName"],
                     arguments,
                 )
-                if config.session_kind == "preflight":
-                    from backend.services.tools.preflight_curator import scout_read_allowed
-
-                    if permission_request.full_command_text or not scout_read_allowed(
-                        config.workspace_path,
-                        permission_request.kind,
-                        request["toolName"],
-                        permission_request.possible_paths or [],
-                    ):
-                        raise CapabilityDeniedError("Scout tool invocation exceeds its read-only workspace")
                 await enforce_tool_capabilities(
                     config.execution_capabilities,
                     workspace=config.workspace_path,
@@ -955,7 +919,7 @@ class CopilotAdapter(BaseAgentAdapter):
             {"on_pre_tool_use": _guard_invocation} if config.execution_capabilities is not None or standalone else None
         )
         if config.system_prompt_override:
-            # Sidecar/preflight sessions define their own identity — skip the
+            # Sidecar sessions define their own identity — skip the
             # main-agent CODEPLANE_SYSTEM_PROMPT and report_intent boilerplate.
             base_prompt = config.system_prompt_override
         else:
@@ -986,10 +950,6 @@ class CopilotAdapter(BaseAgentAdapter):
         from backend.services.adapters.capability_guard import excluded_tools_for_capabilities
 
         excluded_tools = excluded_tools_for_capabilities(config.execution_capabilities, config.disallowed_tools)
-        if config.session_kind == "preflight":
-            from backend.services.tools.preflight_curator import SCOUT_AVAILABLE_TOOLS
-
-            available_tools = sorted(SCOUT_AVAILABLE_TOOLS)
 
         agent_kwargs: dict[str, Any] = {}
         if config.agent:

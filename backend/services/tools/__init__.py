@@ -1,1 +1,1 @@
-"""Tool classification, repository scouting, and parsing utilities."""
+"""Tool classification and parsing utilities."""

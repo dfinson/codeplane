@@ -72,7 +72,6 @@ PACKAGES: dict[str, list[str]] = {
     ],
     "tools": [
         "tool_classifier.py",
-        "preflight_curator.py",
         "parsing_utils.py",
     ],
     "terminal": [

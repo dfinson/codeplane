@@ -65,7 +65,6 @@ class ClaudeAdapter(BaseAgentAdapter):
         )
         self._consumer_tasks: dict[str, asyncio.Task[None]] = {}
         self._requested_models: dict[str, str] = {}
-        self._scout_models: dict[str, str] = {}
         self._model_verified: dict[str, bool] = {}
         # Stderr capture files for debugging failed sessions
         self._stderr_files: dict[str, str] = {}
@@ -93,7 +92,6 @@ class ClaudeAdapter(BaseAgentAdapter):
                 os.unlink(stderr_path)
         # Claude-specific model tracking
         job_id = self._session_to_job.get(session_id)
-        self._scout_models.pop(session_id, None)
         self._requested_models.pop(session_id, None)
         self._model_verified.pop(session_id, None)
         if job_id and not any(sid != session_id and owner == job_id for sid, owner in self._session_to_job.items()):
@@ -167,20 +165,6 @@ class ClaudeAdapter(BaseAgentAdapter):
             except CapabilityDeniedError as exc:
                 log.warning("execution_capability_denied", job_id=job_id, reason=str(exc))
                 return PermissionResultDeny(message=str(exc))
-            if config.session_kind == "preflight":
-                from backend.services.tools.preflight_curator import scout_read_allowed
-
-                if not scout_read_allowed(
-                    config.workspace_path,
-                    tool_kind,
-                    tool_name,
-                    [
-                        value
-                        for key in (("file_path", "path", "pattern") if tool_name == "Glob" else ("file_path", "path"))
-                        if isinstance(value := input_data.get(key), str) and value
-                    ],
-                ):
-                    return PermissionResultDeny(message="Scout tools are limited to workspace reads and searches")
             decision = await self._evaluate_permission(
                 session_id,
                 job_id,
@@ -239,7 +223,7 @@ class ClaudeAdapter(BaseAgentAdapter):
                             if isinstance(message, SystemMessage):
                                 job_id = self._session_to_job.get(session_id)
                                 metadata = self._session_metadata.get(session_id)
-                                if job_id and self.get_session_kind(session_id) != "preflight":
+                                if job_id:
                                     if metadata is not None and metadata.attempt_id is not None:
                                         self._emit_log_line(session_id, job_id, "Claude session initialized")
                                     else:
@@ -273,13 +257,6 @@ class ClaudeAdapter(BaseAgentAdapter):
 
                     else:
                         # Iterator exhausted without ResultMessage — session ended
-                        if self.get_session_kind(session_id) == "preflight":
-                            self._emit_tf(
-                                session_id,
-                                self._session_to_job.get(session_id) or session_id,
-                                EventKind.job_failed,
-                                {"message": "Claude Scout ended without a final context brief"},
-                            )
                         done = True
                 except Exception as exc:
                     if MessageParseError is not None and isinstance(exc, MessageParseError):
@@ -367,14 +344,9 @@ class ClaudeAdapter(BaseAgentAdapter):
         job_id = self._session_to_job.get(session_id)
         metadata = self._session_metadata.get(session_id)
         is_attempt = metadata is not None and metadata.attempt_id is not None
-        is_scout = self.get_session_kind(session_id) == "preflight"
-        if is_scout and model:
-            self._scout_models[session_id] = model
-            if not is_attempt:
-                self._session_models[session_id] = model
 
         # Lock in the main model from the first AssistantMessage that carries one
-        if job_id and model and (self.get_session_kind(session_id) != "preflight" or is_attempt):
+        if job_id and model:
             requested = self._requested_models.get(session_id, "")
             if not getattr(message, "parent_tool_use_id", None) and (
                 is_attempt or not self._model_verified.get(session_id)
@@ -385,7 +357,7 @@ class ClaudeAdapter(BaseAgentAdapter):
         if not job_id:
             return
 
-        if is_scout or is_attempt:
+        if is_attempt:
             texts = [block.text or "" for block in content_blocks if isinstance(block, TextBlock)]
             has_tool_requests = any(isinstance(block, ToolUseBlock) for block in content_blocks)
             if texts or has_tool_requests:
@@ -397,7 +369,7 @@ class ClaudeAdapter(BaseAgentAdapter):
                 )
         for block in content_blocks:
             if isinstance(block, TextBlock):
-                if is_scout or is_attempt:
+                if is_attempt:
                     continue
                 text = block.text or ""
                 if not text.strip():
@@ -554,21 +526,6 @@ class ClaudeAdapter(BaseAgentAdapter):
                 EventKind.job_failed,
                 {"message": "Claude session ended with error", "result": result_text},
             )
-        elif self.get_session_kind(session_id) == "preflight":
-            if getattr(message, "result", None) is None:
-                self._emit_tf(
-                    session_id,
-                    job_id or session_id,
-                    EventKind.job_failed,
-                    {"message": "Claude Scout ended without a final context brief"},
-                )
-                return
-            self._emit_tf(
-                session_id,
-                job_id or session_id,
-                EventKind.session_ended,
-                {"result": getattr(message, "result", None)},
-            )
         elif (metadata := self._session_metadata.get(session_id)) is not None and metadata.attempt_id is not None:
             self._emit_tf(
                 session_id,
@@ -642,7 +599,7 @@ class ClaudeAdapter(BaseAgentAdapter):
 
         from backend.services.action_policy.session_policy import SessionPolicy
 
-        # Sidecar/preflight sessions define their own identity — skip the
+        # Sidecar sessions define their own identity — skip the
         # main-agent CODEPLANE_SYSTEM_PROMPT entirely.
         system_prompt = config.system_prompt_override or CODEPLANE_SYSTEM_PROMPT
 
@@ -667,8 +624,6 @@ class ClaudeAdapter(BaseAgentAdapter):
 
         if config.job_id:
             self.set_job_id(session_id, config.job_id)
-            if config.session_kind == "preflight":
-                self._scout_models[session_id] = config.model or ""
             if config.model:
                 self._requested_models[session_id] = config.model
         if config.session_kind != "job":
