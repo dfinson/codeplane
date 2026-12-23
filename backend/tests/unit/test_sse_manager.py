@@ -726,3 +726,48 @@ class TestSSEManager:
         replayed = "".join(frames[1:])
         assert "apr-open" in replayed
         assert "apr-resolved" not in replayed
+
+    @pytest.mark.asyncio
+    async def test_replay_after_snapshot_skips_resolutions_the_snapshot_already_reflects(self) -> None:
+        """A question answered offline must not lower the count of one still open after a snapshot."""
+        from backend.models.domain import Decision
+
+        mgr = SSEManager()
+        conn = SSEConnection(job_id="job-1")
+        mgr.register(conn)
+
+        now = datetime.now(UTC)
+        answered = new_event(
+            event_id="res-answered",
+            session_id="job-1",
+            timestamp=now,
+            kind=EventKind.approval_resolved,
+            payload={"approval_id": "q-answered", "kind": "question", "resolution": "answered"},
+        )
+        logs = [
+            new_event(
+                event_id=f"evt-{i}",
+                session_id="job-1",
+                timestamp=now,
+                kind=EventKind.log_line_emitted,
+                payload={"seq": i},
+            )
+            for i in range(MAX_REPLAY_EVENTS)
+        ]
+
+        event_repo = AsyncMock()
+        event_repo.list_after.return_value = _stored([answered, *logs])
+        event_repo.list_latest_progress_previews.return_value = {}
+        job_repo = AsyncMock()
+        job_repo.get.return_value = _make_job_domain("job-1")
+        decision_repo = AsyncMock()
+        decision_repo.list_pending.return_value = [
+            Decision(id="q-open", job_id="job-1", description="Which?", proposed_action=None, requested_at=now),
+        ]
+
+        await mgr.replay_events(conn, event_repo, job_repo, last_event_id=0, decision_repo=decision_repo)
+
+        frames = _frames(conn)
+        assert "event: snapshot" in frames[0]
+        assert "q-open" in frames[0]
+        assert "q-answered" not in "".join(frames[1:])

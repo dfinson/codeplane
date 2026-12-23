@@ -202,6 +202,9 @@ async def recover_active_job(
             raise JobNotFoundError(f"Job {job_id} does not exist.")
         if job.state not in (JobState.running, JobState.waiting_for_approval):
             raise StateConflictError(f"Job {job_id} is not active and cannot be recovered (current: {job.state}).")
+        if job_id in host._recoveries or job_id in host._starting_tasks:
+            # Another message already reserved this recovery; the scheduler would start only one prompt.
+            raise StateConflictError("The job is already recovering; send the message again once it is running")
 
         # A plan awaiting approval lost the in-memory gate that would start
         # implementation. Retire the stale request and resume the planning session
@@ -267,15 +270,18 @@ async def recover_active_job(
             expected_states=(JobState.running, JobState.waiting_for_approval),
         )
         await session.commit()
+        # Reserved under the hold so a concurrent message sees it before the lock is released.
+        recovery_marker = object()
+        host._recoveries[job_id] = recovery_marker
 
     async with host._session_factory() as session:
         job_repo = JobRepository(session)
         reloaded = await job_repo.get(job_id)
     if reloaded is None:
+        if host._recoveries.get(job_id) is recovery_marker:
+            host._recoveries.pop(job_id, None)
         raise JobNotFoundError(f"Job {job_id} not found after recovery reset")
 
-    recovery_marker = object()
-    host._recoveries[job_id] = recovery_marker
     if deferred_handoff is not None:
         host._handoffs[job_id] = deferred_handoff
     try:
@@ -438,11 +444,10 @@ async def resume_job(
     Primary path: reconnect to the existing Copilot SDK session (full conversation history
     intact, no summarization cost). Fallback: use LLM-generated session summary when the
     SDK session is no longer available (daemon restart, session expired, etc.).
-    ``resume_canceled=False`` refuses a job that is canceled when it is claimed.
+    ``resume_canceled=False`` is for question answers: only a job still in review is claimed,
+    so an answer never reopens a job that was canceled, merged or discarded meanwhile.
     """
-    resumable_states = TERMINAL_STATES | {JobState.review}
-    if not resume_canceled:
-        resumable_states = resumable_states - {JobState.canceled}
+    resumable_states = (TERMINAL_STATES | {JobState.review}) if resume_canceled else {JobState.review}
     from backend.models.domain import JobSource
     from backend.persistence.recipe_run_repo import RecipeRunRepository
     from backend.services.adapters.integration_policy import IntegrationPolicy

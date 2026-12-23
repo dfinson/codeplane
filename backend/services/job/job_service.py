@@ -715,9 +715,21 @@ class JobService:
             include_archived = False
         return await self._job_repo.list_all(state=state, include_archived=include_archived)
 
-    async def transition_state(self, job_id: str, new_state: JobState, *, failure_reason: str | None = None) -> Job:
-        """Transition a job's state. Validates the transition."""
+    async def transition_state(
+        self,
+        job_id: str,
+        new_state: JobState,
+        *,
+        failure_reason: str | None = None,
+        expected_state: JobState | None = None,
+    ) -> Job:
+        """Transition a job's state. Validates the transition.
+
+        With `expected_state` the transition is refused unless the job is in that state.
+        """
         job = await self.get_job(job_id)
+        if expected_state is not None and job.state != expected_state:
+            raise InvalidStateTransitionError(job.state, new_state)
         validate_state_transition(job.state, new_state)
 
         now = datetime.now(UTC)

@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING, Any
 import structlog
 
 from backend import config as backend_config
-from backend.models.domain import JobState, StateConflictError
+from backend.models.domain import InvalidStateTransitionError, JobState, StateConflictError
 from backend.models.events import TRANSCRIPT_KINDS, EventKind, new_event
 from backend.services.ingest.jsonl_source import MAX_RECORD_BYTES, NativeJsonlSource
 from backend.services.ingest.mapping import NativeMappingDecoder, resolve_mapping_path
@@ -408,13 +408,20 @@ class TraceForgeIngestBase:
                 job = await repo.get(job_id)
                 if job is not None and job.state in (JobState.canceled, JobState.completed):
                     new_state = job.state
-                await repo.update_state(
-                    job_id,
-                    new_state,
-                    updated_at=now,
-                    completed_at=now,
-                    failure_reason=error_reason,
-                )
+                try:
+                    # Compare-and-set, so a cancel committed after the read is not overwritten.
+                    await repo.update_state(
+                        job_id,
+                        new_state,
+                        updated_at=now,
+                        completed_at=now,
+                        failure_reason=error_reason,
+                        expected_state=job.state if job is not None else None,
+                    )
+                except InvalidStateTransitionError as exc:
+                    if exc.from_state not in (JobState.canceled, JobState.completed):
+                        raise
+                    new_state = exc.from_state
                 duration_ms = 0
                 if job and job.created_at:
                     created = job.created_at if job.created_at.tzinfo else job.created_at.replace(tzinfo=UTC)

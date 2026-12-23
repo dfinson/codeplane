@@ -375,7 +375,8 @@ class ClaudeSessionStateWatcher(TraceForgeIngestBase):
                 if existing is not None:
                     self._finalizing.discard(job_id)
                     self._finalized_jobs.discard(job_id)
-                    await repo.update_state(job_id, JobState.running, updated_at=now)
+                    # Compare-and-set, so a cancel committed after the read is not overwritten.
+                    await repo.update_state(job_id, JobState.running, updated_at=now, expected_state=existing.state)
                     await self._publish_lifecycle(
                         job_id,
                         EventKind.job_state_changed,

@@ -396,6 +396,7 @@ class RuntimeService:
         self._operator_cancels: set[str] = set()
         self._interrupted_jobs: set[str] = set()
         self._pending_starts: dict[str, tuple[str | None, str | None]] = {}
+        self._pause_generations: dict[str, int] = {}
         self._preflight_curator: PreflightCurator | None = None
         self._ingest_service: IngestService | None = None
         # Active sidecar gates per job: job_id → {sidecar_name: reason}
@@ -3158,6 +3159,10 @@ class RuntimeService:
         except Exception as exc:
             log.warning("question_answer_job_lookup_failed", decision_id=decision.id, exc_info=True)
             return f"Answer recorded, but it could not be delivered to the session: {exc}"
+        if job is not None and (job.state == JobState.canceled or decision.job_id in self._operator_cancels):
+            # A canceled session can still be registered while it tears down; it must not hear the answer.
+            log.info("question_answer_not_delivered", decision_id=decision.id, job_id=decision.job_id)
+            return "Answer recorded, but the session was canceled, so the agent will not see it."
         # An answer is not a reason to restart a finished session; only a live session or one still in review hears it.
         if job is None or (job.state in TERMINAL_STATES and decision.job_id not in self._agent_sessions):
             log.info("question_answer_not_delivered", decision_id=decision.id, job_id=decision.job_id)
@@ -3462,7 +3467,7 @@ class RuntimeService:
                 return await self.send_operator_message(
                     job_id, message, resume_tools=resume_tools, resume_canceled=resume_canceled
                 )
-            was_paused = False
+            lifted_generation: int | None = None
             if not resume_tools:
                 # A resumed session would start without the hold, so refuse until it is resolved.
                 async with self._execution_control.hold(job_id):
@@ -3473,39 +3478,51 @@ class RuntimeService:
                     )
             else:
                 async with self._execution_control.hold(job_id):
-                    was_paused = await self._operator_paused(job_id)
-                    await self._set_operator_paused(job_id, paused=False)
+                    if await self._operator_paused(job_id):
+                        await self._set_operator_paused(job_id, paused=False)
+                        lifted_generation = self._pause_generation(job_id)
             resumed = False
             try:
                 resumed = await self._resume_orphaned(job_id, message, resume_canceled=resume_canceled)
             finally:
-                if was_paused and not resumed:
-                    # A refused or failed resume must not quietly drop the operator's pause.
-                    await self._set_operator_paused(job_id, paused=True)
+                if lifted_generation is not None and not resumed:
+                    # A refused or failed resume must not quietly drop the operator's pause,
+                    # unless a newer pause or resume has since decided it.
+                    async with self._execution_control.hold(job_id):
+                        if self._pause_generation(job_id) == lifted_generation:
+                            await self._set_operator_paused(job_id, paused=True)
             return resumed
-        lifted_pause = False
+        lifted_generation = None
         async with self._execution_control.hold(job_id):
             if self._agent_sessions.get(job_id) is not agent_session:
                 raise StateConflictError("The session was replaced while the message was sent; send it again")
             if agent_session.session_id is None:
                 # The SDK session is still being created and would drop the message silently.
                 raise StateConflictError("The session is still starting; send the message again once it is running")
+            if not resume_canceled:
+                # A cancel can land between the caller's check and here; its session may still be registered.
+                current = await self._get_job(job_id)
+                if job_id in self._operator_cancels or current is None or current.state == JobState.canceled:
+                    raise StateConflictError("The job was canceled; the message was not delivered")
             if resume_tools:
                 # Lift any tool block from a previous pause before sending. Under the hold so a
                 # concurrent pause cannot leave the persisted and live pause states disagreeing.
-                lifted_pause = await self._operator_paused(job_id)
-                await self._set_operator_paused(job_id, paused=False)
+                if await self._operator_paused(job_id):
+                    await self._set_operator_paused(job_id, paused=False)
+                    lifted_generation = self._pause_generation(job_id)
                 agent_session.resume_tools()
         now = datetime.now(UTC)
         try:
             await agent_session.send_message(message)
         except BaseException:
-            if lifted_pause:
-                # The message never reached the agent, so the operator's pause still applies.
+            if lifted_generation is not None:
+                # The message never reached the agent, so the operator's pause still applies,
+                # unless a newer pause or resume has since decided it.
                 async with self._execution_control.hold(job_id):
-                    await self._set_operator_paused(job_id, paused=True)
-                    if self._agent_sessions.get(job_id) is agent_session:
-                        agent_session.pause_tools()
+                    if self._pause_generation(job_id) == lifted_generation:
+                        await self._set_operator_paused(job_id, paused=True)
+                        if self._agent_sessions.get(job_id) is agent_session:
+                            agent_session.pause_tools()
             raise
         # Publish immediately so the operator message appears in the transcript
         # without waiting for the SDK to echo it back.
@@ -3727,6 +3744,11 @@ class RuntimeService:
             except JobNotFoundError:
                 return
             await session.commit()
+        self._pause_generations[job_id] = self._pause_generation(job_id) + 1
+
+    def _pause_generation(self, job_id: str) -> int:
+        """Count of pause changes, so a rollback can tell whether a newer pause or resume superseded it."""
+        return self._pause_generations.get(job_id, 0)
 
     async def _holds_tools(self, job_id: str) -> bool:
         """Whether an operator pause or sidecar gate holds the job's tools. Call under the job's execution hold."""
@@ -3871,49 +3893,54 @@ class RuntimeService:
         log.info("sidecar_gate_paused", job_id=job_id, sidecar=sidecar_name, reason=reason)
 
     async def resolve_sidecar_gate(self, job_id: str, action: str, message: str | None = None) -> None:
-        async with self._execution_control.hold(job_id):
-            await self._resolve_sidecar_gate(job_id, action, message)
-
-    async def _resolve_sidecar_gate(
-        self,
-        job_id: str,
-        action: str,
-        message: str | None = None,
-    ) -> None:
         """Operator resolution of a sidecar gate.
 
         ``action='approve'`` resumes tools (and optionally sends a message).
         ``action='reject'`` keeps tools paused (message is still delivered
         without resuming tools).
-        """
-        gates = self._active_gates.get(job_id)
-        if not gates:
-            log.warning("resolve_gate_no_active_gate", job_id=job_id, action=action)
-            return
 
-        if action == "approve":
-            self._active_gates.pop(job_id, None)
-            # The gate is gone, so only an operator pause can still hold the tools.
-            if message:
-                try:
-                    await self.send_message(job_id, message, resume_tools=not await self._holds_tools(job_id))
-                except BaseException:
-                    # A refused send leaves the gate in force so the approval can be retried.
-                    self._active_gates.setdefault(job_id, gates)
-                    raise
+        Any message is sent after the job's hold is released: sending can start a
+        session, which waits on the dequeue lock while the scheduler holds that lock
+        and waits on this job's hold.
+        """
+        async with self._execution_control.hold(job_id):
+            gates = self._active_gates.get(job_id)
+            if not gates:
+                log.warning("resolve_gate_no_active_gate", job_id=job_id, action=action)
+                return
+            if action == "approve":
+                self._active_gates.pop(job_id, None)
+                # The gate is gone, so only an operator pause can still hold the tools.
+                resume_tools = not await self._holds_tools(job_id)
+                if not message:
+                    agent_session = self._agent_sessions.get(job_id)
+                    if agent_session is not None and resume_tools:
+                        agent_session.resume_tools()
+                    if self._sidecar_dispatcher is not None:
+                        self._sidecar_dispatcher.set_gated(job_id, gated=False)
             else:
                 agent_session = self._agent_sessions.get(job_id)
-                if agent_session is not None and not await self._holds_tools(job_id):
-                    agent_session.resume_tools()
-            if self._sidecar_dispatcher is not None:
-                self._sidecar_dispatcher.set_gated(job_id, gated=False)
+
+        if action == "approve":
+            if message:
+                try:
+                    await self.send_message(job_id, message, resume_tools=resume_tools)
+                except BaseException:
+                    # A refused send leaves the gate in force so the approval can be retried,
+                    # and the gate holds the tools again even though the send already lifted them.
+                    async with self._execution_control.hold(job_id):
+                        self._active_gates.setdefault(job_id, gates)
+                        live = self._agent_sessions.get(job_id)
+                        if live is not None:
+                            live.pause_tools()
+                    raise
+                if self._sidecar_dispatcher is not None:
+                    self._sidecar_dispatcher.set_gated(job_id, gated=False)
             log.info("sidecar_gate_resolved_approve", job_id=job_id)
         else:
-            # Reject — deliver message WITHOUT resuming tools.
-            if message:
-                agent_session = self._agent_sessions.get(job_id)
-                if agent_session is not None:
-                    await agent_session.send_message(message)
+            # Reject: deliver the message WITHOUT resuming tools.
+            if message and agent_session is not None:
+                await agent_session.send_message(message)
             log.info("sidecar_gate_resolved_reject", job_id=job_id)
 
     async def _dequeue_next(self) -> None:
@@ -3947,11 +3974,11 @@ class RuntimeService:
                 except StartDeclinedError:
                     log.info("dequeue_start_declined", job_id=job.id)
                 except IntegrationDisabledError as exc:
-                    # Retrying can never succeed while the provider is disabled, so a still-queued job fails visibly.
+                    # Retrying can never succeed while the provider is disabled, so the job fails visibly,
+                    # but only from the state it was picked in: a cancel committed meanwhile wins.
                     log.warning("dequeue_integration_disabled", job_id=job.id, error=str(exc))
                     try:
-                        if await self._is_queued(job.id):
-                            await self._fail_job(job.id, str(exc))
+                        await self._fail_job(job.id, str(exc), expected_state=job.state)
                     except Exception:
                         log.error("dequeue_integration_fail_failed", job_id=job.id, exc_info=True)
                 except Exception:
@@ -3998,8 +4025,10 @@ class RuntimeService:
                 return job, override_prompt, resume_sdk_session_id
         return None
 
-    async def _fail_job(self, job_id: str, reason: str) -> None:
+    async def _fail_job(self, job_id: str, reason: str, *, expected_state: JobState | None = None) -> None:
         """Transition a job to failed state and publish the event.
+
+        With `expected_state` the job fails only if it is still in that state.
 
         The DB transition is run inside ``asyncio.shield`` so that a
         pending task-level cancellation (e.g. from anyio cancel-scope
@@ -4014,7 +4043,9 @@ class RuntimeService:
                     async with self._session_factory() as session:
                         svc = self._make_job_service(session)
                         await svc.get_job(job_id)
-                        await svc.transition_state(job_id, JobState.failed, failure_reason=reason)
+                        await svc.transition_state(
+                            job_id, JobState.failed, failure_reason=reason, expected_state=expected_state
+                        )
                         await session.commit()
                         return
                 except OperationalError as exc:
@@ -4034,10 +4065,10 @@ class RuntimeService:
                 )
             )
         except InvalidStateTransitionError as exc:
-            if exc.from_state not in TERMINAL_STATES:
+            if expected_state is None and exc.from_state not in TERMINAL_STATES:
                 log.error("fail_job_transition_failed", job_id=job_id, exc_info=True)
             else:
-                # A concurrent cancel or completion already settled the job.
+                # A concurrent cancel, completion or start already moved the job.
                 log.info("fail_job_superseded", job_id=job_id, state=exc.from_state)
         except (Exception, asyncio.CancelledError):
             log.error("fail_job_transition_failed", job_id=job_id, exc_info=True)
@@ -4641,7 +4672,11 @@ class RuntimeService:
 
             except asyncio.CancelledError:
                 raise  # Let cancellation propagate to _run_job's handler
-            except Exception:
+            except Exception as exc:
+                if isinstance(exc, InvalidStateTransitionError) and exc.from_state in TERMINAL_STATES:
+                    # A cancel landed while the plan was being rejected; the job is already settled.
+                    log.info("plan_mode.replan_superseded", job_id=job_id, state=exc.from_state)
+                    return exc.from_state
                 log.error("plan_mode.replan_failed", job_id=job_id, exc_info=True)
                 await self._finalize_diff_safe(job_id, worktree_path, base_ref)
                 await self._fail_job(job_id, "Re-planning failed unexpectedly")

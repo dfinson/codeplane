@@ -300,6 +300,7 @@ async def test_question_answers_are_delivered_once_as_operator_messages(kind, re
     from backend.models.domain import Decision, DecisionKind, DecisionResolution, JobState
 
     service = RuntimeService.__new__(RuntimeService)
+    service._operator_cancels = set()
     service.send_operator_message = AsyncMock(side_effect=RuntimeError("session gone"))
     service._get_job = AsyncMock(return_value=SimpleNamespace(state=JobState.running))
     service._event_bus = MagicMock(publish=AsyncMock())
@@ -346,6 +347,7 @@ async def test_question_answer_delivery_failure_is_reported(send_result, expecte
     from backend.models.domain import Decision, DecisionKind, DecisionResolution, JobState
 
     service = RuntimeService.__new__(RuntimeService)
+    service._operator_cancels = set()
     if isinstance(send_result, Exception):
         service.send_operator_message = AsyncMock(side_effect=send_result)
     else:
@@ -368,7 +370,10 @@ async def test_question_answer_delivery_failure_is_reported(send_result, expecte
         assert expected_error in error
 
 
-async def test_question_answer_never_resumes_a_canceled_job():
+@pytest.mark.parametrize("session_registered", [False, True])
+@pytest.mark.parametrize("canceled_in", ["db", "operator_cancel"])
+async def test_question_answer_never_resumes_a_canceled_job(session_registered, canceled_in):
+    """A canceled job never hears the answer, even while its session is still registered and tearing down."""
     from datetime import UTC, datetime
     from types import SimpleNamespace
 
@@ -376,9 +381,11 @@ async def test_question_answer_never_resumes_a_canceled_job():
 
     service = RuntimeService.__new__(RuntimeService)
     service.send_operator_message = AsyncMock()
-    service._get_job = AsyncMock(return_value=SimpleNamespace(state=JobState.canceled))
+    state = JobState.canceled if canceled_in == "db" else JobState.running
+    service._get_job = AsyncMock(return_value=SimpleNamespace(state=state))
     service._event_bus = MagicMock(publish=AsyncMock())
-    service._agent_sessions = {}
+    service._agent_sessions = {"job-1": MagicMock()} if session_registered else {}
+    service._operator_cancels = {"job-1"} if canceled_in == "operator_cancel" else set()
     decision = Decision(
         id="dec-1",
         job_id="job-1",
@@ -391,7 +398,7 @@ async def test_question_answer_never_resumes_a_canceled_job():
     error = await service.deliver_question_answer(decision)
     service._event_bus.publish.assert_awaited_once()
     service.send_operator_message.assert_not_awaited()
-    assert "no longer running" in error
+    assert "session was canceled" in error
 
 
 @pytest.mark.parametrize("gated_by", ["sidecar", "approval", "persisted_state", "persisted_decision"])
@@ -444,9 +451,14 @@ async def test_held_job_without_live_session_is_not_resumed_for_an_answer(monkey
     service._resume_orphaned.assert_awaited_once()
 
 
-@pytest.mark.parametrize(("resume_canceled", "refused"), [(False, True), (True, False)])
-async def test_answer_resume_refuses_a_job_already_canceled_when_resume_reads_it(monkeypatch, resume_canceled, refused):
-    """Cancellation can commit after the answer's pre-check, so resume re-reads the state."""
+@pytest.mark.parametrize(
+    ("state", "resume_canceled", "refused"),
+    [("canceled", False, True), ("canceled", True, False), ("completed", False, True), ("completed", True, False)],
+)
+async def test_answer_resume_refuses_a_job_already_canceled_when_resume_reads_it(
+    monkeypatch, state, resume_canceled, refused
+):
+    """An answer resumes only a job still in review; it never reopens a canceled or finished one."""
     from contextlib import asynccontextmanager
     from types import SimpleNamespace
 
@@ -454,7 +466,7 @@ async def test_answer_resume_refuses_a_job_already_canceled_when_resume_reads_it
     from backend.services.adapters import integration_policy
     from backend.services.runtime import resume
 
-    canceled = SimpleNamespace(state=JobState.canceled, sdk="copilot", source=JobSource.managed)
+    canceled = SimpleNamespace(state=JobState(state), sdk="copilot", source=JobSource.managed)
 
     @asynccontextmanager
     async def session_factory():
@@ -533,6 +545,7 @@ async def test_recovery_holds_the_job_so_a_cancel_cannot_land_between_check_and_
         _execution_control=control,
         _execution_contracts=None,
         _recoveries={},
+        _starting_tasks={},
         _handoffs={},
         start_or_enqueue=AsyncMock(),
         _event_bus=MagicMock(publish=AsyncMock()),
@@ -542,3 +555,48 @@ async def test_recovery_holds_the_job_so_a_cancel_cannot_land_between_check_and_
     await asyncio.gather(*cancels)
 
     assert order == ["checked", "reset", "cancel"]
+
+
+@pytest.mark.parametrize("reserved_in", ["_recoveries", "_starting_tasks"])
+async def test_a_second_recovery_is_refused_while_one_is_reserved(monkeypatch, reserved_in):
+    """Two messages racing to recover one job must not both claim it; the scheduler would start only one prompt."""
+    from contextlib import asynccontextmanager
+    from types import SimpleNamespace
+
+    from backend.models.domain import JobState
+    from backend.services.runtime import resume
+    from backend.services.runtime.execution_control import ExecutionControl
+    from backend.tests.unit.conftest import make_job
+
+    job = make_job(id="job-1", state=JobState.running, sdk_session_id="sdk-1")
+    reset = AsyncMock()
+
+    @asynccontextmanager
+    async def session_factory():
+        yield MagicMock(commit=AsyncMock())
+
+    monkeypatch.setattr(
+        resume, "JobRepository", lambda _s: MagicMock(get=AsyncMock(return_value=job), reset_for_recovery=reset)
+    )
+    monkeypatch.setattr(
+        resume, "ExecutionAdmissionRepository", lambda _s: MagicMock(current=AsyncMock(return_value=None))
+    )
+    monkeypatch.setattr(
+        "backend.persistence.recipe_run_repo.RecipeRunRepository",
+        lambda _s: MagicMock(get_for_job=AsyncMock(return_value=None)),
+    )
+    host = SimpleNamespace(
+        _session_factory=session_factory,
+        _execution_control=ExecutionControl(),
+        _execution_contracts=None,
+        _recoveries={},
+        _starting_tasks={},
+        _handoffs={},
+        start_or_enqueue=AsyncMock(),
+    )
+    getattr(host, reserved_in)["job-1"] = object()
+
+    with pytest.raises(StateConflictError, match="already recovering"):
+        await resume.recover_active_job(host, "job-1", instruction="carry on")
+    reset.assert_not_awaited()
+    host.start_or_enqueue.assert_not_awaited()

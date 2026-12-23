@@ -64,7 +64,8 @@ class TestJobCreationCompensation:
         # Job should be marked as failed
         job_repo.update_state.assert_called_once()
         assert job_repo.update_state.call_args[0][1] == JobState.failed
-        job_repo.update_failure_reason.assert_called_once()
+        assert job_repo.update_state.call_args.kwargs["failure_reason"] == "Worktree creation failed: worktree failed"
+        assert job_repo.update_state.call_args.kwargs["expected_state"] == JobState.preparing
 
     @pytest.mark.asyncio
     async def test_db_failure_during_create_raises(self) -> None:

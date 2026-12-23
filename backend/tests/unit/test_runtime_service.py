@@ -1264,6 +1264,8 @@ class TestJobLifecycle:
             if live is not None and live.session_id:
                 break
             await asyncio.sleep(0.01)
+        else:
+            pytest.fail("the SDK session never started")
 
         # Should not raise
         await runtime.send_message(job.id, "hello")
@@ -1669,6 +1671,44 @@ class TestJobLifecycle:
         assert await self._operator_paused_at(session_factory, job.id) is not None
         live.pause_tools.assert_called_once()
 
+    async def test_failed_live_send_does_not_override_a_newer_resume(
+        self,
+        runtime: RuntimeService,
+        session_factory: async_sessionmaker[AsyncSession],
+        config: CPLConfig,
+    ) -> None:
+        job = _make_job(repo=config.repos[0], state=JobState.running)
+        await _create_db_job(session_factory, job)
+        await runtime.pause_job(job.id)
+        live = MagicMock()
+
+        async def resumed_then_failed(_message: str) -> None:
+            # The operator resumes the job while this send is in flight, and then the send fails.
+            await runtime._set_operator_paused(job.id, paused=False)
+            raise RuntimeError("transport closed")
+
+        live.send_message = AsyncMock(side_effect=resumed_then_failed)
+        runtime._agent_sessions[job.id] = live
+
+        with pytest.raises(RuntimeError):
+            await runtime.send_message(job.id, "carry on")
+        assert await self._operator_paused_at(session_factory, job.id) is None
+        live.pause_tools.assert_not_called()
+
+    async def test_failing_a_dequeued_job_spares_one_that_already_left_the_queue(
+        self,
+        runtime: RuntimeService,
+        session_factory: async_sessionmaker[AsyncSession],
+        config: CPLConfig,
+    ) -> None:
+        job = _make_job(repo=config.repos[0], state=JobState.running)
+        await _create_db_job(session_factory, job)
+
+        await runtime._fail_job(job.id, "integration disabled", expected_state=JobState.queued)
+
+        current = await runtime._get_job(job.id)
+        assert current is not None and current.state == JobState.running
+
     async def test_gate_approval_with_a_refused_message_keeps_the_gate(
         self,
         runtime: RuntimeService,
@@ -1687,6 +1727,27 @@ class TestJobLifecycle:
             await runtime.resolve_sidecar_gate(job.id, "approve", "carry on")
         assert runtime._active_gates[job.id] is gates
         live.resume_tools.assert_not_called()
+
+    async def test_gate_approval_whose_send_fails_holds_the_tools_again(
+        self,
+        runtime: RuntimeService,
+        session_factory: async_sessionmaker[AsyncSession],
+        config: CPLConfig,
+    ) -> None:
+        job = _make_job(repo=config.repos[0], state=JobState.running)
+        await _create_db_job(session_factory, job)
+        live = MagicMock()
+        live.session_id = "sdk-1"
+        live.send_message = AsyncMock(side_effect=RuntimeError("transport closed"))
+        runtime._agent_sessions[job.id] = live
+        gates = {"arbiter": "hold"}
+        runtime._active_gates[job.id] = gates  # type: ignore[assignment]
+
+        with pytest.raises(RuntimeError):
+            await runtime.resolve_sidecar_gate(job.id, "approve", "carry on")
+        assert runtime._active_gates[job.id] is gates
+        calls = [c[0] for c in live.method_calls if c[0] in ("resume_tools", "pause_tools")]
+        assert calls[-1] == "pause_tools"
 
     async def test_message_to_a_session_still_starting_is_refused(
         self,
@@ -1785,7 +1846,7 @@ class TestJobLifecycle:
         )
 
         message = await runtime.deliver_question_answer(decision)
-        assert message is not None and "no longer running" in message
+        assert message is not None and "session was canceled" in message
         runtime.send_operator_message.assert_not_called()
 
 
