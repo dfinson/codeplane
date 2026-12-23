@@ -104,6 +104,9 @@ async def run_followup_turn(
         )
     control = getattr(host, "_execution_control", None)
     async with control.hold(job_id) if control is not None else nullcontext():
+        # A fresh SDK session starts unpaused, so carry over an operator pause from the previous turn.
+        if control is not None:
+            followup_session.tools_paused = await host._holds_tools(job_id)
         host._agent_sessions[job_id] = followup_session
 
     try:

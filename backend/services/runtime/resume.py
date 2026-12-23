@@ -323,7 +323,7 @@ async def attempt_resume_fallback(
     session_number: int = 1,
 ) -> SessionAttemptResult:
     """Try a fresh session after a failed resume."""
-    from backend.services.runtime.service import AgentSession, SessionAttemptResult
+    from backend.services.runtime.service import SessionAttemptResult
 
     await host._clear_sdk_session_id(job_id)
     try:
@@ -337,12 +337,13 @@ async def attempt_resume_fallback(
         job_id=job_id,
         sdk_session_id=config.resume_sdk_session_id,
     )
-    fallback_session = AgentSession()
-    host._agent_sessions[job_id] = fallback_session
+    fallback_session = await host._register_replacement_session(job_id)
     fallback_config = dataclass_replace(
         config,
         prompt=fallback_prompt,
         resume_sdk_session_id=None,
+        # The pause is re-read under the hold; the original config's flag may be stale.
+        start_tools_paused=fallback_session.tools_paused,
     )
     fallback_result = await host._execute_session_attempt(
         job_id,
@@ -709,7 +710,10 @@ async def create_followup_job(host: RuntimeService, job_id: str, instruction: st
     if followup.state != JobState.failed:
         # create_job leaves the follow-up in ``preparing``; it needs its worktree before it can be claimed.
         await host.setup_and_start(followup, override_prompt=override_prompt)
+        async with host._session_factory() as session:
+            followup = await host._make_job_service(session).get_job(followup.id)
 
+    if followup.state != JobState.failed:
         # Emit context_handoff for the new follow-up job
         await host._event_bus.publish(
             new_event(
@@ -731,8 +735,5 @@ async def create_followup_job(host: RuntimeService, job_id: str, instruction: st
                 payload={"child_job_id": followup.id, "origin": "follow_up", "task_link_id": None},
             )
         )
-
-        async with host._session_factory() as session:
-            followup = await host._make_job_service(session).get_job(followup.id)
 
     return followup

@@ -44,6 +44,7 @@ from backend.persistence import database
 from backend.persistence.database import create_engine
 from backend.services.adapters.adapter_registry import AdapterRegistry
 from backend.services.adapters.agent_adapter import AgentAdapterInterface, CompletionResult
+from backend.services.adapters.integration_policy import IntegrationDisabledError
 from backend.services.events.event_bus import EventBus
 from backend.services.runtime import (
     AgentSession,
@@ -91,6 +92,55 @@ class TestRuntimeContract:
         monkeypatch.setattr(AgentSession, "execute", execute)
         await run_followup_turn(host, "job-1", "verify", SessionConfig(".", "fixture"), None, None, None)
         assert observed == [True]
+
+    async def test_followup_turn_keeps_an_operator_pause(self, monkeypatch):
+        from backend.services.runtime.execution_control import ExecutionControl
+        from backend.services.runtime.verify import run_followup_turn
+
+        seeded = []
+        host = SimpleNamespace(
+            _agent_sessions={},
+            _echo_suppress={},
+            _session_ids={},
+            _resolve_adapter=lambda sdk: object(),
+            _event_bus=EventBus(),
+            _event_processor=None,
+            _execution_control=ExecutionControl(),
+            _holds_tools=AsyncMock(return_value=True),
+        )
+
+        async def execute(session, config, adapter):
+            seeded.append(session.tools_paused)
+            if False:
+                yield
+
+        monkeypatch.setattr(AgentSession, "execute", execute)
+        await run_followup_turn(host, "job-1", "verify", SessionConfig(".", "fixture"), None, None, None)
+        assert seeded == [True], "A paused job's verification turn must start with tools paused"
+
+    async def test_resume_fallback_session_keeps_an_operator_pause(self, monkeypatch):
+        from backend.services.runtime import resume
+
+        replacement = AgentSession()
+        replacement.tools_paused = True
+        execute_attempt = AsyncMock(return_value="result")
+        host = SimpleNamespace(
+            _clear_sdk_session_id=AsyncMock(),
+            _register_replacement_session=AsyncMock(return_value=replacement),
+            _execute_session_attempt=execute_attempt,
+        )
+        monkeypatch.setattr(resume, "_build_resume_handoff_prompt", AsyncMock(return_value="HANDOFF"))
+
+        result = await resume.attempt_resume_fallback(
+            host, "job-1", SessionConfig(".", "continue", resume_sdk_session_id="stale"), None, None
+        )
+
+        assert result == "result"
+        host._register_replacement_session.assert_awaited_once_with("job-1")
+        session, fallback_config = execute_attempt.await_args.args[1:3]
+        assert session is replacement
+        assert fallback_config.start_tools_paused is True
+        assert fallback_config.resume_sdk_session_id is None
 
 
 def _make_runtime(**kwargs: Any) -> RuntimeService:
@@ -937,6 +987,32 @@ async def test_create_followup_job_uses_parent_handoff_context(runtime: RuntimeS
     runtime.setup_and_start.assert_awaited_once_with(child, override_prompt="FOLLOWUP HANDOFF")
     runtime.start_or_enqueue.assert_not_awaited()
     assert fake_service.get_job.await_args_list[1].args == ("child",)
+
+
+@pytest.mark.asyncio
+async def test_create_followup_job_announces_nothing_when_setup_failed(runtime: RuntimeService) -> None:
+    parent = _make_job(job_id="parent", state=JobState.review)
+    child = _make_job(job_id="child", state=JobState.preparing)
+    failed_child = _make_job(job_id="child", state=JobState.failed)
+    fake_service = SimpleNamespace(
+        get_job=AsyncMock(side_effect=[parent, failed_child]),
+        create_job=AsyncMock(return_value=child),
+    )
+    runtime._make_job_service = lambda session: fake_service  # type: ignore[assignment, return-value]
+    runtime._build_followup_handoff_prompt_for_job = AsyncMock(return_value="HANDOFF")  # type: ignore[method-assign]
+    runtime.setup_and_start = AsyncMock(return_value=failed_child)  # type: ignore[method-assign]
+    published: list[str] = []
+
+    async def publish(event: Any) -> None:
+        published.append(event.kind)
+
+    runtime._event_bus.publish = publish  # type: ignore[method-assign]
+
+    result = await runtime.create_followup_job("parent", "Add regression coverage")
+
+    assert result.state == JobState.failed
+    assert EventKind.context_handoff not in published
+    assert EventKind.job_child_created not in published
 
 
 class ResumeFallbackAdapter(AgentAdapterInterface):
@@ -2864,6 +2940,27 @@ class TestQueueAdvance:
 
         assert await runtime.setup_and_start(job) is job
         fail.assert_not_awaited()
+
+    async def test_setup_fails_a_refused_start_with_the_refusal_reason(
+        self,
+        runtime: RuntimeService,
+        session_factory: async_sessionmaker[AsyncSession],
+        config: CPLConfig,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        job = _make_job(job_id="job-1", repo=config.repos[0], state=JobState.queued)
+        await _create_db_job(session_factory, job)
+        service = MagicMock()
+        service.setup_workspace = AsyncMock(return_value=job)
+        monkeypatch.setattr(runtime, "_make_job_service", lambda _session: service)
+        refusal = IntegrationDisabledError("The claude integration is disabled")
+        monkeypatch.setattr(runtime, "start_or_enqueue", AsyncMock(side_effect=refusal))
+        fail = AsyncMock()
+        monkeypatch.setattr(runtime, "_fail_job", fail)
+
+        with pytest.raises(IntegrationDisabledError):
+            await runtime.setup_and_start(job)
+        fail.assert_awaited_once_with("job-1", "The claude integration is disabled")
 
     async def test_setup_forwards_the_handoff_prompt_to_the_scheduler(
         self,

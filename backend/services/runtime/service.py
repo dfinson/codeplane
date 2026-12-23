@@ -632,20 +632,29 @@ class RuntimeService:
             # Publish preparing → queued transition
             await self._emit_setup_progress(job.id, "workspace_ready")
             await self._publish_state_event(job.id, JobState.preparing, JobState.queued)
+        except Exception:
+            log.error("setup_and_start_failed", job_id=job.id, exc_info=True)
+            await self._fail_job(job.id, "Job setup failed")
+            raise
 
+        try:
             await self.start_or_enqueue(
                 updated_job,
                 override_prompt=override_prompt,
                 session_token=session_token,
             )
-            return updated_job
         except StartDeclinedError:
             log.info("setup_and_start_declined", job_id=job.id)
             return job
-        except Exception:
-            log.error("setup_and_start_failed", job_id=job.id, exc_info=True)
-            await self._fail_job(job.id, "Job setup failed")
+        except (IntegrationDisabledError, StateConflictError) as exc:
+            log.warning("setup_and_start_refused", job_id=job.id, reason=str(exc))
+            await self._fail_job(job.id, str(exc))
             raise
+        except Exception:
+            log.error("setup_and_start_start_failed", job_id=job.id, exc_info=True)
+            await self._fail_job(job.id, "Job start failed")
+            raise
+        return updated_job
 
     async def start_or_enqueue(
         self,
