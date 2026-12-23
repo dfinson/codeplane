@@ -243,7 +243,7 @@ async def test_repeated_question_reuses_the_open_decision():
         host, SessionConfig(workspace_path="/repo", prompt="Task", sdk="copilot"), "job", lambda: None
     )
     ask = config.decision_request_handler
-    args = {"why": None, "recommendation": None, "alternatives": [], "links": [], "spec_note": None}
+    args: dict[str, object] = {"why": None, "recommendation": None, "alternatives": [], "links": [], "spec_note": None}
     first = await ask(question="Keep it?", **args)
     again = await ask(question="  Keep it?  ", **args)
     other = await ask(question="Drop it?", **args)
