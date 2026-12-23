@@ -3393,6 +3393,9 @@ class RuntimeService:
                 raise StateConflictError("Native continuation requires its original caller-owned input boundary")
             if job is not None and job.source != JobSource.managed:
                 return await self.send_operator_message(job_id, message, resume_tools=resume_tools)
+            if not resume_tools and (self._active_gates.get(job_id) or job_id in self._waiting_for_approval):
+                # A resumed session starts with tools unpaused, which would silently drop the hold.
+                raise StateConflictError("Job is held and has no live session; resolve the hold before messaging it")
             return await self._resume_orphaned(job_id, message)
         if resume_tools:
             # Lift any tool block from a previous pause before sending.

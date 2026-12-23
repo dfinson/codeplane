@@ -391,3 +391,35 @@ async def test_question_answer_never_resumes_a_canceled_job():
     service._event_bus.publish.assert_awaited_once()
     service.send_operator_message.assert_not_awaited()
     assert "no longer running" in error
+
+
+@pytest.mark.parametrize("gated_by", ["sidecar", "approval"])
+async def test_held_job_without_live_session_is_not_resumed_for_an_answer(monkeypatch, gated_by):
+    from contextlib import asynccontextmanager
+    from types import SimpleNamespace
+
+    from backend.models.domain import JobSource
+    from backend.persistence import recipe_run_repo
+
+    @asynccontextmanager
+    async def session_factory():
+        yield MagicMock()
+
+    monkeypatch.setattr(
+        recipe_run_repo, "RecipeRunRepository", lambda _s: MagicMock(get_for_job=AsyncMock(return_value=None))
+    )
+    service = RuntimeService.__new__(RuntimeService)
+    service._session_factory = session_factory
+    service._agent_sessions = {}
+    service._native_executions = MagicMock(for_job=MagicMock(return_value=None), owns_job=AsyncMock(return_value=False))
+    service._get_job = AsyncMock(return_value=SimpleNamespace(source=JobSource.managed))
+    service._active_gates = {"job-1": {"policy": "hold"}} if gated_by == "sidecar" else {}
+    service._waiting_for_approval = {"job-1"} if gated_by == "approval" else set()
+    service._resume_orphaned = AsyncMock(return_value=True)
+
+    with pytest.raises(StateConflictError):
+        await service.send_message("job-1", "answer", resume_tools=False)
+    service._resume_orphaned.assert_not_awaited()
+
+    assert await service.send_message("job-1", "operator message") is True
+    service._resume_orphaned.assert_awaited_once()
