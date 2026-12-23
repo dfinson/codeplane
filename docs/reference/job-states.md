@@ -12,6 +12,7 @@ stateDiagram-v2
     preparing --> canceled : operator cancels
 
     queued --> running : session starts
+    queued --> failed : start refused
     queued --> canceled : operator cancels
 
     running --> waiting_for_approval : approval requested

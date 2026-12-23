@@ -2996,15 +2996,17 @@ class TestQueueAdvance:
         assert after.state == JobState.failed
         assert after.failure_reason == "The claude integration is disabled"
 
-    async def test_setup_does_not_refail_a_job_the_start_path_already_failed(
+    @pytest.mark.parametrize("terminal_state", [JobState.failed, JobState.canceled])
+    async def test_setup_does_not_fail_a_refused_job_that_is_already_terminal(
         self,
         runtime: RuntimeService,
         session_factory: async_sessionmaker[AsyncSession],
         config: CPLConfig,
         monkeypatch: pytest.MonkeyPatch,
+        terminal_state: JobState,
     ) -> None:
         job = _make_job(job_id="job-1", repo=config.repos[0], state=JobState.queued)
-        await _create_db_job(session_factory, _make_job(job_id="job-1", repo=config.repos[0], state=JobState.failed))
+        await _create_db_job(session_factory, _make_job(job_id="job-1", repo=config.repos[0], state=terminal_state))
         service = MagicMock()
         service.setup_workspace = AsyncMock(return_value=job)
         monkeypatch.setattr(runtime, "_make_job_service", lambda _session: service)
