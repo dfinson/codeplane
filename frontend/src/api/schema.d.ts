@@ -2091,33 +2091,33 @@ export interface paths {
          * Preview Proxy
          * @description Reverse-proxy a request to a local development server.
          */
-        get: operations["preview_proxy_api_preview__port___path__put"];
+        get: operations["preview_proxy_api_preview__port___path__post"];
         /**
          * Preview Proxy
          * @description Reverse-proxy a request to a local development server.
          */
-        put: operations["preview_proxy_api_preview__port___path__put"];
+        put: operations["preview_proxy_api_preview__port___path__post"];
         /**
          * Preview Proxy
          * @description Reverse-proxy a request to a local development server.
          */
-        post: operations["preview_proxy_api_preview__port___path__put"];
+        post: operations["preview_proxy_api_preview__port___path__post"];
         /**
          * Preview Proxy
          * @description Reverse-proxy a request to a local development server.
          */
-        delete: operations["preview_proxy_api_preview__port___path__put"];
+        delete: operations["preview_proxy_api_preview__port___path__post"];
         options?: never;
         /**
          * Preview Proxy
          * @description Reverse-proxy a request to a local development server.
          */
-        head: operations["preview_proxy_api_preview__port___path__put"];
+        head: operations["preview_proxy_api_preview__port___path__post"];
         /**
          * Preview Proxy
          * @description Reverse-proxy a request to a local development server.
          */
-        patch: operations["preview_proxy_api_preview__port___path__put"];
+        patch: operations["preview_proxy_api_preview__port___path__post"];
         trace?: never;
     };
     "/api/jobs/{job_id}/share": {
@@ -3041,6 +3041,247 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/catalog/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Settings */
+        get: operations["get_settings_api_catalog_settings_get"];
+        /** Update Settings */
+        put: operations["update_settings_api_catalog_settings_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/catalog/sources": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Sources */
+        get: operations["list_sources_api_catalog_sources_get"];
+        put?: never;
+        /** Add Source */
+        post: operations["add_source_api_catalog_sources_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/catalog/sources/{source_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove Source */
+        delete: operations["remove_source_api_catalog_sources__source_id__delete"];
+        options?: never;
+        head?: never;
+        /** Update Source */
+        patch: operations["update_source_api_catalog_sources__source_id__patch"];
+        trace?: never;
+    };
+    "/api/catalog/sources/{source_id}/sync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Sync Source */
+        post: operations["sync_source_api_catalog_sources__source_id__sync_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/catalog/marketplaces": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Available Marketplaces */
+        get: operations["available_marketplaces_api_catalog_marketplaces_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/catalog/items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Items */
+        get: operations["list_items_api_catalog_items_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/catalog/items/{item_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Item */
+        get: operations["get_item_api_catalog_items__item_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/catalog/items/{item_id}/install": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Install Item */
+        post: operations["install_item_api_catalog_items__item_id__install_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/catalog/items/{item_id}/uninstall": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Uninstall Item */
+        post: operations["uninstall_item_api_catalog_items__item_id__uninstall_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/catalog/items/{item_id}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Approve Item */
+        post: operations["approve_item_api_catalog_items__item_id__approve_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/catalog/items/{item_id}/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Revoke Item */
+        post: operations["revoke_item_api_catalog_items__item_id__revoke_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/catalog/items/{item_id}/hooks/{hook_key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Decide Hook */
+        put: operations["decide_hook_api_catalog_items__item_id__hooks__hook_key__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/catalog/projects/{project_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Project Enablement */
+        get: operations["project_enablement_api_catalog_projects__project_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/catalog/projects/{project_id}/items/{item_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set Project Enablement */
+        put: operations["set_project_enablement_api_catalog_projects__project_id__items__item_id__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workflows": {
         parameters: {
             query?: never;
@@ -3949,6 +4190,11 @@ export interface components {
              */
             tools: components["schemas"]["ToolStatsEntry"][];
         };
+        /** ApproveCatalogItemRequest */
+        ApproveCatalogItemRequest: {
+            /** Contentsha */
+            contentSha: string;
+        };
         /** ArtifactListResponse */
         ArtifactListResponse: {
             /** Items */
@@ -3989,6 +4235,28 @@ export interface components {
          * @enum {string}
          */
         ArtifactType: "diff_snapshot" | "agent_summary" | "session_log" | "agent_plan" | "telemetry_report" | "approval_history" | "agent_log" | "document" | "custom";
+        /** AvailableMarketplace */
+        AvailableMarketplace: {
+            /** Name */
+            name: string;
+            /** Source */
+            source?: string | null;
+            /**
+             * Isdefault
+             * @default false
+             */
+            isDefault: boolean;
+            /**
+             * Tracked
+             * @default false
+             */
+            tracked: boolean;
+        };
+        /** AvailableMarketplaceListResponse */
+        AvailableMarketplaceListResponse: {
+            /** Items */
+            items: components["schemas"]["AvailableMarketplace"][];
+        };
         /** Body_transcribe_api_voice_transcribe_post */
         Body_transcribe_api_voice_transcribe_post: {
             /** Audio */
@@ -4088,6 +4356,171 @@ export interface components {
                 [key: string]: unknown;
             } | null;
             metadata?: components["schemas"]["EventMetadata"];
+        };
+        /** CatalogCapabilities */
+        CatalogCapabilities: {
+            /** Skills */
+            skills?: string[];
+            /** Agents */
+            agents?: string[];
+            /** Mcpservers */
+            mcpServers?: {
+                [key: string]: string;
+            };
+        };
+        /** CatalogFileDiff */
+        CatalogFileDiff: {
+            /** Added */
+            added: string[];
+            /** Removed */
+            removed: string[];
+            /** Changed */
+            changed: string[];
+        };
+        /** CatalogHook */
+        CatalogHook: {
+            /** Key */
+            key: string;
+            /** Event */
+            event: string;
+            /** Matcher */
+            matcher: string;
+            /** Command */
+            command: string;
+            /** Impact */
+            impact: string;
+            /**
+             * Decision
+             * @enum {string}
+             */
+            decision: "pending" | "approved" | "denied";
+            /** Previousdecision */
+            previousDecision?: ("pending" | "approved" | "denied") | null;
+        };
+        /** CatalogHookDecisionRequest */
+        CatalogHookDecisionRequest: {
+            /** Allow */
+            allow: boolean;
+        };
+        /** CatalogItemListResponse */
+        CatalogItemListResponse: {
+            /** Items */
+            items: components["schemas"]["CatalogItemResponse"][];
+        };
+        /** CatalogItemResponse */
+        CatalogItemResponse: {
+            /** Id */
+            id: string;
+            /** Sourceid */
+            sourceId: string;
+            /** Sourcename */
+            sourceName: string;
+            /**
+             * Sourcekind
+             * @enum {string}
+             */
+            sourceKind: "copilot_marketplace" | "claude_marketplace" | "git_library" | "local";
+            /** Sourceallowlisted */
+            sourceAllowlisted: boolean;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "plugin" | "skill" | "agent" | "mcp_server";
+            /** Name */
+            name: string;
+            /** Description */
+            description: string;
+            /** Version */
+            version?: string | null;
+            /** Sdks */
+            sdks: string[];
+            /** Installed */
+            installed: boolean;
+            /** Installlog */
+            installLog?: string | null;
+            /** Contentsha */
+            contentSha?: string | null;
+            capabilities: components["schemas"]["CatalogCapabilities"];
+            /** Hooks */
+            hooks: components["schemas"]["CatalogHook"][];
+            /** Files */
+            files: string[];
+            /**
+             * Trust
+             * @enum {string}
+             */
+            trust: "unavailable" | "unapproved" | "approved" | "changed";
+            /** Approvedsha */
+            approvedSha?: string | null;
+            /** Approvedat */
+            approvedAt?: string | null;
+            diff?: components["schemas"]["CatalogFileDiff"] | null;
+            /**
+             * Updatedat
+             * Format: date-time
+             */
+            updatedAt: string;
+        };
+        /**
+         * CatalogRef
+         * @description A catalog item a profile delivers to its sessions, named by source and item.
+         */
+        CatalogRef: {
+            /** Source */
+            source: string;
+            /** Item */
+            item: string;
+            /** Ref */
+            ref?: string | null;
+        };
+        /** CatalogSettingsResponse */
+        CatalogSettingsResponse: {
+            /** Enforceallowlist */
+            enforceAllowlist: boolean;
+        };
+        /** CatalogSourceListResponse */
+        CatalogSourceListResponse: {
+            /** Items */
+            items: components["schemas"]["CatalogSourceResponse"][];
+        };
+        /** CatalogSourceResponse */
+        CatalogSourceResponse: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "copilot_marketplace" | "claude_marketplace" | "git_library" | "local";
+            /** Url */
+            url?: string | null;
+            /** Pinnedref */
+            pinnedRef?: string | null;
+            /** Resolvedref */
+            resolvedRef?: string | null;
+            /** Localpath */
+            localPath?: string | null;
+            /** Allowlisted */
+            allowlisted: boolean;
+            /** Status */
+            status: string;
+            /** Lasterror */
+            lastError?: string | null;
+            /** Syncedat */
+            syncedAt?: string | null;
+            /**
+             * Createdat
+             * Format: date-time
+             */
+            createdAt: string;
+            /**
+             * Updatedat
+             * Format: date-time
+             */
+            updatedAt: string;
         };
         /** CleanupWorktreesResponse */
         CleanupWorktreesResponse: {
@@ -4195,6 +4628,27 @@ export interface components {
              */
             jobs: number;
         };
+        /** CreateCatalogSourceRequest */
+        CreateCatalogSourceRequest: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "copilot_marketplace" | "claude_marketplace" | "git_library" | "local";
+            /** Name */
+            name?: string | null;
+            /** Url */
+            url?: string | null;
+            /** Ref */
+            ref?: string | null;
+            /** Localpath */
+            localPath?: string | null;
+            /**
+             * Allowlisted
+             * @default false
+             */
+            allowlisted: boolean;
+        };
         /** CreateCredentialRequest */
         CreateCredentialRequest: {
             /**
@@ -4264,6 +4718,14 @@ export interface components {
              * @enum {string}
              */
             recovery: "resume" | "manual";
+            /** Skills */
+            skills?: components["schemas"]["CatalogRef"][];
+            /** Plugins */
+            plugins?: components["schemas"]["CatalogRef"][];
+            /** Mcpservers */
+            mcpServers?: components["schemas"]["CatalogRef"][];
+            /** Agents */
+            agents?: components["schemas"]["CatalogRef"][];
             /** Name */
             name: string;
         };
@@ -4948,6 +5410,14 @@ export interface components {
              * @enum {string}
              */
             recovery: "resume" | "manual";
+            /** Skills */
+            skills?: components["schemas"]["CatalogRef"][];
+            /** Plugins */
+            plugins?: components["schemas"]["CatalogRef"][];
+            /** Mcpservers */
+            mcpServers?: components["schemas"]["CatalogRef"][];
+            /** Agents */
+            agents?: components["schemas"]["CatalogRef"][];
             /** Id */
             id: string;
             /** Name */
@@ -7052,6 +7522,18 @@ export interface components {
              */
             replacesCount: number;
         };
+        /** ProjectCatalogItem */
+        ProjectCatalogItem: {
+            /** Itemid */
+            itemId: string;
+            /** Enabled */
+            enabled: boolean;
+        };
+        /** ProjectCatalogResponse */
+        ProjectCatalogResponse: {
+            /** Items */
+            items: components["schemas"]["ProjectCatalogItem"][];
+        };
         /** ProjectListResponse */
         ProjectListResponse: {
             /** Items */
@@ -9086,6 +9568,11 @@ export interface components {
              */
             peersHasMore: boolean;
         };
+        /** SetProjectCatalogItemRequest */
+        SetProjectCatalogItemRequest: {
+            /** Enabled */
+            enabled: boolean;
+        };
         /** SettingsResponse */
         SettingsResponse: {
             /** Maxconcurrentjobs */
@@ -10662,6 +11149,18 @@ export interface components {
             /** Endpoint */
             endpoint: string;
         };
+        /** UpdateCatalogSettingsRequest */
+        UpdateCatalogSettingsRequest: {
+            /** Enforceallowlist */
+            enforceAllowlist: boolean;
+        };
+        /** UpdateCatalogSourceRequest */
+        UpdateCatalogSourceRequest: {
+            /** Allowlisted */
+            allowlisted?: boolean | null;
+            /** Ref */
+            ref?: string | null;
+        };
         /** UpdateConfigRequest */
         UpdateConfigRequest: {
             /** Preset */
@@ -10720,6 +11219,14 @@ export interface components {
              * @enum {string}
              */
             recovery: "resume" | "manual";
+            /** Skills */
+            skills?: components["schemas"]["CatalogRef"][];
+            /** Plugins */
+            plugins?: components["schemas"]["CatalogRef"][];
+            /** Mcpservers */
+            mcpServers?: components["schemas"]["CatalogRef"][];
+            /** Agents */
+            agents?: components["schemas"]["CatalogRef"][];
             /** Name */
             name?: string | null;
         };
@@ -14226,7 +14733,7 @@ export interface operations {
             };
         };
     };
-    preview_proxy_api_preview__port___path__put: {
+    preview_proxy_api_preview__port___path__post: {
         parameters: {
             query?: never;
             header?: never;
@@ -14256,7 +14763,7 @@ export interface operations {
             };
         };
     };
-    preview_proxy_api_preview__port___path__put: {
+    preview_proxy_api_preview__port___path__post: {
         parameters: {
             query?: never;
             header?: never;
@@ -14286,7 +14793,7 @@ export interface operations {
             };
         };
     };
-    preview_proxy_api_preview__port___path__put: {
+    preview_proxy_api_preview__port___path__post: {
         parameters: {
             query?: never;
             header?: never;
@@ -14316,7 +14823,7 @@ export interface operations {
             };
         };
     };
-    preview_proxy_api_preview__port___path__put: {
+    preview_proxy_api_preview__port___path__post: {
         parameters: {
             query?: never;
             header?: never;
@@ -14346,7 +14853,7 @@ export interface operations {
             };
         };
     };
-    preview_proxy_api_preview__port___path__put: {
+    preview_proxy_api_preview__port___path__post: {
         parameters: {
             query?: never;
             header?: never;
@@ -14376,7 +14883,7 @@ export interface operations {
             };
         };
     };
-    preview_proxy_api_preview__port___path__put: {
+    preview_proxy_api_preview__port___path__post: {
         parameters: {
             query?: never;
             header?: never;
@@ -16303,6 +16810,531 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_settings_api_catalog_settings_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogSettingsResponse"];
+                };
+            };
+        };
+    };
+    update_settings_api_catalog_settings_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateCatalogSettingsRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogSettingsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_sources_api_catalog_sources_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogSourceListResponse"];
+                };
+            };
+        };
+    };
+    add_source_api_catalog_sources_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateCatalogSourceRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogSourceResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_source_api_catalog_sources__source_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_source_api_catalog_sources__source_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateCatalogSourceRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogSourceResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    sync_source_api_catalog_sources__source_id__sync_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogSourceResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    available_marketplaces_api_catalog_marketplaces_get: {
+        parameters: {
+            query: {
+                kind: "copilot_marketplace" | "claude_marketplace";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AvailableMarketplaceListResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_items_api_catalog_items_get: {
+        parameters: {
+            query?: {
+                sourceId?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogItemListResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_item_api_catalog_items__item_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogItemResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    install_item_api_catalog_items__item_id__install_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogItemResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    uninstall_item_api_catalog_items__item_id__uninstall_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogItemResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    approve_item_api_catalog_items__item_id__approve_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApproveCatalogItemRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogItemResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    revoke_item_api_catalog_items__item_id__revoke_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogItemResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    decide_hook_api_catalog_items__item_id__hooks__hook_key__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                item_id: string;
+                hook_key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CatalogHookDecisionRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogItemResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    project_enablement_api_catalog_projects__project_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectCatalogResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_project_enablement_api_catalog_projects__project_id__items__item_id__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetProjectCatalogItemRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectCatalogResponse"];
+                };
             };
             /** @description Validation Error */
             422: {

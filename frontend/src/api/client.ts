@@ -85,6 +85,16 @@ import type {
   UpdateExecutionProfileRequest,
   StartCoordinatorRequest,
   StartCoordinatorResponse,
+  AvailableMarketplaceListResponse,
+  CatalogItem,
+  CatalogItemListResponse,
+  CatalogSettings,
+  CatalogSource,
+  CatalogSourceKind,
+  CatalogSourceListResponse,
+  CreateCatalogSourceRequest,
+  ProjectCatalogResponse,
+  UpdateCatalogSourceRequest,
 } from "./types";
 
 const BASE = "/api";
@@ -115,6 +125,87 @@ export function updateExecutionProfile(profileId: string, body: UpdateExecutionP
 
 export function deleteExecutionProfile(profileId: string): Promise<void> {
   return request(`/execution-profiles/${encodeURIComponent(profileId)}`, { method: "DELETE" });
+}
+
+// --- Catalog ---
+
+function catalogItemPath(itemId: string): string {
+  return `/catalog/items/${encodeURIComponent(itemId)}`;
+}
+
+export function fetchCatalogSettings(): Promise<CatalogSettings> {
+  return request("/catalog/settings");
+}
+
+export function updateCatalogSettings(body: CatalogSettings): Promise<CatalogSettings> {
+  return request("/catalog/settings", { method: "PUT", body: JSON.stringify(body) });
+}
+
+export function fetchCatalogSources(): Promise<CatalogSourceListResponse> {
+  return request("/catalog/sources");
+}
+
+export function createCatalogSource(body: CreateCatalogSourceRequest): Promise<CatalogSource> {
+  return request("/catalog/sources", { method: "POST", body: JSON.stringify(body) });
+}
+
+export function updateCatalogSource(sourceId: string, body: UpdateCatalogSourceRequest): Promise<CatalogSource> {
+  return request(`/catalog/sources/${encodeURIComponent(sourceId)}`, { method: "PATCH", body: JSON.stringify(body) });
+}
+
+export function deleteCatalogSource(sourceId: string): Promise<void> {
+  return request(`/catalog/sources/${encodeURIComponent(sourceId)}`, { method: "DELETE" });
+}
+
+export function syncCatalogSource(sourceId: string): Promise<CatalogSource> {
+  return request(`/catalog/sources/${encodeURIComponent(sourceId)}/sync`, { method: "POST" });
+}
+
+export function fetchAvailableMarketplaces(kind: CatalogSourceKind): Promise<AvailableMarketplaceListResponse> {
+  return request(`/catalog/marketplaces?kind=${encodeURIComponent(kind)}`);
+}
+
+export function fetchCatalogItems(sourceId?: string): Promise<CatalogItemListResponse> {
+  const query = sourceId ? `?sourceId=${encodeURIComponent(sourceId)}` : "";
+  return request(`/catalog/items${query}`);
+}
+
+export function fetchCatalogItem(itemId: string): Promise<CatalogItem> {
+  return request(catalogItemPath(itemId));
+}
+
+export function installCatalogItem(itemId: string): Promise<CatalogItem> {
+  return request(`${catalogItemPath(itemId)}/install`, { method: "POST" });
+}
+
+export function uninstallCatalogItem(itemId: string): Promise<CatalogItem> {
+  return request(`${catalogItemPath(itemId)}/uninstall`, { method: "POST" });
+}
+
+export function approveCatalogItem(itemId: string, contentSha: string): Promise<CatalogItem> {
+  return request(`${catalogItemPath(itemId)}/approve`, { method: "POST", body: JSON.stringify({ contentSha }) });
+}
+
+export function revokeCatalogItem(itemId: string): Promise<CatalogItem> {
+  return request(`${catalogItemPath(itemId)}/revoke`, { method: "POST" });
+}
+
+export function decideCatalogHook(itemId: string, hookKey: string, allow: boolean): Promise<CatalogItem> {
+  return request(`${catalogItemPath(itemId)}/hooks/${encodeURIComponent(hookKey)}`, {
+    method: "PUT",
+    body: JSON.stringify({ allow }),
+  });
+}
+
+export function fetchProjectCatalog(projectId: string): Promise<ProjectCatalogResponse> {
+  return request(`/catalog/projects/${encodeURIComponent(projectId)}`);
+}
+
+export function setProjectCatalogItem(projectId: string, itemId: string, enabled: boolean): Promise<void> {
+  return request(`/catalog/projects/${encodeURIComponent(projectId)}/items/${encodeURIComponent(itemId)}`, {
+    method: "PUT",
+    body: JSON.stringify({ enabled }),
+  });
 }
 
 export function startProjectCoordinator(projectId: string, body: Partial<StartCoordinatorRequest> = {}): Promise<StartCoordinatorResponse> {

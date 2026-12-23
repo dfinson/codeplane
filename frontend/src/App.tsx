@@ -47,6 +47,9 @@ const InboxScreen = lazyRetry(() =>
 const AgentsScreen = lazyRetry(() =>
   import("./components/AgentsScreen").then((module) => ({ default: module.AgentsScreen })),
 );
+const CatalogScreen = lazyRetry(() =>
+  import("./components/CatalogScreen").then((module) => ({ default: module.CatalogScreen })),
+);
 const ProfilesScreen = lazyRetry(() =>
   import("./components/ProfilesScreen").then((module) => ({ default: module.ProfilesScreen })),
 );
@@ -306,6 +309,7 @@ export function App() {
                 <Route path="/workflows/:definitionId?" element={<WorkflowEditor />} />
                 <Route path="/settings" element={<SettingsScreen />} />
                 <Route path="/settings/profiles" element={<ProfilesScreen />} />
+                <Route path="/settings/catalog" element={<CatalogScreen />} />
                 <Route path="*" element={<NotFoundScreen />} />
                 {/* Share disabled — read-only view not useful yet
                 <Route path="/shared/:token" element={<SharedJobView />} />

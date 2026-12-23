@@ -10,7 +10,8 @@ import {
   useUpdateExecutionProfile,
 } from "../hooks/useExecutionProfiles";
 import { fetchModels, fetchSDKs } from "../api/client";
-import type { CreateExecutionProfileRequest, ExecutionProfile } from "../api/types";
+import type { CatalogItem, CatalogItemKind, CatalogRef, CreateExecutionProfileRequest, ExecutionProfile } from "../api/types";
+import { useCatalogItems } from "../hooks/useCatalog";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 import { ConfirmDialog } from "./ui/confirm-dialog";
@@ -43,6 +44,10 @@ interface Draft {
   maxTurns: number | null;
   outcome: string;
   recovery: ProfileSpec["recovery"];
+  skills: CatalogRef[];
+  plugins: CatalogRef[];
+  mcpServers: CatalogRef[];
+  agents: CatalogRef[];
 }
 
 const AGENT_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
@@ -96,6 +101,10 @@ function toDraft(profile: ExecutionProfile): Draft {
     maxTurns: profile.maxTurns ?? null,
     outcome: profile.outcome ?? "",
     recovery: profile.recovery ?? "resume",
+    skills: profile.skills ?? [],
+    plugins: profile.plugins ?? [],
+    mcpServers: profile.mcpServers ?? [],
+    agents: profile.agents ?? [],
   };
 }
 
@@ -115,6 +124,10 @@ function toSpec(draft: Draft): ProfileSpec {
     maxTurns: draft.maxTurns,
     outcome: draft.outcome.trim(),
     recovery: draft.recovery,
+    skills: draft.skills,
+    plugins: draft.plugins,
+    mcpServers: draft.mcpServers,
+    agents: draft.agents,
   };
 }
 
@@ -442,6 +455,17 @@ function ProfileDetail({ profile, profiles, onDirtyChange, onDuplicate, duplicat
           </Field>
         </ProfileSection>
 
+        <ProfileSection title="Catalog content" summary={CATALOG_FIELDS.map((f) => `${f.label}: ${draft[f.key].length}`)}>
+          <p className="text-xs text-muted-foreground">
+            Skills, plugins, MCP servers and agents from the <Link to="/settings/catalog" className="underline">catalog</Link> that
+            sessions started with this profile get. A session won't start if something listed here isn't approved, is turned off for
+            its project, or doesn't work with its provider.
+          </p>
+          {CATALOG_FIELDS.map((f) => (
+            <CatalogRefsField key={f.key} label={f.label} kind={f.kind} value={draft[f.key]} locked={locked} onChange={(v) => set(f.key, v)} />
+          ))}
+        </ProfileSection>
+
         <ProfileSection title="Outcome and recovery" summary={[RECOVERY_LABEL[draft.recovery], draft.outcome.trim() ? "Expected outcome set" : "No expected outcome"]}>
           <Field label="Expected outcome" help="What a finished session should deliver, for example 'a reviewed pull request'. It is a note for people choosing the profile; the agent isn't checked against it." error={outcomeError}>
             {(id, describedBy) => (
@@ -502,6 +526,65 @@ function ProfileSection({ title, summary, defaultOpen = false, children }: { tit
       </summary>
       <div className="space-y-4 border-t border-border px-3 py-3">{children}</div>
     </details>
+  );
+}
+
+type CatalogField = "skills" | "plugins" | "mcpServers" | "agents";
+
+const CATALOG_FIELDS: { key: CatalogField; kind: CatalogItemKind; label: string }[] = [
+  { key: "skills", kind: "skill", label: "Skills" },
+  { key: "plugins", kind: "plugin", label: "Plugins" },
+  { key: "mcpServers", kind: "mcp_server", label: "MCP servers" },
+  { key: "agents", kind: "agent", label: "Agents" },
+];
+
+const refKey = (ref: CatalogRef): string => `${ref.source}/${ref.item}`;
+
+function CatalogRefsField({ label, kind, value, locked, onChange }: { label: string; kind: CatalogItemKind; value: CatalogRef[]; locked: boolean; onChange: (v: CatalogRef[]) => void }) {
+  const items = useCatalogItems();
+  const chosen = new Set(value.map(refKey));
+  const byKey = new Map<string, CatalogItem>((items.data ?? []).map((item) => [`${item.sourceName}/${item.name}`, item]));
+  const options = (items.data ?? []).filter((item: CatalogItem) => item.kind === kind && !chosen.has(`${item.sourceName}/${item.name}`));
+  return (
+    <Field label={label}>
+      {(id, describedBy) => (
+        <div className="space-y-2">
+          {value.length > 0 && (
+            <ul className="flex flex-wrap gap-1.5" aria-label={`${label} in this profile`}>
+              {value.map((ref) => {
+                const item = byKey.get(refKey(ref));
+                const ready = item?.trust === "approved";
+                return (
+                  <li key={refKey(ref)} className="flex items-center gap-1 rounded-md border border-border px-2 py-1 text-xs">
+                    <span className="break-all">{ref.item}</span>
+                    <span className="text-muted-foreground">from {ref.source}</span>
+                    {!item && items.data && <Badge variant="red">Not in catalog</Badge>}
+                    {item && !ready && <Badge variant="yellow">Needs approval</Badge>}
+                    {!locked && (
+                      <Button size="icon-sm" variant="ghost" aria-label={`Remove ${ref.item}`}
+                        onClick={() => onChange(value.filter((r) => refKey(r) !== refKey(ref)))}>
+                        <Trash2 size={12} />
+                      </Button>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          {!locked && (
+            <select id={id} aria-describedby={describedBy} className={selectClassName} value="" disabled={items.isLoading || options.length === 0}
+              onChange={(e) => {
+                const item = options.find((o) => o.id === e.target.value);
+                if (item) onChange([...value, { source: item.sourceName, item: item.name }]);
+              }}>
+              <option value="">{items.isLoading ? "Loading catalog" : options.length === 0 ? `No more ${label.toLowerCase()} in the catalog` : `Add ${label.toLowerCase().replace(/s$/, "")}`}</option>
+              {options.map((item) => <option key={item.id} value={item.id}>{item.name} ({item.sourceName})</option>)}
+            </select>
+          )}
+          {locked && value.length === 0 && <p className="text-xs text-muted-foreground">None</p>}
+        </div>
+      )}
+    </Field>
   );
 }
 

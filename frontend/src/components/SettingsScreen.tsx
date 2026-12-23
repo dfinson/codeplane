@@ -13,6 +13,7 @@ import { PolicySettingsPanel } from "./PolicySettingsPanel";
 import { IntegrationsSettings } from "./IntegrationsSettings";
 import { TrackerSyncPanel } from "./TrackerSyncPanel";
 import { SidecarLibraryPanel } from "./SidecarLibraryPanel";
+import { CatalogSettingsPanel } from "./CatalogSettingsPanel";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { Label } from "./ui/label";
@@ -255,6 +256,8 @@ export function SettingsScreen() {
       <IntegrationsSettings />
 
       <TrackerSyncPanel />
+
+      <CatalogSettingsPanel />
 
       {/* Retention */}
       <div className="rounded-lg border border-border bg-card p-5">
