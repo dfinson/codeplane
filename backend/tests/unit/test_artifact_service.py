@@ -644,14 +644,14 @@ class TestCollectFromSessionStorageUpsert:
         orig = mod.get_artifacts_base
         mod.get_artifacts_base = lambda: tmp_path / "store"
         try:
-            # Simulate existing plan.md artifact from session 1
+            # Simulate a plan.md artifact from session 1, stored before rows recorded their source
             existing_disk = tmp_path / "store" / "plan-v1.md"
             existing_disk.parent.mkdir(parents=True, exist_ok=True)
             existing_disk.write_text("# Plan v1")
             existing_doc = _make_artifact(
                 artifact_id="art-doc-1",
                 job_id="job-1",
-                name="plan.md",
+                name=str(Path("files") / "plan.md"),
                 art_type=ArtifactType.document,
                 disk_path=str(existing_disk),
             )
@@ -659,8 +659,8 @@ class TestCollectFromSessionStorageUpsert:
 
             # Session 2 writes an updated plan.md
             session_dir = tmp_path / ".copilot" / "session-state" / "sess-v2"
-            session_dir.mkdir(parents=True)
-            (session_dir / "plan.md").write_text("# Plan v2 — updated")
+            (session_dir / "files").mkdir(parents=True)
+            (session_dir / "files" / "plan.md").write_text("# Plan v2 — updated")
 
             result = await artifact_service.collect_from_session_storage(
                 "job-1", "sess-v2", config_dir=tmp_path / ".copilot"
@@ -736,6 +736,44 @@ class TestCollectFromSessionStorageUpsert:
             assert result[0].source == "session"
             mock_repo.update_size_bytes.assert_not_called()
             assert workspace_disk.read_bytes() == b"%PDF workspace"
+        finally:
+            mod.get_artifacts_base = orig
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("name", ["report.html", "plan.md"])
+    async def test_session_file_never_overwrites_an_ambiguous_legacy_document(
+        self, artifact_service: ArtifactService, mock_repo: AsyncMock, tmp_path: Path, name: str
+    ) -> None:
+        """A sourceless top-level document may be a workspace artifact, so its bytes stay intact."""
+        import backend.services.artifacts.artifact_service as mod
+
+        orig = mod.get_artifacts_base
+        mod.get_artifacts_base = lambda: tmp_path / "store"
+        try:
+            legacy_disk = tmp_path / "store" / f"legacy-{name}"
+            legacy_disk.parent.mkdir(parents=True, exist_ok=True)
+            legacy_disk.write_bytes(b"workspace bytes")
+            legacy = _make_artifact(
+                artifact_id="art-legacy",
+                job_id="job-1",
+                name=name,
+                art_type=ArtifactType.document,
+                disk_path=str(legacy_disk),
+            )
+            mock_repo.list_for_job.return_value = [legacy]
+
+            session_dir = tmp_path / ".copilot" / "session-state" / "sess-1"
+            session_dir.mkdir(parents=True)
+            (session_dir / name).write_bytes(b"session bytes")
+
+            result = await artifact_service.collect_from_session_storage(
+                "job-1", "sess-1", config_dir=tmp_path / ".copilot"
+            )
+
+            assert len(result) == 1
+            assert result[0].id != "art-legacy"
+            mock_repo.update_size_bytes.assert_not_called()
+            assert legacy_disk.read_bytes() == b"workspace bytes"
         finally:
             mod.get_artifacts_base = orig
 
@@ -869,7 +907,11 @@ def _existing_home_artifact(producer: str, root: Path) -> Artifact:
         ),
         encoding="utf-8",
     )
-    return _make_artifact(artifact_id="art-existing", job_id="job-1", name=name, art_type=kind, disk_path=str(path))
+    artifact = _make_artifact(artifact_id="art-existing", job_id="job-1", name=name, art_type=kind, disk_path=str(path))
+    if producer == "session_document":
+        # A top-level legacy row is ambiguous, so only a session-owned row is updated in place.
+        artifact.source = "session"
+    return artifact
 
 
 class TestArtifactHomeIsolation:

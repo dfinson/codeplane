@@ -266,7 +266,9 @@ class ArtifactService:
         # Pre-load this collector's earlier artifacts for the job so we can upsert by name.
         existing_artifacts = await self._repo.list_for_job(job_id)
         existing_by_key = {
-            (a.type, a.name): a for a in existing_artifacts if _owned_by(a, _SOURCE_SESSION, ArtifactType.document)
+            (a.type, a.name): a
+            for a in existing_artifacts
+            if a.source == _SOURCE_SESSION or (a.source is None and _is_legacy_session_document(a))
         }
 
         # Scan the top-level directory and the designated files/ subdirectory.
@@ -768,6 +770,17 @@ def _owned_by(artifact: Artifact, source: str, legacy_type: ArtifactType) -> boo
     if artifact.source is not None:
         return artifact.source == source
     return artifact.type == legacy_type
+
+
+def _is_legacy_session_document(artifact: Artifact) -> bool:
+    """Whether a row written before ``source`` existed provably came from the session collector.
+
+    That collector only stored ``.md`` files, and only it used the ``files/`` prefix:
+    the workspace collector stored flat names. A top-level ``.md`` row could be either,
+    so it is left alone rather than risk overwriting a workspace document.
+    """
+    name = artifact.name.replace("\\", "/")
+    return artifact.type == ArtifactType.document and name.startswith("files/") and name.lower().endswith(".md")
 
 
 _DOCUMENT_EXTENSIONS = frozenset({".md", ".txt", ".html", ".csv", ".log"})

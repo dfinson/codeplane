@@ -335,7 +335,7 @@ async def attempt_resume_fallback(
     return fallback_result
 
 
-async def resume_orphaned(host: RuntimeService, job_id: str, message: str) -> bool:
+async def resume_orphaned(host: RuntimeService, job_id: str, message: str, *, resume_canceled: bool = True) -> bool:
     """Auto-resume a job that has no live agent session.
 
     Called by ``send_message`` when the in-memory session map has no entry
@@ -384,7 +384,7 @@ async def resume_orphaned(host: RuntimeService, job_id: str, message: str) -> bo
 
     log.info("send_message_auto_resume", job_id=job_id)
     try:
-        await resume_job(host, job_id, message)
+        await resume_job(host, job_id, message, resume_canceled=resume_canceled)
     except (StateConflictError, JobNotFoundError):
         raise
     except Exception:
@@ -404,14 +404,19 @@ async def _build_resume_handoff_prompt(host: RuntimeService, job_id: str, instru
         return await host._build_resume_handoff_prompt_for_job(session, job, instruction, job.session_count)
 
 
-async def resume_job(host: RuntimeService, job_id: str, instruction: str | None = None) -> Job:
+async def resume_job(
+    host: RuntimeService, job_id: str, instruction: str | None = None, *, resume_canceled: bool = True
+) -> Job:
     """Resume a terminal or review job in-place.
 
     Primary path: reconnect to the existing Copilot SDK session (full conversation history
     intact, no summarization cost). Fallback: use LLM-generated session summary when the
     SDK session is no longer available (daemon restart, session expired, etc.).
+    ``resume_canceled=False`` refuses a job that is canceled when it is claimed.
     """
     resumable_states = TERMINAL_STATES | {JobState.review}
+    if not resume_canceled:
+        resumable_states = resumable_states - {JobState.canceled}
     from backend.models.domain import JobSource
     from backend.persistence.recipe_run_repo import RecipeRunRepository
     from backend.services.adapters.integration_policy import IntegrationPolicy

@@ -3135,7 +3135,10 @@ class RuntimeService:
             parts.append(f"Notes: {decision.notes}")
         try:
             # An answer is information, not permission: a pause or sidecar hold stays in place.
-            delivered = await self.send_operator_message(decision.job_id, "\n".join(parts), resume_tools=False)
+            # Cancellation can land after the check above, so the resume claim re-checks it.
+            delivered = await self.send_operator_message(
+                decision.job_id, "\n".join(parts), resume_tools=False, resume_canceled=False
+            )
         except Exception as exc:
             log.warning(
                 "question_answer_delivery_failed", decision_id=decision.id, job_id=decision.job_id, exc_info=True
@@ -3167,7 +3170,9 @@ class RuntimeService:
         except (DBAPIError, OSError, RuntimeError):
             log.warning("question_resolved_publish_failed", decision_id=decision.id, exc_info=True)
 
-    async def send_operator_message(self, job_id: str, content: str, *, resume_tools: bool = True) -> bool:
+    async def send_operator_message(
+        self, job_id: str, content: str, *, resume_tools: bool = True, resume_canceled: bool = True
+    ) -> bool:
         job = await self._get_job(job_id)
         if job is None:
             raise JobNotFoundError(f"Job {job_id} does not exist")
@@ -3185,7 +3190,7 @@ class RuntimeService:
             return True
         IntegrationPolicy(self._config).require_enabled(job.sdk)
         if job.source == JobSource.managed:
-            return await self.send_message(job_id, content, resume_tools=resume_tools)
+            return await self.send_message(job_id, content, resume_tools=resume_tools, resume_canceled=resume_canceled)
         async with self._execution_control.hold(job_id):
             if self._ingest_service is None:
                 raise NativeDeliveryError("Native steering is unavailable")
@@ -3365,7 +3370,9 @@ class RuntimeService:
     # Observer terminal bridge
     # ------------------------------------------------------------------
 
-    async def send_message(self, job_id: str, message: str, *, resume_tools: bool = True) -> bool:
+    async def send_message(
+        self, job_id: str, message: str, *, resume_tools: bool = True, resume_canceled: bool = True
+    ) -> bool:
         """Send an operator message to a running job.
 
         Publishes the transcript event locally for immediate UI feedback and
@@ -3374,6 +3381,7 @@ class RuntimeService:
         Non-recipe Jobs may resume when their primary session is absent.
         Recipe messages require the selected attempt's exact execution handle.
         ``resume_tools=False`` delivers the message without lifting a pause or sidecar hold.
+        ``resume_canceled=False`` refuses to restart a job that is canceled when it is claimed.
         """
         from backend.persistence.recipe_run_repo import RecipeRunRepository
 
@@ -3386,17 +3394,21 @@ class RuntimeService:
             )
         agent_session = self._agent_sessions.get(job_id)
         if self._native_executions.for_job(job_id):
-            return await self.send_operator_message(job_id, message, resume_tools=resume_tools)
+            return await self.send_operator_message(
+                job_id, message, resume_tools=resume_tools, resume_canceled=resume_canceled
+            )
         if agent_session is None:
             job = await self._get_job(job_id)
             if job is not None and job.source == JobSource.managed and await self._native_executions.owns_job(job_id):
                 raise StateConflictError("Native continuation requires its original caller-owned input boundary")
             if job is not None and job.source != JobSource.managed:
-                return await self.send_operator_message(job_id, message, resume_tools=resume_tools)
+                return await self.send_operator_message(
+                    job_id, message, resume_tools=resume_tools, resume_canceled=resume_canceled
+                )
             if not resume_tools and (self._active_gates.get(job_id) or job_id in self._waiting_for_approval):
                 # A resumed session starts with tools unpaused, which would silently drop the hold.
                 raise StateConflictError("Job is held and has no live session; resolve the hold before messaging it")
-            return await self._resume_orphaned(job_id, message)
+            return await self._resume_orphaned(job_id, message, resume_canceled=resume_canceled)
         if resume_tools:
             # Lift any tool block from a previous pause before sending.
             agent_session.resume_tools()
@@ -3611,9 +3623,9 @@ class RuntimeService:
             return False
         return bool(await router.trust_job())
 
-    async def _resume_orphaned(self, job_id: str, message: str) -> bool:
+    async def _resume_orphaned(self, job_id: str, message: str, *, resume_canceled: bool = True) -> bool:
         """Auto-resume a job that has no live agent session."""
-        return await _resume_orphaned_impl(self, job_id, message)
+        return await _resume_orphaned_impl(self, job_id, message, resume_canceled=resume_canceled)
 
     async def pause_job(self, job_id: str) -> bool:
         """Forcefully pause a running agent. Returns True if sent.

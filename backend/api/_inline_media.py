@@ -17,7 +17,9 @@ FRAME_SANDBOXED_HTML = "sandboxed-html"
 
 # HTML documents (rendered specs, reports) run their own scripts, but only inside a CSP
 # sandbox: the document gets an opaque origin even when opened directly, so it never sees
-# the operator's cookies or same-origin API, and it may not open any network connection.
+# the operator's cookies or same-origin API. Fetches, subresource loads and form posts are
+# blocked, but a script can still navigate its own browsing context, so this is not network
+# isolation: treat anything the document can read as something it could send elsewhere.
 # Inline and eval'd scripts are allowed because self-contained renders bundle everything.
 # Popups stay disabled so an artifact cannot open unsandboxed windows of its own.
 SANDBOXED_HTML_CSP = "; ".join(

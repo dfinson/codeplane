@@ -325,7 +325,7 @@ async def test_question_answers_are_delivered_once_as_operator_messages(kind, re
     assert resolved.payload["kind"] == "question"
     assert resolved.payload["approval_id"] == "dec-1"
     service.send_operator_message.assert_awaited_once()
-    assert service.send_operator_message.await_args.kwargs == {"resume_tools": False}
+    assert service.send_operator_message.await_args.kwargs == {"resume_tools": False, "resume_canceled": False}
     message = service.send_operator_message.await_args.args[1]
     assert expected in message
     assert "Notes: one release only" in message
@@ -423,3 +423,34 @@ async def test_held_job_without_live_session_is_not_resumed_for_an_answer(monkey
 
     assert await service.send_message("job-1", "operator message") is True
     service._resume_orphaned.assert_awaited_once()
+
+
+@pytest.mark.parametrize(("resume_canceled", "refused"), [(False, True), (True, False)])
+async def test_answer_resume_refuses_a_job_canceled_before_the_claim(monkeypatch, resume_canceled, refused):
+    """Cancellation can commit after the answer's pre-check, so the resume claim re-checks it."""
+    from contextlib import asynccontextmanager
+    from types import SimpleNamespace
+
+    from backend.models.domain import JobSource, JobState
+    from backend.services.adapters import integration_policy
+    from backend.services.runtime import resume
+
+    canceled = SimpleNamespace(state=JobState.canceled, sdk="copilot", source=JobSource.managed)
+
+    @asynccontextmanager
+    async def session_factory():
+        yield MagicMock()
+
+    # A recipe run makes the claim stop with its own error once the state check passes.
+    recipe_repo = MagicMock(return_value=MagicMock(get_for_job=AsyncMock(return_value=object())))
+
+    monkeypatch.setattr(resume, "JobRepository", lambda _s: MagicMock(get=AsyncMock(return_value=canceled)))
+    monkeypatch.setattr(resume, "_await_execution_released", AsyncMock())
+    monkeypatch.setattr(integration_policy, "IntegrationPolicy", lambda _c: MagicMock())
+    monkeypatch.setattr("backend.persistence.recipe_run_repo.RecipeRunRepository", recipe_repo)
+    host = SimpleNamespace(_get_job=AsyncMock(return_value=canceled), _config=None, _session_factory=session_factory)
+
+    expected = "not in a resumable state" if refused else "Recipe continuation"
+    with pytest.raises(StateConflictError, match=expected):
+        await resume.resume_orphaned(host, "job-1", "answer", resume_canceled=resume_canceled)
+    assert recipe_repo.called is not refused
