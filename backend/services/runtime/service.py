@@ -38,6 +38,7 @@ from backend.models.domain import (
     DecisionKind,
     DecisionResolution,
     GitMergeOutcome,
+    InvalidStateTransitionError,
     Job,
     JobMode,
     JobNotFoundError,
@@ -992,7 +993,10 @@ class RuntimeService:
                 repo = JobRepository(session)
                 current = await repo.get(job.id)
                 if current is not None and current.state == JobState.running:
-                    await repo.update_state(job.id, job.state, datetime.now(UTC))
+                    try:
+                        await repo.update_state(job.id, job.state, datetime.now(UTC), expected_state=JobState.running)
+                    except InvalidStateTransitionError:
+                        log.info("job_start_revert_superseded", job_id=job.id)
                 await session.commit()
             raise
         self._tasks[job.id] = task
@@ -1284,7 +1288,10 @@ class RuntimeService:
                 log.info("job_canceled_by_operator", job_id=job_id)
                 await self._handle_job_canceled(job_id, agent_session, worktree_path, base_ref)
         except Exception as exc:
-            log.error("job_execution_failed", job_id=job_id, exc_info=True)
+            if isinstance(exc, InvalidStateTransitionError) and exc.from_state in TERMINAL_STATES:
+                log.info("job_execution_superseded", job_id=job_id, state=exc.from_state)
+            else:
+                log.error("job_execution_failed", job_id=job_id, exc_info=True)
             # Finalize diff so changes are preserved even for crashed jobs
             await self._finalize_diff_safe(job_id, worktree_path, base_ref)
             await self._fail_job(job_id, f"Execution error: {exc}")
@@ -3466,15 +3473,17 @@ class RuntimeService:
                     )
             else:
                 async with self._execution_control.hold(job_id):
-                    was_paused = await self._holds_tools(job_id)
+                    was_paused = await self._operator_paused(job_id)
                     await self._set_operator_paused(job_id, paused=False)
+            resumed = False
             try:
-                return await self._resume_orphaned(job_id, message, resume_canceled=resume_canceled)
-            except BaseException:
-                if was_paused:
-                    # A refused resume must not quietly drop the operator's pause.
+                resumed = await self._resume_orphaned(job_id, message, resume_canceled=resume_canceled)
+            finally:
+                if was_paused and not resumed:
+                    # A refused or failed resume must not quietly drop the operator's pause.
                     await self._set_operator_paused(job_id, paused=True)
-                raise
+            return resumed
+        lifted_pause = False
         async with self._execution_control.hold(job_id):
             if self._agent_sessions.get(job_id) is not agent_session:
                 raise StateConflictError("The session was replaced while the message was sent; send it again")
@@ -3484,10 +3493,20 @@ class RuntimeService:
             if resume_tools:
                 # Lift any tool block from a previous pause before sending. Under the hold so a
                 # concurrent pause cannot leave the persisted and live pause states disagreeing.
+                lifted_pause = await self._operator_paused(job_id)
                 await self._set_operator_paused(job_id, paused=False)
                 agent_session.resume_tools()
         now = datetime.now(UTC)
-        await agent_session.send_message(message)
+        try:
+            await agent_session.send_message(message)
+        except BaseException:
+            if lifted_pause:
+                # The message never reached the agent, so the operator's pause still applies.
+                async with self._execution_control.hold(job_id):
+                    await self._set_operator_paused(job_id, paused=True)
+                    if self._agent_sessions.get(job_id) is agent_session:
+                        agent_session.pause_tools()
+            raise
         # Publish immediately so the operator message appears in the transcript
         # without waiting for the SDK to echo it back.
         operator_event = new_event(
@@ -3716,6 +3735,11 @@ class RuntimeService:
         job = await self._get_job(job_id)
         return job is not None and job.operator_paused_at is not None
 
+    async def _operator_paused(self, job_id: str) -> bool:
+        """Whether the operator has paused the job, ignoring sidecar gates. Call under the job's execution hold."""
+        job = await self._get_job(job_id)
+        return job is not None and job.operator_paused_at is not None
+
     async def _register_replacement_session(self, job_id: str) -> AgentSession:
         """Register a new session for a running job, seeded with any pause or gate that holds its tools."""
         agent_session = AgentSession()
@@ -3871,7 +3895,12 @@ class RuntimeService:
             self._active_gates.pop(job_id, None)
             # The gate is gone, so only an operator pause can still hold the tools.
             if message:
-                await self.send_message(job_id, message, resume_tools=not await self._holds_tools(job_id))
+                try:
+                    await self.send_message(job_id, message, resume_tools=not await self._holds_tools(job_id))
+                except BaseException:
+                    # A refused send leaves the gate in force so the approval can be retried.
+                    self._active_gates.setdefault(job_id, gates)
+                    raise
             else:
                 agent_session = self._agent_sessions.get(job_id)
                 if agent_session is not None and not await self._holds_tools(job_id):
@@ -4004,6 +4033,12 @@ class RuntimeService:
                     payload={"reason": reason},
                 )
             )
+        except InvalidStateTransitionError as exc:
+            if exc.from_state not in TERMINAL_STATES:
+                log.error("fail_job_transition_failed", job_id=job_id, exc_info=True)
+            else:
+                # A concurrent cancel or completion already settled the job.
+                log.info("fail_job_superseded", job_id=job_id, state=exc.from_state)
         except (Exception, asyncio.CancelledError):
             log.error("fail_job_transition_failed", job_id=job_id, exc_info=True)
 

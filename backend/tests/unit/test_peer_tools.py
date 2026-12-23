@@ -378,6 +378,7 @@ async def test_question_answer_never_resumes_a_canceled_job():
     service.send_operator_message = AsyncMock()
     service._get_job = AsyncMock(return_value=SimpleNamespace(state=JobState.canceled))
     service._event_bus = MagicMock(publish=AsyncMock())
+    service._agent_sessions = {}
     decision = Decision(
         id="dec-1",
         job_id="job-1",

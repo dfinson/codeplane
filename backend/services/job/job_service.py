@@ -618,9 +618,20 @@ class JobService:
         except GitError as exc:
             now = datetime.now(UTC)
             validate_state_transition(JobState.preparing, JobState.failed)
-            await self._job_repo.update_state(job_id, JobState.failed, now)
-            await self._job_repo.update_failure_reason(job_id, f"Worktree creation failed: {exc}")
-            log.error("job_worktree_failed", job_id=job_id, error=str(exc))
+            try:
+                await self._job_repo.update_state(
+                    job_id,
+                    JobState.failed,
+                    now,
+                    now,
+                    failure_reason=f"Worktree creation failed: {exc}",
+                    expected_state=JobState.preparing,
+                )
+            except InvalidStateTransitionError:
+                # A cancel committed while the worktree was being created; it stands.
+                log.info("job_worktree_failed_after_cancel", job_id=job_id, error=str(exc))
+            else:
+                log.error("job_worktree_failed", job_id=job_id, error=str(exc))
             job = await self._job_repo.get(job_id)
             if job is None:
                 raise JobNotFoundError(f"Job {job_id} disappeared after state update") from exc

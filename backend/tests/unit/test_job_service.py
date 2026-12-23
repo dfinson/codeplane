@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 from unittest.mock import AsyncMock, patch
@@ -780,6 +781,50 @@ class TestJobService:
         with pytest.raises(InvalidStateTransitionError):
             # preparing → running is invalid (must go through queued first)
             await job_service.transition_state(created.id, JobState.running)
+
+    @pytest.mark.asyncio
+    async def test_transition_state_does_not_overwrite_a_concurrent_cancel(
+        self,
+        job_service: JobService,
+        session: AsyncSession,
+    ) -> None:
+        with patch.object(job_service._git, "get_default_branch", new_callable=AsyncMock, return_value="main"):
+            created = await job_service.create_job(JobSpec(repo="/repos/test", prompt="Fix it"))
+            await session.commit()
+        await job_service.transition_state(created.id, JobState.queued)
+        stale = await job_service.get_job(created.id)
+        # The cancel commits after the caller read and validated the queued state.
+        await job_service._job_repo.update_state(created.id, JobState.canceled, datetime.now(UTC))
+
+        with (
+            patch.object(job_service, "get_job", new_callable=AsyncMock, return_value=stale),
+            pytest.raises(InvalidStateTransitionError),
+        ):
+            await job_service.transition_state(created.id, JobState.running)
+
+        assert (await job_service._job_repo.get(created.id)).state == JobState.canceled
+
+    @pytest.mark.asyncio
+    async def test_worktree_failure_does_not_overwrite_a_concurrent_cancel(
+        self,
+        job_service: JobService,
+        session: AsyncSession,
+    ) -> None:
+        from backend.services.git.git_service import GitError
+
+        with patch.object(job_service._git, "get_default_branch", new_callable=AsyncMock, return_value="main"):
+            job = await job_service.create_job(JobSpec(repo="/repos/test", prompt="Fix it"))
+            await session.commit()
+
+        async def cancel_then_fail(**_: object) -> tuple[str, str]:
+            await job_service._job_repo.update_state(job.id, JobState.canceled, datetime.now(UTC))
+            raise GitError("worktree failed")
+
+        with patch.object(job_service._git, "create_worktree", side_effect=cancel_then_fail):
+            updated = await job_service.setup_workspace(job.id)
+
+        assert updated.state == JobState.canceled
+        assert updated.failure_reason is None
 
 
 class TestCreationPhasePreservation:
