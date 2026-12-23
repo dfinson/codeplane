@@ -295,6 +295,7 @@ export type PreviewableArtifact = Pick<Artifact, "id" | "name" | "mimeType"> & {
  */
 export function ArtifactPreview({ artifact, fill = false }: { artifact: PreviewableArtifact; fill?: boolean }) {
   const [content, setContent] = useState<string | null>(null);
+  const [tooLarge, setTooLarge] = useState(false);
   const [loading, setLoading] = useState(true);
   const [mode, setMode] = useState<PreviewMode>("preview");
 
@@ -304,12 +305,13 @@ export function ArtifactPreview({ artifact, fill = false }: { artifact: Previewa
   const isMedia = isMediaPreviewable(artifact);
   const showToggle = isMd || isJson || isHtml;
   // The HTML frame loads from its URL, so its text is only needed for Source.
-  const sourceTooLarge = isHtml && (artifact.sizeBytes ?? 0) >= MAX_TEXT_PREVIEW_BYTES;
-  const needsText = content == null && !isMedia && (!isHtml || (mode === "raw" && !sourceTooLarge));
+  const sourceTooLarge = tooLarge || (isHtml && (artifact.sizeBytes ?? 0) >= MAX_TEXT_PREVIEW_BYTES);
+  const needsText = content == null && !tooLarge && !isMedia && (!isHtml || (mode === "raw" && !sourceTooLarge));
 
   useEffect(() => {
     setMode("preview");
     setContent(null);
+    setTooLarge(false);
   }, [artifact.id]);
 
   useEffect(() => {
@@ -319,8 +321,13 @@ export function ArtifactPreview({ artifact, fill = false }: { artifact: Previewa
     }
     let cancelled = false;
     setLoading(true);
-    fetchArtifactText(artifact.id)
-      .then((text) => { if (!cancelled) setContent(text); })
+    // Size metadata can be missing, so the cap is enforced while reading too.
+    fetchArtifactText(artifact.id, MAX_TEXT_PREVIEW_BYTES)
+      .then((text) => {
+        if (cancelled) return;
+        if (text == null) setTooLarge(true);
+        else setContent(text);
+      })
       .catch(() => { if (!cancelled) setContent("(failed to load preview)"); })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
@@ -356,6 +363,14 @@ export function ArtifactPreview({ artifact, fill = false }: { artifact: Previewa
         </div>
       );
     }
+  }
+
+  if (tooLarge && !isHtml) {
+    return (
+      <p className="py-4 text-center text-xs text-muted-foreground">
+        The file is too large to show here. Download it to read it.
+      </p>
+    );
   }
 
   if (content == null && !isHtml) return null;

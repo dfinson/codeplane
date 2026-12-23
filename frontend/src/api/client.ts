@@ -883,11 +883,41 @@ export async function fetchArtifactContent(artifactId: string): Promise<unknown>
   return res.json();
 }
 
-export async function fetchArtifactText(artifactId: string): Promise<string> {
+/**
+ * Read an artifact as text. With ``maxBytes``, stop reading once the body passes
+ * that many bytes and resolve to ``null``, so a missing size cannot pull a huge file into the page.
+ */
+export async function fetchArtifactText(artifactId: string): Promise<string>;
+export async function fetchArtifactText(artifactId: string, maxBytes: number): Promise<string | null>;
+export async function fetchArtifactText(artifactId: string, maxBytes?: number): Promise<string | null> {
   const url = downloadArtifactUrl(artifactId);
   const res = await fetch(url);
   if (!res.ok) throw new Error(`artifact fetch failed: ${res.status}`);
-  return res.text();
+  if (maxBytes == null) return res.text();
+  const declared = Number(res.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    await res.body?.cancel();
+    return null;
+  }
+  if (!res.body) {
+    const text = await res.text();
+    return new TextEncoder().encode(text).byteLength > maxBytes ? null : text;
+  }
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let received = 0;
+  let text = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    received += value.byteLength;
+    if (received > maxBytes) {
+      await reader.cancel();
+      return null;
+    }
+    text += decoder.decode(value, { stream: true });
+  }
+  return text + decoder.decode();
 }
 
 // --- Workspace ---

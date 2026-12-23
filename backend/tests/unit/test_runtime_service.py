@@ -1644,6 +1644,34 @@ class TestJobLifecycle:
             await runtime.resume_job(job.id, "again", lift_operator_pause=True)
         assert await self._operator_paused_at(session_factory, job.id) is None
 
+    @pytest.mark.parametrize("state", [JobState.running, JobState.review])
+    async def test_answer_does_not_restart_a_job_paused_after_its_hold_check(
+        self,
+        runtime: RuntimeService,
+        session_factory: async_sessionmaker[AsyncSession],
+        config: CPLConfig,
+        state: JobState,
+    ) -> None:
+        """A pause landing between the answer's hold check and the claim must still refuse the restart."""
+        job = _make_job(repo=config.repos[0], state=state)
+        await _create_db_job(session_factory, job)
+        runtime.start_or_enqueue = AsyncMock()  # type: ignore[method-assign]
+        resume_orphaned = runtime._resume_orphaned
+
+        async def paused_first(*args: object, **kwargs: object) -> bool:
+            await runtime._set_operator_paused(job.id, paused=True)
+            return await resume_orphaned(*args, **kwargs)  # type: ignore[arg-type]
+
+        runtime._resume_orphaned = paused_first  # type: ignore[method-assign]
+
+        with pytest.raises(StateConflictError, match="held"):
+            await runtime.send_message(job.id, "the answer", resume_tools=False, resume_canceled=False)
+
+        runtime.start_or_enqueue.assert_not_called()
+        current = await runtime._get_job(job.id)
+        assert current is not None and current.state == state
+        assert current.operator_paused_at is not None
+
     async def test_answer_does_not_restart_a_review_job_that_completed_before_the_claim(
         self,
         runtime: RuntimeService,

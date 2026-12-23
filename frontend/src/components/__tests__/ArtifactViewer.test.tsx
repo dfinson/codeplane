@@ -108,7 +108,21 @@ describe("ArtifactPreview", () => {
     render(<ArtifactPreview artifact={{ id: "h1", name: "spec.html", mimeType: "text/html", sizeBytes: 13 }} />);
     expect(fetchArtifactText).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Source" }));
-    await waitFor(() => expect(fetchArtifactText).toHaveBeenCalledWith("h1"));
+    await waitFor(() => expect(fetchArtifactText).toHaveBeenCalledWith("h1", 512 * 1024));
+  });
+
+  it("shows the download fallback when HTML without a size reads past the cap", async () => {
+    vi.mocked(fetchArtifactText).mockResolvedValue(null);
+    render(<ArtifactPreview artifact={{ id: "h3", name: "nosize.html", mimeType: "text/html" }} />);
+    fireEvent.click(screen.getByRole("button", { name: "Source" }));
+    expect(await screen.findByText(/The source is too large to show here/)).toBeInTheDocument();
+    expect(fetchArtifactText).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows the download fallback when markdown without a size reads past the cap", async () => {
+    vi.mocked(fetchArtifactText).mockResolvedValue(null);
+    render(<ArtifactPreview artifact={{ id: "m1", name: "notes.md", mimeType: "text/markdown" }} />);
+    expect(await screen.findByText(/The file is too large to show here/)).toBeInTheDocument();
   });
 
   it("does not download oversized HTML source into the page", () => {

@@ -33,6 +33,7 @@ import {
   resolveApproval,
   trustJob,
   fetchArtifacts,
+  fetchArtifactText,
   fetchWorkspaceFiles,
   fetchWorkspaceFile,
   sendOperatorMessage,
@@ -677,5 +678,30 @@ describe("request error handling", () => {
       json: async () => ({ detail: 42 }),
     });
     await expect(fetchHealth()).rejects.toMatchObject({ detail: "Server Error" });
+  });
+});
+
+// ---- fetchArtifactText ----------------------------------------------------
+
+describe("fetchArtifactText", () => {
+  it("stops reading and returns null once the body passes the cap", async () => {
+    const cancel = vi.fn();
+    let pulls = 0;
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulls += 1;
+        controller.enqueue(new Uint8Array(6).fill(97));
+      },
+      cancel,
+    });
+    mockFetch.mockResolvedValueOnce(new Response(body, { status: 200 }));
+    await expect(fetchArtifactText("a1", 10)).resolves.toBeNull();
+    expect(cancel).toHaveBeenCalled();
+    expect(pulls).toBeLessThan(5);
+  });
+
+  it("returns the text when it fits within the cap", async () => {
+    mockFetch.mockResolvedValueOnce(new Response("hello", { status: 200 }));
+    await expect(fetchArtifactText("a2", 10)).resolves.toBe("hello");
   });
 });

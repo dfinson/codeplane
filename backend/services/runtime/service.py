@@ -3529,7 +3529,9 @@ class RuntimeService:
                         lifted_generation = self._pause_generation(job_id)
             resumed = False
             try:
-                resumed = await self._resume_orphaned(job_id, message, resume_canceled=resume_canceled)
+                resumed = await self._resume_orphaned(
+                    job_id, message, resume_canceled=resume_canceled, refuse_held=not resume_tools
+                )
             finally:
                 if lifted_generation is not None and not resumed:
                     # A refused or failed resume must not quietly drop the operator's pause,
@@ -3799,9 +3801,13 @@ class RuntimeService:
             return False
         return bool(await router.trust_job())
 
-    async def _resume_orphaned(self, job_id: str, message: str, *, resume_canceled: bool = True) -> bool:
+    async def _resume_orphaned(
+        self, job_id: str, message: str, *, resume_canceled: bool = True, refuse_held: bool = False
+    ) -> bool:
         """Auto-resume a job that has no live agent session."""
-        return await _resume_orphaned_impl(self, job_id, message, resume_canceled=resume_canceled)
+        return await _resume_orphaned_impl(
+            self, job_id, message, resume_canceled=resume_canceled, refuse_held=refuse_held
+        )
 
     async def _set_operator_paused(self, job_id: str, *, paused: bool) -> None:
         async with self._session_factory() as session:

@@ -167,8 +167,12 @@ async def recover_active_job(
     job_id: str,
     *,
     instruction: str = SERVER_RESTART_RECOVERY_INSTRUCTION,
+    refuse_held: bool = False,
 ) -> Job:
-    """Restart an active job after backend restart without marking it failed."""
+    """Restart an active job after backend restart without marking it failed.
+
+    ``refuse_held`` refuses a job that a pause, gate or approval holds, checked under the claim's hold.
+    """
     from backend.services.runtime.service import RecoverySnapshot
 
     async with host._session_factory() as session:
@@ -205,6 +209,9 @@ async def recover_active_job(
         if job_id in host._recoveries or job_id in host._starting_tasks:
             # Another message already reserved this recovery; the scheduler would start only one prompt.
             raise StateConflictError("The job is already recovering; send the message again once it is running")
+        if refuse_held and await host._is_held(job_id):
+            # A pause can land after the caller checked; a restarted session would start without it.
+            raise StateConflictError("Job is held and has no live session; resolve the hold before messaging it")
 
         # A plan awaiting approval lost the in-memory gate that would start
         # implementation. Retire the stale request and resume the planning session
@@ -367,7 +374,9 @@ async def attempt_resume_fallback(
     return fallback_result
 
 
-async def resume_orphaned(host: RuntimeService, job_id: str, message: str, *, resume_canceled: bool = True) -> bool:
+async def resume_orphaned(
+    host: RuntimeService, job_id: str, message: str, *, resume_canceled: bool = True, refuse_held: bool = False
+) -> bool:
     """Auto-resume a job that has no live agent session.
 
     Called by ``send_message`` when the in-memory session map has no entry
@@ -406,7 +415,7 @@ async def resume_orphaned(host: RuntimeService, job_id: str, message: str, *, re
             state=job.state,
         )
         try:
-            await recover_active_job(host, job_id, instruction=message)
+            await recover_active_job(host, job_id, instruction=message, refuse_held=refuse_held)
         except (StateConflictError, JobNotFoundError):
             raise
         except Exception:
@@ -416,7 +425,7 @@ async def resume_orphaned(host: RuntimeService, job_id: str, message: str, *, re
 
     log.info("send_message_auto_resume", job_id=job_id)
     try:
-        await resume_job(host, job_id, message, resume_canceled=resume_canceled)
+        await resume_job(host, job_id, message, resume_canceled=resume_canceled, refuse_held=refuse_held)
     except (StateConflictError, JobNotFoundError):
         raise
     except Exception:
@@ -443,6 +452,7 @@ async def resume_job(
     *,
     resume_canceled: bool = True,
     lift_operator_pause: bool = False,
+    refuse_held: bool = False,
 ) -> Job:
     """Resume a terminal or review job in-place.
 
@@ -452,6 +462,7 @@ async def resume_job(
     ``resume_canceled=False`` is for question answers: only a job still in review is claimed,
     so an answer never reopens a job that was canceled, merged or discarded meanwhile.
     ``lift_operator_pause`` ends an operator pause, but only once the claim has been accepted.
+    ``refuse_held`` refuses a job that a pause, gate or approval holds, checked under the claim's hold.
     """
     resumable_states = (TERMINAL_STATES | {JobState.review}) if resume_canceled else {JobState.review}
     from backend.models.domain import JobSource
@@ -474,6 +485,8 @@ async def resume_job(
             raise JobNotFoundError(f"Job {job_id} does not exist.")
         if job.state not in resumable_states:
             raise StateConflictError(f"Job {job_id} is not in a resumable state (current: {job.state}).")
+        if refuse_held and await host._is_held(job_id):
+            raise StateConflictError("Job is held and has no live session; resolve the hold before messaging it")
         if await RecipeRunRepository(session).get_for_job(job_id) is not None:
             raise StateConflictError("Recipe continuation must use its owning run admission, not non-recipe resume")
         if job.role == "coordinator" and job.project_id:
