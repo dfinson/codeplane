@@ -163,3 +163,10 @@ class TestNamingServiceConflictResolution:
         svc = NamingService(backend)
         title, _, _, _ = await svc.generate("Fix login", existing_branches={"fix/fix-login-bug"})
         assert title == "Fix login bug"
+
+
+def test_heuristic_slug_drops_trailing_words_instead_of_falling_back_to_a_shared_name():
+    from backend.services.completers.naming_service import heuristic_slug
+
+    assert heuristic_slug("Orchestration parent my03nue2u7lf") == "orchestration-parent"
+    assert heuristic_slug("Internationalization" * 3) == ("internationalization" * 3)[:30]

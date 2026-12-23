@@ -74,6 +74,8 @@ class DecisionService:
         recommendation: str | None = None,
         alternatives: list[str] | None = None,
         binding: dict[str, Any] | None = None,
+        links: list[dict[str, str]] | None = None,
+        spec_note: str | None = None,
     ) -> Decision:
         async with self.execution_control.hold(job_id):
             return await self._create_request(
@@ -89,6 +91,8 @@ class DecisionService:
                 recommendation=recommendation,
                 alternatives=alternatives,
                 binding=binding,
+                links=links,
+                spec_note=spec_note,
             )
 
     async def _create_request(
@@ -106,6 +110,8 @@ class DecisionService:
         recommendation: str | None = None,
         alternatives: list[str] | None = None,
         binding: dict[str, Any] | None = None,
+        links: list[dict[str, str]] | None = None,
+        spec_note: str | None = None,
     ) -> Decision:
         """Persist a new approval request and create an in-memory future for it.
 
@@ -131,6 +137,8 @@ class DecisionService:
             recommendation=recommendation,
             alternatives=list(alternatives or []),
             binding=binding,
+            links=list(links or []),
+            spec_note=spec_note,
         )
         from backend.persistence.database import serialized_write
 
@@ -289,6 +297,9 @@ class DecisionService:
 
     @staticmethod
     def _is_orchestration_request(approval: Decision) -> bool:
+        # An agent's question waits for a person, not for the turn that asked it.
+        if approval.kind == DecisionKind.question:
+            return True
         action = approval.proposed_action or ""
         try:
             data = json.loads(action)
@@ -311,6 +322,21 @@ class DecisionService:
                 except DecisionAlreadyResolvedError:
                     continue
                 retired += 1
+        return retired
+
+    async def retire_questions(self, job_id: str, reason: str) -> list[Decision]:
+        """Close a job's open agent questions once nobody can act on the answer."""
+        retired: list[Decision] = []
+        async with self.execution_control.hold(job_id):
+            for approval in await self.list_pending(job_id):
+                if approval.kind != DecisionKind.question:
+                    continue
+                try:
+                    retired.append(
+                        await self._resolve(approval.id, DecisionResolution.rejected, reason, resolved_by="runtime")
+                    )
+                except DecisionAlreadyResolvedError:
+                    continue
         return retired
 
     def is_trusted(self, job_id: str) -> bool:

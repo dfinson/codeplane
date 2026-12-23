@@ -41,8 +41,12 @@ export function handleJobStateChanged(state: AppState, payload: Record<string, u
     // in sync with the column content.
     let approvals = state.approvals;
     if (newState !== "waiting_for_approval") {
+      // Questions outlive the waiting state, so they are only removed by their own resolved event.
       const staleIds = Object.keys(state.approvals).filter(
-        (id) => state.approvals[id]?.jobId === jobId && !state.approvals[id]?.resolvedAt,
+        (id) =>
+          state.approvals[id]?.jobId === jobId &&
+          !state.approvals[id]?.resolvedAt &&
+          state.approvals[id]?.kind !== "question",
       );
       if (staleIds.length > 0) {
         approvals = { ...state.approvals };

@@ -324,14 +324,38 @@ class SSEManager:
                 )
                 for j in fetched_jobs
             ]
+            generated_at = datetime.now(UTC)
+            pending_approvals = await self._fetch_pending_approvals(decision_repo, conn.job_id)
             snapshot = SnapshotPayload(
                 jobs=job_responses,
-                pending_approvals=await self._fetch_pending_approvals(decision_repo, conn.job_id),
+                pending_approvals=pending_approvals,
+                generated_at=generated_at,
             )
             self.send_snapshot(conn, snapshot)
 
             # Filter events to only those within the replay window
             stored_events = [stored for stored in stored_events if stored.event.timestamp.replace(tzinfo=UTC) >= cutoff]
+            if decision_repo is not None:
+                # Every replayed event predates the snapshot, so a request it no longer lists was
+                # resolved, possibly beyond the replay cap. Replaying it would reopen the decision.
+                # The snapshot's open-decision counts already exclude every resolution it predates,
+                # so a replayed resolution would lower the count for a decision that is still open.
+                # Jobs the snapshot omits (archived while the client was away) still need their
+                # resolutions replayed, or the client keeps their questions open.
+                pending_ids = {approval.id for approval in pending_approvals}
+                snapshot_job_ids = set(job_ids)
+                stored_events = [
+                    stored
+                    for stored in stored_events
+                    if (
+                        stored.event.kind != EventKind.approval_resolved
+                        or stored.event.session_id not in snapshot_job_ids
+                    )
+                    and (
+                        stored.event.kind != EventKind.approval_requested
+                        or str(stored.event.payload.get("approval_id", "")) in pending_ids
+                    )
+                ]
 
         # Replay the events
         for stored in stored_events:

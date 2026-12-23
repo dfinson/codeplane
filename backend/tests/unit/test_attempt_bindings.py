@@ -188,6 +188,46 @@ async def test_owned_deferred_session_is_closed_when_registration_fails(session_
     assert runtime._attempt_bindings.get("job-1", "attempt") is None
 
 
+async def test_attempt_turn_waits_out_an_operator_pause_instead_of_failing(session_factory):
+    runtime, adapter, _, _ = _runtime(session_factory)
+    adapter.create_session = AsyncMock(return_value="turn-session")
+    adapter.abort_session = AsyncMock()
+    await runtime._set_operator_paused("job-1", paused=True)
+    entered = asyncio.Event()
+
+    async def next_turn() -> None:
+        config = SessionConfig(workspace_path="/test", prompt="next turn", job_id="job-1")
+        async with runtime.open_attempt_execution("job-1", "attempt", config):
+            entered.set()
+
+    turn = asyncio.create_task(next_turn())
+    await asyncio.sleep(0.6)
+    assert not entered.is_set() and not turn.done()
+    adapter.create_session.assert_not_awaited()
+
+    await runtime._set_operator_paused("job-1", paused=False)
+    await asyncio.wait_for(turn, timeout=5)
+    assert entered.is_set()
+
+
+async def test_cancel_ends_the_wait_of_a_paused_attempt_turn(session_factory):
+    runtime, adapter, _, _ = _runtime(session_factory)
+    adapter.create_session = AsyncMock(return_value="turn-session")
+    await runtime._set_operator_paused("job-1", paused=True)
+
+    async def next_turn() -> None:
+        config = SessionConfig(workspace_path="/test", prompt="next turn", job_id="job-1")
+        async with runtime.open_attempt_execution("job-1", "attempt", config):
+            pytest.fail("A canceled job must not start its next turn")
+
+    turn = asyncio.create_task(next_turn())
+    await asyncio.sleep(0.3)
+    runtime._operator_cancels.add("job-1")
+    with pytest.raises(AttemptBindingConflictError, match="paused"):
+        await asyncio.wait_for(turn, timeout=5)
+    adapter.create_session.assert_not_awaited()
+
+
 async def test_attempt_policy_reuses_job_router_across_providers_without_workspace_or_budget_reset(session_factory):
     runtime, _, _, _ = _runtime(session_factory)
     runtime._config.runtime.copilot_only = False

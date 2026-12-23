@@ -15,28 +15,7 @@ export function useProgressToc(jobId: string, jobState?: string): ProgressToc {
   );
 }
 
-export function ProgressBar({ done, total, className }: { done: number; total: number; className?: string }) {
-  const pct = total > 0 ? Math.round((done / total) * 100) : 0;
-  return (
-    <div
-      className={cn("h-1 w-full rounded-full bg-muted overflow-hidden", className)}
-      role="progressbar"
-      aria-valuemin={0}
-      aria-valuemax={total}
-      aria-valuenow={done}
-    >
-      <div
-        className={cn(
-          "h-full rounded-full transition-all duration-500 ease-out",
-          pct === 100 ? "bg-emerald-400" : "bg-blue-400",
-        )}
-        style={{ width: `${pct}%` }}
-      />
-    </div>
-  );
-}
-
-/** Mobile peek bar above the feed: where the agent is, and how far along. Opens the Progress drawer. */
+/** Mobile peek bar above the feed: the section the agent is in now. Opens the Progress drawer. */
 export function ProgressPeekBar({
   jobId,
   jobState,
@@ -60,10 +39,6 @@ export function ProgressPeekBar({
       <span className="text-xs font-medium text-foreground truncate flex-1 min-w-0">
         {toc.current?.label ?? "Progress"}
       </span>
-      <span className="text-[0.75rem] text-muted-foreground tabular-nums shrink-0">
-        {toc.done}/{toc.total}
-      </span>
-      <ProgressBar done={toc.done} total={toc.total} className="w-12 shrink-0" />
       <ChevronRight size={14} className="text-muted-foreground shrink-0" />
     </button>
   );

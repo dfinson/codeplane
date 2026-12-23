@@ -21,6 +21,7 @@ from backend.models.db import (
 )
 from backend.models.domain import Decision, DecisionCategory, DecisionKind, DecisionResolution
 from backend.models.events import EventKind
+from backend.models.schemas.inbox import DecisionLink
 from backend.models.session_event import EventMetadata
 from backend.persistence.repository import BaseRepository
 
@@ -30,6 +31,16 @@ if TYPE_CHECKING:
     from backend.models.api_schemas import JobPendingDecisionPage
 
 log = structlog.get_logger()
+
+
+def _stored_links(raw: str | None) -> list[dict[str, str]]:
+    """Read persisted decision links, dropping malformed JSON and disallowed URLs."""
+    try:
+        value = json.loads(raw or "[]")
+    except ValueError:
+        log.warning("decision_links_unreadable")
+        return []
+    return [link.model_dump() for link in DecisionLink.parse_list(value)]
 
 
 class DecisionRepository(BaseRepository):
@@ -55,6 +66,8 @@ class DecisionRepository(BaseRepository):
             recommendation=row.recommendation,
             alternatives=list(json.loads(row.alternatives or "[]")),
             binding=json.loads(row.binding) if row.binding else None,
+            links=_stored_links(row.links),
+            spec_note=row.spec_note,
             requested_by=row.requested_by,
             resolved_by=row.resolved_by,
             resolution_channel=row.resolution_channel,
@@ -86,6 +99,8 @@ class DecisionRepository(BaseRepository):
             recommendation=approval.recommendation,
             alternatives=json.dumps(approval.alternatives),
             binding=json.dumps(approval.binding, sort_keys=True) if approval.binding is not None else None,
+            links=json.dumps(approval.links),
+            spec_note=approval.spec_note,
             requested_by=approval.requested_by,
             resolved_by=approval.resolved_by,
             resolution_channel=approval.resolution_channel,
@@ -129,8 +144,12 @@ class DecisionRepository(BaseRepository):
         return dict(rows.tuples().all())
 
     async def has_blocking_approvals(self, job_id: str, *, attempt_id: str | None = None) -> bool:
-        """Exclude only positively attributed sibling gates; unknown scope blocks."""
-        pending = await self.list_pending(job_id)
+        """Exclude only positively attributed sibling gates; unknown scope blocks.
+
+        An agent's own question never blocks: the agent keeps working and the answer
+        arrives as a message.
+        """
+        pending = [a for a in await self.list_pending(job_id) if a.kind != DecisionKind.question]
         if attempt_id is None:
             return bool(pending)
         if not pending:

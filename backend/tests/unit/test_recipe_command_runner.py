@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -410,8 +411,14 @@ async def test_explicit_continuation_pins_current_code_and_deduplicates_same_req
     assert previous_step.current_attempt_id != next_step.current_attempt_id
     assert job.session_count == 2
     assert (tmp_path / "repo" / "counter.txt").read_text() == "onceonce"
-    _, replay = await host.resume_recipe_run(run.job_id, "Continue the requested work", **arguments)
+    # A pause set after the original admission survives a retry of the same request key.
+    await host._set_operator_paused(run.job_id, paused=True)
+    _, replay = await host.resume_recipe_run(
+        run.job_id, "Continue the requested work", lift_operator_pause=True, **arguments
+    )
     assert replay.id == continued.id
+    assert (await host._get_job(run.job_id)).operator_paused_at is not None
+    await host._set_operator_paused(run.job_id, paused=False)
     with pytest.raises(StateConflictError, match="different"):
         await host.resume_recipe_run(run.job_id, "A different request", **arguments)
     assert (tmp_path / "repo" / "counter.txt").read_text() == "onceonce"
@@ -420,6 +427,35 @@ async def test_explicit_continuation_pins_current_code_and_deduplicates_same_req
     new_pin = await ExecutionContractRepository(sessions).get(run.job_id, continued.id)
     assert old_pin.admission_id != new_pin.admission_id
     assert old_pin.budget_id == new_pin.budget_id == run.job_id
+
+
+async def test_explicit_resume_unpauses_an_active_paused_run_in_place(sessions, tmp_path, monkeypatch):
+    host, _, run, _, _ = await command_context(sessions, tmp_path, monkeypatch, "printf checked", admit=False)
+    async with sessions() as session:
+        await JobRepository(session).update_state(run.job_id, JobState.running, datetime.now(UTC))
+        await session.commit()
+    await host._set_operator_paused(run.job_id, paused=True)
+    host.start_or_enqueue = AsyncMock()
+
+    job, resumed = await host.resume_recipe_run(run.job_id, None, expected_run_id=run.id, lift_operator_pause=True)
+
+    assert resumed.id == run.id
+    assert job.state == JobState.running and job.operator_paused_at is None
+    host.start_or_enqueue.assert_not_awaited()
+    async with sessions() as session:
+        assert len((await RecipeRunRepository(session).list_runs(run.job_id)).items) == 1
+
+
+async def test_resume_without_lift_keeps_an_active_paused_run_refused(sessions, tmp_path, monkeypatch):
+    host, _, run, _, _ = await command_context(sessions, tmp_path, monkeypatch, "printf checked", admit=False)
+    async with sessions() as session:
+        await JobRepository(session).update_state(run.job_id, JobState.running, datetime.now(UTC))
+        await session.commit()
+    await host._set_operator_paused(run.job_id, paused=True)
+
+    with pytest.raises(StateConflictError, match="already active"):
+        await host.resume_recipe_run(run.job_id, None, expected_run_id=run.id)
+    assert (await host._get_job(run.job_id)).operator_paused_at is not None
 
 
 async def test_completed_unrecorded_run_can_explicitly_admit_a_new_pinned_continuation(sessions, tmp_path, monkeypatch):

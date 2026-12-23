@@ -55,12 +55,14 @@ class PlanProducingAdapter(AgentAdapterInterface):
         self._sessions_created: list[str] = []
         self._session_count = 0
         self._session_to_job: dict[str, str] = {}
+        self.start_tools_paused: list[bool] = []
 
     async def create_session(self, config: SessionConfig) -> str:
         self._session_count += 1
         sid = f"plan-session-{self._session_count}"
         self._sessions_created.append(sid)
         self._session_to_job[sid] = config.job_id or sid
+        self.start_tools_paused.append(config.start_tools_paused)
         return sid
 
     async def stream_events(self, session_id: str) -> AsyncGenerator[SessionEvent, None]:
@@ -88,7 +90,7 @@ class PlanProducingAdapter(AgentAdapterInterface):
             payload={"content": "Here is my plan."},
         )
 
-    async def send_message(self, session_id: str, message: str) -> None:
+    async def send_message(self, session_id: str, message: str, *, admission: object = None) -> None:
         pass
 
     async def interrupt_session(self, session_id: str) -> None:
@@ -388,6 +390,35 @@ async def test_plan_mode_approval_transitions_to_implementing(
         final = await repo.get(job.id)
     assert final is not None
     assert final.mode == JobMode.plan_implementing
+
+
+@pytest.mark.asyncio
+async def test_pause_during_plan_review_binds_the_implementation_session(
+    runtime: RuntimeService,
+    session_factory: async_sessionmaker[AsyncSession],
+    adapter: PlanProducingAdapter,
+    event_bus: EventBus,
+) -> None:
+    """A pause placed while the plan awaits approval must hold the implementation session's tools."""
+    job = _make_plan_job()
+    await _create_db_job(session_factory, job)
+
+    events: list[SessionEvent] = []
+
+    async def _capture(e: SessionEvent) -> None:
+        events.append(e)
+
+    event_bus.subscribe(_capture)
+
+    await runtime.start_or_enqueue(job)
+    await _wait_for_state(session_factory, job.id, JobState.waiting_for_approval)
+    assert await runtime.pause_job(job.id)
+
+    decision_id = next(e for e in events if e.kind == EventKind.approval_requested).payload["approval_id"]
+    await runtime._decision_service.resolve(decision_id, DecisionResolution.approved)
+    await _wait_for_state(session_factory, job.id, JobState.review, timeout=15.0)
+
+    assert adapter.start_tools_paused == [False, True]
 
 
 @pytest.mark.asyncio

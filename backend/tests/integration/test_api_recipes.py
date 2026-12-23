@@ -397,6 +397,7 @@ async def test_explicit_resume_response_retains_the_exact_run_receipt(client, se
         expected_run_id=run.id,
         start_request_key="request-key",
         selection=None,
+        lift_operator_pause=True,
     )
     mock_runtime_service.resume_job.assert_not_awaited()
 

@@ -191,6 +191,30 @@ class TestResolveApproval:
         assert resp.status_code == 409
 
     @pytest.mark.asyncio
+    async def test_question_requires_human_session(
+        self,
+        anonymous_client: AsyncClient,
+        seed_job: SeedJobFn,
+        decision_service: DecisionService,
+    ) -> None:
+        from backend.models.domain import DecisionKind
+
+        job_id = await seed_job()
+        question = await decision_service.create_request(
+            job_id, "Keep the cache?", kind=DecisionKind.question, question="Keep the cache?"
+        )
+
+        resp = await anonymous_client.post(
+            f"/api/decisions/{question.id}/resolve",
+            json={"resolution": "approved"},
+        )
+
+        assert resp.status_code == 403
+        stored = await decision_service.get(question.id)
+        assert stored is not None
+        assert stored.resolution is None
+
+    @pytest.mark.asyncio
     async def test_nonexistent_approval_returns_404(self, client: AsyncClient) -> None:
         resp = await client.post(
             "/api/decisions/does-not-exist/resolve",

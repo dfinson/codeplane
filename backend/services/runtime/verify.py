@@ -78,6 +78,8 @@ async def run_followup_turn(
         resume_sdk_session_id=resume_session_id,
         peer_directory_handler=None,
         peer_message_handler=None,
+        # Verification turns run unattended, so they cannot ask the operator questions.
+        decision_request_handler=None,
     )
 
     # Suppress echo of the follow-up prompt
@@ -102,6 +104,9 @@ async def run_followup_turn(
         )
     control = getattr(host, "_execution_control", None)
     async with control.hold(job_id) if control is not None else nullcontext():
+        # A fresh SDK session starts unpaused, so carry over an operator pause from the previous turn.
+        if control is not None:
+            followup_session.tools_paused = await host._holds_tools(job_id)
         host._agent_sessions[job_id] = followup_session
 
     try:

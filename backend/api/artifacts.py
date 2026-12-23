@@ -4,8 +4,9 @@ from __future__ import annotations
 
 from dishka.integrations.fastapi import DishkaRoute, FromDishka
 from fastapi import APIRouter, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse  # noqa: TC002 - FastAPI resolves the return annotation at runtime
 
+from backend.api._inline_media import media_file_response
 from backend.models.api_schemas import ArtifactListResponse, ArtifactResponse
 from backend.models.domain import JobNotFoundError
 from backend.services.artifacts.artifact_service import ArtifactService, resolve_artifact_path
@@ -52,8 +53,9 @@ async def list_artifacts(
 async def download_artifact(
     artifact_id: str,
     svc: FromDishka[ArtifactService],
+    inline: bool = False,
 ) -> FileResponse:
-    """Download an artifact file."""
+    """Download an artifact file, or embed it when ``inline`` is set and the type is safe media."""
     artifact = await svc.get(artifact_id)
 
     if artifact is None:
@@ -66,8 +68,4 @@ async def download_artifact(
     if not disk_path.is_file():
         raise HTTPException(status_code=404, detail="Artifact file missing from disk")
 
-    return FileResponse(
-        path=str(disk_path),
-        media_type=artifact.mime_type,
-        filename=artifact.name,
-    )
+    return media_file_response(disk_path, artifact.mime_type, artifact.name, inline=inline)

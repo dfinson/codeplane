@@ -17,7 +17,7 @@ export interface ProgressSection {
   turnIds: string[];
   /** Turns worth listing beneath the heading (repeats of the heading are dropped). */
   turns: ProgressTurn[];
-  /** Work that never belonged to a plan step; not counted in done/total. */
+  /** Work that never belonged to a plan step. It is never the current section and is not counted in done/total. */
   unplanned?: boolean;
 }
 

@@ -13,6 +13,7 @@ from dishka.integrations.fastapi import DishkaRoute, FromDishka
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, Response
 
+from backend.api._inline_media import FRAME_OPT_IN_HEADER
 from backend.di import PreviewHttpClient
 
 router = APIRouter(tags=["preview"], route_class=DishkaRoute)
@@ -41,9 +42,17 @@ _BLOCKED_REQUEST_HEADERS = frozenset(
     }
 )
 
-# Response headers stripped before forwarding back to the client.
+# Response headers stripped before forwarding back to the client. The frame opt-in header is
+# internal: forwarding it would let a proxied server relax the app's framing policy.
 _BLOCKED_RESPONSE_HEADERS = frozenset(
-    {"transfer-encoding", "connection", "content-encoding", "content-length", "set-cookie"}
+    {
+        "transfer-encoding",
+        "connection",
+        "content-encoding",
+        "content-length",
+        "set-cookie",
+        FRAME_OPT_IN_HEADER.lower(),
+    }
 )
 
 

@@ -167,7 +167,8 @@ class GitMergeOutcome(StrEnum):
 _VALID_TRANSITIONS: dict[JobState | None, set[JobState]] = {
     None: {JobState.preparing, JobState.running, JobState.queued},
     JobState.preparing: {JobState.queued, JobState.failed, JobState.canceled},
-    JobState.queued: {JobState.running, JobState.canceled},
+    # A queued Job whose start is refused (integration disabled, shutdown) fails.
+    JobState.queued: {JobState.running, JobState.failed, JobState.canceled},
     JobState.running: {
         JobState.waiting_for_approval,
         JobState.review,
@@ -206,6 +207,14 @@ class JobNotFoundError(CodePlaneError):
 
 class StateConflictError(CodePlaneError):
     """Raised when a job action conflicts with its current state."""
+
+
+class StartDeclinedError(StateConflictError):
+    """Raised when a job leaves its startable state (for example a cancel) before its start is claimed."""
+
+
+class JobIdConflictError(StateConflictError):
+    """Raised when a concurrent create already inserted a job with the same ID."""
 
 
 class ChildDepthExceededError(StateConflictError):
@@ -762,6 +771,8 @@ class SessionConfig:
     peer_message_handler: (
         Callable[[str, str, str, str | None, str | None, str | None], Awaitable[dict[str, Any]]] | None
     ) = None
+    # Raises a non-blocking question for the operator; receives the tool's validated fields.
+    decision_request_handler: Callable[..., Awaitable[dict[str, Any]]] | None = None
     execution_capabilities: frozenset[str] | None = None
     # Agent definition the pinned execution profile names (for example "factory").
     agent: str | None = None
@@ -772,6 +783,8 @@ class SessionConfig:
     execution_epoch: str | None = None
     execution_token: str | None = None
     defer_start: bool = False
+    # Pause tools before the first prompt is sent, so a hold placed before the session existed is honored.
+    start_tools_paused: bool = False
 
 
 @dataclass(frozen=True)
@@ -976,6 +989,7 @@ class Job:
     pr_checks: PullRequestChecks | None = None
     pr_review_decision: PullRequestReview | None = None
     pr_checked_at: datetime | None = None
+    operator_paused_at: datetime | None = None
 
     @property
     def execution_repo(self) -> str:
@@ -1020,6 +1034,9 @@ class Decision:
     recommendation: str | None = None
     alternatives: list[str] = field(default_factory=list)
     binding: dict[str, Any] | None = None
+    # Evidence the requester attaches: [{"label": ..., "url": ...}].
+    links: list[dict[str, str]] = field(default_factory=list)
+    spec_note: str | None = None
     requested_by: str = "runtime"
     resolved_by: str | None = None
     resolution_channel: str | None = None
@@ -1039,3 +1056,4 @@ class Artifact:
     disk_path: str
     phase: ExecutionPhase
     created_at: datetime
+    source: str | None = None

@@ -136,3 +136,21 @@ class TestDecisionRepo:
         now = datetime.now(UTC)
         result = await repo.resolve("nonexistent", "approved", now, resolved_by="user:operator")
         assert result is None
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        (None, []),
+        ("not json", []),
+        ('{"url": "https://x"}', []),
+        (
+            '[{"label": "Spec", "url": "/api/artifacts/a1"}, {"label": "x", "url": "javascript:alert(1)"}, 7]',
+            [{"label": "Spec", "url": "/api/artifacts/a1"}],
+        ),
+    ],
+)
+def test_stored_links_drop_unreadable_and_disallowed_entries(raw: str | None, expected: list[dict[str, str]]) -> None:
+    from backend.persistence.decision_repo import _stored_links
+
+    assert _stored_links(raw) == expected

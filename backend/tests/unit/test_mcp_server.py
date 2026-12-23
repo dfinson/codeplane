@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from backend.mcp.server import create_mcp_server
-from backend.models.domain import Decision
+from backend.models.domain import Decision, DecisionKind
 from backend.tests.unit.conftest import make_job
 from backend.tests.unit.test_ingest_sources import _TASK_ID
 from backend.tests.unit.test_ingest_sources import native_control_stack as native_control_stack
@@ -98,6 +98,7 @@ def mock_runtime():
     runtime.cancel = AsyncMock()
     runtime.send_message = AsyncMock(return_value=True)
     runtime.send_operator_message = AsyncMock(return_value=True)
+    runtime.deliver_question_answer = AsyncMock(return_value=None)
     return runtime
 
 
@@ -654,6 +655,20 @@ class TestApprovalTool:
         mock_approval.resolve.assert_awaited_once()
         assert mock_approval.resolve.await_args.args[0] == "apr-1"
         assert mock_approval.resolve.await_args.kwargs["resolved_by"] == "mcp-operator"
+
+    @pytest.mark.asyncio
+    async def test_resolve_question_requires_operator_token(self, mcp_server, mock_approval) -> None:
+        mock_approval.get = AsyncMock(
+            return_value=_make_approval(kind=DecisionKind.question, question="Keep the cache?")
+        )
+        mock_approval.resolve = AsyncMock()
+
+        result = await _tool(mcp_server, "codeplane_approval")(
+            action="resolve", ctx=None, decision_id="apr-1", resolution="approved"
+        )
+
+        assert result["status"] == 403
+        mock_approval.resolve.assert_not_awaited()
 
     @pytest.mark.asyncio
     async def test_resolve_reject(self, mcp_server, mock_approval) -> None:

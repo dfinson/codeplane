@@ -396,6 +396,48 @@ class TestCSPConnectSrc:
         ]
 
 
+class TestFrameOptIn:
+    @pytest.mark.asyncio
+    async def test_only_opted_in_responses_allow_same_origin_framing(self) -> None:
+        from fastapi.responses import PlainTextResponse
+
+        from backend.api._inline_media import FRAME_OPT_IN_HEADER
+
+        app = FastAPI()
+        _configure_middleware(app, dev=False, tunnel_origin=None, password=None, remote=False)
+
+        @app.get("/framable")
+        async def _framable() -> PlainTextResponse:
+            return PlainTextResponse("pdf", headers={FRAME_OPT_IN_HEADER: "sameorigin"})
+
+        @app.get("/forged")
+        async def _forged() -> PlainTextResponse:
+            return PlainTextResponse("x", headers={FRAME_OPT_IN_HEADER: "*"})
+
+        @app.get("/html")
+        async def _html() -> PlainTextResponse:
+            return PlainTextResponse("<script></script>", headers={FRAME_OPT_IN_HEADER: "sandboxed-html"})
+
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
+            framable = await c.get("/framable")
+            forged = await c.get("/forged")
+            html = await c.get("/html")
+
+        assert FRAME_OPT_IN_HEADER not in framable.headers
+        assert framable.headers["x-frame-options"] == "SAMEORIGIN"
+        assert framable.headers["content-security-policy"].endswith("; frame-ancestors 'self'")
+        assert FRAME_OPT_IN_HEADER not in forged.headers
+        assert forged.headers["x-frame-options"] == "DENY"
+        assert "frame-ancestors" not in forged.headers["content-security-policy"]
+        html_csp = html.headers["content-security-policy"]
+        assert FRAME_OPT_IN_HEADER not in html.headers
+        assert html.headers["x-frame-options"] == "SAMEORIGIN"
+        assert html_csp.startswith("sandbox allow-scripts;")
+        assert "allow-same-origin" not in html_csp
+        assert "connect-src 'none'" in html_csp
+        assert "frame-ancestors 'self'" in html_csp
+
+
 # ── Content-Type abuse ───────────────────────────────────────────
 
 

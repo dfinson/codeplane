@@ -37,6 +37,7 @@ from backend.models.schemas.base import (
     ResolutionAction,
     WorkspaceEntryType,
 )
+from backend.models.schemas.inbox import DecisionLink
 from backend.models.schemas.recipes import (  # noqa: TC001 - Pydantic resolves annotations at runtime.
     RecipeRunResponse,
     RecipeSelection,
@@ -338,6 +339,8 @@ class JobResponse(CamelModel):
     pr_review_decision: PullRequestReview | None = None
     profile_name: str | None = None
     open_decision_count: int = 0
+    operator_paused_at: datetime | None = None
+    """Set while an operator pause holds the Job's tools; Resume lifts it in place."""
 
     @field_validator("project_id", mode="before")
     @classmethod
@@ -375,6 +378,7 @@ class JobResponse(CamelModel):
             merge_status=job.merge_status,
             resolution=job.resolution,
             archived_at=job.archived_at,
+            operator_paused_at=job.operator_paused_at,
             failure_reason=present_failure_reason(job.failure_reason),
             model=job.model,
             sdk=job.sdk,
@@ -541,12 +545,16 @@ class DecisionResponse(CamelModel):
     recommendation: str | None = None
     alternatives: list[str] = Field(default_factory=list)
     binding: dict[str, Any] | None = None
+    links: list[DecisionLink] = Field(default_factory=list)
+    spec_note: str | None = None
     requested_by: str = "runtime"
     resolved_by: str | None = None
     resolution_channel: str | None = None
     applied_at: datetime | None = None
     # Set by resolve when an approved gated spawn fails after the decision is persisted.
     spawn_error: str | None = None
+    # Set when an answered question could not be delivered to the asking session.
+    delivery_error: str | None = None
     spawned_job_id: str | None = None
 
     @classmethod
@@ -569,6 +577,8 @@ class DecisionResponse(CamelModel):
             recommendation=decision.recommendation,
             alternatives=list(decision.alternatives),
             binding=decision.binding,
+            links=DecisionLink.parse_list(decision.links),
+            spec_note=decision.spec_note,
             requested_by=decision.requested_by,
             resolved_by=decision.resolved_by,
             resolution_channel=decision.resolution_channel,
@@ -1222,6 +1232,8 @@ class OrchestrationEventEntry(CamelModel):
 class SnapshotPayload(CamelModel):
     jobs: list[JobResponse]
     pending_approvals: list[DecisionResponse]
+    # Taken before the pending query: a decision requested earlier and absent here is resolved.
+    generated_at: datetime | None = None
 
 
 class SecondarySessionEntryResponse(CamelModel):

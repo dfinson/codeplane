@@ -229,15 +229,20 @@ export function MobileBottomNav({
         )}
       >
         <ListTree size={20} strokeWidth={mobileActivityOpen ? 2.5 : 1.5} className="landscape:!size-4" />
-        <span className={cn("text-[0.6875rem] leading-tight truncate landscape:hidden", mobileActivityOpen && "font-semibold")}>Activity</span>
+        <span className={cn("text-[0.6875rem] leading-tight truncate landscape:sr-only", mobileActivityOpen && "font-semibold")}>Activity</span>
       </button>}
       {[
         { id: "live", icon: Radio, label: hasRecipe ? "Run" : "Live" },
         ...(hasChanges || hasRecipe ? [{ id: "review", icon: ScanSearch, label: "Review" }] : []),
         { id: "files", icon: FolderTree, label: "Files" },
-      ].map(({ id, icon: Icon, label }) => (
+        // Artifacts are the agent's deliverables (reports, renders, media), so
+        // they get a tab of their own whenever the job has any.
+        ...(hasArtifacts ? [{ id: "artifacts", icon: Package, label: "Artifacts", count: artifactCount }] : []),
+      ].map(({ id, icon: Icon, label, count }: { id: string; icon: typeof Radio; label: string; count?: number }) => (
         <button
           key={id}
+          aria-label={count ? `${label}, ${count} ${count === 1 ? "artifact" : "artifacts"}` : label}
+          aria-current={tab === id && !mobileActivityOpen ? "page" : undefined}
           onClick={() => { setMobileActivityOpen(false); setMobileMoreOpen(false); handleTabChange(id); }}
           className={cn(
             "flex flex-col items-center justify-center gap-0.5 flex-1 pt-1.5 pb-1 min-w-0 transition-colors landscape:flex-row landscape:gap-1 landscape:py-0.5",
@@ -246,21 +251,26 @@ export function MobileBottomNav({
               : "text-muted-foreground active:text-foreground",
           )}
         >
-          <Icon size={20} strokeWidth={tab === id && !mobileActivityOpen ? 2.5 : 1.5} className="landscape:!size-4" />
-          <span className={cn("text-[0.6875rem] leading-tight truncate landscape:hidden", tab === id && !mobileActivityOpen && "font-semibold")}>{label}</span>
+          <span className="relative">
+            <Icon size={20} strokeWidth={tab === id && !mobileActivityOpen ? 2.5 : 1.5} className="landscape:!size-4" />
+            {count ? (
+              <span aria-hidden="true" className="absolute -right-2.5 -top-1 min-w-[1rem] rounded-full bg-primary px-1 text-center text-[0.625rem] font-semibold leading-4 text-primary-foreground">{count}</span>
+            ) : null}
+          </span>
+          <span className={cn("text-[0.6875rem] leading-tight truncate landscape:sr-only", tab === id && !mobileActivityOpen && "font-semibold")}>{label}</span>
         </button>
       ))}
-      {/* More overflow — Shell, Metrics, Artifacts */}
+      {/* More overflow: Metrics */}
       <div className="relative flex-1 min-w-0">
         <button
           onClick={() => setMobileMoreOpen((o: boolean) => !o)}
           className={cn(
             "flex flex-col items-center justify-center gap-0.5 w-full pt-1.5 pb-1 transition-colors landscape:flex-row landscape:gap-1 landscape:py-0.5",
-            mobileMoreOpen || ["metrics", "artifacts"].includes(tab) ? "text-primary" : "text-muted-foreground active:text-foreground",
+            mobileMoreOpen || tab === "metrics" ? "text-primary" : "text-muted-foreground active:text-foreground",
           )}
         >
-          <MoreHorizontal size={20} strokeWidth={mobileMoreOpen || ["metrics", "artifacts"].includes(tab) ? 2.5 : 1.5} className="landscape:!size-4" />
-          <span className={cn("text-[0.6875rem] leading-tight truncate landscape:hidden", (mobileMoreOpen || ["metrics", "artifacts"].includes(tab)) && "font-semibold")}>More</span>
+          <MoreHorizontal size={20} strokeWidth={mobileMoreOpen || tab === "metrics" ? 2.5 : 1.5} className="landscape:!size-4" />
+          <span className={cn("text-[0.6875rem] leading-tight truncate landscape:sr-only", (mobileMoreOpen || tab === "metrics") && "font-semibold")}>More</span>
         </button>
         {mobileMoreOpen && (
           <div className="absolute bottom-full right-0 mb-2 mr-1 rounded-md border border-border bg-popover shadow-lg py-1 min-w-[140px] animate-in fade-in-0 zoom-in-95">
@@ -270,15 +280,6 @@ export function MobileBottomNav({
             >
               <BarChart3 size={15} /> Metrics
             </button>
-            {hasArtifacts && (
-              <button
-                onClick={() => { setMobileMoreOpen(false); setMobileActivityOpen(false); handleTabChange("artifacts"); }}
-                className={cn("flex w-full items-center gap-2.5 px-3 py-2.5 text-sm transition-colors", tab === "artifacts" ? "text-primary bg-accent" : "text-foreground hover:bg-accent")}
-              >
-                <Package size={15} /> Artifacts
-                {artifactCount > 0 && <span className="ml-auto text-[0.6875rem] font-semibold text-primary">{artifactCount}</span>}
-              </button>
-            )}
           </div>
         )}
       </div>

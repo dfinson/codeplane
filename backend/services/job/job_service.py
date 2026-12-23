@@ -16,6 +16,7 @@ from backend.models.domain import (
     ChildDepthExceededError,
     InvalidStateTransitionError,
     Job,
+    JobIdConflictError,
     JobNotFoundError,
     JobSpec,
     JobState,
@@ -497,6 +498,24 @@ class JobService:
             profile_revision_id=spec.profile_revision_id,
         )
 
+    async def _suffixed_job(self, prepared: Job, counter: int, *, align_generated_branch: bool) -> tuple[Job, int]:
+        """Return ``prepared`` renamed to its next free ``-N`` suffix, and the counter after it."""
+        existing_ids = await self._job_repo.list_ids()
+        while f"{prepared.id}-{counter}" in existing_ids:
+            counter += 1
+        job_id = f"{prepared.id}-{counter}"
+        branch = prepared.branch
+        if align_generated_branch and branch == f"feat/{prepared.id}":
+            branch = f"feat/{job_id}"
+        log.warning("naming_collision_suffixed", job_id=job_id)
+        job = replace(
+            prepared,
+            id=job_id,
+            worktree_name=job_id if prepared.worktree_name is not None else None,
+            branch=branch,
+        )
+        return job, counter + 1
+
     async def persist_prepared_job(
         self,
         prepared: Job,
@@ -517,23 +536,20 @@ class JobService:
         if revalidate_project:
             await self._resolve_job_project_id(prepared.execution_repo, prepared.project_id)
         job = prepared
+        counter = 2
         if await self._job_repo.get(job.id) is not None:
-            existing_ids = await self._job_repo.list_ids()
-            counter = 2
-            while f"{prepared.id}-{counter}" in existing_ids:
-                counter += 1
-            job_id = f"{prepared.id}-{counter}"
-            branch = prepared.branch
-            if align_generated_branch and branch == f"feat/{prepared.id}":
-                branch = f"feat/{job_id}"
-            job = replace(
-                prepared,
-                id=job_id,
-                worktree_name=job_id if prepared.worktree_name is not None else None,
-                branch=branch,
-            )
-            log.warning("naming_collision_suffixed", job_id=job_id)
-        await self._job_repo.create(job)
+            job, counter = await self._suffixed_job(prepared, counter, align_generated_branch=align_generated_branch)
+        for attempt in range(5):
+            try:
+                await self._job_repo.create(job)
+                break
+            except JobIdConflictError:
+                if attempt == 4:
+                    raise
+                # Another create inserted this ID after the check above.
+                job, counter = await self._suffixed_job(
+                    prepared, counter, align_generated_branch=align_generated_branch
+                )
         if not recipe_admission:
             await self._job_repo.declare_initial_admission(job.id)
         log.info(
@@ -602,9 +618,20 @@ class JobService:
         except GitError as exc:
             now = datetime.now(UTC)
             validate_state_transition(JobState.preparing, JobState.failed)
-            await self._job_repo.update_state(job_id, JobState.failed, now)
-            await self._job_repo.update_failure_reason(job_id, f"Worktree creation failed: {exc}")
-            log.error("job_worktree_failed", job_id=job_id, error=str(exc))
+            try:
+                await self._job_repo.update_state(
+                    job_id,
+                    JobState.failed,
+                    now,
+                    now,
+                    failure_reason=f"Worktree creation failed: {exc}",
+                    expected_state=JobState.preparing,
+                )
+            except InvalidStateTransitionError:
+                # A cancel committed while the worktree was being created; it stands.
+                log.info("job_worktree_failed_after_cancel", job_id=job_id, error=str(exc))
+            else:
+                log.error("job_worktree_failed", job_id=job_id, error=str(exc))
             job = await self._job_repo.get(job_id)
             if job is None:
                 raise JobNotFoundError(f"Job {job_id} disappeared after state update") from exc
@@ -688,14 +715,28 @@ class JobService:
             include_archived = False
         return await self._job_repo.list_all(state=state, include_archived=include_archived)
 
-    async def transition_state(self, job_id: str, new_state: JobState, *, failure_reason: str | None = None) -> Job:
-        """Transition a job's state. Validates the transition."""
+    async def transition_state(
+        self,
+        job_id: str,
+        new_state: JobState,
+        *,
+        failure_reason: str | None = None,
+        expected_state: JobState | None = None,
+    ) -> Job:
+        """Transition a job's state. Validates the transition.
+
+        With `expected_state` the transition is refused unless the job is in that state.
+        """
         job = await self.get_job(job_id)
+        if expected_state is not None and job.state != expected_state:
+            raise InvalidStateTransitionError(job.state, new_state)
         validate_state_transition(job.state, new_state)
 
         now = datetime.now(UTC)
         completed_at = now if new_state in TERMINAL_STATES else None
-        await self._job_repo.update_state(job_id, new_state, now, completed_at, failure_reason=failure_reason)
+        await self._job_repo.update_state(
+            job_id, new_state, now, completed_at, failure_reason=failure_reason, expected_state=job.state
+        )
 
         job.state = new_state
         job.updated_at = now

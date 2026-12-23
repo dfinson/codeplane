@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import type { ApprovalRequest } from "../../store";
 
@@ -11,6 +11,10 @@ vi.mock("../../api/client", () => ({
   pauseJob: vi.fn(),
   resolveBatch: vi.fn(),
   trustJob: vi.fn(),
+  downloadArtifactUrl: (id: string) => `/api/artifacts/${id}`,
+  inlineArtifactUrl: (id: string) => `/api/artifacts/${id}?inline=true`,
+  fetchArtifactText: vi.fn().mockResolvedValue("# Spec body"),
+  fetchArtifacts: vi.fn().mockResolvedValue({ items: [] }),
   ApiError: class extends Error {},
 }));
 
@@ -100,6 +104,39 @@ describe("InlineApprovalCard", () => {
     render(<MemoryRouter><InlineApprovalCard approval={retired} /></MemoryRouter>);
     expect(screen.getByText("withdrawn")).toBeInTheDocument();
     expect(screen.queryByText(/^rejected$/i)).not.toBeInTheDocument();
+  });
+
+  it("answers an agent question through the decision only, with its evidence shown", async () => {
+    const question: ApprovalRequest = {
+      ...approval, id: "q1", proposedAction: null, requiresExplicitApproval: false,
+      kind: "question", question: "Use Postgres or SQLite?", recommendation: "SQLite",
+      alternatives: ["Postgres"], links: [{ label: "Spec render", url: "/api/artifacts/a1" }], specNote: "Keep it local.",
+    };
+    render(<MemoryRouter><InlineApprovalCard approval={question} /></MemoryRouter>);
+    expect(screen.getByText("Use Postgres or SQLite?")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Spec render" })).toHaveAttribute("href", "/api/artifacts/a1");
+    expect(screen.queryByRole("button", { name: "Ask a question" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Answer differently" }));
+    const send = screen.getByRole("button", { name: "Send answer" });
+    expect(send).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("Your answer for the agent"), { target: { value: "Postgres" } });
+    fireEvent.click(send);
+    await waitFor(() => expect(resolveApproval).toHaveBeenCalledWith("q1", "rejected", "Postgres"));
+    expect(sendOperatorMessage).not.toHaveBeenCalled();
+  });
+
+  it("opens a Markdown artifact link from the agent in the artifact viewer", async () => {
+    const question: ApprovalRequest = {
+      ...approval, id: "q2", proposedAction: null, requiresExplicitApproval: false,
+      kind: "question", question: "Does the spec cover retries?",
+      links: [{ label: "spec.md", url: "/api/artifacts/a2" }, { label: "data.bin", url: "/api/artifacts/a3" }],
+    };
+    render(<MemoryRouter><InlineApprovalCard approval={question} /></MemoryRouter>);
+    expect(screen.getByRole("link", { name: "data.bin" })).toHaveAttribute("download");
+    const spec = screen.getByRole("link", { name: "spec.md" });
+    expect(fireEvent.click(spec)).toBe(false);
+    const dialog = await screen.findByRole("dialog");
+    expect(await within(dialog).findByRole("heading", { name: "Spec body" })).toBeInTheDocument();
   });
 
   it("offers the session only as a fallback when asked to", () => {

@@ -19,7 +19,7 @@ from backend.models.api_schemas import (
     SendMessageResponse,
     TrustJobResponse,
 )
-from backend.models.domain import DecisionCategory
+from backend.models.domain import DecisionCategory, DecisionKind
 from backend.services.auth.principals import LOCAL_API_PRINCIPAL, has_human_session, human_principal
 from backend.services.job.decision_service import DecisionService
 from backend.services.recipe.recipe_service import RecipeService
@@ -73,6 +73,9 @@ async def resolve_decision(
     is_human = has_human_session(request)
     if existing is not None and existing.category == DecisionCategory.authorization and not is_human:
         raise HTTPException(status_code=403, detail="Authorization decisions require a human UI session")
+    # A question's answer is delivered to the agent as an operator message.
+    if existing is not None and existing.kind == DecisionKind.question and not is_human:
+        raise HTTPException(status_code=403, detail="Agent questions require a human UI session")
     decision = await decision_service.resolve(
         decision_id,
         body.resolution,
@@ -83,6 +86,7 @@ async def resolve_decision(
 
     tracker_write_service.notify_approval_resolved(decision)
     response = _to_response(decision)
+    response.delivery_error = await runtime_service.deliver_question_answer(decision)
     # The decision is already persisted; spawn failures must not mask it.
     spawn_action = parse_spawn_action(decision.proposed_action)
     if decision.resolution == "approved" and spawn_action is not None:

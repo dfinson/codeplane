@@ -129,11 +129,22 @@ async def ensure_resumable_worktree(host: RuntimeService, job_repo: JobRepositor
         ) from exc
 
 
-async def rollback_recovery(host: RuntimeService, job_id: str, snapshot: RecoverySnapshot) -> None:
-    """Restore job state after a failed recovery attempt."""
+# A failed start leaves the row running (reverted) or failed (its own state conflict). Any other
+# state, such as canceled, was committed concurrently and must not be overwritten.
+_RESTORABLE_AFTER_FAILED_START = (JobState.running, JobState.failed)
+
+
+async def rollback_recovery(
+    host: RuntimeService, job_id: str, snapshot: RecoverySnapshot, new_session_count: int
+) -> None:
+    """Restore job state after a failed recovery attempt.
+
+    The restore only applies while the row still holds the recovery reset, so a cancel or
+    finish committed while the start was failing is kept.
+    """
     async with host._session_factory() as session:
         job_repo = JobRepository(session)
-        await job_repo.restore_after_failed_resume(
+        restored = await job_repo.restore_after_failed_resume(
             job_id,
             previous_state=snapshot.state,
             previous_session_count=snapshot.session_count,
@@ -143,8 +154,12 @@ async def rollback_recovery(host: RuntimeService, job_id: str, snapshot: Recover
             archived_at=snapshot.archived_at,
             merge_status=GitMergeOutcome(snapshot.merge_status) if snapshot.merge_status else None,
             pr_url=snapshot.pr_url,
+            expected_states=_RESTORABLE_AFTER_FAILED_START,
+            expected_session_count=new_session_count,
         )
         await session.commit()
+    if not restored:
+        log.info("recovery_restore_skipped", job_id=job_id)
 
 
 async def recover_active_job(
@@ -152,8 +167,12 @@ async def recover_active_job(
     job_id: str,
     *,
     instruction: str = SERVER_RESTART_RECOVERY_INSTRUCTION,
+    refuse_held: bool = False,
 ) -> Job:
-    """Restart an active job after backend restart without marking it failed."""
+    """Restart an active job after backend restart without marking it failed.
+
+    ``refuse_held`` refuses a job that a pause, gate or approval holds, checked under the claim's hold.
+    """
     from backend.services.runtime.service import RecoverySnapshot
 
     async with host._session_factory() as session:
@@ -165,6 +184,11 @@ async def recover_active_job(
         pending_admission = await admissions.current(job_id) if pending_job is not None and recipe is None else None
         unstarted = pending_admission is not None and await admissions.is_unstarted(pending_admission)
     if unstarted and pending_job is not None and pending_job.state == JobState.running:
+        if instruction != SERVER_RESTART_RECOVERY_INSTRUCTION:
+            # Starting the admitted prompt would silently drop this message, so the caller must retry.
+            raise StateConflictError(
+                "The job is about to start its pending prompt; send the message again once it is running"
+            )
         recovery_marker = object()
         host._recoveries[job_id] = recovery_marker
         try:
@@ -175,13 +199,19 @@ async def recover_active_job(
             raise
         return pending_job
 
-    async with host._session_factory() as session:
+    async with host._execution_control.hold(job_id), host._session_factory() as session:
         job_repo = JobRepository(session)
         job = await job_repo.get(job_id)
         if job is None:
             raise JobNotFoundError(f"Job {job_id} does not exist.")
         if job.state not in (JobState.running, JobState.waiting_for_approval):
             raise StateConflictError(f"Job {job_id} is not active and cannot be recovered (current: {job.state}).")
+        if job_id in host._recoveries or job_id in host._starting_tasks:
+            # Another message already reserved this recovery; the scheduler would start only one prompt.
+            raise StateConflictError("The job is already recovering; send the message again once it is running")
+        if refuse_held and await host._is_held(job_id):
+            # A pause can land after the caller checked; a restarted session would start without it.
+            raise StateConflictError("Job is held and has no live session; resolve the hold before messaging it")
 
         # A plan awaiting approval lost the in-memory gate that would start
         # implementation. Retire the stale request and resume the planning session
@@ -240,32 +270,40 @@ async def recover_active_job(
             )
             resume_sdk_session_id = None
 
-        await job_repo.reset_for_recovery(job_id, new_session_count, new_state=JobState.running)
-        await session.commit()
-
-    async with host._session_factory() as session:
-        job_repo = JobRepository(session)
-        reloaded = await job_repo.get(job_id)
-    if reloaded is None:
-        raise JobNotFoundError(f"Job {job_id} not found after recovery reset")
-
-    recovery_marker = object()
-    host._recoveries[job_id] = recovery_marker
-    if deferred_handoff is not None:
-        host._handoffs[job_id] = deferred_handoff
-    try:
-        await host.start_or_enqueue(
-            reloaded,
-            override_prompt=override_prompt,
-            resume_sdk_session_id=resume_sdk_session_id,
+        await job_repo.reset_for_recovery(
+            job_id,
+            new_session_count,
+            new_state=JobState.running,
+            expected_states=(JobState.running, JobState.waiting_for_approval),
         )
-    except Exception:
-        log.error("recovery_start_failed", job_id=job_id, exc_info=True)
+        await session.commit()
+        # Reserved under the hold so a concurrent message sees it before the lock is released.
+        recovery_marker = object()
+        host._recoveries[job_id] = recovery_marker
+
+    try:
+        async with host._session_factory() as session:
+            reloaded = await JobRepository(session).get(job_id)
+        if reloaded is None:
+            raise JobNotFoundError(f"Job {job_id} not found after recovery reset")
+        if deferred_handoff is not None:
+            host._handoffs[job_id] = deferred_handoff
+        try:
+            await host.start_or_enqueue(
+                reloaded,
+                override_prompt=override_prompt,
+                resume_sdk_session_id=resume_sdk_session_id,
+            )
+        except Exception:
+            log.error("recovery_start_failed", job_id=job_id, exc_info=True)
+            if deferred_handoff is not None and host._handoffs.get(job_id) is deferred_handoff:
+                host._handoffs.pop(job_id, None)
+            await rollback_recovery(host, job_id, snapshot, new_session_count)
+            raise
+    except BaseException:
+        # Any failure, cancellation included, must release the reservation or later recoveries are refused.
         if host._recoveries.get(job_id) is recovery_marker:
             host._recoveries.pop(job_id, None)
-        if deferred_handoff is not None and host._handoffs.get(job_id) is deferred_handoff:
-            host._handoffs.pop(job_id, None)
-        await rollback_recovery(host, job_id, snapshot)
         raise
 
     if snapshot.state == JobState.waiting_for_approval:
@@ -303,7 +341,7 @@ async def attempt_resume_fallback(
     session_number: int = 1,
 ) -> SessionAttemptResult:
     """Try a fresh session after a failed resume."""
-    from backend.services.runtime.service import AgentSession, SessionAttemptResult
+    from backend.services.runtime.service import SessionAttemptResult
 
     await host._clear_sdk_session_id(job_id)
     try:
@@ -317,12 +355,13 @@ async def attempt_resume_fallback(
         job_id=job_id,
         sdk_session_id=config.resume_sdk_session_id,
     )
-    fallback_session = AgentSession()
-    host._agent_sessions[job_id] = fallback_session
+    fallback_session = await host._register_replacement_session(job_id)
     fallback_config = dataclass_replace(
         config,
         prompt=fallback_prompt,
         resume_sdk_session_id=None,
+        # The pause is re-read under the hold; the original config's flag may be stale.
+        start_tools_paused=fallback_session.tools_paused,
     )
     fallback_result = await host._execute_session_attempt(
         job_id,
@@ -335,7 +374,9 @@ async def attempt_resume_fallback(
     return fallback_result
 
 
-async def resume_orphaned(host: RuntimeService, job_id: str, message: str) -> bool:
+async def resume_orphaned(
+    host: RuntimeService, job_id: str, message: str, *, resume_canceled: bool = True, refuse_held: bool = False
+) -> bool:
     """Auto-resume a job that has no live agent session.
 
     Called by ``send_message`` when the in-memory session map has no entry
@@ -374,7 +415,7 @@ async def resume_orphaned(host: RuntimeService, job_id: str, message: str) -> bo
             state=job.state,
         )
         try:
-            await recover_active_job(host, job_id, instruction=message)
+            await recover_active_job(host, job_id, instruction=message, refuse_held=refuse_held)
         except (StateConflictError, JobNotFoundError):
             raise
         except Exception:
@@ -384,7 +425,7 @@ async def resume_orphaned(host: RuntimeService, job_id: str, message: str) -> bo
 
     log.info("send_message_auto_resume", job_id=job_id)
     try:
-        await resume_job(host, job_id, message)
+        await resume_job(host, job_id, message, resume_canceled=resume_canceled, refuse_held=refuse_held)
     except (StateConflictError, JobNotFoundError):
         raise
     except Exception:
@@ -404,14 +445,26 @@ async def _build_resume_handoff_prompt(host: RuntimeService, job_id: str, instru
         return await host._build_resume_handoff_prompt_for_job(session, job, instruction, job.session_count)
 
 
-async def resume_job(host: RuntimeService, job_id: str, instruction: str | None = None) -> Job:
+async def resume_job(
+    host: RuntimeService,
+    job_id: str,
+    instruction: str | None = None,
+    *,
+    resume_canceled: bool = True,
+    lift_operator_pause: bool = False,
+    refuse_held: bool = False,
+) -> Job:
     """Resume a terminal or review job in-place.
 
     Primary path: reconnect to the existing Copilot SDK session (full conversation history
     intact, no summarization cost). Fallback: use LLM-generated session summary when the
     SDK session is no longer available (daemon restart, session expired, etc.).
+    ``resume_canceled=False`` is for question answers: only a job still in review is claimed,
+    so an answer never reopens a job that was canceled, merged or discarded meanwhile.
+    ``lift_operator_pause`` ends an operator pause, but only once the claim has been accepted.
+    ``refuse_held`` refuses a job that a pause, gate or approval holds, checked under the claim's hold.
     """
-    resumable_states = TERMINAL_STATES | {JobState.review}
+    resumable_states = (TERMINAL_STATES | {JobState.review}) if resume_canceled else {JobState.review}
     from backend.models.domain import JobSource
     from backend.persistence.recipe_run_repo import RecipeRunRepository
     from backend.services.adapters.integration_policy import IntegrationPolicy
@@ -425,13 +478,15 @@ async def resume_job(host: RuntimeService, job_id: str, instruction: str | None 
     await _await_execution_released(host, job_id)
     normalized_instruction = _normalize_resume_instruction(instruction)
 
-    async with host._session_factory() as session:
+    async with host._execution_control.hold(job_id), host._session_factory() as session:
         job_repo = JobRepository(session)
         job = await job_repo.get(job_id)
         if job is None:
             raise JobNotFoundError(f"Job {job_id} does not exist.")
         if job.state not in resumable_states:
             raise StateConflictError(f"Job {job_id} is not in a resumable state (current: {job.state}).")
+        if refuse_held and await host._is_held(job_id):
+            raise StateConflictError("Job is held and has no live session; resolve the hold before messaging it")
         if await RecipeRunRepository(session).get_for_job(job_id) is not None:
             raise StateConflictError("Recipe continuation must use its owning run admission, not non-recipe resume")
         if job.role == "coordinator" and job.project_id:
@@ -480,7 +535,12 @@ async def resume_job(host: RuntimeService, job_id: str, instruction: str | None 
             resume_sdk_session_id = None
 
         _require_execution_released(host, job_id)
-        await job_repo.reset_for_resume(job_id, new_session_count, merge_status=resume_merge_status)
+        await job_repo.reset_for_resume(
+            job_id,
+            new_session_count,
+            merge_status=resume_merge_status,
+            expected_states=resumable_states,
+        )
         admission = ExecutionAdmission(
             id=str(uuid.uuid4()),
             job_id=job_id,
@@ -499,7 +559,10 @@ async def resume_job(host: RuntimeService, job_id: str, instruction: str | None 
             admission,
             expected_current=previous_admission.id if previous_admission is not None else None,
         )
+        # The pause clears in the claim's transaction, so a failed write cannot leave a claimed job paused.
+        pause_cleared = lift_operator_pause and await host._clear_operator_pause_in(session, job_id)
         await session.commit()
+        lifted_generation = host._record_pause_lift(job_id) if pause_cleared else None
 
     # Reload job and start execution
     async with host._session_factory() as session:
@@ -524,7 +587,12 @@ async def resume_job(host: RuntimeService, job_id: str, instruction: str | None 
             override_prompt=override_prompt,
             resume_sdk_session_id=resume_sdk_session_id,
         )
-    except Exception:
+    except BaseException as exc:
+        # The operator's pause still applies to a job that did not restart.
+        await host._restore_lifted_pause(job_id, lifted_generation)
+        if not isinstance(exc, Exception):
+            raise
+
         log.error("resume_start_failed", job_id=job_id, exc_info=True)
         if deferred_handoff is not None and host._handoffs.get(job_id) is deferred_handoff:
             host._handoffs.pop(job_id, None)
@@ -534,7 +602,7 @@ async def resume_job(host: RuntimeService, job_id: str, instruction: str | None 
                 admission,
                 reason="Continuation startup failed before start_or_enqueue returned",
             )
-            await job_repo.restore_after_failed_resume(
+            restored = await job_repo.restore_after_failed_resume(
                 job_id,
                 previous_state=previous_state,
                 previous_session_count=previous_session_count,
@@ -544,8 +612,12 @@ async def resume_job(host: RuntimeService, job_id: str, instruction: str | None 
                 archived_at=previous_archived_at,
                 merge_status=previous_merge_status,
                 pr_url=previous_pr_url,
+                expected_states=_RESTORABLE_AFTER_FAILED_START,
+                expected_session_count=new_session_count,
             )
             await session.commit()
+        if not restored:
+            log.info("resume_restore_skipped", job_id=job_id)
         raise
 
     # Publish session_resumed only after startup succeeds so callers do not
@@ -673,8 +745,12 @@ async def create_followup_job(host: RuntimeService, job_id: str, instruction: st
         await session.commit()
 
     if followup.state != JobState.failed:
-        await host.start_or_enqueue(followup, override_prompt=override_prompt)
+        # create_job leaves the follow-up in ``preparing``; it needs its worktree before it can be claimed.
+        await host.setup_and_start(followup, override_prompt=override_prompt)
+        async with host._session_factory() as session:
+            followup = await host._make_job_service(session).get_job(followup.id)
 
+    if followup.state != JobState.failed:
         # Emit context_handoff for the new follow-up job
         await host._event_bus.publish(
             new_event(
@@ -696,8 +772,5 @@ async def create_followup_job(host: RuntimeService, job_id: str, instruction: st
                 payload={"child_job_id": followup.id, "origin": "follow_up", "task_link_id": None},
             )
         )
-
-        async with host._session_factory() as session:
-            followup = await host._make_job_service(session).get_job(followup.id)
 
     return followup

@@ -133,8 +133,18 @@ class AgentAdapterInterface(ABC):
         yield  # type: ignore[misc]  # abstract async generator needs a yield for the type system
 
     @abstractmethod
-    async def send_message(self, session_id: str, message: str) -> None:
-        """Send a follow-up message into a running session."""
+    async def send_message(
+        self,
+        session_id: str,
+        message: str,
+        *,
+        admission: Callable[[], AbstractAsyncContextManager[None]] | None = None,
+    ) -> None:
+        """Send a follow-up message into a running session.
+
+        ``admission`` is entered immediately before the SDK send, after any slow preflight,
+        so the caller can make its final eligibility checks under its own lock.
+        """
 
     async def send_peer_message(
         self,

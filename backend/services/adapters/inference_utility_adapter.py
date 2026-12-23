@@ -8,7 +8,8 @@ from backend.services.adapters.agent_adapter import AgentAdapterInterface, Compl
 from backend.services.inference_account import InferenceAccountError, resolve_inference_token
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator
+    from collections.abc import AsyncIterator, Callable
+    from contextlib import AbstractAsyncContextManager
 
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -53,8 +54,14 @@ class InferenceUtilityAdapter(AgentAdapterInterface):
         finally:
             await self.abort_session(session_id)
 
-    async def send_message(self, session_id: str, message: str) -> None:
-        await self._sessions[session_id].send_message(session_id, message)
+    async def send_message(
+        self,
+        session_id: str,
+        message: str,
+        *,
+        admission: Callable[[], AbstractAsyncContextManager[None]] | None = None,
+    ) -> None:
+        await self._sessions[session_id].send_message(session_id, message, admission=admission)
 
     async def abort_session(self, session_id: str) -> None:
         adapter = self._sessions.pop(session_id, None)

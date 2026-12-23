@@ -3,7 +3,7 @@ import { ChevronDown, ChevronRight, CheckCircle2, Loader2, Circle, XCircle, List
 import { Tooltip } from "./ui/tooltip";
 import { cn } from "../lib/utils";
 import type { ProgressSection, ProgressSectionStatus } from "../lib/progressToc";
-import { ProgressBar, useProgressToc } from "./ProgressPanel";
+import { useProgressToc } from "./ProgressPanel";
 
 function SectionStatusIcon({ status }: { status: ProgressSectionStatus }) {
   if (status === "done") return <CheckCircle2 size={14} className="text-emerald-400 shrink-0" />;
@@ -260,7 +260,7 @@ export function ActivityTimeline({
   visibleStepTurnId?: string | null;
   /** Control rendered at the start of the header, such as a panel close button. */
   headerLeading?: ReactNode;
-  /** When set, the header toggles the list and only the header and bar show while collapsed. */
+  /** When set, the header toggles the list and only the header shows while collapsed. */
   collapsed?: boolean;
   onToggleCollapsed?: () => void;
   /** Taller rows; tapping a section jumps to its first turn. */
@@ -318,18 +318,7 @@ export function ActivityTimeline({
               </button>
             </Tooltip>
           )}
-          {toc.total > 0 && (
-            <span
-              className={cn(
-                "text-[0.75rem] text-muted-foreground/60 tabular-nums shrink-0",
-                (collapsed || !toc.sections.some((s) => s.turns.length > 0)) && "ml-auto",
-              )}
-            >
-              {toc.done}/{toc.total}
-            </span>
-          )}
         </div>
-        {toc.total > 0 && <ProgressBar done={toc.done} total={toc.total} />}
       </div>
 
       {!collapsed && (toc.total === 0 ? (

@@ -13,6 +13,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from backend.api._inline_media import FRAME_OPT_IN_HEADER
+
 if TYPE_CHECKING:
     from httpx import AsyncClient
 
@@ -253,6 +255,34 @@ class TestGetWorkspaceFile:
     async def test_nonexistent_job_returns_404(self, client: AsyncClient) -> None:
         resp = await client.get("/api/jobs/no-such-job/workspace/file", params={"path": "any.txt"})
         assert resp.status_code == 404
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("name", "framable"),
+        [("demo.html", "sandboxed-html"), ("shot.png", "sameorigin"), ("x.svg", None)],
+    )
+    async def test_raw_inline_sandboxes_html_and_frames_safe_media(
+        self,
+        client: AsyncClient,
+        seed_job: SeedJobFn,
+        name: str,
+        framable: str | None,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            (Path(tmpdir) / name).write_bytes(b"bytes")
+            job_id = await seed_job(worktree_path=tmpdir)
+            url = f"/api/jobs/{job_id}/workspace/file/raw"
+            inline = await client.get(url, params={"path": name, "inline": "true"})
+            plain = await client.get(url, params={"path": name})
+
+        assert inline.status_code == plain.status_code == 200
+        assert plain.headers["content-disposition"].startswith("attachment")
+        assert FRAME_OPT_IN_HEADER not in plain.headers
+        if framable:
+            assert inline.headers["content-disposition"].startswith("inline")
+            assert inline.headers[FRAME_OPT_IN_HEADER] == framable
+        else:
+            assert FRAME_OPT_IN_HEADER not in inline.headers
 
     @pytest.mark.asyncio
     async def test_file_size_bytes_in_listing(

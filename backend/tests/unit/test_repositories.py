@@ -13,7 +13,7 @@ if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
 
 from backend.models.db import ProjectRow
-from backend.models.domain import Artifact
+from backend.models.domain import Artifact, InvalidStateTransitionError
 from backend.models.events import EventKind, new_event
 from backend.persistence.artifact_repo import ArtifactRepository
 from backend.persistence.database import _set_sqlite_pragmas
@@ -170,6 +170,24 @@ async def test_job_update_state(session: AsyncSession) -> None:
     assert job is not None
     assert job.state == "review"
     assert job.completed_at is not None
+
+
+@pytest.mark.asyncio
+async def test_job_update_state_refuses_a_state_changed_since_validation(session: AsyncSession) -> None:
+    repo = JobRepository(session)
+    await repo.create(make_job(id="job-1", state="queued", worktree_path="/repos/test"))
+    await session.commit()
+    # A cancel commits after the caller validated queued -> failed.
+    await repo.update_state("job-1", "canceled", datetime.now(UTC))
+    await session.commit()
+
+    with pytest.raises(InvalidStateTransitionError):
+        await repo.update_state("job-1", "failed", datetime.now(UTC), expected_state="queued")
+    await session.rollback()
+
+    job = await repo.get("job-1")
+    assert job is not None
+    assert job.state == "canceled"
 
 
 # --- EventRepository tests ---

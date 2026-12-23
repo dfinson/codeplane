@@ -6,6 +6,7 @@ import type { OnMount } from "@monaco-editor/react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import rehypeRaw from "rehype-raw";
+import rehypeSanitize from "rehype-sanitize";
 import { fetchWorkspaceFiles, fetchWorkspaceFile, workspaceFileRawUrl } from "../api/client";
 import { useStore, selectJobDiffs } from "../store";
 import type { DiffFileModel } from "../api/types";
@@ -443,14 +444,14 @@ export default function WorkspaceBrowser({ jobId }: Props) {
         <div className="flex-1 overflow-auto flex items-center justify-center p-4">
           {mediaType === "image" && (
             <img
-              src={workspaceFileRawUrl(jobId, selected)}
+              src={workspaceFileRawUrl(jobId, selected, { inline: true })}
               alt={selected.split("/").pop() ?? selected}
               className="max-w-full max-h-full object-contain rounded"
             />
           )}
           {mediaType === "video" && (
             <video
-              src={workspaceFileRawUrl(jobId, selected)}
+              src={workspaceFileRawUrl(jobId, selected, { inline: true })}
               controls
               className="max-w-full max-h-full rounded"
             >
@@ -459,7 +460,7 @@ export default function WorkspaceBrowser({ jobId }: Props) {
           )}
           {mediaType === "pdf" && (
             <iframe
-              src={workspaceFileRawUrl(jobId, selected)}
+              src={workspaceFileRawUrl(jobId, selected, { inline: true })}
               title={selected.split("/").pop() ?? "PDF preview"}
               className="w-full h-full border-0 rounded"
             />
@@ -468,7 +469,7 @@ export default function WorkspaceBrowser({ jobId }: Props) {
       ) : selected && fileContent != null ? (
         showMdToggle && mdMode === "preview" ? (
           <div className="flex-1 overflow-y-auto p-5 prose prose-sm prose-invert max-w-none">
-            <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeRaw]}>{fileContent}</ReactMarkdown>
+            <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeRaw, rehypeSanitize]}>{fileContent}</ReactMarkdown>
           </div>
         ) : (
           <div className="flex-1 overflow-hidden">

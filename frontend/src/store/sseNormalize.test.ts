@@ -202,6 +202,11 @@ describe("deriveJobStateFrame", () => {
     expect(deriveJobStateFrame("message.assistant", p)).toBeNull();
   });
 
+  it("leaves the job state alone for agent questions", () => {
+    expect(deriveJobStateFrame("permission.requested", { ...p, kind: "question" })).toBeNull();
+    expect(deriveJobStateFrame("permission.resolved", { ...p, kind: "question", resolution: "rejected" })).toBeNull();
+  });
+
   it("carries jobId and timestamp through", () => {
     expect(deriveJobStateFrame("job.review", p)).toEqual({
       jobId: "job-1",

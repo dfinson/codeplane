@@ -128,6 +128,13 @@ export function InboxRow({ item, showProject }: { item: InboxItem; showProject: 
           resolution: null,
           requiresExplicitApproval: true,
           notes: null,
+          kind: item.decisionKind ?? null,
+          question: item.decisionKind === "question" ? item.title : null,
+          why: item.why ?? null,
+          recommendation: item.recommendation ?? null,
+          alternatives: item.alternatives ?? [],
+          links: item.links ?? [],
+          specNote: item.specNote ?? null,
         }
       : undefined),
     [workflowGate, stored, item],

@@ -337,6 +337,7 @@ export function JobDetailScreen({ embeddedJobId }: JobDetailScreenProps = {}) {
         updatedAt: result.updatedAt,
         completedAt: null,
         archivedAt: null,
+        operatorPausedAt: result.operatorPausedAt ?? null,
       });
       toast.success(`Resumed: ${result.id}`);
       leaveAfter(`/jobs/${jobId}`);
@@ -446,7 +447,11 @@ export function JobDetailScreen({ embeddedJobId }: JobDetailScreenProps = {}) {
   if (job.role === "coordinator") return <Navigate to={orchestratorPath(job)} replace />;
 
   const canCancel = !job.observationOnly && ["preparing", "queued", "running", "waiting_for_approval"].includes(job.state);
-  const canResume = !job.observationOnly && job.state === "failed" && recipeRun === null;
+  // A paused Recipe run stays running; Resume lifts the pause in place.
+  const canResume = !job.observationOnly && (
+    (job.state === "failed" && recipeRun === null)
+    || (job.state === "running" && recipeRun != null && job.operatorPausedAt != null)
+  );
   const isRunning = !job.observationOnly && job.state === "running";
   const isPreparing = job.state === "preparing";
 

@@ -139,6 +139,12 @@ class ArtifactService:
         size = destination.stat().st_size
         await self._repo.update_size_bytes(artifact.id, size)
         artifact.size_bytes = size
+        # Rows stored before a type was recognised keep the generic mime type until refreshed here.
+        if artifact.mime_type == _GENERIC_MIME:
+            guessed = _guess_mime(artifact.name)
+            if guessed != _GENERIC_MIME:
+                await self._repo.update_mime_type(artifact.id, guessed)
+                artifact.mime_type = guessed
         return artifact
 
     async def store_diff_snapshot(
@@ -183,7 +189,9 @@ class ArtifactService:
         if not artifacts_dir.is_dir():
             return collected
         existing_artifacts = await self._repo.list_for_job(job_id)
-        existing_by_name = {a.name: a for a in existing_artifacts if a.type == ArtifactType.custom}
+        existing_by_name = {
+            a.name: a for a in existing_artifacts if _owned_by(a, _SOURCE_WORKSPACE, ArtifactType.custom)
+        }
 
         for entry in sorted(artifacts_dir.iterdir()):
             if not entry.is_file() or entry.is_symlink():
@@ -219,6 +227,7 @@ class ArtifactService:
                 disk_path=str(dest),
                 phase=ExecutionPhase.post_completion,
                 created_at=datetime.now(UTC),
+                source=_SOURCE_WORKSPACE,
             )
             collected.append(await self._repo.create(artifact))
         return collected
@@ -229,14 +238,15 @@ class ArtifactService:
         sdk_session_id: str,
         config_dir: Path | None = None,
     ) -> list[Artifact]:
-        """Collect markdown files the agent created in its Copilot session-state folder.
+        """Collect documents and media the agent created in its Copilot session-state folder.
 
         Scans the top-level of ``{config_dir}/session-state/{sdk_session_id}/`` and
-        the ``files/`` subdirectory for ``*.md`` files, storing each as a ``document``
-        artifact.  Other subdirectories (e.g. ``checkpoints/``) are intentionally
-        skipped to avoid capturing auto-generated files.
+        the ``files/`` subdirectory for markdown, HTML, images, PDFs and videos
+        (see ``_SESSION_STORAGE_EXTENSIONS``), storing each as an artifact.  Other
+        subdirectories (e.g. ``checkpoints/``) are intentionally skipped to avoid
+        capturing auto-generated files.
 
-        On subsequent sessions, existing document artifacts with the same name are
+        On subsequent sessions, existing artifacts of the same kind and name are
         updated in-place rather than duplicated, so the artifacts panel shows one
         entry per document across all handoffs. Explicit ``config_dir`` wins
         over ``COPILOT_HOME``, followed by the default ``~/.copilot``.
@@ -253,9 +263,13 @@ class ArtifactService:
         if not session_dir.is_dir():
             return collected
 
-        # Pre-load existing document artifacts for this job so we can upsert by name.
+        # Pre-load this collector's earlier artifacts for the job so we can upsert by name.
         existing_artifacts = await self._repo.list_for_job(job_id)
-        existing_docs_by_name = {a.name: a for a in existing_artifacts if a.type == ArtifactType.document}
+        existing_by_key = {
+            (a.type, a.name): a
+            for a in existing_artifacts
+            if a.source == _SOURCE_SESSION or (a.source is None and _is_legacy_session_document(a))
+        }
 
         # Scan the top-level directory and the designated files/ subdirectory.
         # Other subdirectories (e.g. checkpoints/) are intentionally skipped to
@@ -267,7 +281,7 @@ class ArtifactService:
             for entry in sorted(scan_dir.iterdir()):
                 if not entry.is_file() or entry.is_symlink():
                     continue
-                if entry.suffix.lower() != ".md":
+                if entry.suffix.lower() not in _SESSION_STORAGE_EXTENSIONS:
                     continue
                 # Guard against symlink escape (resolved path must stay inside session_dir)
                 if not entry.resolve().is_relative_to(session_dir.resolve()):
@@ -285,7 +299,7 @@ class ArtifactService:
 
                 # Upsert: overwrite the existing artifact's file if one already exists
                 # for this job with the same name, so sessions don't litter the panel.
-                existing_doc = existing_docs_by_name.get(relative_name)
+                existing_doc = existing_by_key.get((_classify_artifact(entry.name), relative_name))
                 if existing_doc is not None:
                     collected.append(await self._update_content(existing_doc, job_id, entry.read_bytes()))
                     continue
@@ -306,6 +320,7 @@ class ArtifactService:
                     disk_path=str(dest),
                     phase=ExecutionPhase.post_completion,
                     created_at=datetime.now(UTC),
+                    source=_SOURCE_SESSION,
                 )
                 collected.append(await self._repo.create(artifact))
         return collected
@@ -728,13 +743,53 @@ def _guess_mime(filename: str) -> str:
         ".png": "image/png",
         ".jpg": "image/jpeg",
         ".jpeg": "image/jpeg",
+        ".gif": "image/gif",
+        ".webp": "image/webp",
+        ".avif": "image/avif",
+        ".bmp": "image/bmp",
         ".svg": "image/svg+xml",
         ".pdf": "application/pdf",
+        ".mp4": "video/mp4",
+        ".webm": "video/webm",
+        ".ogv": "video/ogg",
     }
-    return mapping.get(ext, "application/octet-stream")
+    return mapping.get(ext, _GENERIC_MIME)
+
+
+_GENERIC_MIME = "application/octet-stream"
+_SOURCE_WORKSPACE = "workspace"
+_SOURCE_SESSION = "session"
+
+
+def _owned_by(artifact: Artifact, source: str, legacy_type: ArtifactType) -> bool:
+    """Whether *artifact* came from the collector *source*.
+
+    Rows written before ``source`` existed are matched by the only kind that
+    collector used to store, which keeps upserts working on existing jobs.
+    """
+    if artifact.source is not None:
+        return artifact.source == source
+    return artifact.type == legacy_type
+
+
+def _is_legacy_session_document(artifact: Artifact) -> bool:
+    """Whether a row written before ``source`` existed provably came from the session collector.
+
+    That collector only stored ``.md`` files, and only it used the ``files/`` prefix:
+    the workspace collector stored flat names. A top-level ``.md`` row could be either,
+    so it is left alone rather than risk overwriting a workspace document. The cost is
+    that a top-level session document such as ``plan.md`` from an older run gets a new
+    session row next to the old one, which then stops updating.
+    """
+    name = artifact.name.replace("\\", "/")
+    return artifact.type == ArtifactType.document and name.startswith("files/") and name.lower().endswith(".md")
 
 
 _DOCUMENT_EXTENSIONS = frozenset({".md", ".txt", ".html", ".csv", ".log"})
+
+_SESSION_STORAGE_EXTENSIONS = frozenset(
+    {".md", ".html", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".pdf", ".mp4", ".webm"}
+)
 
 
 def _classify_artifact(filename: str) -> ArtifactType:

@@ -61,6 +61,12 @@ from backend.api import (
     voice,
     workspace,
 )
+from backend.api._inline_media import (
+    FRAME_OPT_IN_HEADER,
+    FRAME_SAME_ORIGIN,
+    FRAME_SANDBOXED_HTML,
+    SANDBOXED_HTML_CSP,
+)
 from backend.lifespan import lifespan
 from backend.models.domain import (
     CodePlaneError,
@@ -167,14 +173,23 @@ def _configure_middleware(
         "connect-src " + " ".join(dict.fromkeys(connect_sources)),
     ]
     csp_value = "; ".join(csp_parts)
+    framable = (FRAME_SAME_ORIGIN, FRAME_SANDBOXED_HTML)
 
     @app.middleware("http")
     async def _security_headers(request: Request, call_next: Callable[..., Awaitable[Response]]) -> Response:
         response = await call_next(request)
+        frame = response.headers.get(FRAME_OPT_IN_HEADER)
+        if FRAME_OPT_IN_HEADER in response.headers:
+            del response.headers[FRAME_OPT_IN_HEADER]
         response.headers["X-Content-Type-Options"] = "nosniff"
-        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["X-Frame-Options"] = "SAMEORIGIN" if frame in framable else "DENY"
         response.headers["Referrer-Policy"] = "no-referrer"
-        response.headers["Content-Security-Policy"] = csp_value
+        if frame == FRAME_SANDBOXED_HTML:
+            response.headers["Content-Security-Policy"] = SANDBOXED_HTML_CSP
+        elif frame == FRAME_SAME_ORIGIN:
+            response.headers["Content-Security-Policy"] = f"{csp_value}; frame-ancestors 'self'"
+        else:
+            response.headers["Content-Security-Policy"] = csp_value
         # Don't override Cache-Control for SSE or static assets that set their own
         if "Cache-Control" not in response.headers:
             response.headers["Cache-Control"] = "no-store"

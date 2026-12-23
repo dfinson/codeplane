@@ -6,6 +6,8 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import and_, or_, select, update
+from sqlalchemy import inspect as sa_inspect
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import aliased
 
 from backend.models.db import (
@@ -18,7 +20,9 @@ from backend.models.db import (
 )
 from backend.models.domain import (
     GitMergeOutcome,
+    InvalidStateTransitionError,
     Job,
+    JobIdConflictError,
     JobMode,
     JobNotFoundError,
     JobState,
@@ -33,9 +37,13 @@ from backend.persistence.repository import BaseRepository
 
 if TYPE_CHECKING:
     import builtins
+    from collections.abc import Collection
     from datetime import datetime
 
     from backend.models.execution_contracts import ExecutionAdmission
+
+
+_JOB_COLUMN_KEYS = frozenset(attr.key for attr in sa_inspect(JobRow).column_attrs)
 
 
 def _safe_job_state(raw: str) -> JobState:
@@ -89,13 +97,16 @@ class JobRepository(BaseRepository):
         return await ExecutionAdmissionRepository(self._session).declare(admission, expected_current=None)
 
     async def _update_row(self, job_id: str, **updates: Any) -> None:
-        """Fetch a job row by ID and apply field updates with optimistic locking.
+        """Fetch a job row by ID and apply field updates.
 
-        Increments the ``version`` column on every update. If the row was
-        concurrently modified (version mismatch after flush), the caller's
-        session should detect the stale state on commit.
+        Increments the ``version`` column on every update but does not check it, so a
+        concurrent write is overwritten. Callers that must not overwrite one use a
+        compare-and-set update instead.
         """
-        result = await self._session.execute(select(JobRow).where(JobRow.id == job_id))
+        # A row cached by an earlier read in this session may predate another writer's commit.
+        result = await self._session.execute(
+            select(JobRow).where(JobRow.id == job_id).execution_options(populate_existing=True)
+        )
         row = result.scalar_one_or_none()
         if row is None:
             raise JobNotFoundError(f"Job {job_id!r} not found — cannot update a deleted or non-existent row")
@@ -220,6 +231,7 @@ class JobRepository(BaseRepository):
             pr_checks=PullRequestChecks(row.pr_checks) if row.pr_checks else None,
             pr_review_decision=PullRequestReview(row.pr_review_decision) if row.pr_review_decision else None,
             pr_checked_at=row.pr_checked_at,
+            operator_paused_at=row.operator_paused_at,
         )
 
     async def create(self, job: Job) -> Job:
@@ -275,8 +287,13 @@ class JobRepository(BaseRepository):
             profile_id=job.profile_id,
             profile_revision_id=job.profile_revision_id,
         )
-        self._session.add(row)
-        await self._session.flush()
+        values = {key: value for key, value in sa_inspect(row).dict.items() if key in _JOB_COLUMN_KEYS}
+        # ON CONFLICT DO NOTHING keeps the caller's transaction usable when a concurrent create took this ID.
+        inserted = await self._session.execute(
+            sqlite_insert(JobRow).values(**values).on_conflict_do_nothing(index_elements=["id"]).returning(JobRow.id)
+        )
+        if inserted.scalar_one_or_none() is None:
+            raise JobIdConflictError(f"Job {job.id!r} already exists")
         return job
 
     async def claim_artifact_collection(
@@ -573,8 +590,27 @@ class JobRepository(BaseRepository):
         updated_at: datetime,
         completed_at: datetime | None = None,
         failure_reason: str | None = None,
+        *,
+        expected_state: JobState | None = None,
     ) -> None:
-        """Update a job's state and timestamps."""
+        """Update a job's state and timestamps.
+
+        With ``expected_state`` the write is a compare-and-set, so a state committed after the
+        caller validated the transition (such as a cancel) raises instead of being overwritten.
+        """
+        if expected_state is not None:
+            claimed = await self._session.execute(
+                update(JobRow)
+                .where(JobRow.id == job_id, JobRow.state == expected_state)
+                .values(state=new_state)
+                .returning(JobRow.id)
+                .execution_options(synchronize_session=False)
+            )
+            if claimed.scalar_one_or_none() is None:
+                current = await self._session.scalar(select(JobRow.state).where(JobRow.id == job_id))
+                if current is None:
+                    raise JobNotFoundError(f"Job {job_id!r} not found")
+                raise InvalidStateTransitionError(JobState(current), new_state)
         updates: dict[str, Any] = {"state": new_state, "updated_at": updated_at}
         if completed_at is not None:
             updates["completed_at"] = completed_at
@@ -599,10 +635,25 @@ class JobRepository(BaseRepository):
         new_session_count: int,
         *,
         merge_status: GitMergeOutcome | None = None,
+        expected_states: Collection[JobState] | None = None,
     ) -> None:
-        """Reset a terminal job back to running state for resumption."""
+        """Reset a terminal job back to running state for resumption.
+
+        With ``expected_states`` the claim is a compare-and-set on the stored state, so a
+        state change committed after the caller's read (such as a cancel) is refused.
+        """
         from datetime import UTC, datetime
 
+        if expected_states is not None:
+            claimed = await self._session.execute(
+                update(JobRow)
+                .where(JobRow.id == job_id, JobRow.state.in_(list(expected_states)))
+                .values(state=JobState.running)
+                .returning(JobRow.id)
+                .execution_options(synchronize_session=False)
+            )
+            if claimed.scalar_one_or_none() is None:
+                raise StateConflictError(f"Job {job_id} left its resumable state before it was claimed")
         await self._update_row(
             job_id,
             state=JobState.running,
@@ -623,10 +674,25 @@ class JobRepository(BaseRepository):
         new_session_count: int,
         *,
         new_state: JobState = JobState.running,
+        expected_states: Collection[JobState] | None = None,
     ) -> None:
-        """Prepare an active job for process-restart recovery without failing it."""
+        """Prepare an active job for process-restart recovery without failing it.
+
+        With ``expected_states`` the reset is a compare-and-set on the stored state, so a
+        cancel committed after the caller's read is refused instead of overwritten.
+        """
         from datetime import UTC, datetime
 
+        if expected_states is not None:
+            claimed = await self._session.execute(
+                update(JobRow)
+                .where(JobRow.id == job_id, JobRow.state.in_(list(expected_states)))
+                .values(state=new_state)
+                .returning(JobRow.id)
+                .execution_options(synchronize_session=False)
+            )
+            if claimed.scalar_one_or_none() is None:
+                raise StateConflictError(f"Job {job_id} left its active state before recovery reset it")
         await self._update_row(
             job_id,
             state=new_state,
@@ -649,22 +715,47 @@ class JobRepository(BaseRepository):
         archived_at: datetime | None,
         merge_status: GitMergeOutcome | None,
         pr_url: str | None,
-    ) -> None:
-        """Restore the persisted job row when resume setup fails before execution starts."""
+        expected_states: Collection[JobState] | None = None,
+        expected_session_count: int | None = None,
+    ) -> bool:
+        """Restore the persisted job row when resume setup fails before execution starts.
+
+        With ``expected_states`` and ``expected_session_count`` the restore only applies while the
+        row still holds what the failed start left, so a concurrent cancel is kept.
+        Returns whether the row was restored.
+        """
         from datetime import UTC, datetime
 
-        await self._update_row(
-            job_id,
-            state=previous_state,
-            completed_at=completed_at,
-            session_count=previous_session_count,
-            resolution=resolution,
-            failure_reason=failure_reason,
-            archived_at=archived_at,
-            merge_status=merge_status,
-            pr_url=pr_url,
-            updated_at=datetime.now(UTC),
+        values: dict[str, Any] = {
+            "state": previous_state,
+            "completed_at": completed_at,
+            "session_count": previous_session_count,
+            "resolution": resolution,
+            "failure_reason": failure_reason,
+            "archived_at": archived_at,
+            "merge_status": merge_status,
+            "pr_url": pr_url,
+            "updated_at": datetime.now(UTC),
+        }
+        if expected_states is None and expected_session_count is None:
+            await self._update_row(job_id, **values)
+            return True
+
+        from sqlalchemy import update
+
+        stmt = update(JobRow).where(JobRow.id == job_id)
+        if expected_states is not None:
+            stmt = stmt.where(JobRow.state.in_(list(expected_states)))
+        if expected_session_count is not None:
+            stmt = stmt.where(JobRow.session_count == expected_session_count)
+        result = await self._session.execute(
+            stmt.values(**values, version=JobRow.version + 1)
+            .returning(JobRow.id)
+            .execution_options(synchronize_session=False)
         )
+        restored = result.scalar_one_or_none() is not None
+        await self._session.flush()
+        return restored
 
     async def update_worktree_path(self, job_id: str, worktree_path: str) -> None:
         """Update the worktree path (e.g. after re-creating a cleaned-up worktree)."""
@@ -716,34 +807,37 @@ class JobRepository(BaseRepository):
         """Persist or clear the Copilot SDK session ID for future resumption."""
         await self._update_row(job_id, sdk_session_id=sdk_session_id)
 
-    async def claim_for_start(self, job_id: str) -> bool:
+    async def set_operator_paused(self, job_id: str, *, paused: bool) -> None:
+        """Record or clear the operator's pause so it survives the agent session."""
+        from datetime import UTC, datetime
+
+        await self._update_row(job_id, operator_paused_at=datetime.now(UTC) if paused else None)
+
+    async def claim_for_start(self, job_id: str, *, allow_terminal: bool = False) -> bool:
         """Atomically claim a job for execution using a DB-level compare-and-swap.
 
         Sets state to 'running' only if the current state allows starting.
         Returns True if this call won the race, False if another caller
-        already claimed the job.
+        already claimed the job. By default a job that reached a terminal state
+        (such as a cancel) after the caller read it is refused. Pass
+        ``allow_terminal=True`` only to deliberately revive a terminal job.
         """
         from datetime import UTC, datetime
 
         from sqlalchemy import update
 
+        claimable = [
+            JobState.queued,
+            JobState.running,
+            # Active review state allowed for resume
+            JobState.review,
+        ]
+        if allow_terminal:
+            # Terminal states allowed for resume
+            claimable += [JobState.completed, JobState.failed, JobState.canceled]
         stmt = (
             update(JobRow)
-            .where(
-                JobRow.id == job_id,
-                JobRow.state.in_(
-                    [
-                        JobState.queued,
-                        JobState.running,
-                        # Active review state allowed for resume
-                        JobState.review,
-                        # Terminal states allowed for resume
-                        JobState.completed,
-                        JobState.failed,
-                        JobState.canceled,
-                    ]
-                ),
-            )
+            .where(JobRow.id == job_id, JobRow.state.in_(claimable))
             .values(
                 state=JobState.running,
                 updated_at=datetime.now(UTC),

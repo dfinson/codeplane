@@ -43,6 +43,7 @@ import { PhaseBox, SubAgentBubble } from "./CuratedFeedPreviews";
 import { SecondarySessionCard } from "./SecondarySessionCard";
 import { HandoffCard } from "./HandoffCard";
 import { OrchestrationEventCard } from "./OrchestrationEventCard";
+import { QuestionDetails } from "./QuestionDetails";
 
 // ---------------------------------------------------------------------------
 // Search highlight context — provides the active search query to children
@@ -253,6 +254,8 @@ export function InlineApprovalCard({ approval, onOpenSession, showTitle = true }
   const [mode, setMode] = useState<ReplyMode | null>(null);
   const [text, setText] = useState("");
   const isPlanApproval = approval.proposedAction === "execute_plan";
+  // An agent's question never blocks it; CodePlane delivers the answer to the session itself.
+  const isQuestion = approval.kind === "question";
   const planSteps = useStore(selectJobPlan(approval.jobId));
   const worktreeRoot = useStore((s) => s.jobs[approval.jobId]?.worktreePath);
   const isResolved = !!approval.resolvedAt;
@@ -287,13 +290,14 @@ export function InlineApprovalCard({ approval, onOpenSession, showTitle = true }
     try {
       const result = await resolveApproval(approval.id, resolution, message);
       if (result?.spawnError) toast.warning(result.spawnError);
+      if (result?.deliveryError) toast.warning(result.deliveryError);
     } catch (err) {
       toast.error("Failed to record the decision");
       console.error("Failed to resolve approval:", err);
       setResolving(null);
       return;
     }
-    if (message) {
+    if (message && !isQuestion) {
       try {
         await sendOperatorMessage(approval.jobId, message);
       } catch (err) {
@@ -306,11 +310,13 @@ export function InlineApprovalCard({ approval, onOpenSession, showTitle = true }
   };
 
   const submitReply = () => {
+    if (resolving) return;
     const body = text.trim();
     if (mode === "ask") {
       if (!body) return;
       void resolve("rejected", `Before I decide on "${approvalTitle(approval.description, approval.proposedAction, worktreeRoot)}": ${body}\nAnswer, then propose the action again if it is still needed.`);
     } else {
+      if (isQuestion && !body) return;
       void resolve("rejected", body || undefined);
     }
   };
@@ -328,8 +334,13 @@ export function InlineApprovalCard({ approval, onOpenSession, showTitle = true }
       <div className="flex items-start gap-2.5">
         <ShieldQuestion size={15} className={cn("shrink-0 mt-0.5", isResolved ? "text-muted-foreground/40" : isPlanApproval ? "text-blue-400" : "text-amber-400")} />
         <div className="flex-1 min-w-0 space-y-2">
-          {showTitle && <p className="text-sm text-foreground/80" title={parsePolicyAction(approval.proposedAction ?? "") ? undefined : approval.description}>{approvalTitle(approval.description, approval.proposedAction, worktreeRoot)}</p>}
-          {isPlanApproval && planSteps.length > 0 ? (
+          {showTitle && (isQuestion
+            ? <p className="text-sm text-foreground/80">{hideAbsolutePaths(approval.question || approval.description, worktreeRoot)}</p>
+            : <p className="text-sm text-foreground/80" title={parsePolicyAction(approval.proposedAction ?? "") ? undefined : approval.description}>{approvalTitle(approval.description, approval.proposedAction, worktreeRoot)}</p>)}
+          {isQuestion && showTitle && approval.why && <p className="text-xs"><span className="text-muted-foreground">Why: </span>{hideAbsolutePaths(approval.why, worktreeRoot)}</p>}
+          {isQuestion && showTitle && approval.recommendation && <p className="text-xs"><span className="text-muted-foreground">Recommended: </span>{hideAbsolutePaths(approval.recommendation, worktreeRoot)}</p>}
+          {isQuestion && <QuestionDetails alternatives={approval.alternatives} links={approval.links} specNote={approval.specNote} />}
+          {isQuestion ? null : isPlanApproval && planSteps.length > 0 ? (
             <ol className="text-[0.75rem] text-muted-foreground/80 bg-black/20 rounded px-3 py-2 space-y-1 list-decimal list-inside max-h-48 overflow-auto">
               {planSteps.map((step: PlanStep, i: number) => (
                 <li key={step.planStepId ?? i} className="leading-relaxed">
@@ -351,10 +362,12 @@ export function InlineApprovalCard({ approval, onOpenSession, showTitle = true }
             ) : (
               <div className="flex items-center gap-1.5 text-xs text-muted-foreground/50">
                 {outcome === "approved"
-                  ? <><CheckCircle2 size={12} className="text-emerald-400/60" /> Approved</>
+                  ? <><CheckCircle2 size={12} className="text-emerald-400/60" /> {isQuestion ? "Went with the recommendation" : "Approved"}</>
                   : outcome === "withdrawn"
                     ? <>Withdrawn</>
-                    : <><XCircleIcon size={12} className="text-red-400/60" /> Rejected</>
+                    : isQuestion
+                      ? <><MessageCircleQuestion size={12} className="text-muted-foreground/60" /> Answered</>
+                      : <><XCircleIcon size={12} className="text-red-400/60" /> Rejected</>
                 }
                 {approval.notes && <span className="truncate" title={approval.notes}>: {approval.notes}</span>}
               </div>
@@ -362,27 +375,27 @@ export function InlineApprovalCard({ approval, onOpenSession, showTitle = true }
           ) : mode ? (
             <div className="space-y-2">
               <textarea
-                aria-label={mode === "ask" ? "Your question for the agent" : "What the agent should do instead"}
+                aria-label={mode === "ask" ? "Your question for the agent" : isQuestion ? "Your answer for the agent" : "What the agent should do instead"}
                 className="w-full text-xs bg-black/30 border border-border/40 rounded px-2 py-1.5 text-foreground/80 placeholder:text-muted-foreground/40 resize-none focus:outline-none focus:border-primary/40"
                 rows={3}
                 placeholder={mode === "ask"
                   ? "What do you need to know before deciding?"
-                  : isPlanApproval ? "What should the agent change? (optional)" : "What should the agent do instead? (optional)"}
+                  : isQuestion ? "What should the agent do?" : isPlanApproval ? "What should the agent change? (optional)" : "What should the agent do instead? (optional)"}
                 value={text}
                 onChange={(e) => setText(e.target.value)}
                 onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) submitReply(); }}
                 autoFocus
               />
               <div className="flex flex-wrap gap-2">
-                <Tooltip content={mode === "ask" ? "Holds this action and sends your question. The agent answers and asks again." : "Declines the action and sends your note to the agent."}>
+                <Tooltip content={mode === "ask" ? "Holds this action and sends your question. The agent answers and asks again." : isQuestion ? "Sends your answer to the agent." : "Declines the action and sends your note to the agent."}>
                   <Button
                     size="sm"
                     variant="outline"
                     onClick={submitReply}
-                    disabled={!!resolving || (mode === "ask" && !text.trim())}
-                    className={cn(buttonSize, mode === "ask" ? "" : "border-red-700/40 text-red-400 hover:bg-red-950/30")}
+                    disabled={!!resolving || ((mode === "ask" || isQuestion) && !text.trim())}
+                    className={cn(buttonSize, mode === "ask" || isQuestion ? "" : "border-red-700/40 text-red-400 hover:bg-red-950/30")}
                   >
-                    {resolving ? <Spinner className="w-3 h-3" /> : mode === "ask" ? "Send question" : isPlanApproval ? "Send revision" : "Reject"}
+                    {resolving ? <Spinner className="w-3 h-3" /> : mode === "ask" ? "Send question" : isQuestion ? "Send answer" : isPlanApproval ? "Send revision" : "Reject"}
                   </Button>
                 </Tooltip>
                 <Button size="sm" variant="ghost" onClick={close} disabled={!!resolving} className={cn(buttonSize, "text-muted-foreground/60")}>
@@ -392,7 +405,7 @@ export function InlineApprovalCard({ approval, onOpenSession, showTitle = true }
             </div>
           ) : (
             <div className="flex flex-wrap items-center gap-2">
-              <Tooltip content={needsPlan ? "Approve once the plan is shown above." : "Let the agent run this action now."}>
+              {(!isQuestion || approval.recommendation) && <Tooltip content={isQuestion ? "Tell the agent to go with what it recommended." : needsPlan ? "Approve once the plan is shown above." : "Let the agent run this action now."}>
                 <Button
                   size="sm"
                   variant="outline"
@@ -400,25 +413,27 @@ export function InlineApprovalCard({ approval, onOpenSession, showTitle = true }
                   disabled={!!resolving || needsPlan}
                   className={cn(buttonSize, "border-emerald-700/40 text-emerald-400 hover:bg-emerald-950/30")}
                 >
-                  {resolving === "approved" ? <Spinner className="w-3 h-3" /> : isPlanApproval ? "Approve plan" : "Approve"}
+                  {resolving === "approved" ? <Spinner className="w-3 h-3" /> : isQuestion ? "Go with recommendation" : isPlanApproval ? "Approve plan" : "Approve"}
                 </Button>
-              </Tooltip>
-              <Tooltip content={isPlanApproval ? "Send the plan back with what to change." : "Decline the action, optionally telling the agent what to do instead."}>
+              </Tooltip>}
+              <Tooltip content={isQuestion ? "Tell the agent what to do instead." : isPlanApproval ? "Send the plan back with what to change." : "Decline the action, optionally telling the agent what to do instead."}>
                 <Button
                   size="sm"
                   variant="outline"
                   onClick={() => setMode("reject")}
                   disabled={!!resolving}
-                  className={cn(buttonSize, "border-red-700/40 text-red-400 hover:bg-red-950/30")}
+                  className={cn(buttonSize, isQuestion ? "" : "border-red-700/40 text-red-400 hover:bg-red-950/30")}
                 >
-                  {isPlanApproval ? "Revise plan" : "Reject"}
+                  {isQuestion ? (approval.recommendation ? "Answer differently" : "Answer") : isPlanApproval ? "Revise plan" : "Reject"}
                 </Button>
               </Tooltip>
-              <Tooltip content="Hold the action and ask the agent a question before deciding.">
-                <Button size="sm" variant="outline" onClick={() => setMode("ask")} disabled={!!resolving} className={buttonSize}>
-                  <MessageCircleQuestion className="w-3 h-3" aria-hidden="true" /> Ask a question
-                </Button>
-              </Tooltip>
+              {!isQuestion && (
+                <Tooltip content="Hold the action and ask the agent a question before deciding.">
+                  <Button size="sm" variant="outline" onClick={() => setMode("ask")} disabled={!!resolving} className={buttonSize}>
+                    <MessageCircleQuestion className="w-3 h-3" aria-hidden="true" /> Ask a question
+                  </Button>
+                </Tooltip>
+              )}
               {onOpenSession && (
                 <Tooltip content="See the full session only if the summary above is not enough.">
                   <button
@@ -897,6 +912,7 @@ export function CuratedFeed({
     setPausing(true);
     try {
       await pauseJob(jobId);
+      useStore.getState().patchJob(jobId, { operatorPausedAt: new Date().toISOString() });
       if (isCurrent()) toast.info("Agent paused");
     } catch (err) {
       if (isCurrent()) toast.error("Failed to pause");

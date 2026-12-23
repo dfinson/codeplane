@@ -3,7 +3,7 @@
  *
  * Runs against the real backend with the fake agent. A job that reached review
  * gets a follow-up through POST /api/jobs/{id}/continue, and that follow-up
- * gets its own follow-up. Both follow-ups stay active, so canceling the middle
+ * gets its own follow-up. Both follow-ups hold the fake agent open, so canceling the middle
  * job must list the grandchild in the preview from
  * GET /api/jobs/{id}/cancel-preview and cancel it too.
  */
@@ -24,6 +24,9 @@ import {
 test.describe.configure({ mode: "serial", timeout: REAL_BACKEND_TEST_MS });
 test.use({ viewport: { width: 1400, height: 900 } });
 
+// The fake agent keeps a session whose prompt carries this marker running until it is canceled.
+const HOLD = "[e2e-hold]";
+
 let repo = "";
 const jobs: RealJob[] = [];
 
@@ -39,10 +42,10 @@ test("canceling a job lists its active child job and cancels both", async ({ pag
   const root = await waitForState(created.id, ["review"]);
   jobs.push(root);
 
-  const middle = await continueJob(root.id, `Cancel cascade middle ${seeded.suffix}`);
+  const middle = await continueJob(root.id, `Cancel cascade middle ${seeded.suffix} ${HOLD}`);
   jobs.push(middle);
   await expect.poll(async () => (await getJob(middle.id)).parentJobId).toBe(root.id);
-  const leaf = await continueJob(middle.id, `Cancel cascade leaf ${seeded.suffix}`);
+  const leaf = await continueJob(middle.id, `Cancel cascade leaf ${seeded.suffix} ${HOLD}`);
   jobs.push(leaf);
   await expect.poll(async () => (await getJob(leaf.id)).parentJobId).toBe(middle.id);
 
@@ -67,7 +70,7 @@ test("canceling a job lists its active child job and cancels both", async ({ pag
 test("canceling a job without active children says none will be affected", async ({ page }) => {
   const root = jobs[0];
   test.skip(!root, "needs the root job seeded by the previous test");
-  const lone = await continueJob(root.id, `Cancel cascade lone ${uniqueSuffix()}`);
+  const lone = await continueJob(root.id, `Cancel cascade lone ${uniqueSuffix()} ${HOLD}`);
   jobs.push(lone);
   await expect.poll(async () => (await getJob(lone.id)).parentJobId).toBe(root.id);
 

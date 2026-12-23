@@ -7,8 +7,9 @@ from pathlib import Path
 
 from dishka.integrations.fastapi import DishkaRoute, FromDishka
 from fastapi import APIRouter, HTTPException, Query
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse  # noqa: TC002 - FastAPI resolves the return annotation at runtime
 
+from backend.api._inline_media import media_file_response
 from backend.models.api_schemas import WorkspaceEntry, WorkspaceFileResponse, WorkspaceListResponse
 from backend.models.schemas.base import WorkspaceEntryType
 from backend.services.job.job_service import JobService
@@ -104,6 +105,7 @@ async def get_workspace_file_raw(
     job_id: str,
     svc: FromDishka[JobService],
     path: str = Query(..., description="Relative path within the worktree"),
+    inline: bool = False,
 ) -> FileResponse:
     """Serve a workspace file with its native content type (for images, PDFs, videos, etc.)."""
     job = await svc.get_job(job_id)
@@ -126,8 +128,4 @@ async def get_workspace_file_raw(
     if mime_type is None:
         mime_type = "application/octet-stream"
 
-    return FileResponse(
-        path=str(file_path),
-        media_type=mime_type,
-        filename=file_path.name,
-    )
+    return media_file_response(file_path, mime_type, file_path.name, inline=inline)

@@ -870,6 +870,12 @@ export function downloadArtifactUrl(artifactId: string): string {
   return `${BASE}/artifacts/${encodeURIComponent(artifactId)}`;
 }
 
+/** URL for embedding an artifact in an img/video/iframe. The server serves
+ *  PDFs, raster images and video inline and allows same-origin framing. */
+export function inlineArtifactUrl(artifactId: string): string {
+  return `${downloadArtifactUrl(artifactId)}?inline=true`;
+}
+
 export async function fetchArtifactContent(artifactId: string): Promise<unknown> {
   const url = downloadArtifactUrl(artifactId);
   const res = await fetch(url);
@@ -877,11 +883,41 @@ export async function fetchArtifactContent(artifactId: string): Promise<unknown>
   return res.json();
 }
 
-export async function fetchArtifactText(artifactId: string): Promise<string> {
+/**
+ * Read an artifact as text. With ``maxBytes``, stop reading once the body passes
+ * that many bytes and resolve to ``null``, so a missing size cannot pull a huge file into the page.
+ */
+export async function fetchArtifactText(artifactId: string): Promise<string>;
+export async function fetchArtifactText(artifactId: string, maxBytes: number): Promise<string | null>;
+export async function fetchArtifactText(artifactId: string, maxBytes?: number): Promise<string | null> {
   const url = downloadArtifactUrl(artifactId);
   const res = await fetch(url);
   if (!res.ok) throw new Error(`artifact fetch failed: ${res.status}`);
-  return res.text();
+  if (maxBytes == null) return res.text();
+  const declared = Number(res.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    await res.body?.cancel();
+    return null;
+  }
+  if (!res.body) {
+    const text = await res.text();
+    return new TextEncoder().encode(text).byteLength > maxBytes ? null : text;
+  }
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let received = 0;
+  let text = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    received += value.byteLength;
+    if (received > maxBytes) {
+      await reader.cancel();
+      return null;
+    }
+    text += decoder.decode(value, { stream: true });
+  }
+  return text + decoder.decode();
 }
 
 // --- Workspace ---
@@ -906,8 +942,9 @@ export function fetchWorkspaceFile(
   return request(`/jobs/${encodeURIComponent(jobId)}/workspace/file?${qs.toString()}`);
 }
 
-export function workspaceFileRawUrl(jobId: string, path: string): string {
+export function workspaceFileRawUrl(jobId: string, path: string, opts?: { inline?: boolean }): string {
   const qs = new URLSearchParams({ path });
+  if (opts?.inline) qs.set("inline", "true");
   return `${BASE}/jobs/${encodeURIComponent(jobId)}/workspace/file/raw?${qs.toString()}`;
 }
 
@@ -1128,7 +1165,7 @@ export function continueJob(
 export function resumeJob(
   jobId: string,
   instruction?: string,
-): Promise<{ id: string; state: string; branch: string | null; worktreePath: string | null; createdAt: string; updatedAt: string }> {
+): Promise<{ id: string; state: string; branch: string | null; worktreePath: string | null; createdAt: string; updatedAt: string; operatorPausedAt?: string | null }> {
   return request(`/jobs/${encodeURIComponent(jobId)}/resume`, {
     method: "POST",
     body: JSON.stringify(instruction?.trim() ? { instruction } : {}),
