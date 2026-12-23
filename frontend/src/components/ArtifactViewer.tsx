@@ -298,9 +298,11 @@ type PreviewMode = "preview" | "raw";
 /** Minimal artifact identity needed to render a preview. */
 export type PreviewableArtifact = Pick<Artifact, "id" | "name" | "mimeType"> & { sizeBytes?: number };
 
-function isHtmlArtifact(a: Pick<Artifact, "name" | "mimeType">): boolean {
-  const ext = a.name.split(".").pop()?.toLowerCase();
-  return a.mimeType === "text/html" || ext === "html" || ext === "htm";
+// Mirrors the server's inline HTML types: anything else is sent as an attachment.
+const HTML_MIMES = new Set(["text/html", "application/xhtml+xml"]);
+
+function isHtmlArtifact(a: Pick<Artifact, "mimeType">): boolean {
+  return HTML_MIMES.has(a.mimeType.split(";")[0]!.trim().toLowerCase());
 }
 
 /**

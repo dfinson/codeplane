@@ -2013,32 +2013,38 @@ class RuntimeService:
             links: list[dict[str, str]],
             spec_note: str | None,
         ) -> dict[str, Any]:
-            if not self.peer_execution_is_current(job_id, get_execution()):
-                raise StateConflictError("The asking execution is no longer active")
             if self._decision_service is None:
                 raise ServiceInitError("decision_service required for agent questions")
             links = [link.model_dump() for link in DecisionLink.parse_list(links)]
-            # A retried or repeated question reuses the open one instead of stacking inbox items.
             binding = {"question": question.strip()}
-            existing = await self._decision_service.find_open(job_id, DecisionKind.question, binding)
-            if existing is not None:
-                return {"decisionId": existing.id, "status": "pending", "duplicate": True}
-            decision = await self._decision_service.create_request(
-                job_id=job_id,
-                description=question,
-                proposed_action=None,
-                requires_explicit_approval=True,
-                kind=DecisionKind.question,
-                category=DecisionCategory.judgment,
-                requested_by="agent",
-                question=question,
-                why=why,
-                recommendation=recommendation,
-                alternatives=alternatives,
-                binding=binding,
-                links=links,
-                spec_note=spec_note,
-            )
+            # Cancellation retires questions under this lock, so a question created
+            # here is either refused or retired with the rest.
+            async with self._execution_control.hold(job_id):
+                if not self.peer_execution_is_current(job_id, get_execution()):
+                    raise StateConflictError("The asking execution is no longer active")
+                job = await self._get_job(job_id)
+                if job is None or job.state in TERMINAL_STATES:
+                    raise StateConflictError("The asking job is no longer running")
+                # A retried or repeated question reuses the open one instead of stacking inbox items.
+                existing = await self._decision_service.find_open(job_id, DecisionKind.question, binding)
+                if existing is not None:
+                    return {"decisionId": existing.id, "status": "pending", "duplicate": True}
+                decision = await self._decision_service.create_request(
+                    job_id=job_id,
+                    description=question,
+                    proposed_action=None,
+                    requires_explicit_approval=True,
+                    kind=DecisionKind.question,
+                    category=DecisionCategory.judgment,
+                    requested_by="agent",
+                    question=question,
+                    why=why,
+                    recommendation=recommendation,
+                    alternatives=alternatives,
+                    binding=binding,
+                    links=links,
+                    spec_note=spec_note,
+                )
             await self._event_bus.publish(
                 new_event(
                     session_id=job_id,
@@ -3107,7 +3113,11 @@ class RuntimeService:
         if decision.kind != DecisionKind.question or decision.resolution is None:
             return None
         await self._publish_question_resolved(decision)
-        job = await self._get_job(decision.job_id)
+        try:
+            job = await self._get_job(decision.job_id)
+        except Exception as exc:
+            log.warning("question_answer_job_lookup_failed", decision_id=decision.id, exc_info=True)
+            return f"Answer recorded, but it could not be delivered to the session: {exc}"
         if job is None or job.state == JobState.canceled:
             log.info("question_answer_not_delivered", decision_id=decision.id, job_id=decision.job_id)
             return "Answer recorded, but the session is no longer running, so the agent will not see it."
@@ -3124,7 +3134,8 @@ class RuntimeService:
         if decision.notes:
             parts.append(f"Notes: {decision.notes}")
         try:
-            delivered = await self.send_operator_message(decision.job_id, "\n".join(parts))
+            # An answer is information, not permission: a pause or sidecar hold stays in place.
+            delivered = await self.send_operator_message(decision.job_id, "\n".join(parts), resume_tools=False)
         except Exception as exc:
             log.warning(
                 "question_answer_delivery_failed", decision_id=decision.id, job_id=decision.job_id, exc_info=True
@@ -3156,7 +3167,7 @@ class RuntimeService:
         except (DBAPIError, OSError, RuntimeError):
             log.warning("question_resolved_publish_failed", decision_id=decision.id, exc_info=True)
 
-    async def send_operator_message(self, job_id: str, content: str) -> bool:
+    async def send_operator_message(self, job_id: str, content: str, *, resume_tools: bool = True) -> bool:
         job = await self._get_job(job_id)
         if job is None:
             raise JobNotFoundError(f"Job {job_id} does not exist")
@@ -3174,7 +3185,7 @@ class RuntimeService:
             return True
         IntegrationPolicy(self._config).require_enabled(job.sdk)
         if job.source == JobSource.managed:
-            return await self.send_message(job_id, content)
+            return await self.send_message(job_id, content, resume_tools=resume_tools)
         async with self._execution_control.hold(job_id):
             if self._ingest_service is None:
                 raise NativeDeliveryError("Native steering is unavailable")
@@ -3354,7 +3365,7 @@ class RuntimeService:
     # Observer terminal bridge
     # ------------------------------------------------------------------
 
-    async def send_message(self, job_id: str, message: str) -> bool:
+    async def send_message(self, job_id: str, message: str, *, resume_tools: bool = True) -> bool:
         """Send an operator message to a running job.
 
         Publishes the transcript event locally for immediate UI feedback and
@@ -3362,6 +3373,7 @@ class RuntimeService:
 
         Non-recipe Jobs may resume when their primary session is absent.
         Recipe messages require the selected attempt's exact execution handle.
+        ``resume_tools=False`` delivers the message without lifting a pause or sidecar hold.
         """
         from backend.persistence.recipe_run_repo import RecipeRunRepository
 
@@ -3374,16 +3386,17 @@ class RuntimeService:
             )
         agent_session = self._agent_sessions.get(job_id)
         if self._native_executions.for_job(job_id):
-            return await self.send_operator_message(job_id, message)
+            return await self.send_operator_message(job_id, message, resume_tools=resume_tools)
         if agent_session is None:
             job = await self._get_job(job_id)
             if job is not None and job.source == JobSource.managed and await self._native_executions.owns_job(job_id):
                 raise StateConflictError("Native continuation requires its original caller-owned input boundary")
             if job is not None and job.source != JobSource.managed:
-                return await self.send_operator_message(job_id, message)
+                return await self.send_operator_message(job_id, message, resume_tools=resume_tools)
             return await self._resume_orphaned(job_id, message)
-        # Lift any tool block from a previous pause before sending.
-        agent_session.resume_tools()
+        if resume_tools:
+            # Lift any tool block from a previous pause before sending.
+            agent_session.resume_tools()
         now = datetime.now(UTC)
         await agent_session.send_message(message)
         # Publish immediately so the operator message appears in the transcript

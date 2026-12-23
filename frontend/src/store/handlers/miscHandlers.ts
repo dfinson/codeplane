@@ -79,8 +79,9 @@ export function handleSnapshot(_state: AppState, payload: Record<string, unknown
   // the job to running without resolving its pending approval in the DB,
   // and the SSE gap is large enough that only a snapshot is sent (no
   // job_state_changed replay event to trigger the in-flight eviction).
+  // Questions do not hold the job in that state, so they are kept regardless.
   const approvals = rawApprovals.filter(
-    (a) => jobMap[a.jobId]?.state === "waiting_for_approval",
+    (a) => a.kind === "question" || jobMap[a.jobId]?.state === "waiting_for_approval",
   );
   // Merge snapshot jobs into existing state rather than replacing.
   // A job-scoped SSE connection sends snapshots containing only a single job;

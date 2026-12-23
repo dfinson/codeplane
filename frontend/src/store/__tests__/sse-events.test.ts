@@ -1050,6 +1050,36 @@ describe("snapshot SSE event", () => {
     const state = useStore.getState();
     expect(state.approvals["a-1"]).toBeDefined();
   });
+
+  it("keeps agent questions for a running job across a snapshot and a stale hydrate", () => {
+    const question = {
+      id: "q-1",
+      jobId: "job-1",
+      description: "Keep the legacy endpoint?",
+      proposedAction: null,
+      requestedAt: "2025-01-01T00:00:00Z",
+      resolvedAt: null,
+      resolution: null,
+      requiresExplicitApproval: true,
+      kind: "question",
+    } as ApprovalRequest;
+    useStore.getState().dispatchSSEEvent("snapshot", {
+      jobs: [{ ...makeJob({ id: "job-1", state: "running" }) }],
+      pendingApprovals: [question],
+    });
+    expect(useStore.getState().approvals["q-1"]).toBeDefined();
+
+    useStore.setState({ approvals: {} });
+    const staleRead = beginJobRead();
+    useStore.getState().dispatchSSEEvent("job.state_changed", {
+      jobId: "job-1", previousState: "queued", newState: "running", timestamp: "2025-01-01T00:00:01Z",
+    });
+    useStore.getState().hydrateJob(
+      makeHydratedSnapshot(makeJob({ id: "job-1", state: "running" }), { approvals: [question] }),
+      staleRead,
+    );
+    expect(useStore.getState().approvals["q-1"]).toBeDefined();
+  });
 });
 
 describe("open decision count", () => {

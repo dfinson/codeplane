@@ -224,8 +224,15 @@ def test_recipe_attempts_do_not_get_the_question_tool():
 
 
 async def test_repeated_question_reuses_the_open_decision():
+    from types import SimpleNamespace
+
+    from backend.models.domain import JobState
+    from backend.services.runtime.execution_control import ExecutionControl
+
     host = MagicMock(spec=RuntimeService)
     host._session_factory = MagicMock()
+    host._execution_control = ExecutionControl()
+    host._get_job = AsyncMock(return_value=SimpleNamespace(state=JobState.running))
     host.peer_execution_is_current.return_value = True
     host._event_bus = MagicMock(publish=AsyncMock())
     open_questions: dict[str, MagicMock] = {}
@@ -251,6 +258,31 @@ async def test_repeated_question_reuses_the_open_decision():
     assert again == {"decisionId": "dec-1", "status": "pending", "duplicate": True}
     assert other["decisionId"] == "dec-2"
     assert host._event_bus.publish.await_count == 2
+
+
+@pytest.mark.parametrize("state", ["canceled", "completed", "failed"])
+async def test_finished_jobs_cannot_open_questions(state):
+    from types import SimpleNamespace
+
+    from backend.models.domain import JobState
+    from backend.services.runtime.execution_control import ExecutionControl
+
+    host = MagicMock(spec=RuntimeService)
+    host._session_factory = MagicMock()
+    host._execution_control = ExecutionControl()
+    host._get_job = AsyncMock(return_value=SimpleNamespace(state=JobState(state)))
+    host.peer_execution_is_current.return_value = True
+    host._event_bus = MagicMock(publish=AsyncMock())
+    host._decision_service = MagicMock(find_open=AsyncMock(return_value=None), create_request=AsyncMock())
+    config = RuntimeService._with_peer_callbacks(
+        host, SessionConfig(workspace_path="/repo", prompt="Task", sdk="copilot"), "job", lambda: None
+    )
+    with pytest.raises(StateConflictError):
+        await config.decision_request_handler(
+            question="Keep it?", why=None, recommendation=None, alternatives=[], links=[], spec_note=None
+        )
+    host._decision_service.create_request.assert_not_awaited()
+    host._event_bus.publish.assert_not_awaited()
 
 
 @pytest.mark.parametrize(
@@ -293,6 +325,7 @@ async def test_question_answers_are_delivered_once_as_operator_messages(kind, re
     assert resolved.payload["kind"] == "question"
     assert resolved.payload["approval_id"] == "dec-1"
     service.send_operator_message.assert_awaited_once()
+    assert service.send_operator_message.await_args.kwargs == {"resume_tools": False}
     message = service.send_operator_message.await_args.args[1]
     assert expected in message
     assert "Notes: one release only" in message

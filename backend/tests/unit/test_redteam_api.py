@@ -432,7 +432,7 @@ class TestFrameOptIn:
         html_csp = html.headers["content-security-policy"]
         assert FRAME_OPT_IN_HEADER not in html.headers
         assert html.headers["x-frame-options"] == "SAMEORIGIN"
-        assert html_csp.startswith("sandbox allow-scripts ")
+        assert html_csp.startswith("sandbox allow-scripts;")
         assert "allow-same-origin" not in html_csp
         assert "connect-src 'none'" in html_csp
         assert "frame-ancestors 'self'" in html_csp

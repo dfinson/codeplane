@@ -630,9 +630,13 @@ export const useStore = create<AppState>((set, get) => ({
         // approvals and streaming state, and fill only slices never loaded.
         // Approvals the store has never seen are still added while the live
         // job waits for one, so an unrelated event cannot hide a pending request.
-        const unseenApprovals = currentJob.state === "waiting_for_approval"
-          ? (snapshot.approvals ?? []).filter((a) => !s.approvals[a.id] && s.decisionMarks[a.id] !== "resolved")
-          : [];
+        // Questions do not hold the job in that state, so they are added in any state.
+        const unseenApprovals = (snapshot.approvals ?? []).filter(
+          (a) =>
+            (a.kind === "question" || currentJob.state === "waiting_for_approval") &&
+            !s.approvals[a.id] &&
+            s.decisionMarks[a.id] !== "resolved",
+        );
         return {
           ...(unseenApprovals.length > 0 && {
             approvals: { ...s.approvals, ...Object.fromEntries(unseenApprovals.map((a) => [a.id, a])) },
