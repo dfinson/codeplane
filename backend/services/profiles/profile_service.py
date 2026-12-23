@@ -10,7 +10,8 @@ from typing import TYPE_CHECKING, Any, TypedDict
 from uuid import uuid4
 
 from backend.models.domain import Job, JobMode, JobSpec, Preset, StateConflictError
-from backend.models.schemas.profiles import ExecutionProfileResponse, ExecutionProfileSpec
+from backend.models.schemas.profiles import CATALOG_REF_FIELDS, ExecutionProfileResponse, ExecutionProfileSpec
+from backend.services.catalog.service import RefSpec
 from backend.services.profiles.agents import agent_file
 
 if TYPE_CHECKING:
@@ -18,6 +19,7 @@ if TYPE_CHECKING:
 
     from backend.config import CPLConfig
     from backend.persistence.execution_profile_repo import ExecutionProfileRepository, StoredProfile
+    from backend.services.catalog.service import CatalogService
 
 
 class ProfileNotFoundError(LookupError):
@@ -87,7 +89,21 @@ BUILTIN_IDS = frozenset(pid for pid, _, _ in BUILTIN_PROFILES)
 
 
 def _canonical(spec: ExecutionProfileSpec) -> str:
-    return json.dumps(spec.model_dump(mode="json", by_alias=False), sort_keys=True, separators=(",", ":"))
+    data = spec.model_dump(mode="json", by_alias=False)
+    # Empty catalog lists are omitted so specs saved before catalog refs existed keep their checksum.
+    for name in CATALOG_REF_FIELDS:
+        if not data.get(name):
+            data.pop(name, None)
+    return json.dumps(data, sort_keys=True, separators=(",", ":"))
+
+
+def catalog_refs(spec: ExecutionProfileSpec) -> list[RefSpec]:
+    """The catalog items a profile delivers, in a stable order."""
+    return [
+        RefSpec(kind=kind, source=r.source, item=r.item, ref=r.ref)
+        for name, kind in CATALOG_REF_FIELDS.items()
+        for r in getattr(spec, name)
+    ]
 
 
 def _checksum(spec_json: str) -> str:
@@ -148,9 +164,23 @@ def inherited_profile(original: Job) -> InheritedProfile:
 
 
 class ExecutionProfileService:
-    def __init__(self, repo: ExecutionProfileRepository, config: CPLConfig) -> None:
+    def __init__(
+        self,
+        repo: ExecutionProfileRepository,
+        config: CPLConfig,
+        catalog: CatalogService | None = None,
+    ) -> None:
         self._repo = repo
         self._config = config
+        self._catalog = catalog
+
+    async def _check_catalog(self, spec: ExecutionProfileSpec) -> None:
+        refs = catalog_refs(spec)
+        if not refs:
+            return
+        if self._catalog is None:
+            raise StateConflictError("Catalog refs cannot be checked here")
+        await self._catalog.check_refs(refs)
 
     async def ensure_builtins(self) -> None:
         """Seed or revise shipped profiles. Runs once at startup, never on request paths."""
@@ -193,6 +223,7 @@ class ExecutionProfileService:
     async def create(self, name: str, spec: ExecutionProfileSpec) -> ExecutionProfileResponse:
         if any(p.name.lower() == name.lower() for p in await self._repo.list()):
             raise StateConflictError(f"A profile named {name!r} already exists")
+        await self._check_catalog(spec)
         profile_id = f"profile-{uuid4().hex[:12]}"
         spec_json = _canonical(spec)
         await self._repo.create(
@@ -222,6 +253,7 @@ class ExecutionProfileService:
             if new_name != stored.name:
                 await self._repo.rename(profile_id, new_name, now)
         else:
+            await self._check_catalog(spec)
             await self._repo.add_revision(
                 profile_id,
                 name=new_name,

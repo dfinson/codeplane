@@ -346,8 +346,10 @@ class RequestProvider(Provider):
         return ExecutionProfileRepository(session)
 
     @provide
-    def execution_profile_service(self, repo: ExecutionProfileRepository, config: CPLConfig) -> ExecutionProfileService:
-        return ExecutionProfileService(repo, config)
+    def execution_profile_service(
+        self, repo: ExecutionProfileRepository, config: CPLConfig, catalog: CatalogService
+    ) -> ExecutionProfileService:
+        return ExecutionProfileService(repo, config, catalog)
 
     @provide
     def catalog_repo(self, session: AsyncSession) -> CatalogRepository:
