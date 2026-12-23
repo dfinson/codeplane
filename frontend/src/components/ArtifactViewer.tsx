@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   type LucideIcon,
   Download,
@@ -155,10 +155,11 @@ function isMediaPreviewable(a: Pick<Artifact, "mimeType">): boolean {
   return IMAGE_MIMES.has(a.mimeType) || VIDEO_MIMES.has(a.mimeType) || a.mimeType === PDF_MIME;
 }
 
+const MAX_TEXT_PREVIEW_BYTES = 512 * 1024;
+
 function isPreviewable(a: Artifact): boolean {
-  if (PREVIEWABLE_MIMES.has(a.mimeType) && a.sizeBytes < 512 * 1024) return true;
-  if (isMediaPreviewable(a)) return true;
-  return false;
+  if (isHtmlArtifact(a) || isMediaPreviewable(a)) return true;
+  return PREVIEWABLE_MIMES.has(a.mimeType) && a.sizeBytes < MAX_TEXT_PREVIEW_BYTES;
 }
 
 function isMarkdownArtifact(a: Pick<Artifact, "name" | "mimeType">): boolean {
@@ -295,9 +296,9 @@ function ArtifactSyntaxView({ content, language, fill = false }: { content: stri
 type PreviewMode = "preview" | "raw";
 
 /** Minimal artifact identity needed to render a preview. */
-export type PreviewableArtifact = Pick<Artifact, "id" | "name" | "mimeType">;
+export type PreviewableArtifact = Pick<Artifact, "id" | "name" | "mimeType"> & { sizeBytes?: number };
 
-function isHtmlArtifact(a: PreviewableArtifact): boolean {
+function isHtmlArtifact(a: Pick<Artifact, "name" | "mimeType">): boolean {
   const ext = a.name.split(".").pop()?.toLowerCase();
   return a.mimeType === "text/html" || ext === "html" || ext === "htm";
 }
@@ -322,24 +323,30 @@ export function ArtifactPreview({ artifact, fill = false }: { artifact: Previewa
   const isHtml = isHtmlArtifact(artifact);
   const isMedia = isMediaPreviewable(artifact);
   const showToggle = isMd || isJson || isHtml;
+  // The HTML frame loads from its URL, so its text is only needed for Source.
+  const sourceTooLarge = isHtml && (artifact.sizeBytes ?? 0) >= MAX_TEXT_PREVIEW_BYTES;
+  const needsText = content == null && !isMedia && (!isHtml || (mode === "raw" && !sourceTooLarge));
 
   useEffect(() => {
-    // Media files don't need text content fetching
-    if (isMedia) {
+    setMode("preview");
+    setContent(null);
+  }, [artifact.id]);
+
+  useEffect(() => {
+    if (!needsText) {
       setLoading(false);
       return;
     }
     let cancelled = false;
-    setMode("preview");
     setLoading(true);
     fetchArtifactText(artifact.id)
       .then((text) => { if (!cancelled) setContent(text); })
       .catch(() => { if (!cancelled) setContent("(failed to load preview)"); })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
-  }, [artifact.id, isMedia]);
+  }, [artifact.id, needsText]);
 
-  if (loading) return <div className="py-4 flex justify-center"><Spinner /></div>;
+  if (loading && !isHtml) return <div className="py-4 flex justify-center"><Spinner /></div>;
 
   // Media preview: images, videos, PDFs
   if (isMedia) {
@@ -371,7 +378,7 @@ export function ArtifactPreview({ artifact, fill = false }: { artifact: Previewa
     }
   }
 
-  if (content == null) return null;
+  if (content == null && !isHtml) return null;
 
   const toggleBar = showToggle && (
     <div className="flex items-center gap-1 mb-2 shrink-0">
@@ -403,17 +410,25 @@ export function ArtifactPreview({ artifact, fill = false }: { artifact: Previewa
         {toggleBar}
         {mode === "preview" ? (
           <iframe
-            sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"
+            sandbox="allow-scripts"
             src={inlineArtifactUrl(artifact.id)}
             title={`${artifact.name} preview`}
             className={`w-full ${fill ? "flex-1 min-h-0" : "h-96"} rounded-md border border-border/50 bg-white`}
           />
+        ) : sourceTooLarge ? (
+          <p className="py-4 text-center text-xs text-muted-foreground">
+            The source is too large to show here. Download the file to read it.
+          </p>
+        ) : loading || content == null ? (
+          <div className="py-4 flex justify-center"><Spinner /></div>
         ) : (
           <ArtifactSyntaxView content={content} language="html" fill={fill} />
         )}
       </div>
     );
   }
+
+  if (content == null) return null;
 
   // Markdown: rendered preview or syntax-highlighted raw
   if (isMd) {
@@ -462,10 +477,23 @@ export function ArtifactPreviewDialog({
   onOpenChange: (open: boolean) => void;
 }) {
   const isHtml = artifact != null && isHtmlArtifact(artifact);
+  // Callers open this dialog from state, not a Radix trigger, so remember the
+  // opener and hand focus back to it on close.
+  const openerRef = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    if (open) openerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  }, [open]);
   return (
     <Dialog open={open && artifact != null} onOpenChange={onOpenChange}>
       <DialogContent
         aria-describedby={undefined}
+        onCloseAutoFocus={(event) => {
+          const opener = openerRef.current;
+          if (opener?.isConnected) {
+            event.preventDefault();
+            opener.focus();
+          }
+        }}
         className={`flex flex-col overflow-hidden w-screen h-[100dvh] max-w-none max-h-none rounded-none sm:rounded-xl ${
           isHtml ? "sm:w-[96vw] sm:max-w-none sm:h-[94vh]" : "sm:w-[calc(100%-2rem)] sm:max-w-5xl sm:h-[85vh]"
         }`}

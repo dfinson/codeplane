@@ -139,6 +139,12 @@ class ArtifactService:
         size = destination.stat().st_size
         await self._repo.update_size_bytes(artifact.id, size)
         artifact.size_bytes = size
+        # Rows stored before a type was recognised keep the generic mime type until refreshed here.
+        if artifact.mime_type == _GENERIC_MIME:
+            guessed = _guess_mime(artifact.name)
+            if guessed != _GENERIC_MIME:
+                await self._repo.update_mime_type(artifact.id, guessed)
+                artifact.mime_type = guessed
         return artifact
 
     async def store_diff_snapshot(
@@ -183,7 +189,9 @@ class ArtifactService:
         if not artifacts_dir.is_dir():
             return collected
         existing_artifacts = await self._repo.list_for_job(job_id)
-        existing_by_name = {a.name: a for a in existing_artifacts if a.type == ArtifactType.custom}
+        existing_by_name = {
+            a.name: a for a in existing_artifacts if _owned_by(a, _SOURCE_WORKSPACE, ArtifactType.custom)
+        }
 
         for entry in sorted(artifacts_dir.iterdir()):
             if not entry.is_file() or entry.is_symlink():
@@ -219,6 +227,7 @@ class ArtifactService:
                 disk_path=str(dest),
                 phase=ExecutionPhase.post_completion,
                 created_at=datetime.now(UTC),
+                source=_SOURCE_WORKSPACE,
             )
             collected.append(await self._repo.create(artifact))
         return collected
@@ -254,9 +263,11 @@ class ArtifactService:
         if not session_dir.is_dir():
             return collected
 
-        # Pre-load existing document artifacts for this job so we can upsert by name.
+        # Pre-load this collector's earlier artifacts for the job so we can upsert by name.
         existing_artifacts = await self._repo.list_for_job(job_id)
-        existing_by_key = {(a.type, a.name): a for a in existing_artifacts}
+        existing_by_key = {
+            (a.type, a.name): a for a in existing_artifacts if _owned_by(a, _SOURCE_SESSION, ArtifactType.document)
+        }
 
         # Scan the top-level directory and the designated files/ subdirectory.
         # Other subdirectories (e.g. checkpoints/) are intentionally skipped to
@@ -307,6 +318,7 @@ class ArtifactService:
                     disk_path=str(dest),
                     phase=ExecutionPhase.post_completion,
                     created_at=datetime.now(UTC),
+                    source=_SOURCE_SESSION,
                 )
                 collected.append(await self._repo.create(artifact))
         return collected
@@ -739,7 +751,23 @@ def _guess_mime(filename: str) -> str:
         ".webm": "video/webm",
         ".ogv": "video/ogg",
     }
-    return mapping.get(ext, "application/octet-stream")
+    return mapping.get(ext, _GENERIC_MIME)
+
+
+_GENERIC_MIME = "application/octet-stream"
+_SOURCE_WORKSPACE = "workspace"
+_SOURCE_SESSION = "session"
+
+
+def _owned_by(artifact: Artifact, source: str, legacy_type: ArtifactType) -> bool:
+    """Whether *artifact* came from the collector *source*.
+
+    Rows written before ``source`` existed are matched by the only kind that
+    collector used to store, which keeps upserts working on existing jobs.
+    """
+    if artifact.source is not None:
+        return artifact.source == source
+    return artifact.type == legacy_type
 
 
 _DOCUMENT_EXTENSIONS = frozenset({".md", ".txt", ".html", ".csv", ".log"})

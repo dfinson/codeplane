@@ -98,6 +98,7 @@ def mock_runtime():
     runtime.cancel = AsyncMock()
     runtime.send_message = AsyncMock(return_value=True)
     runtime.send_operator_message = AsyncMock(return_value=True)
+    runtime.deliver_question_answer = AsyncMock(return_value=None)
     return runtime
 
 

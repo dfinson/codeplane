@@ -78,6 +78,7 @@ async def run_followup_turn(
         resume_sdk_session_id=resume_session_id,
         peer_directory_handler=None,
         peer_message_handler=None,
+        # Verification turns run unattended, so they cannot ask the operator questions.
         decision_request_handler=None,
     )
 

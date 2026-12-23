@@ -30,6 +30,7 @@ class ArtifactRepository(BaseRepository):
             disk_path=row.disk_path,
             phase=ExecutionPhase(row.phase),
             created_at=row.created_at,
+            source=row.source,
         )
 
     async def create(self, artifact: Artifact) -> Artifact:
@@ -44,6 +45,7 @@ class ArtifactRepository(BaseRepository):
             disk_path=artifact.disk_path,
             phase=artifact.phase,
             created_at=artifact.created_at,
+            source=artifact.source,
         )
         self._session.add(row)
         await self._session.flush()
@@ -69,6 +71,14 @@ class ArtifactRepository(BaseRepository):
         row = result.scalar_one_or_none()
         if row is not None:
             row.size_bytes = size_bytes
+            await self._session.flush()
+
+    async def update_mime_type(self, artifact_id: str, mime_type: str) -> None:
+        """Update an artifact's recorded mime type."""
+        result = await self._session.execute(select(ArtifactRow).where(ArtifactRow.id == artifact_id))
+        row = result.scalar_one_or_none()
+        if row is not None:
+            row.mime_type = mime_type
             await self._session.flush()
 
     async def delete_expired(self, cutoff: datetime) -> list[Artifact]:

@@ -199,6 +199,20 @@ class TestCleanupJob:
         await svc.cleanup_job("job-1")
         assert a1.id not in svc._explicit_approval_ids
 
+    @pytest.mark.asyncio
+    async def test_retire_questions_closes_only_open_questions(self, svc: DecisionService) -> None:
+        from backend.models.domain import DecisionKind
+
+        question = await svc.create_request("job-1", "Keep it?", kind=DecisionKind.question, question="Keep it?")
+        approval = await svc.create_request("job-1", "Run tests?")
+        other = await svc.create_request("job-2", "Keep it?", kind=DecisionKind.question, question="Keep it?")
+        retired = await svc.retire_questions("job-1", "Job canceled")
+        assert [d.id for d in retired] == [question.id]
+        assert (await svc.get(question.id)).resolution == "rejected"
+        assert (await svc.get(approval.id)).resolution is None
+        assert (await svc.get(other.id)).resolution is None
+        assert await svc.retire_questions("job-1", "Job canceled") == []
+
 
 class TestTrustJob:
     @pytest.mark.asyncio

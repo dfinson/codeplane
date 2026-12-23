@@ -1044,3 +1044,4 @@ class Artifact:
     disk_path: str
     phase: ExecutionPhase
     created_at: datetime
+    source: str | None = None

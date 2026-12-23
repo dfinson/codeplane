@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fetchArtifacts, fetchArtifactText } from "../../api/client";
 import { useStore } from "../../store";
@@ -63,13 +63,30 @@ describe("ArtifactViewer", () => {
 });
 
 describe("ArtifactPreview", () => {
-  it("renders HTML from the server-sandboxed inline URL with scripts confined to the frame", async () => {
-    vi.mocked(fetchArtifactText).mockResolvedValue("<h1>Spec</h1><script>alert(1)</script>");
+  it("renders HTML from the server-sandboxed inline URL with scripts confined to the frame", () => {
     render(<ArtifactPreview artifact={{ id: "h1", name: "spec.html", mimeType: "text/html" }} />);
-    const frame = await screen.findByTitle("spec.html preview");
+    const frame = screen.getByTitle("spec.html preview");
     expect(frame).toHaveAttribute("src", "/api/artifacts/h1?inline=true");
     expect(frame.getAttribute("sandbox")?.split(" ")).not.toContain("allow-same-origin");
     expect(frame).not.toHaveAttribute("srcdoc");
+    expect(fetchArtifactText).not.toHaveBeenCalled();
+  });
+
+  it("fetches HTML text only when Source is opened", async () => {
+    vi.mocked(fetchArtifactText).mockResolvedValue("<h1>Spec</h1>");
+    render(<ArtifactPreview artifact={{ id: "h1", name: "spec.html", mimeType: "text/html", sizeBytes: 13 }} />);
+    expect(fetchArtifactText).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Source" }));
+    await waitFor(() => expect(fetchArtifactText).toHaveBeenCalledWith("h1"));
+  });
+
+  it("does not download oversized HTML source into the page", () => {
+    render(
+      <ArtifactPreview artifact={{ id: "h2", name: "big.html", mimeType: "text/html", sizeBytes: 5 * 1024 * 1024 }} />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Source" }));
+    expect(screen.getByText(/The source is too large to show here/)).toBeInTheDocument();
+    expect(fetchArtifactText).not.toHaveBeenCalled();
   });
 
   it("loads images from the inline URL without fetching text", () => {

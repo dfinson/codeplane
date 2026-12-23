@@ -2,14 +2,37 @@
 
 from __future__ import annotations
 
+import re
 from datetime import datetime  # noqa: TC003 - Pydantic resolves field types at runtime
 from typing import Any, Literal
+from urllib.parse import urlsplit
 
 from backend.models.schemas.base import CamelModel
 
 InboxKind = Literal[
     "decision", "failed", "interrupted", "pr_attention", "checks_failed", "review_finding", "tracker_delivery"
 ]
+
+_ARTIFACT_PATH = re.compile(r"/api/artifacts/[A-Za-z0-9_-]{1,128}")
+
+
+def normalize_decision_link_url(raw: str) -> str | None:
+    """Return the canonical form of a decision link, or None when it is not allowed.
+
+    Allowed: an absolute http(s) URL with a host, or exactly ``/api/artifacts/<id>``.
+    """
+    url = raw.strip()
+    if not url or any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in url):
+        return None
+    if _ARTIFACT_PATH.fullmatch(url):
+        return url
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return None
+    if parts.scheme.lower() not in ("http", "https") or not parts.hostname:
+        return None
+    return parts._replace(scheme=parts.scheme.lower()).geturl()
 
 
 class DecisionLink(CamelModel):
@@ -26,8 +49,8 @@ class DecisionLink(CamelModel):
         for entry in value:
             if not isinstance(entry, dict):
                 continue
-            url = str(entry.get("url") or "").strip()
-            if not url.startswith(("https://", "http://", "/api/artifacts/")):
+            url = normalize_decision_link_url(str(entry.get("url") or ""))
+            if url is None:
                 continue
             label = str(entry.get("label") or "").strip() or url
             links.append(cls(label=label[:120], url=url))

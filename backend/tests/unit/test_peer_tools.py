@@ -199,7 +199,58 @@ async def test_request_decision_tool_forwards_question_links_and_note(native_sdk
         ToolInvocation(arguments={"question": "Q", "links": [{"label": "x", "url": "javascript:alert(1)"}]})
     )
     assert rejected.result_type == "failure"
+    traversal = await tool.handler(
+        ToolInvocation(arguments={"question": "Q", "links": [{"label": "x", "url": "/api/artifacts/../jobs"}]})
+    )
+    assert traversal.result_type == "failure"
     assert decide.await_count == 1
+
+
+def test_recipe_attempts_do_not_get_the_question_tool():
+    host = MagicMock(spec=RuntimeService)
+    host._session_factory = MagicMock()
+    job = RuntimeService._with_peer_callbacks(
+        host, SessionConfig(workspace_path="/repo", prompt="Task", sdk="copilot"), "job", lambda: None
+    )
+    attempt = RuntimeService._with_peer_callbacks(
+        host,
+        SessionConfig(workspace_path="/repo", prompt="Task", sdk="copilot", attempt_id="att-1"),
+        "job",
+        lambda: None,
+    )
+    assert job.decision_request_handler is not None
+    assert attempt.decision_request_handler is None
+    assert attempt.peer_message_handler is not None
+
+
+async def test_repeated_question_reuses_the_open_decision():
+    host = MagicMock(spec=RuntimeService)
+    host._session_factory = MagicMock()
+    host.peer_execution_is_current.return_value = True
+    host._event_bus = MagicMock(publish=AsyncMock())
+    open_questions: dict[str, MagicMock] = {}
+
+    async def find_open(job_id, kind, binding):
+        return open_questions.get(binding["question"])
+
+    async def create_request(**kwargs):
+        decision = MagicMock(id=f"dec-{len(open_questions) + 1}")
+        open_questions[kwargs["binding"]["question"]] = decision
+        return decision
+
+    host._decision_service = MagicMock(find_open=AsyncMock(side_effect=find_open), create_request=create_request)
+    config = RuntimeService._with_peer_callbacks(
+        host, SessionConfig(workspace_path="/repo", prompt="Task", sdk="copilot"), "job", lambda: None
+    )
+    ask = config.decision_request_handler
+    args = {"why": None, "recommendation": None, "alternatives": [], "links": [], "spec_note": None}
+    first = await ask(question="Keep it?", **args)
+    again = await ask(question="  Keep it?  ", **args)
+    other = await ask(question="Drop it?", **args)
+    assert first == {"decisionId": "dec-1", "status": "pending"}
+    assert again == {"decisionId": "dec-1", "status": "pending", "duplicate": True}
+    assert other["decisionId"] == "dec-2"
+    assert host._event_bus.publish.await_count == 2
 
 
 @pytest.mark.parametrize(
@@ -212,11 +263,14 @@ async def test_request_decision_tool_forwards_question_links_and_note(native_sdk
 )
 async def test_question_answers_are_delivered_once_as_operator_messages(kind, resolution, expected):
     from datetime import UTC, datetime
+    from types import SimpleNamespace
 
-    from backend.models.domain import Decision, DecisionKind, DecisionResolution
+    from backend.models.domain import Decision, DecisionKind, DecisionResolution, JobState
 
     service = RuntimeService.__new__(RuntimeService)
     service.send_operator_message = AsyncMock(side_effect=RuntimeError("session gone"))
+    service._get_job = AsyncMock(return_value=SimpleNamespace(state=JobState.running))
+    service._event_bus = MagicMock(publish=AsyncMock())
     decision = Decision(
         id="dec-1",
         job_id="job-1",
@@ -232,8 +286,75 @@ async def test_question_answers_are_delivered_once_as_operator_messages(kind, re
     await service.deliver_question_answer(decision)
     if expected is None:
         service.send_operator_message.assert_not_awaited()
+        service._event_bus.publish.assert_not_awaited()
         return
+    resolved = service._event_bus.publish.await_args.args[0]
+    assert resolved.kind == "permission.resolved"
+    assert resolved.payload["kind"] == "question"
+    assert resolved.payload["approval_id"] == "dec-1"
     service.send_operator_message.assert_awaited_once()
     message = service.send_operator_message.await_args.args[1]
     assert expected in message
     assert "Notes: one release only" in message
+
+
+@pytest.mark.parametrize(
+    ("send_result", "expected_error"),
+    [
+        (RuntimeError("session gone"), "could not be delivered to the session: session gone"),
+        (False, "the session did not accept it"),
+        (True, None),
+    ],
+)
+async def test_question_answer_delivery_failure_is_reported(send_result, expected_error):
+    from datetime import UTC, datetime
+    from types import SimpleNamespace
+
+    from backend.models.domain import Decision, DecisionKind, DecisionResolution, JobState
+
+    service = RuntimeService.__new__(RuntimeService)
+    if isinstance(send_result, Exception):
+        service.send_operator_message = AsyncMock(side_effect=send_result)
+    else:
+        service.send_operator_message = AsyncMock(return_value=send_result)
+    service._get_job = AsyncMock(return_value=SimpleNamespace(state=JobState.running))
+    service._event_bus = MagicMock(publish=AsyncMock())
+    decision = Decision(
+        id="dec-1",
+        job_id="job-1",
+        description="Q",
+        proposed_action=None,
+        requested_at=datetime.now(UTC),
+        resolution=DecisionResolution.approved,
+        kind=DecisionKind.question,
+    )
+    error = await service.deliver_question_answer(decision)
+    if expected_error is None:
+        assert error is None
+    else:
+        assert expected_error in error
+
+
+async def test_question_answer_never_resumes_a_canceled_job():
+    from datetime import UTC, datetime
+    from types import SimpleNamespace
+
+    from backend.models.domain import Decision, DecisionKind, DecisionResolution, JobState
+
+    service = RuntimeService.__new__(RuntimeService)
+    service.send_operator_message = AsyncMock()
+    service._get_job = AsyncMock(return_value=SimpleNamespace(state=JobState.canceled))
+    service._event_bus = MagicMock(publish=AsyncMock())
+    decision = Decision(
+        id="dec-1",
+        job_id="job-1",
+        description="Q",
+        proposed_action=None,
+        requested_at=datetime.now(UTC),
+        resolution=DecisionResolution.approved,
+        kind=DecisionKind.question,
+    )
+    error = await service.deliver_question_answer(decision)
+    service._event_bus.publish.assert_awaited_once()
+    service.send_operator_message.assert_not_awaited()
+    assert "no longer running" in error

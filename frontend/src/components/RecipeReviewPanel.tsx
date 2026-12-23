@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ApiError, fetchCurrentRecipeRun, fetchRecipeRunSteps, fetchReviewHistory, prepareReview, recordReview } from "../api/client";
+import { ApiError, downloadArtifactUrl, fetchCurrentRecipeRun, fetchRecipeRunSteps, fetchReviewHistory, prepareReview, recordReview } from "../api/client";
 import type { RecordReviewRequest } from "../api/types";
 import { useStore } from "../store";
 import { Button } from "./ui/button";
@@ -162,7 +162,7 @@ function JobReviewPanel({ jobId }: { jobId: string }) {
         {attempt.result?.evidence.kind === "command" && <><pre className="whitespace-pre-wrap break-words">{JSON.stringify(attempt.result.evidence.argv)}</pre><p>Exit: {attempt.result.evidence.exitStatus ?? "Unknown"}</p><p>{attempt.result.evidence.uncertain ? "Effects uncertain. Not a passing check." : "Retained command evidence."}</p></>}
         {attempt.result?.evidence.kind === "agent" && <p>Agent completion is not command-test success.</p>}
       </section>)}
-      {selected.evidence.artifacts.map((artifact) => <button type="button" key={artifact.retained.artifactId} className="block min-h-[44px] break-all text-left text-xs text-primary underline sm:min-h-0" onClick={() => setEvidencePreview({ id: artifact.retained.artifactId, name: `retained-result-${artifact.retained.artifactId}.json`, mimeType: "application/json" })}>Open the raw retained result {artifact.retained.artifactId} / {artifact.retained.checksum}</button>)}
+      {selected.evidence.artifacts.map((artifact) => <a key={artifact.retained.artifactId} href={downloadArtifactUrl(artifact.retained.artifactId)} target="_blank" rel="noopener noreferrer" className="block min-h-[44px] break-all text-left text-xs text-primary underline sm:min-h-0">Download the raw retained result {artifact.retained.artifactId} / {artifact.retained.checksum}</a>)}
       <button type="button" className="block min-h-[44px] text-left text-xs text-primary underline sm:min-h-0" onClick={() => setEvidencePreview({ id: selected.snapshotArtifactId, name: "review-snapshot.json", mimeType: "application/json" })}>Open exact retained events, inputs, outputs and result snapshot</button>
     </div>}
     {evidencePreview && <ArtifactPreviewDialog artifact={evidencePreview} open onOpenChange={(open) => { if (!open) setEvidencePreview(null); }} />}

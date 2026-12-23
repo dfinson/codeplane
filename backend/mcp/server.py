@@ -632,8 +632,10 @@ def _register_approval_tool(mcp: FastMCP, mcp_state: MCPState) -> None:
                 return {"error": str(exc)}
             if mcp_state.tracker_write_service is not None:
                 mcp_state.tracker_write_service.notify_approval_resolved(a)
-            await mcp_state.runtime_service.deliver_question_answer(a)
+            delivery_error = await mcp_state.runtime_service.deliver_question_answer(a)
             response = DecisionResponse.from_domain(a).model_dump(mode="json")
+            if delivery_error:
+                response["delivery_error"] = delivery_error
             # The decision is already persisted; spawn failures must not mask it.
             spawn_action = parse_spawn_action(a.proposed_action)
             if a.resolution == DecisionResolution.approved and spawn_action is not None:

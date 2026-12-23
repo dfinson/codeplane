@@ -258,6 +258,24 @@ class TestRuntimeContract:
         assert (response.status_code, response.body) == (201, b"preview")
 
     @pytest.mark.anyio()
+    async def test_upstream_cannot_relax_framing_policy(self) -> None:
+        from starlette.requests import Request
+
+        from backend.api.preview import preview_proxy
+
+        request = Request(
+            {"type": "http", "method": "GET", "path": "/api/preview/3000/", "query_string": b"", "headers": []},
+            receive=AsyncMock(return_value={"type": "http.request", "body": b""}),
+        )
+        async with httpx.AsyncClient(
+            transport=httpx.MockTransport(
+                lambda _: httpx.Response(200, content=b"<p>x</p>", headers={"X-CodePlane-Frame": "sameorigin"})
+            )
+        ) as client:
+            response = await preview_proxy(3000, "", request, PreviewHttpClient(client))
+        assert "x-codeplane-frame" not in response.headers
+
+    @pytest.mark.anyio()
     async def test_shared_jar_never_replays_cookies_between_preview_ports(self) -> None:
         from starlette.requests import Request
 

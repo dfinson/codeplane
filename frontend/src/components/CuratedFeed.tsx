@@ -290,6 +290,7 @@ export function InlineApprovalCard({ approval, onOpenSession, showTitle = true }
     try {
       const result = await resolveApproval(approval.id, resolution, message);
       if (result?.spawnError) toast.warning(result.spawnError);
+      if (result?.deliveryError) toast.warning(result.deliveryError);
     } catch (err) {
       toast.error("Failed to record the decision");
       console.error("Failed to resolve approval:", err);
@@ -309,11 +310,13 @@ export function InlineApprovalCard({ approval, onOpenSession, showTitle = true }
   };
 
   const submitReply = () => {
+    if (resolving) return;
     const body = text.trim();
     if (mode === "ask") {
       if (!body) return;
       void resolve("rejected", `Before I decide on "${approvalTitle(approval.description, approval.proposedAction, worktreeRoot)}": ${body}\nAnswer, then propose the action again if it is still needed.`);
     } else {
+      if (isQuestion && !body) return;
       void resolve("rejected", body || undefined);
     }
   };
@@ -402,7 +405,7 @@ export function InlineApprovalCard({ approval, onOpenSession, showTitle = true }
             </div>
           ) : (
             <div className="flex flex-wrap items-center gap-2">
-              <Tooltip content={isQuestion ? "Tell the agent to go with what it recommended." : needsPlan ? "Approve once the plan is shown above." : "Let the agent run this action now."}>
+              {(!isQuestion || approval.recommendation) && <Tooltip content={isQuestion ? "Tell the agent to go with what it recommended." : needsPlan ? "Approve once the plan is shown above." : "Let the agent run this action now."}>
                 <Button
                   size="sm"
                   variant="outline"
@@ -410,9 +413,9 @@ export function InlineApprovalCard({ approval, onOpenSession, showTitle = true }
                   disabled={!!resolving || needsPlan}
                   className={cn(buttonSize, "border-emerald-700/40 text-emerald-400 hover:bg-emerald-950/30")}
                 >
-                  {resolving === "approved" ? <Spinner className="w-3 h-3" /> : isQuestion ? (approval.recommendation ? "Go with recommendation" : "Agree") : isPlanApproval ? "Approve plan" : "Approve"}
+                  {resolving === "approved" ? <Spinner className="w-3 h-3" /> : isQuestion ? "Go with recommendation" : isPlanApproval ? "Approve plan" : "Approve"}
                 </Button>
-              </Tooltip>
+              </Tooltip>}
               <Tooltip content={isQuestion ? "Tell the agent what to do instead." : isPlanApproval ? "Send the plan back with what to change." : "Decline the action, optionally telling the agent what to do instead."}>
                 <Button
                   size="sm"
@@ -421,7 +424,7 @@ export function InlineApprovalCard({ approval, onOpenSession, showTitle = true }
                   disabled={!!resolving}
                   className={cn(buttonSize, isQuestion ? "" : "border-red-700/40 text-red-400 hover:bg-red-950/30")}
                 >
-                  {isQuestion ? "Answer differently" : isPlanApproval ? "Revise plan" : "Reject"}
+                  {isQuestion ? (approval.recommendation ? "Answer differently" : "Answer") : isPlanApproval ? "Revise plan" : "Reject"}
                 </Button>
               </Tooltip>
               {!isQuestion && (

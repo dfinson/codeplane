@@ -19,9 +19,10 @@ FRAME_SANDBOXED_HTML = "sandboxed-html"
 # sandbox: the document gets an opaque origin even when opened directly, so it never sees
 # the operator's cookies or same-origin API, and it may not open any network connection.
 # Inline and eval'd scripts are allowed because self-contained renders bundle everything.
+# Popups stay disabled so an artifact cannot open unsandboxed windows of its own.
 SANDBOXED_HTML_CSP = "; ".join(
     [
-        "sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox",
+        "sandbox allow-scripts",
         "default-src 'none'",
         "script-src 'unsafe-inline' 'unsafe-eval' data: blob:",
         "style-src 'unsafe-inline' data: blob:",
@@ -57,11 +58,12 @@ INLINE_MEDIA_TYPES = frozenset(
 
 def media_file_response(path: Path, media_type: str, filename: str, *, inline: bool) -> FileResponse:
     if inline:
+        base_type = media_type.split(";")[0].strip().lower()
         frame = (
             FRAME_SAME_ORIGIN
-            if media_type in INLINE_MEDIA_TYPES
+            if base_type in INLINE_MEDIA_TYPES
             else FRAME_SANDBOXED_HTML
-            if media_type.split(";")[0].strip().lower() in HTML_TYPES
+            if base_type in HTML_TYPES
             else None
         )
         if frame is not None:

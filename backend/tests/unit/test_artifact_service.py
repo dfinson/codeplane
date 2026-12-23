@@ -701,6 +701,77 @@ class TestCollectFromSessionStorageUpsert:
         finally:
             mod.get_artifacts_base = orig
 
+    @pytest.mark.asyncio
+    async def test_session_file_does_not_overwrite_workspace_file_with_same_name(
+        self, artifact_service: ArtifactService, mock_repo: AsyncMock, tmp_path: Path
+    ) -> None:
+        import backend.services.artifacts.artifact_service as mod
+
+        orig = mod.get_artifacts_base
+        mod.get_artifacts_base = lambda: tmp_path / "store"
+        try:
+            workspace_disk = tmp_path / "store" / "report-ws.pdf"
+            workspace_disk.parent.mkdir(parents=True, exist_ok=True)
+            workspace_disk.write_bytes(b"%PDF workspace")
+            workspace_report = _make_artifact(
+                artifact_id="art-ws",
+                job_id="job-1",
+                name="report.pdf",
+                art_type=ArtifactType.custom,
+                disk_path=str(workspace_disk),
+            )
+            workspace_report.source = "workspace"
+            mock_repo.list_for_job.return_value = [workspace_report]
+
+            session_dir = tmp_path / ".copilot" / "session-state" / "sess-1"
+            session_dir.mkdir(parents=True)
+            (session_dir / "report.pdf").write_bytes(b"%PDF session")
+
+            result = await artifact_service.collect_from_session_storage(
+                "job-1", "sess-1", config_dir=tmp_path / ".copilot"
+            )
+
+            assert len(result) == 1
+            assert result[0].id != "art-ws"
+            assert result[0].source == "session"
+            mock_repo.update_size_bytes.assert_not_called()
+            assert workspace_disk.read_bytes() == b"%PDF workspace"
+        finally:
+            mod.get_artifacts_base = orig
+
+    @pytest.mark.asyncio
+    async def test_refresh_upgrades_generic_mime_type(
+        self, artifact_service: ArtifactService, mock_repo: AsyncMock, tmp_path: Path
+    ) -> None:
+        import backend.services.artifacts.artifact_service as mod
+
+        orig = mod.get_artifacts_base
+        mod.get_artifacts_base = lambda: tmp_path / "store"
+        try:
+            existing_disk = tmp_path / "store" / "shot.png"
+            existing_disk.parent.mkdir(parents=True, exist_ok=True)
+            existing_disk.write_bytes(b"old")
+            existing = _make_artifact(
+                artifact_id="art-png",
+                job_id="job-1",
+                name="shot.png",
+                art_type=ArtifactType.custom,
+                disk_path=str(existing_disk),
+            )
+            existing.mime_type = "application/octet-stream"
+            mock_repo.list_for_job.return_value = [existing]
+
+            artifacts_dir = tmp_path / "wt" / ".codeplane" / "artifacts"
+            artifacts_dir.mkdir(parents=True)
+            (artifacts_dir / "shot.png").write_bytes(b"new")
+
+            result = await artifact_service.collect_from_workspace("job-1", str(tmp_path / "wt"))
+
+            assert result[0].mime_type == "image/png"
+            mock_repo.update_mime_type.assert_awaited_once_with("art-png", "image/png")
+        finally:
+            mod.get_artifacts_base = orig
+
 
 _HOME_PRODUCERS = (
     "diff",

@@ -21,6 +21,7 @@ from backend.models.db import (
 )
 from backend.models.domain import Decision, DecisionCategory, DecisionKind, DecisionResolution
 from backend.models.events import EventKind
+from backend.models.schemas.inbox import DecisionLink
 from backend.models.session_event import EventMetadata
 from backend.persistence.repository import BaseRepository
 
@@ -30,6 +31,16 @@ if TYPE_CHECKING:
     from backend.models.api_schemas import JobPendingDecisionPage
 
 log = structlog.get_logger()
+
+
+def _stored_links(raw: str | None) -> list[dict[str, str]]:
+    """Read persisted decision links, dropping malformed JSON and disallowed URLs."""
+    try:
+        value = json.loads(raw or "[]")
+    except ValueError:
+        log.warning("decision_links_unreadable")
+        return []
+    return [link.model_dump() for link in DecisionLink.parse_list(value)]
 
 
 class DecisionRepository(BaseRepository):
@@ -55,7 +66,7 @@ class DecisionRepository(BaseRepository):
             recommendation=row.recommendation,
             alternatives=list(json.loads(row.alternatives or "[]")),
             binding=json.loads(row.binding) if row.binding else None,
-            links=list(json.loads(row.links or "[]")),
+            links=_stored_links(row.links),
             spec_note=row.spec_note,
             requested_by=row.requested_by,
             resolved_by=row.resolved_by,

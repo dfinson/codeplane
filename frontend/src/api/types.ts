@@ -142,6 +142,7 @@ export interface ApprovalRequest {
   notes: string | null;
   spawnedJobId?: string | null;
   spawnError?: string | null;
+  deliveryError?: string | null;
   /** "question" for an agent's non-blocking judgment call; other kinds gate an action. */
   kind?: string | null;
   question?: string | null;

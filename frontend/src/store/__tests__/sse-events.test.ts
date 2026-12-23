@@ -933,6 +933,34 @@ describe("job_state_changed evicts stale approvals", () => {
     expect(state.approvals["a-1"]).toBeDefined();
   });
 
+  it("keeps open agent questions when the job changes state", () => {
+    useStore.setState({
+      jobs: { "job-1": makeJob({ state: "running" }) },
+      approvals: {
+        "q-1": {
+          id: "q-1",
+          jobId: "job-1",
+          kind: "question",
+          description: "Keep the old API?",
+          proposedAction: null,
+          requestedAt: "2025-01-01T00:00:00Z",
+          resolvedAt: null,
+          resolution: null,
+          requiresExplicitApproval: false,
+          notes: null,
+        },
+      },
+    });
+
+    useStore.getState().dispatchSSEEvent("job.state_changed", {
+      jobId: "job-1",
+      newState: "review",
+      timestamp: "2025-01-01T00:01:00Z",
+    });
+
+    expect(useStore.getState().approvals["q-1"]).toBeDefined();
+  });
+
   it("does not evict approvals for other jobs", () => {
     useStore.setState({
       jobs: {

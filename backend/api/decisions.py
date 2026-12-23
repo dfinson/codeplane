@@ -83,7 +83,7 @@ async def resolve_decision(
 
     tracker_write_service.notify_approval_resolved(decision)
     response = _to_response(decision)
-    background_tasks.add_task(runtime_service.deliver_question_answer, decision)
+    response.delivery_error = await runtime_service.deliver_question_answer(decision)
     # The decision is already persisted; spawn failures must not mask it.
     spawn_action = parse_spawn_action(decision.proposed_action)
     if decision.resolution == "approved" and spawn_action is not None:

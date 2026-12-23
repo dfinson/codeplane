@@ -4644,6 +4644,8 @@ export interface components {
             appliedAt?: string | null;
             /** Spawnerror */
             spawnError?: string | null;
+            /** Deliveryerror */
+            deliveryError?: string | null;
             /** Spawnedjobid */
             spawnedJobId?: string | null;
         };

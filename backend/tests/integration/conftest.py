@@ -138,6 +138,7 @@ def mock_runtime_service() -> AsyncMock:
     svc.cancel.return_value = None
     svc.pause_job.return_value = True
     svc.send_message.return_value = True
+    svc.deliver_question_answer.return_value = None
     return svc
 
 

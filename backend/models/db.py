@@ -616,6 +616,8 @@ class ArtifactRow(Base):
         nullable=True,
         index=True,
     )
+    # Which collector produced the row ("workspace" or "session"), so each upserts only its own files.
+    source: Mapped[str | None] = mapped_column(String, nullable=True)
     created_at: Mapped[datetime] = mapped_column(TZDateTime, nullable=False)
 
 

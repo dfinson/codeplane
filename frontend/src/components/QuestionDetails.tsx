@@ -25,14 +25,14 @@ export function QuestionDetails({ alternatives, links, specNote }: {
         <div>
           <p className="text-muted-foreground">Alternatives considered</p>
           <ul className="mt-0.5 list-disc space-y-0.5 pl-5 text-foreground/80">
-            {options.map((option) => <li key={option}>{option}</li>)}
+            {options.map((option, index) => <li key={index}>{option}</li>)}
           </ul>
         </div>
       )}
       {refs.length > 0 && (
         <ul className="flex flex-wrap gap-1.5" aria-label="Links from the agent">
-          {refs.map((link) => (
-            <li key={link.url}>
+          {refs.map((link, index) => (
+            <li key={index}>
               <a
                 href={linkHref(link.url)}
                 target="_blank"

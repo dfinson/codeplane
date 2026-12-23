@@ -167,6 +167,10 @@ export function deriveJobStateFrame(
   if (typeof payload.attemptId === "string") return null;
   const base = { jobId: payload.jobId, timestamp: payload.timestamp };
 
+  // An agent question waits for a person without pausing the job.
+  if ((kind === "permission.requested" || kind === "permission.resolved") && payload.kind === "question") {
+    return null;
+  }
   if (kind === "permission.requested") {
     return { ...base, newState: "waiting_for_approval" };
   }

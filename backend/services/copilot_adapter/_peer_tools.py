@@ -4,9 +4,10 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from backend.models.api_schemas import PeerMessageRequest  # noqa: TC001 - SDK resolves annotations at runtime.
+from backend.models.schemas.inbox import normalize_decision_link_url
 from backend.services.adapters.capability_guard import (
     DECISION_REQUEST_TOOL,
     PEER_DIRECTORY_TOOL,
@@ -24,9 +25,16 @@ class DecisionLinkParam(BaseModel):
     url: str = Field(
         min_length=1,
         max_length=2048,
-        pattern=r"^(https?://|/api/artifacts/)",
         description="An http(s) URL or a CodePlane artifact path such as /api/artifacts/<id>.",
     )
+
+    @field_validator("url")
+    @classmethod
+    def _allowed_url(cls, value: str) -> str:
+        normalized = normalize_decision_link_url(value)
+        if normalized is None:
+            raise ValueError("url must be an http(s) URL with a host or exactly /api/artifacts/<id>")
+        return normalized
 
 
 class DecisionRequest(BaseModel):

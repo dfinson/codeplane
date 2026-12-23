@@ -550,6 +550,8 @@ class DecisionResponse(CamelModel):
     applied_at: datetime | None = None
     # Set by resolve when an approved gated spawn fails after the decision is persisted.
     spawn_error: str | None = None
+    # Set when an answered question could not be delivered to the asking session.
+    delivery_error: str | None = None
     spawned_job_id: str | None = None
 
     @classmethod

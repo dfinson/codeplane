@@ -324,6 +324,21 @@ class DecisionService:
                 retired += 1
         return retired
 
+    async def retire_questions(self, job_id: str, reason: str) -> list[Decision]:
+        """Close a job's open agent questions once nobody can act on the answer."""
+        retired: list[Decision] = []
+        async with self.execution_control.hold(job_id):
+            for approval in await self.list_pending(job_id):
+                if approval.kind != DecisionKind.question:
+                    continue
+                try:
+                    retired.append(
+                        await self._resolve(approval.id, DecisionResolution.rejected, reason, resolved_by="runtime")
+                    )
+                except DecisionAlreadyResolvedError:
+                    continue
+        return retired
+
     def is_trusted(self, job_id: str) -> bool:
         """Return True if the operator has approved all for this job."""
         return job_id in self._trusted_jobs

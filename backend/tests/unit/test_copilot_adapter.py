@@ -136,6 +136,14 @@ def _build_fake_copilot_module() -> ModuleType:
     mod.SubprocessConfig = _FakeSubprocessConfig
     mod.PermissionRequest = _FakePermissionRequest
     mod.PermissionRequestResult = _FakePermissionRequestResult
+
+    def _define_tool(name: str, **_kwargs: object):  # noqa: ANN202 - mirrors the SDK decorator factory
+        def _wrap(handler):  # noqa: ANN001, ANN202
+            return SimpleNamespace(name=name, handler=handler)
+
+        return _wrap
+
+    mod.define_tool = _define_tool
     return mod
 
 

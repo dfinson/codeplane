@@ -55,6 +55,7 @@ from backend.models.events import (
     new_event,
 )
 from backend.models.schemas.base import ExecutionPhase
+from backend.models.schemas.inbox import DecisionLink
 from backend.models.session_event import EventMetadata
 from backend.persistence.execution_profile_repo import ExecutionProfileRepository
 from backend.persistence.job_repo import JobRepository
@@ -2016,6 +2017,12 @@ class RuntimeService:
                 raise StateConflictError("The asking execution is no longer active")
             if self._decision_service is None:
                 raise ServiceInitError("decision_service required for agent questions")
+            links = [link.model_dump() for link in DecisionLink.parse_list(links)]
+            # A retried or repeated question reuses the open one instead of stacking inbox items.
+            binding = {"question": question.strip()}
+            existing = await self._decision_service.find_open(job_id, DecisionKind.question, binding)
+            if existing is not None:
+                return {"decisionId": existing.id, "status": "pending", "duplicate": True}
             decision = await self._decision_service.create_request(
                 job_id=job_id,
                 description=question,
@@ -2028,6 +2035,7 @@ class RuntimeService:
                 why=why,
                 recommendation=recommendation,
                 alternatives=alternatives,
+                binding=binding,
                 links=links,
                 spec_note=spec_note,
             )
@@ -2058,7 +2066,8 @@ class RuntimeService:
             config,
             peer_directory_handler=peer_directory,
             peer_message_handler=peer_message,
-            decision_request_handler=request_decision,
+            # Recipe attempts answer to their workflow gates, not to operator questions.
+            decision_request_handler=request_decision if config.attempt_id is None else None,
         )
 
     async def _execute_session_attempt(
@@ -3087,14 +3096,21 @@ class RuntimeService:
             )
         return CurrentExecutionDispatchResult(job_id, token, "accepted", message_event_id=message.id)
 
-    async def deliver_question_answer(self, decision: Decision) -> None:
+    async def deliver_question_answer(self, decision: Decision) -> str | None:
         """Send the operator's answer to an agent question back into the asking session.
 
         Questions never block the agent, so the answer arrives as an ordinary operator
-        message. Failures are logged and swallowed: the resolution is already persisted.
+        message. The resolution is already persisted, so a delivery failure is returned
+        as a message for the caller to show rather than raised. A canceled job is never
+        resumed just to hear an answer.
         """
         if decision.kind != DecisionKind.question or decision.resolution is None:
-            return
+            return None
+        await self._publish_question_resolved(decision)
+        job = await self._get_job(decision.job_id)
+        if job is None or job.state == JobState.canceled:
+            log.info("question_answer_not_delivered", decision_id=decision.id, job_id=decision.job_id)
+            return "Answer recorded, but the session is no longer running, so the agent will not see it."
         question = decision.question or decision.description
         if decision.resolution == DecisionResolution.approved:
             verdict = (
@@ -3108,11 +3124,37 @@ class RuntimeService:
         if decision.notes:
             parts.append(f"Notes: {decision.notes}")
         try:
-            await self.send_operator_message(decision.job_id, "\n".join(parts))
-        except Exception:
+            delivered = await self.send_operator_message(decision.job_id, "\n".join(parts))
+        except Exception as exc:
             log.warning(
                 "question_answer_delivery_failed", decision_id=decision.id, job_id=decision.job_id, exc_info=True
             )
+            return f"Answer recorded, but it could not be delivered to the session: {exc}"
+        if not delivered:
+            log.warning("question_answer_not_admitted", decision_id=decision.id, job_id=decision.job_id)
+            return "Answer recorded, but the session did not accept it. Send it again from the session."
+        return None
+
+    async def _publish_question_resolved(self, decision: Decision) -> None:
+        resolved_at = decision.resolved_at or datetime.now(UTC)
+        try:
+            await self._event_bus.publish(
+                new_event(
+                    session_id=decision.job_id,
+                    timestamp=resolved_at,
+                    kind=EventKind.approval_resolved,
+                    payload={
+                        "approval_id": decision.id,
+                        "kind": DecisionKind.question.value,
+                        "resolution": decision.resolution,
+                        "timestamp": resolved_at.isoformat(),
+                        "resolved_by": decision.resolved_by,
+                        "notes": decision.notes,
+                    },
+                )
+            )
+        except (DBAPIError, OSError, RuntimeError):
+            log.warning("question_resolved_publish_failed", decision_id=decision.id, exc_info=True)
 
     async def send_operator_message(self, job_id: str, content: str) -> bool:
         job = await self._get_job(job_id)
@@ -3205,6 +3247,15 @@ class RuntimeService:
             async with self._session_factory() as session:
                 canceled = await self._make_job_service(session).cancel_job(job_id)
                 await session.commit()
+        # Nobody can act on an answer once the job is canceled.
+        if self._decision_service is not None:
+            try:
+                retired = await self._decision_service.retire_questions(job_id, "Job canceled")
+            except DBAPIError:
+                log.warning("cancel_question_retire_failed", job_id=job_id, exc_info=True)
+                retired = []
+            for question in retired:
+                await self._publish_question_resolved(question)
         attempted: set[str] = set()
         try:
             if job.source == JobSource.managed:
