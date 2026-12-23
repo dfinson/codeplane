@@ -808,8 +808,9 @@ class RuntimeService:
             from backend.persistence.recipe_run_repo import RecipeRunRepository
 
             repo = JobRepository(session)
-            # A start whose caller saw a live job must not revive one canceled since.
-            claimed = await repo.claim_for_start(job.id, allow_terminal=job.state in TERMINAL_STATES)
+            # Every caller resets the job to an active state first, so a terminal row means a cancel
+            # (or other finish) committed after that reset; the scheduler must not revive it.
+            claimed = await repo.claim_for_start(job.id, allow_terminal=False)
             recipe_run = await RecipeRunRepository(session).get_for_job(job.id)
             await session.commit()
         if not claimed:
@@ -3406,9 +3407,23 @@ class RuntimeService:
                 return await self.send_operator_message(
                     job_id, message, resume_tools=resume_tools, resume_canceled=resume_canceled
                 )
-            if not resume_tools and (self._active_gates.get(job_id) or job_id in self._waiting_for_approval):
+            if not resume_tools:
                 # A resumed session starts with tools unpaused, which would silently drop the hold.
-                raise StateConflictError("Job is held and has no live session; resolve the hold before messaging it")
+                # In-memory gates are lost with the session, so also check the persisted hold.
+                from backend.persistence.decision_repo import DecisionRepository
+
+                async with self._execution_control.hold(job_id), self._session_factory() as session:
+                    persisted = await JobRepository(session).get(job_id)
+                    held = (
+                        bool(self._active_gates.get(job_id))
+                        or job_id in self._waiting_for_approval
+                        or (persisted is not None and persisted.state == JobState.waiting_for_approval)
+                        or await DecisionRepository(session).has_blocking_approvals(job_id)
+                    )
+                if held:
+                    raise StateConflictError(
+                        "Job is held and has no live session; resolve the hold before messaging it"
+                    )
             return await self._resume_orphaned(job_id, message, resume_canceled=resume_canceled)
         if resume_tools:
             # Lift any tool block from a previous pause before sending.

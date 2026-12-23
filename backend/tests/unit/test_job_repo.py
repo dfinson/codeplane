@@ -83,6 +83,31 @@ class TestJobRepository:
         assert after is not None and after.state == JobState.canceled
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(("stored", "reset"), [(JobState.canceled, False), (JobState.running, True)])
+    async def test_recovery_reset_refuses_a_cancel_committed_after_the_state_check(
+        self, session: AsyncSession, stored: JobState, reset: bool
+    ) -> None:
+        await ProjectRepository(session).create("proj-1", "Payments", ["/repos/test"])
+        repo = JobRepository(session)
+        await repo.create(make_job(id="job-1", state=JobState.running))
+        await session.commit()
+        await session.execute(update(JobRow).where(JobRow.id == "job-1").values(state=stored))
+        await session.commit()
+
+        active = (JobState.running, JobState.waiting_for_approval)
+        if reset:
+            await repo.reset_for_recovery("job-1", 2, expected_states=active)
+            await session.commit()
+        else:
+            with pytest.raises(StateConflictError):
+                await repo.reset_for_recovery("job-1", 2, expected_states=active)
+            await session.rollback()
+        after = await repo.get("job-1")
+        assert after is not None
+        assert after.state == stored
+        assert after.session_count == (2 if reset else 1)
+
+    @pytest.mark.asyncio
     @pytest.mark.parametrize(("allow_terminal", "claimed"), [(False, False), (True, True)])
     async def test_start_claim_revives_a_canceled_job_only_when_asked(
         self, session: AsyncSession, allow_terminal: bool, claimed: bool

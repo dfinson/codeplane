@@ -393,13 +393,16 @@ async def test_question_answer_never_resumes_a_canceled_job():
     assert "no longer running" in error
 
 
-@pytest.mark.parametrize("gated_by", ["sidecar", "approval"])
+@pytest.mark.parametrize("gated_by", ["sidecar", "approval", "persisted_state", "persisted_decision"])
 async def test_held_job_without_live_session_is_not_resumed_for_an_answer(monkeypatch, gated_by):
+    """A hold survives the session's death: in-memory gates or the persisted state/decisions refuse."""
     from contextlib import asynccontextmanager
     from types import SimpleNamespace
 
-    from backend.models.domain import JobSource
-    from backend.persistence import recipe_run_repo
+    from backend.models.domain import JobSource, JobState
+    from backend.persistence import decision_repo, recipe_run_repo
+    from backend.services.runtime import service as service_module
+    from backend.services.runtime.execution_control import ExecutionControl
 
     @asynccontextmanager
     async def session_factory():
@@ -408,8 +411,20 @@ async def test_held_job_without_live_session_is_not_resumed_for_an_answer(monkey
     monkeypatch.setattr(
         recipe_run_repo, "RecipeRunRepository", lambda _s: MagicMock(get_for_job=AsyncMock(return_value=None))
     )
+    stored = JobState.waiting_for_approval if gated_by == "persisted_state" else JobState.running
+    monkeypatch.setattr(
+        service_module,
+        "JobRepository",
+        lambda _s: MagicMock(get=AsyncMock(return_value=SimpleNamespace(state=stored))),
+    )
+    monkeypatch.setattr(
+        decision_repo,
+        "DecisionRepository",
+        lambda _s: MagicMock(has_blocking_approvals=AsyncMock(return_value=gated_by == "persisted_decision")),
+    )
     service = RuntimeService.__new__(RuntimeService)
     service._session_factory = session_factory
+    service._execution_control = ExecutionControl()
     service._agent_sessions = {}
     service._native_executions = MagicMock(for_job=MagicMock(return_value=None), owns_job=AsyncMock(return_value=False))
     service._get_job = AsyncMock(return_value=SimpleNamespace(source=JobSource.managed))

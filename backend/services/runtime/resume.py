@@ -240,7 +240,12 @@ async def recover_active_job(
             )
             resume_sdk_session_id = None
 
-        await job_repo.reset_for_recovery(job_id, new_session_count, new_state=JobState.running)
+        await job_repo.reset_for_recovery(
+            job_id,
+            new_session_count,
+            new_state=JobState.running,
+            expected_states=(JobState.running, JobState.waiting_for_approval),
+        )
         await session.commit()
 
     async with host._session_factory() as session:

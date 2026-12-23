@@ -642,10 +642,25 @@ class JobRepository(BaseRepository):
         new_session_count: int,
         *,
         new_state: JobState = JobState.running,
+        expected_states: Collection[JobState] | None = None,
     ) -> None:
-        """Prepare an active job for process-restart recovery without failing it."""
+        """Prepare an active job for process-restart recovery without failing it.
+
+        With ``expected_states`` the reset is a compare-and-set on the stored state, so a
+        cancel committed after the caller's read is refused instead of overwritten.
+        """
         from datetime import UTC, datetime
 
+        if expected_states is not None:
+            claimed = await self._session.execute(
+                update(JobRow)
+                .where(JobRow.id == job_id, JobRow.state.in_(list(expected_states)))
+                .values(state=new_state)
+                .returning(JobRow.id)
+                .execution_options(synchronize_session=False)
+            )
+            if claimed.scalar_one_or_none() is None:
+                raise StateConflictError(f"Job {job_id} left its active state before recovery reset it")
         await self._update_row(
             job_id,
             state=new_state,

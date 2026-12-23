@@ -2653,6 +2653,24 @@ class TestQueueAdvance:
         assert attempts == ["next"]
         assert "next" in runtime._tasks
 
+    async def test_start_refuses_a_job_canceled_after_its_resume_reset(
+        self,
+        runtime: RuntimeService,
+        session_factory: async_sessionmaker[AsyncSession],
+        config: CPLConfig,
+    ) -> None:
+        """A cancel landing after the reset is seen by the start path, which must not revive it."""
+        from backend.persistence.job_repo import JobRepository
+
+        await _create_db_job(session_factory, _make_job(job_id="job-1", repo=config.repos[0], state=JobState.canceled))
+
+        await runtime._start_job(_make_job(job_id="job-1", repo=config.repos[0], state=JobState.canceled))
+
+        assert "job-1" not in runtime._tasks
+        async with session_factory() as session:
+            after = await JobRepository(session).get("job-1")
+        assert after is not None and after.state == JobState.canceled
+
     async def test_failed_start_keeps_a_queued_jobs_resume_context(
         self,
         runtime: RuntimeService,
