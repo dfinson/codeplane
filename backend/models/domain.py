@@ -257,6 +257,18 @@ class TaskLinkNotFoundError(CodePlaneError):
     """Raised when a TaskLink ID does not exist (Story 5.3)."""
 
 
+class CatalogNotFoundError(CodePlaneError):
+    """Raised when a catalog source or item does not exist."""
+
+
+class CatalogValidationError(CodePlaneError):
+    """Raised when a catalog request is malformed or names unusable content."""
+
+
+class CatalogVendorError(CodePlaneError):
+    """Raised when a vendor plugin CLI or git fetch fails."""
+
+
 class TaskLinkState(StrEnum):
     """Lifecycle state for a persisted TaskLink."""
 
