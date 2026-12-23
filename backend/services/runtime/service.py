@@ -3669,6 +3669,14 @@ class RuntimeService:
         job = await self._get_job(job_id)
         return job is not None and job.operator_paused_at is not None
 
+    async def _register_replacement_session(self, job_id: str) -> AgentSession:
+        """Register a new session for a running job, seeded with any pause or gate that holds its tools."""
+        agent_session = AgentSession()
+        async with self._execution_control.hold(job_id):
+            agent_session.tools_paused = await self._holds_tools(job_id)
+            self._agent_sessions[job_id] = agent_session
+        return agent_session
+
     async def _is_held(self, job_id: str) -> bool:
         """Whether a pause, gate or pending approval holds the job. Call under the job's execution hold.
 
@@ -3718,7 +3726,11 @@ class RuntimeService:
         # Pre-register the echo suppression before sending so the SDK echo
         # (if any) is discarded and never appears in the transcript.
         self._echo_suppress.setdefault(job_id, set()).add(_pause_msg)
-        await agent_session.send_message(_pause_msg)
+        try:
+            await agent_session.send_message(_pause_msg)
+        except Exception:
+            # The pause is already persisted and enforced on tools; a closed session must not fail the request.
+            log.warning("pause_message_failed", job_id=job_id, exc_info=True)
         log.info("job_pause_requested", job_id=job_id)
         return True
 
@@ -4436,8 +4448,7 @@ class RuntimeService:
                 replan_prompt = build_replan_prompt(job, plan_text, feedback)
 
                 replan_config = dataclass_replace(config, prompt=replan_prompt)
-                new_agent_session = AgentSession()
-                self._agent_sessions[job_id] = new_agent_session
+                new_agent_session = await self._register_replacement_session(job_id)
                 result = await self._execute_session_attempt(
                     job_id,
                     new_agent_session,
@@ -4574,8 +4585,7 @@ class RuntimeService:
             memory_context=curated_context or None,
         )
 
-        new_agent_session = AgentSession()
-        self._agent_sessions[job_id] = new_agent_session
+        new_agent_session = await self._register_replacement_session(job_id)
         result = await self._execute_session_attempt(
             job_id,
             new_agent_session,
