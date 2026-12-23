@@ -16,7 +16,7 @@ from backend.models.domain import (
     PullRequestState,
     present_failure_reason,
 )
-from backend.models.schemas.inbox import InboxItem
+from backend.models.schemas.inbox import DecisionLink, InboxItem
 from backend.persistence.repository import BaseRepository
 from backend.services.action_policy.classifier import present_proposed_action
 
@@ -39,6 +39,13 @@ def _alternatives(raw: str | None) -> list[str]:
     except ValueError:
         return []
     return [str(entry) for entry in value] if isinstance(value, list) else []
+
+
+def _links(raw: str | None) -> list[DecisionLink]:
+    try:
+        return DecisionLink.parse_list(json.loads(raw or "[]"))
+    except ValueError:
+        return []
 
 
 class InboxRepository(BaseRepository):
@@ -117,6 +124,8 @@ class InboxRepository(BaseRepository):
                 why=decision.why,
                 recommendation=decision.recommendation,
                 alternatives=_alternatives(decision.alternatives),
+                links=_links(decision.links),
+                spec_note=decision.spec_note,
                 from_coordinator=job.role == "coordinator",
                 created_at=decision.requested_at,
             )

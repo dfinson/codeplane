@@ -1033,7 +1033,7 @@ export interface paths {
         };
         /**
          * Download Artifact
-         * @description Download an artifact file.
+         * @description Download an artifact file, or embed it when ``inline`` is set and the type is safe media.
          */
         get: operations["download_artifact_api_artifacts__artifact_id__get"];
         put?: never;
@@ -4560,6 +4560,16 @@ export interface components {
          * @enum {string}
          */
         DecisionKind: "tool_approval" | "workflow_gate" | "plan_review" | "question";
+        /**
+         * DecisionLink
+         * @description Evidence a decision requester attaches. Only web and CodePlane artifact URLs survive.
+         */
+        DecisionLink: {
+            /** Label */
+            label: string;
+            /** Url */
+            url: string;
+        };
         /** DecisionListResponse */
         DecisionListResponse: {
             /** Items */
@@ -4617,6 +4627,10 @@ export interface components {
             binding?: {
                 [key: string]: unknown;
             } | null;
+            /** Links */
+            links?: components["schemas"]["DecisionLink"][];
+            /** Specnote */
+            specNote?: string | null;
             /**
              * Requestedby
              * @default runtime
@@ -5388,6 +5402,13 @@ export interface components {
              * @default []
              */
             alternatives: string[];
+            /**
+             * Links
+             * @default []
+             */
+            links: components["schemas"]["DecisionLink"][];
+            /** Specnote */
+            specNote?: string | null;
             /** Prurl */
             prUrl?: string | null;
             /**
@@ -12547,7 +12568,9 @@ export interface operations {
     };
     download_artifact_api_artifacts__artifact_id__get: {
         parameters: {
-            query?: never;
+            query?: {
+                inline?: boolean;
+            };
             header?: never;
             path: {
                 artifact_id: string;
@@ -12648,6 +12671,7 @@ export interface operations {
             query: {
                 /** @description Relative path within the worktree */
                 path: string;
+                inline?: boolean;
             };
             header?: never;
             path: {

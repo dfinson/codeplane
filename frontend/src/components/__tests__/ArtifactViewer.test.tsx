@@ -1,16 +1,19 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fetchArtifacts } from "../../api/client";
+import { fetchArtifacts, fetchArtifactText } from "../../api/client";
 import { useStore } from "../../store";
-import ArtifactViewer from "../ArtifactViewer";
+import ArtifactViewer, { ArtifactPreview } from "../ArtifactViewer";
 
 vi.mock("../../api/client", () => ({
   fetchArtifacts: vi.fn(),
+  fetchArtifactText: vi.fn(),
   downloadArtifactUrl: vi.fn(),
+  inlineArtifactUrl: vi.fn((id: string) => `/api/artifacts/${id}?inline=true`),
 }));
 
 beforeEach(() => {
   vi.mocked(fetchArtifacts).mockReset();
+  vi.mocked(fetchArtifactText).mockReset();
   useStore.setState({
     jobs: {},
     artifactVersions: {},
@@ -56,5 +59,21 @@ describe("ArtifactViewer", () => {
 
     await waitFor(() => expect(fetchArtifacts).toHaveBeenCalledTimes(2));
     expect(screen.getByText("No artifacts collected")).toBeInTheDocument();
+  });
+});
+
+describe("ArtifactPreview", () => {
+  it("renders HTML in a fully sandboxed frame", async () => {
+    vi.mocked(fetchArtifactText).mockResolvedValue("<h1>Spec</h1><script>alert(1)</script>");
+    render(<ArtifactPreview artifact={{ id: "h1", name: "spec.html", mimeType: "text/html" }} />);
+    const frame = await screen.findByTitle("spec.html preview");
+    expect(frame).toHaveAttribute("sandbox", "");
+    expect(frame).toHaveAttribute("srcdoc", "<h1>Spec</h1><script>alert(1)</script>");
+  });
+
+  it("loads images from the inline URL without fetching text", () => {
+    render(<ArtifactPreview artifact={{ id: "i1", name: "shot.png", mimeType: "image/png" }} />);
+    expect(screen.getByRole("img", { name: "shot.png" })).toHaveAttribute("src", "/api/artifacts/i1?inline=true");
+    expect(fetchArtifactText).not.toHaveBeenCalled();
   });
 });

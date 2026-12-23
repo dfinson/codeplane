@@ -102,6 +102,25 @@ describe("InlineApprovalCard", () => {
     expect(screen.queryByText(/^rejected$/i)).not.toBeInTheDocument();
   });
 
+  it("answers an agent question through the decision only, with its evidence shown", async () => {
+    const question: ApprovalRequest = {
+      ...approval, id: "q1", proposedAction: null, requiresExplicitApproval: false,
+      kind: "question", question: "Use Postgres or SQLite?", recommendation: "SQLite",
+      alternatives: ["Postgres"], links: [{ label: "Spec render", url: "/api/artifacts/a1" }], specNote: "Keep it local.",
+    };
+    render(<MemoryRouter><InlineApprovalCard approval={question} /></MemoryRouter>);
+    expect(screen.getByText("Use Postgres or SQLite?")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Spec render" })).toHaveAttribute("href", "/api/artifacts/a1?inline=true");
+    expect(screen.queryByRole("button", { name: "Ask a question" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Answer differently" }));
+    const send = screen.getByRole("button", { name: "Send answer" });
+    expect(send).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("Your answer for the agent"), { target: { value: "Postgres" } });
+    fireEvent.click(send);
+    await waitFor(() => expect(resolveApproval).toHaveBeenCalledWith("q1", "rejected", "Postgres"));
+    expect(sendOperatorMessage).not.toHaveBeenCalled();
+  });
+
   it("offers the session only as a fallback when asked to", () => {
     const open = vi.fn();
     renderCard(open);

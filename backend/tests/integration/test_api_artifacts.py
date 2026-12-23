@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from backend.api._inline_media import FRAME_OPT_IN_HEADER
 from backend.models.db import ArtifactRow
 
 if TYPE_CHECKING:
@@ -249,6 +250,44 @@ class TestDownloadArtifact:
             assert resp.status_code == 200
             assert "text/plain" in resp.headers["content-type"]
             assert resp.text == "hello artifact"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("name", "mime", "framable"),
+        [("doc.pdf", "application/pdf", True), ("shot.png", "image/png", True), ("x.svg", "image/svg+xml", False)],
+    )
+    async def test_inline_download_allows_same_origin_framing_only_for_safe_media(
+        self,
+        name: str,
+        mime: str,
+        framable: bool,
+        client: AsyncClient,
+        seed_job: SeedJobFn,
+        session_factory: async_sessionmaker[AsyncSession],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as artifacts_base:
+            monkeypatch.setattr(
+                "backend.services.artifacts.artifact_service.get_artifacts_base",
+                lambda: Path(artifacts_base),
+            )
+            job_id = await seed_job()
+            file_path = Path(artifacts_base) / name
+            file_path.write_bytes(b"bytes")
+            await _insert_artifact(session_factory, job_id=job_id, disk_path=str(file_path), mime_type=mime, name=name)
+
+            inline = await client.get("/api/artifacts/art-1?inline=true")
+            plain = await client.get("/api/artifacts/art-1")
+
+        assert inline.status_code == plain.status_code == 200
+        assert plain.headers["content-disposition"].startswith("attachment")
+        assert FRAME_OPT_IN_HEADER not in plain.headers
+        if framable:
+            assert inline.headers["content-disposition"].startswith("inline")
+            assert inline.headers[FRAME_OPT_IN_HEADER] == "sameorigin"
+        else:
+            assert inline.headers["content-disposition"].startswith("attachment")
+            assert FRAME_OPT_IN_HEADER not in inline.headers
 
 
 @pytest.fixture

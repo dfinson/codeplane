@@ -58,7 +58,9 @@ _SHELL_TOOLS = frozenset({"bash", "powershell", "shell", "terminal", "run_in_ter
 # CodePlane, so they map to narrow capabilities instead of the full custom-tool grant.
 PEER_DIRECTORY_TOOL = "codeplane_list_peer_sessions"
 PEER_MESSAGE_TOOL = "codeplane_send_peer_message"
-_PEER_READ_TOOLS = frozenset({PEER_DIRECTORY_TOOL})
+# Raises a question in the operator's inbox; it acts on nothing, so read suffices.
+DECISION_REQUEST_TOOL = "codeplane_request_decision"
+_PEER_READ_TOOLS = frozenset({PEER_DIRECTORY_TOOL, DECISION_REQUEST_TOOL})
 _PEER_DELEGATE_TOOLS = frozenset({PEER_MESSAGE_TOOL})
 _PURE_BASH_BUILTINS = frozenset({"pwd", "echo", "printf", "true", "false", ":"})
 

@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from backend.models.domain import SessionConfig, StateConflictError
+from backend.services.adapters.capability_guard import DECISION_REQUEST_TOOL
 from backend.services.adapters.agent_adapter import AgentAdapterInterface
 from backend.services.copilot_adapter._peer_tools import build_peer_tools
 from backend.services.runtime.attempt_bindings import AttemptBindings
@@ -158,3 +159,80 @@ async def test_verification_drops_main_execution_peer_tools():
         await run_followup_turn(host, "job", "Verify", base, None, None, None)
     assert configs[0].peer_directory_handler is None
     assert configs[0].peer_message_handler is None
+
+async def test_request_decision_tool_forwards_question_links_and_note(native_sdk_modules):
+    from copilot.tools import ToolInvocation
+
+    decide = AsyncMock(return_value={"status": "queued", "decisionId": "dec-1"})
+    config = SessionConfig(
+        workspace_path="/repo",
+        prompt="Task",
+        peer_directory_handler=AsyncMock(),
+        peer_message_handler=AsyncMock(),
+        decision_request_handler=decide,
+    )
+    tools = build_peer_tools(config)
+    assert tools[0].name == DECISION_REQUEST_TOOL
+    tool = tools[0]
+    result = await tool.handler(
+        ToolInvocation(
+            arguments={
+                "question": "Keep the legacy endpoint?",
+                "recommendation": "Keep it one release",
+                "alternatives": ["Remove now"],
+                "links": [{"label": "Spec", "url": "/api/artifacts/art-1"}],
+                "spec_note": "## Compatibility",
+            }
+        )
+    )
+    assert json.loads(result.text_result_for_llm)["decisionId"] == "dec-1"
+    decide.assert_awaited_once_with(
+        question="Keep the legacy endpoint?",
+        why=None,
+        recommendation="Keep it one release",
+        alternatives=["Remove now"],
+        links=[{"label": "Spec", "url": "/api/artifacts/art-1"}],
+        spec_note="## Compatibility",
+    )
+    rejected = await tool.handler(
+        ToolInvocation(arguments={"question": "Q", "links": [{"label": "x", "url": "javascript:alert(1)"}]})
+    )
+    assert rejected.result_type == "failure"
+    assert decide.await_count == 1
+
+
+@pytest.mark.parametrize(
+    ("kind", "resolution", "expected"),
+    [
+        ("question", "approved", "Go with your recommendation: Keep it"),
+        ("question", "rejected", "Do not proceed with your recommendation."),
+        ("tool_approval", "approved", None),
+    ],
+)
+async def test_question_answers_are_delivered_once_as_operator_messages(kind, resolution, expected):
+    from datetime import UTC, datetime
+
+    from backend.models.domain import Decision, DecisionKind, DecisionResolution
+
+    service = RuntimeService.__new__(RuntimeService)
+    service.send_operator_message = AsyncMock(side_effect=RuntimeError("session gone"))
+    decision = Decision(
+        id="dec-1",
+        job_id="job-1",
+        description="Keep the legacy endpoint?",
+        proposed_action=None,
+        requested_at=datetime.now(UTC),
+        resolution=DecisionResolution(resolution),
+        kind=DecisionKind(kind),
+        question="Keep the legacy endpoint?",
+        recommendation="Keep it",
+        notes="one release only",
+    )
+    await service.deliver_question_answer(decision)
+    if expected is None:
+        service.send_operator_message.assert_not_awaited()
+        return
+    service.send_operator_message.assert_awaited_once()
+    message = service.send_operator_message.await_args.args[1]
+    assert expected in message
+    assert "Notes: one release only" in message

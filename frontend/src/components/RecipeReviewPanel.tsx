@@ -3,6 +3,7 @@ import { ApiError, fetchCurrentRecipeRun, fetchRecipeRunSteps, fetchReviewHistor
 import type { RecordReviewRequest } from "../api/types";
 import { useStore } from "../store";
 import { Button } from "./ui/button";
+import { ArtifactPreviewDialog, type PreviewableArtifact } from "./ArtifactViewer";
 
 export function RecipeReviewPanel({ jobId }: { jobId: string }) {
   return <JobReviewPanel key={jobId} jobId={jobId} />;
@@ -23,6 +24,7 @@ function JobReviewPanel({ jobId }: { jobId: string }) {
   const [historyError, setHistoryError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [refresh, setRefresh] = useState(0);
+  const [evidencePreview, setEvidencePreview] = useState<PreviewableArtifact | null>(null);
   const [historyCursor, setHistoryCursor] = useState<{ after: number; highWater?: number }>({ after: 0 });
   const reserved = useRef(false);
   const active = useRef(true);
@@ -160,9 +162,10 @@ function JobReviewPanel({ jobId }: { jobId: string }) {
         {attempt.result?.evidence.kind === "command" && <><pre className="whitespace-pre-wrap break-words">{JSON.stringify(attempt.result.evidence.argv)}</pre><p>Exit: {attempt.result.evidence.exitStatus ?? "Unknown"}</p><p>{attempt.result.evidence.uncertain ? "Effects uncertain. Not a passing check." : "Retained command evidence."}</p></>}
         {attempt.result?.evidence.kind === "agent" && <p>Agent completion is not command-test success.</p>}
       </section>)}
-      {selected.evidence.artifacts.map((artifact) => <a key={artifact.retained.artifactId} className="block break-all text-xs text-primary underline" target="_blank" rel="noreferrer" href={`/api/artifacts/${encodeURIComponent(artifact.retained.artifactId)}`}>Open the raw retained result {artifact.retained.artifactId} / {artifact.retained.checksum}</a>)}
-      <a className="block text-xs text-primary underline" target="_blank" rel="noreferrer" href={`/api/artifacts/${encodeURIComponent(selected.snapshotArtifactId)}`}>Open exact retained events, inputs, outputs and result snapshot</a>
+      {selected.evidence.artifacts.map((artifact) => <button type="button" key={artifact.retained.artifactId} className="block min-h-[44px] break-all text-left text-xs text-primary underline sm:min-h-0" onClick={() => setEvidencePreview({ id: artifact.retained.artifactId, name: `retained-result-${artifact.retained.artifactId}.json`, mimeType: "application/json" })}>Open the raw retained result {artifact.retained.artifactId} / {artifact.retained.checksum}</button>)}
+      <button type="button" className="block min-h-[44px] text-left text-xs text-primary underline sm:min-h-0" onClick={() => setEvidencePreview({ id: selected.snapshotArtifactId, name: "review-snapshot.json", mimeType: "application/json" })}>Open exact retained events, inputs, outputs and result snapshot</button>
     </div>}
+    {evidencePreview && <ArtifactPreviewDialog artifact={evidencePreview} open onOpenChange={(open) => { if (!open) setEvidencePreview(null); }} />}
     <label className="block text-xs">Review rationale
       <textarea aria-label="Review rationale" placeholder="Record why you accept or reject this revision..." disabled={busy || pendingRequest.current !== null} value={rationale} onChange={(event) => setRationale(event.target.value)} className="mt-1 min-h-28 w-full rounded-md border border-input bg-background p-2 text-sm" />
     </label>

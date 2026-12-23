@@ -238,7 +238,9 @@ class TestCollectFromSessionStorage:
             mod.get_artifacts_base = orig_base
 
     @pytest.mark.asyncio
-    async def test_ignores_non_md_files(self, artifact_service: ArtifactService, tmp_path: Path) -> None:
+    async def test_collects_media_and_ignores_other_files(
+        self, artifact_service: ArtifactService, tmp_path: Path
+    ) -> None:
         import backend.services.artifacts.artifact_service as mod
 
         orig_base = mod.get_artifacts_base
@@ -247,14 +249,18 @@ class TestCollectFromSessionStorage:
             session_dir = tmp_path / ".copilot" / "session-state" / "sess-abc"
             session_dir.mkdir(parents=True)
             (session_dir / "plan.md").write_text("# Plan")
+            (session_dir / "shot.png").write_bytes(b"\x89PNG\r\n")
+            (session_dir / "report.html").write_text("<h1>Report</h1>")
             (session_dir / "data.json").write_text('{"x": 1}')
             (session_dir / "notes.txt").write_text("notes")
 
             result = await artifact_service.collect_from_session_storage(
                 "job-1", "sess-abc", config_dir=tmp_path / ".copilot"
             )
-            assert len(result) == 1
-            assert result[0].name == "plan.md"
+            by_name = {a.name: a for a in result}
+            assert set(by_name) == {"plan.md", "shot.png", "report.html"}
+            assert by_name["shot.png"].mime_type == "image/png"
+            assert by_name["report.html"].mime_type == "text/html"
         finally:
             mod.get_artifacts_base = orig_base
 

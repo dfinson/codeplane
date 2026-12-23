@@ -37,6 +37,7 @@ from backend.models.schemas.base import (
     ResolutionAction,
     WorkspaceEntryType,
 )
+from backend.models.schemas.inbox import DecisionLink
 from backend.models.schemas.recipes import (  # noqa: TC001 - Pydantic resolves annotations at runtime.
     RecipeRunResponse,
     RecipeSelection,
@@ -541,6 +542,8 @@ class DecisionResponse(CamelModel):
     recommendation: str | None = None
     alternatives: list[str] = Field(default_factory=list)
     binding: dict[str, Any] | None = None
+    links: list[DecisionLink] = Field(default_factory=list)
+    spec_note: str | None = None
     requested_by: str = "runtime"
     resolved_by: str | None = None
     resolution_channel: str | None = None
@@ -569,6 +572,8 @@ class DecisionResponse(CamelModel):
             recommendation=decision.recommendation,
             alternatives=list(decision.alternatives),
             binding=decision.binding,
+            links=DecisionLink.parse_list(decision.links),
+            spec_note=decision.spec_note,
             requested_by=decision.requested_by,
             resolved_by=decision.resolved_by,
             resolution_channel=decision.resolution_channel,

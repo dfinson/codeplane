@@ -42,6 +42,17 @@ export function handleApprovalRequested(state: AppState, payload: Record<string,
     requiresExplicitApproval: (payload.requiresExplicitApproval as boolean) ?? false,
     notes: null,
   };
+  if (payload.kind === "question") {
+    Object.assign(approval, {
+      kind: "question",
+      question: (payload.question as string | null) ?? null,
+      why: (payload.why as string | null) ?? null,
+      recommendation: (payload.recommendation as string | null) ?? null,
+      alternatives: Array.isArray(payload.alternatives) ? (payload.alternatives as string[]) : [],
+      links: Array.isArray(payload.links) ? (payload.links as ApprovalRequest["links"]) : [],
+      specNote: (payload.specNote as string | null) ?? null,
+    });
+  }
   return {
     ...counted,
     ...marks,

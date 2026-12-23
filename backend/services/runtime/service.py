@@ -111,6 +111,7 @@ from backend.validators import REF_PATTERN
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 
+    from backend.models.domain import Decision
     from backend.models.execution_contracts import ExecutionContract, ExecutionContractPin, StartIntent
     from backend.models.schemas.recipes import RecipeRunResponse, RecipeSelection
     from backend.services.action_policy.classifier import RepoPolicy
@@ -2002,7 +2003,63 @@ class RuntimeService:
             )
             return receipt.model_dump(mode="json", by_alias=True)
 
-        return dataclass_replace(config, peer_directory_handler=peer_directory, peer_message_handler=peer_message)
+        async def request_decision(
+            *,
+            question: str,
+            why: str | None,
+            recommendation: str | None,
+            alternatives: list[str],
+            links: list[dict[str, str]],
+            spec_note: str | None,
+        ) -> dict[str, Any]:
+            if not self.peer_execution_is_current(job_id, get_execution()):
+                raise StateConflictError("The asking execution is no longer active")
+            if self._decision_service is None:
+                raise ServiceInitError("decision_service required for agent questions")
+            decision = await self._decision_service.create_request(
+                job_id=job_id,
+                description=question,
+                proposed_action=None,
+                requires_explicit_approval=True,
+                kind=DecisionKind.question,
+                category=DecisionCategory.judgment,
+                requested_by="agent",
+                question=question,
+                why=why,
+                recommendation=recommendation,
+                alternatives=alternatives,
+                links=links,
+                spec_note=spec_note,
+            )
+            await self._event_bus.publish(
+                new_event(
+                    session_id=job_id,
+                    timestamp=datetime.now(UTC),
+                    kind=EventKind.approval_requested,
+                    payload={
+                        "approval_id": decision.id,
+                        "description": question,
+                        "proposed_action": None,
+                        "requires_explicit_approval": True,
+                        "kind": DecisionKind.question.value,
+                        "question": question,
+                        "why": why,
+                        "recommendation": recommendation,
+                        "alternatives": alternatives,
+                        "links": links,
+                        "spec_note": spec_note,
+                        "timestamp": datetime.now(UTC).isoformat(),
+                    },
+                )
+            )
+            return {"decisionId": decision.id, "status": "pending"}
+
+        return dataclass_replace(
+            config,
+            peer_directory_handler=peer_directory,
+            peer_message_handler=peer_message,
+            decision_request_handler=request_decision,
+        )
 
     async def _execute_session_attempt(
         self,
@@ -3029,6 +3086,31 @@ class RuntimeService:
                 exc_info=True,
             )
         return CurrentExecutionDispatchResult(job_id, token, "accepted", message_event_id=message.id)
+
+    async def deliver_question_answer(self, decision: Decision) -> None:
+        """Send the operator's answer to an agent question back into the asking session.
+
+        Questions never block the agent, so the answer arrives as an ordinary operator
+        message. Failures are logged and swallowed: the resolution is already persisted.
+        """
+        if decision.kind != DecisionKind.question or decision.resolution is None:
+            return
+        question = decision.question or decision.description
+        if decision.resolution == DecisionResolution.approved:
+            verdict = (
+                f"Go with your recommendation: {decision.recommendation}"
+                if decision.recommendation
+                else "Approved as proposed."
+            )
+        else:
+            verdict = "Do not proceed with your recommendation."
+        parts = [f'Operator answer to your question "{question}":', verdict]
+        if decision.notes:
+            parts.append(f"Notes: {decision.notes}")
+        try:
+            await self.send_operator_message(decision.job_id, "\n".join(parts))
+        except Exception:
+            log.warning("question_answer_delivery_failed", decision_id=decision.id, job_id=decision.job_id, exc_info=True)
 
     async def send_operator_message(self, job_id: str, content: str) -> bool:
         job = await self._get_job(job_id)

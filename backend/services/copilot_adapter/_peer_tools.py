@@ -7,12 +7,39 @@ from typing import TYPE_CHECKING, Any
 from pydantic import BaseModel, Field
 
 from backend.models.api_schemas import PeerMessageRequest  # noqa: TC001 - SDK resolves annotations at runtime.
-from backend.services.adapters.capability_guard import PEER_DIRECTORY_TOOL, PEER_MESSAGE_TOOL
+from backend.services.adapters.capability_guard import (
+    DECISION_REQUEST_TOOL,
+    PEER_DIRECTORY_TOOL,
+    PEER_MESSAGE_TOOL,
+)
 
 if TYPE_CHECKING:
     from copilot.types import Tool
 
     from backend.models.domain import SessionConfig
+
+
+class DecisionLinkParam(BaseModel):
+    label: str = Field(min_length=1, max_length=120)
+    url: str = Field(
+        min_length=1,
+        max_length=2048,
+        pattern=r"^(https?://|/api/artifacts/)",
+        description="An http(s) URL or a CodePlane artifact path such as /api/artifacts/<id>.",
+    )
+
+
+class DecisionRequest(BaseModel):
+    question: str = Field(min_length=1, max_length=500, description="The decision you need, as one question.")
+    why: str = Field(default="", max_length=2000, description="Why it matters and what it changes.")
+    recommendation: str = Field(default="", max_length=1000, description="The option you would choose.")
+    alternatives: list[str] = Field(default_factory=list, max_length=8)
+    links: list[DecisionLinkParam] = Field(default_factory=list, max_length=8)
+    spec_note: str = Field(
+        default="",
+        max_length=8000,
+        description="Optional Markdown shown with the question, such as the relevant specification excerpt.",
+    )
 
 
 class DirectoryRequest(BaseModel):
@@ -22,12 +49,37 @@ class DirectoryRequest(BaseModel):
 
 
 def build_peer_tools(config: SessionConfig) -> list[Tool]:
+    from copilot import define_tool
+
+    tools: list[Tool] = []
+    decide = config.decision_request_handler
+    if decide is not None:
+
+        @define_tool(
+            DECISION_REQUEST_TOOL,
+            description=(
+                "Ask the operator for a judgment call you cannot settle from evidence. "
+                "The question appears in their inbox with your recommendation, alternatives, links and note. "
+                "This does not block: keep working on what does not depend on the answer. "
+                "The answer arrives later as an operator message. Ask once per decision."
+            ),
+        )
+        async def request_decision(params: DecisionRequest) -> dict[str, Any]:
+            return await decide(
+                question=params.question,
+                why=params.why or None,
+                recommendation=params.recommendation or None,
+                alternatives=list(params.alternatives),
+                links=[link.model_dump() for link in params.links],
+                spec_note=params.spec_note or None,
+            )
+
+        tools.append(request_decision)
+
     directory = config.peer_directory_handler
     send = config.peer_message_handler
     if directory is None or send is None:
-        return []
-
-    from copilot import define_tool
+        return tools
 
     @define_tool(
         PEER_DIRECTORY_TOOL,
@@ -63,4 +115,4 @@ def build_peer_tools(config: SessionConfig) -> list[Tool]:
             params.recipient_execution_token,
         )
 
-    return [list_peers, send_peer]
+    return [*tools, list_peers, send_peer]

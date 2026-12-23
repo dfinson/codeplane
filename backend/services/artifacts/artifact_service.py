@@ -229,14 +229,14 @@ class ArtifactService:
         sdk_session_id: str,
         config_dir: Path | None = None,
     ) -> list[Artifact]:
-        """Collect markdown files the agent created in its Copilot session-state folder.
+        """Collect documents and media the agent created in its Copilot session-state folder.
 
         Scans the top-level of ``{config_dir}/session-state/{sdk_session_id}/`` and
-        the ``files/`` subdirectory for ``*.md`` files, storing each as a ``document``
-        artifact.  Other subdirectories (e.g. ``checkpoints/``) are intentionally
+        the ``files/`` subdirectory for markdown, HTML, images, PDFs and videos
+        (see ``_SESSION_STORAGE_EXTENSIONS``), storing each as an artifact.  Other subdirectories (e.g. ``checkpoints/``) are intentionally
         skipped to avoid capturing auto-generated files.
 
-        On subsequent sessions, existing document artifacts with the same name are
+        On subsequent sessions, existing artifacts of the same kind and name are
         updated in-place rather than duplicated, so the artifacts panel shows one
         entry per document across all handoffs. Explicit ``config_dir`` wins
         over ``COPILOT_HOME``, followed by the default ``~/.copilot``.
@@ -255,7 +255,7 @@ class ArtifactService:
 
         # Pre-load existing document artifacts for this job so we can upsert by name.
         existing_artifacts = await self._repo.list_for_job(job_id)
-        existing_docs_by_name = {a.name: a for a in existing_artifacts if a.type == ArtifactType.document}
+        existing_by_key = {(a.type, a.name): a for a in existing_artifacts}
 
         # Scan the top-level directory and the designated files/ subdirectory.
         # Other subdirectories (e.g. checkpoints/) are intentionally skipped to
@@ -267,7 +267,7 @@ class ArtifactService:
             for entry in sorted(scan_dir.iterdir()):
                 if not entry.is_file() or entry.is_symlink():
                     continue
-                if entry.suffix.lower() != ".md":
+                if entry.suffix.lower() not in _SESSION_STORAGE_EXTENSIONS:
                     continue
                 # Guard against symlink escape (resolved path must stay inside session_dir)
                 if not entry.resolve().is_relative_to(session_dir.resolve()):
@@ -285,7 +285,7 @@ class ArtifactService:
 
                 # Upsert: overwrite the existing artifact's file if one already exists
                 # for this job with the same name, so sessions don't litter the panel.
-                existing_doc = existing_docs_by_name.get(relative_name)
+                existing_doc = existing_by_key.get((_classify_artifact(entry.name), relative_name))
                 if existing_doc is not None:
                     collected.append(await self._update_content(existing_doc, job_id, entry.read_bytes()))
                     continue
@@ -728,13 +728,24 @@ def _guess_mime(filename: str) -> str:
         ".png": "image/png",
         ".jpg": "image/jpeg",
         ".jpeg": "image/jpeg",
+        ".gif": "image/gif",
+        ".webp": "image/webp",
+        ".avif": "image/avif",
+        ".bmp": "image/bmp",
         ".svg": "image/svg+xml",
         ".pdf": "application/pdf",
+        ".mp4": "video/mp4",
+        ".webm": "video/webm",
+        ".ogv": "video/ogg",
     }
     return mapping.get(ext, "application/octet-stream")
 
 
 _DOCUMENT_EXTENSIONS = frozenset({".md", ".txt", ".html", ".csv", ".log"})
+
+_SESSION_STORAGE_EXTENSIONS = frozenset(
+    {".md", ".html", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".pdf", ".mp4", ".webm"}
+)
 
 
 def _classify_artifact(filename: str) -> ArtifactType:

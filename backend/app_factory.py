@@ -25,6 +25,7 @@ if TYPE_CHECKING:
     from starlette.responses import Response
 
 from backend import __version__
+from backend.api._inline_media import FRAME_OPT_IN_HEADER
 from backend.api import (
     analytics,
     artifacts,
@@ -171,10 +172,15 @@ def _configure_middleware(
     @app.middleware("http")
     async def _security_headers(request: Request, call_next: Callable[..., Awaitable[Response]]) -> Response:
         response = await call_next(request)
+        same_origin_frame = response.headers.get(FRAME_OPT_IN_HEADER) == "sameorigin"
+        if FRAME_OPT_IN_HEADER in response.headers:
+            del response.headers[FRAME_OPT_IN_HEADER]
         response.headers["X-Content-Type-Options"] = "nosniff"
-        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["X-Frame-Options"] = "SAMEORIGIN" if same_origin_frame else "DENY"
         response.headers["Referrer-Policy"] = "no-referrer"
-        response.headers["Content-Security-Policy"] = csp_value
+        response.headers["Content-Security-Policy"] = (
+            f"{csp_value}; frame-ancestors 'self'" if same_origin_frame else csp_value
+        )
         # Don't override Cache-Control for SSE or static assets that set their own
         if "Cache-Control" not in response.headers:
             response.headers["Cache-Control"] = "no-store"

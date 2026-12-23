@@ -572,6 +572,8 @@ class DecisionRow(Base):
     recommendation: Mapped[str | None] = mapped_column(Text, nullable=True)
     alternatives: Mapped[str] = mapped_column(Text, nullable=False, server_default="[]")  # JSON list
     binding: Mapped[str | None] = mapped_column(Text, nullable=True)  # JSON object
+    links: Mapped[str] = mapped_column(Text, nullable=False, server_default="[]")  # JSON list of {label, url}
+    spec_note: Mapped[str | None] = mapped_column(Text, nullable=True)  # Markdown shown with the question
     requested_by: Mapped[str] = mapped_column(String, nullable=False)
     resolved_by: Mapped[str | None] = mapped_column(String, nullable=True)
     resolution_channel: Mapped[str | None] = mapped_column(String, nullable=True)

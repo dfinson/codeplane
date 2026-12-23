@@ -13,16 +13,19 @@ import {
   ClipboardList,
   Terminal,
   Package,
+  Maximize2,
 } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import rehypeRaw from "rehype-raw";
+import rehypeSanitize from "rehype-sanitize";
 import SyntaxHighlighter from "react-syntax-highlighter/dist/esm/prism-async-light";
 import { oneDark } from "react-syntax-highlighter/dist/esm/styles/prism";
-import { fetchArtifacts, downloadArtifactUrl, fetchArtifactText } from "../api/client";
+import { fetchArtifacts, downloadArtifactUrl, fetchArtifactText, inlineArtifactUrl } from "../api/client";
 import type { ArtifactListResponse } from "../api/types";
 import { Spinner } from "./ui/spinner";
 import { Tooltip } from "./ui/tooltip";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "./ui/dialog";
 import { useStore } from "../store";
 
 // ---------------------------------------------------------------------------
@@ -76,7 +79,7 @@ const TYPE_LABEL: Record<string, string> = {
   agent_log: "Agent Debug Log",
   approval_history: "Approval Log",
   document: "Agent Files",
-  custom: "Other Files",
+  custom: "Files & media",
   exports: "Data Exports",
 };
 
@@ -247,17 +250,18 @@ function JsonNode({ name, value, depth }: { name?: string; value: unknown; depth
   );
 }
 
-function JsonTreeViewer({ content }: { content: string }) {
+function JsonTreeViewer({ content, fill = false }: { content: string; fill?: boolean }) {
+  const box = fill ? "flex-1 min-h-0 h-full" : "max-h-80";
   try {
     const parsed = JSON.parse(content);
     return (
-      <div className="max-h-80 overflow-y-auto bg-background/50 rounded-md border border-border/50 p-4 text-xs font-mono leading-relaxed">
+      <div className={`${box} overflow-y-auto bg-background/50 rounded-md border border-border/50 p-4 text-xs font-mono leading-relaxed`}>
         <JsonNode value={parsed} depth={0} />
       </div>
     );
   } catch {
     return (
-      <div className="max-h-80 overflow-y-auto bg-background/50 rounded-md border border-border/50 p-4">
+      <div className={`${box} overflow-y-auto bg-background/50 rounded-md border border-border/50 p-4`}>
         <pre className="text-xs text-foreground/80 whitespace-pre-wrap break-words font-mono leading-relaxed">{content}</pre>
       </div>
     );
@@ -268,9 +272,9 @@ function JsonTreeViewer({ content }: { content: string }) {
 // Syntax-highlighted code block for artifact raw view
 // ---------------------------------------------------------------------------
 
-function ArtifactSyntaxView({ content, language }: { content: string; language: string }) {
+function ArtifactSyntaxView({ content, language, fill = false }: { content: string; language: string; fill?: boolean }) {
   return (
-    <div className="max-h-80 overflow-y-auto bg-background/50 rounded-md border border-border/50">
+    <div className={`${fill ? "flex-1 min-h-0 h-full" : "max-h-80"} overflow-y-auto bg-background/50 rounded-md border border-border/50`}>
       <SyntaxHighlighter
         language={language}
         style={oneDark}
@@ -289,15 +293,32 @@ function ArtifactSyntaxView({ content, language }: { content: string; language: 
 
 type PreviewMode = "preview" | "raw";
 
-function ArtifactPreview({ artifact }: { artifact: Artifact }) {
+/** Minimal artifact identity needed to render a preview. */
+export type PreviewableArtifact = Pick<Artifact, "id" | "name" | "mimeType">;
+
+function isHtmlArtifact(a: PreviewableArtifact): boolean {
+  const ext = a.name.split(".").pop()?.toLowerCase();
+  return a.mimeType === "text/html" || ext === "html" || ext === "htm";
+}
+
+/**
+ * Renders one artifact. `fill` stretches the preview to its container (used by
+ * the expanded dialog); otherwise previews are capped for inline display.
+ *
+ * HTML renders in an iframe with an empty `sandbox`, so scripts, forms,
+ * navigation and same-origin access are all disabled. Media uses the inline
+ * URL so the server allows same-origin framing for PDFs.
+ */
+export function ArtifactPreview({ artifact, fill = false }: { artifact: PreviewableArtifact; fill?: boolean }) {
   const [content, setContent] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [mode, setMode] = useState<PreviewMode>("preview");
 
   const isMd = isMarkdownArtifact(artifact);
   const isJson = isJsonArtifact(artifact);
+  const isHtml = isHtmlArtifact(artifact);
   const isMedia = isMediaPreviewable(artifact);
-  const showToggle = isMd || isJson;
+  const showToggle = isMd || isJson || isHtml;
 
   useEffect(() => {
     // Media files don't need text content fetching
@@ -305,29 +326,34 @@ function ArtifactPreview({ artifact }: { artifact: Artifact }) {
       setLoading(false);
       return;
     }
+    let cancelled = false;
     setMode("preview");
+    setLoading(true);
     fetchArtifactText(artifact.id)
-      .then(setContent)
-      .catch(() => setContent("(failed to load preview)"))
-      .finally(() => setLoading(false));
+      .then((text) => { if (!cancelled) setContent(text); })
+      .catch(() => { if (!cancelled) setContent("(failed to load preview)"); })
+      .finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
   }, [artifact.id, isMedia]);
 
   if (loading) return <div className="py-4 flex justify-center"><Spinner /></div>;
 
   // Media preview: images, videos, PDFs
   if (isMedia) {
-    const url = downloadArtifactUrl(artifact.id);
+    const url = inlineArtifactUrl(artifact.id);
+    const mediaBox = fill ? "h-full" : "max-h-96";
+    const mediaSize = fill ? "max-h-full" : "max-h-80";
     if (IMAGE_MIMES.has(artifact.mimeType)) {
       return (
-        <div className="max-h-96 overflow-auto bg-background/50 rounded-md border border-border/50 p-4 flex items-center justify-center">
-          <img src={url} alt={artifact.name} className="max-w-full max-h-80 object-contain rounded" />
+        <div className={`${mediaBox} overflow-auto bg-background/50 rounded-md border border-border/50 p-4 flex items-center justify-center`}>
+          <img src={url} alt={artifact.name} className={`max-w-full ${mediaSize} object-contain rounded`} />
         </div>
       );
     }
     if (VIDEO_MIMES.has(artifact.mimeType)) {
       return (
-        <div className="max-h-96 overflow-auto bg-background/50 rounded-md border border-border/50 p-4 flex items-center justify-center">
-          <video src={url} controls className="max-w-full max-h-80 rounded">
+        <div className={`${mediaBox} overflow-auto bg-background/50 rounded-md border border-border/50 p-4 flex items-center justify-center`}>
+          <video src={url} controls playsInline className={`max-w-full ${mediaSize} rounded`}>
             Your browser does not support the video element.
           </video>
         </div>
@@ -335,8 +361,8 @@ function ArtifactPreview({ artifact }: { artifact: Artifact }) {
     }
     if (artifact.mimeType === PDF_MIME) {
       return (
-        <div className="bg-background/50 rounded-md border border-border/50 overflow-hidden">
-          <iframe src={url} title={artifact.name} className="w-full h-96 border-0" />
+        <div className={`${fill ? "h-full" : ""} bg-background/50 rounded-md border border-border/50 overflow-hidden`}>
+          <iframe src={url} title={artifact.name} className={`w-full ${fill ? "h-full" : "h-96"} border-0`} />
         </div>
       );
     }
@@ -345,7 +371,7 @@ function ArtifactPreview({ artifact }: { artifact: Artifact }) {
   if (content == null) return null;
 
   const toggleBar = showToggle && (
-    <div className="flex items-center gap-1 mb-2">
+    <div className="flex items-center gap-1 mb-2 shrink-0">
       <button
         type="button"
         onClick={() => setMode("preview")}
@@ -362,22 +388,41 @@ function ArtifactPreview({ artifact }: { artifact: Artifact }) {
           mode === "raw" ? "bg-accent text-foreground" : "text-muted-foreground hover:text-foreground"
         }`}
       >
-        Raw
+        {isHtml ? "Source" : "Raw"}
       </button>
     </div>
   );
+  const wrap = fill ? "flex h-full flex-col" : "";
+
+  if (isHtml) {
+    return (
+      <div className={wrap}>
+        {toggleBar}
+        {mode === "preview" ? (
+          <iframe
+            sandbox=""
+            srcDoc={content}
+            title={`${artifact.name} preview`}
+            className={`w-full ${fill ? "flex-1" : "h-96"} rounded-md border border-border/50 bg-white`}
+          />
+        ) : (
+          <ArtifactSyntaxView content={content} language="html" fill={fill} />
+        )}
+      </div>
+    );
+  }
 
   // Markdown: rendered preview or syntax-highlighted raw
   if (isMd) {
     return (
-      <div>
+      <div className={wrap}>
         {toggleBar}
         {mode === "preview" ? (
-          <div className="max-h-80 overflow-y-auto bg-background/50 rounded-md border border-border/50 p-5 prose prose-sm prose-invert max-w-none">
-            <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeRaw]}>{content}</ReactMarkdown>
+          <div className={`${fill ? "flex-1 min-h-0" : "max-h-80"} overflow-y-auto bg-background/50 rounded-md border border-border/50 p-5 prose prose-sm prose-invert max-w-none`}>
+            <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeRaw, rehypeSanitize]}>{content}</ReactMarkdown>
           </div>
         ) : (
-          <ArtifactSyntaxView content={content} language="markdown" />
+          <ArtifactSyntaxView content={content} language="markdown" fill={fill} />
         )}
       </div>
     );
@@ -386,19 +431,59 @@ function ArtifactPreview({ artifact }: { artifact: Artifact }) {
   // JSON: tree viewer or syntax-highlighted raw
   if (isJson) {
     return (
-      <div>
+      <div className={wrap}>
         {toggleBar}
         {mode === "preview" ? (
-          <JsonTreeViewer content={content} />
+          <JsonTreeViewer content={content} fill={fill} />
         ) : (
-          <ArtifactSyntaxView content={content} language="json" />
+          <ArtifactSyntaxView content={content} language="json" fill={fill} />
         )}
       </div>
     );
   }
 
   // All other text files: syntax-highlighted by detected language
-  return <ArtifactSyntaxView content={content} language={getLanguageFromName(artifact.name)} />;
+  return <ArtifactSyntaxView content={content} language={getLanguageFromName(artifact.name)} fill={fill} />;
+}
+
+/** Full-size artifact view: a large dialog on desktop, full screen on phones. */
+export function ArtifactPreviewDialog({
+  artifact,
+  open,
+  onOpenChange,
+}: {
+  artifact: PreviewableArtifact | null;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
+  return (
+    <Dialog open={open && artifact != null} onOpenChange={onOpenChange}>
+      <DialogContent
+        aria-describedby={undefined}
+        className="flex flex-col overflow-hidden w-screen h-[100dvh] max-w-none max-h-none rounded-none sm:w-[calc(100%-2rem)] sm:max-w-5xl sm:h-[85vh] sm:rounded-xl"
+      >
+        {artifact && (
+          <>
+            <DialogHeader className="flex-row items-center gap-2 pr-14 py-3">
+              <DialogTitle className="truncate text-sm">{artifact.name}</DialogTitle>
+              <a
+                href={downloadArtifactUrl(artifact.id)}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label={`Download ${artifact.name}`}
+                className="ml-auto inline-flex items-center justify-center w-8 h-8 shrink-0 text-muted-foreground hover:text-foreground transition-colors"
+              >
+                <Download size={14} aria-hidden="true" />
+              </a>
+            </DialogHeader>
+            <div className="flex-1 min-h-0 p-3 sm:p-4">
+              <ArtifactPreview artifact={artifact} fill />
+            </div>
+          </>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -407,6 +492,7 @@ function ArtifactPreview({ artifact }: { artifact: Artifact }) {
 
 function ArtifactRow({ artifact, displayType }: { artifact: Artifact; displayType: DisplayType }) {
   const [expanded, setExpanded] = useState(false);
+  const [fullView, setFullView] = useState(false);
   const Icon = TYPE_ICON[displayType] ?? TYPE_ICON[artifact.type] ?? FileText;
   const canPreview = isPreviewable(artifact);
 
@@ -440,7 +526,19 @@ function ArtifactRow({ artifact, displayType }: { artifact: Artifact; displayTyp
         </td>
         <td className="px-4 py-2.5 text-muted-foreground text-xs">{formatSize(artifact.sizeBytes)}</td>
         <td className="px-4 py-2.5 text-muted-foreground text-xs hidden sm:table-cell">{new Date(artifact.createdAt).toLocaleString()}</td>
-        <td className="px-4 py-2.5 text-right">
+        <td className="px-4 py-2.5 text-right whitespace-nowrap">
+          {canPreview && (
+            <Tooltip content={`Open ${artifact.name}`}>
+              <button
+                type="button"
+                onClick={() => setFullView(true)}
+                aria-label={`Open ${artifact.name}`}
+                className="inline-flex items-center justify-center w-8 h-8 text-muted-foreground hover:text-foreground transition-colors"
+              >
+                <Maximize2 size={14} aria-hidden="true" />
+              </button>
+            </Tooltip>
+          )}
           <Tooltip content={`Download ${artifact.name}`}>
             <a
               href={downloadArtifactUrl(artifact.id)}
@@ -461,6 +559,7 @@ function ArtifactRow({ artifact, displayType }: { artifact: Artifact; displayTyp
           </td>
         </tr>
       )}
+      {fullView && <ArtifactPreviewDialog artifact={artifact} open={fullView} onOpenChange={setFullView} />}
     </>
   );
 }

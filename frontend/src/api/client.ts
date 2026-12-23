@@ -870,6 +870,12 @@ export function downloadArtifactUrl(artifactId: string): string {
   return `${BASE}/artifacts/${encodeURIComponent(artifactId)}`;
 }
 
+/** URL for embedding an artifact in an img/video/iframe. The server serves
+ *  PDFs, raster images and video inline and allows same-origin framing. */
+export function inlineArtifactUrl(artifactId: string): string {
+  return `${downloadArtifactUrl(artifactId)}?inline=true`;
+}
+
 export async function fetchArtifactContent(artifactId: string): Promise<unknown> {
   const url = downloadArtifactUrl(artifactId);
   const res = await fetch(url);
@@ -906,8 +912,9 @@ export function fetchWorkspaceFile(
   return request(`/jobs/${encodeURIComponent(jobId)}/workspace/file?${qs.toString()}`);
 }
 
-export function workspaceFileRawUrl(jobId: string, path: string): string {
+export function workspaceFileRawUrl(jobId: string, path: string, opts?: { inline?: boolean }): string {
   const qs = new URLSearchParams({ path });
+  if (opts?.inline) qs.set("inline", "true");
   return `${BASE}/jobs/${encodeURIComponent(jobId)}/workspace/file/raw?${qs.toString()}`;
 }
 

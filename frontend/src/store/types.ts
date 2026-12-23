@@ -8,7 +8,7 @@
 import type {
   DiffFileModel, Job, SDKInfo, StoryResponse, TrackerOperationResponse, TranscriptPayload,
   RecipeStepInspection, RecipeAttemptInspection, RecipeRun, RecipeRunList, RecipeStepList,
-  TaskLinkInspection,
+  TaskLinkInspection, DecisionLink,
   RecipeAttemptControl, ReviewPreparation, ReviewHistoryPage, JobPendingDecisionPage,
 } from "../api/types";
 
@@ -45,6 +45,15 @@ export interface ApprovalRequest {
   notes: string | null;
   /** "runtime" when CodePlane retired the request itself rather than a person deciding it. */
   resolvedBy?: string | null;
+  /** "question" for an agent's non-blocking judgment call; other kinds gate an action. */
+  kind?: string | null;
+  question?: string | null;
+  why?: string | null;
+  recommendation?: string | null;
+  alternatives?: string[];
+  links?: DecisionLink[];
+  /** Markdown the agent attached, such as the relevant specification excerpt. */
+  specNote?: string | null;
 }
 
 /** TraceForge governance verdict — surfaced natively (replaces the retired CP tier). */

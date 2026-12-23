@@ -762,6 +762,8 @@ class SessionConfig:
     peer_message_handler: (
         Callable[[str, str, str, str | None, str | None, str | None], Awaitable[dict[str, Any]]] | None
     ) = None
+    # Raises a non-blocking question for the operator; receives the tool's validated fields.
+    decision_request_handler: Callable[..., Awaitable[dict[str, Any]]] | None = None
     execution_capabilities: frozenset[str] | None = None
     # Agent definition the pinned execution profile names (for example "factory").
     agent: str | None = None
@@ -1020,6 +1022,9 @@ class Decision:
     recommendation: str | None = None
     alternatives: list[str] = field(default_factory=list)
     binding: dict[str, Any] | None = None
+    # Evidence the requester attaches: [{"label": ..., "url": ...}].
+    links: list[dict[str, str]] = field(default_factory=list)
+    spec_note: str | None = None
     requested_by: str = "runtime"
     resolved_by: str | None = None
     resolution_channel: str | None = None

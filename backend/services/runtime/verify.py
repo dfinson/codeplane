@@ -78,6 +78,7 @@ async def run_followup_turn(
         resume_sdk_session_id=resume_session_id,
         peer_directory_handler=None,
         peer_message_handler=None,
+        decision_request_handler=None,
     )
 
     # Suppress echo of the follow-up prompt

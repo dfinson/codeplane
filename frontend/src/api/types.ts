@@ -73,6 +73,7 @@ export type ProjectListResponse = components["schemas"]["ProjectListResponse"];
 export type TaskLinkResponse = components["schemas"]["TaskLinkResponse"];
 export type TaskLinkInspection = components["schemas"]["TaskLinkInspectionResponse"];
 export type InboxItem = components["schemas"]["InboxItem"];
+export type DecisionLink = components["schemas"]["DecisionLink"];
 export type InboxResponse = components["schemas"]["InboxResponse"];
 export type ExecutionProfile = components["schemas"]["ExecutionProfileResponse"];
 export type ExecutionProfileListResponse = components["schemas"]["ExecutionProfileListResponse"];
@@ -141,6 +142,15 @@ export interface ApprovalRequest {
   notes: string | null;
   spawnedJobId?: string | null;
   spawnError?: string | null;
+  /** "question" for an agent's non-blocking judgment call; other kinds gate an action. */
+  kind?: string | null;
+  question?: string | null;
+  why?: string | null;
+  recommendation?: string | null;
+  alternatives?: string[];
+  links?: DecisionLink[];
+  /** Markdown the agent attached, such as the relevant specification excerpt. */
+  specNote?: string | null;
 }
 
 // --- Action Policy batch types ---
