@@ -647,6 +647,9 @@ class ClaudeAdapter(BaseAgentAdapter):
             include_partial_messages=True,
         )
 
+        if config.catalog_plugin_dirs:
+            options.plugins = [{"type": "local", "path": path} for path in config.catalog_plugin_dirs]
+
         # Session-level constraints
         if config.max_turns is not None:
             options.max_turns = config.max_turns
@@ -915,9 +918,7 @@ class ClaudeAdapter(BaseAgentAdapter):
             disallowed_tools=sorted(set(excluded_tools or ()) | {"*"}),
             can_use_tool=_deny_tool,
             # claude-agent-sdk sends an empty prompt for None; keep the CLI default instead.
-            system_prompt=system_message
-            if system_message is not None
-            else {"type": "preset", "preset": "claude_code"},
+            system_prompt=system_message if system_message is not None else {"type": "preset", "preset": "claude_code"},
             extra_args={"tools": ""},
         )
 

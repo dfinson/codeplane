@@ -360,12 +360,14 @@ class TestRuntimeContract:
             system_prompt_override="Read-only context brief",
             disallowed_tools=["write", "shell"],
             resume_sdk_session_id="previous",
+            catalog_plugin_dirs=["/catalog/plan"],
         )
         with patch("backend.services.copilot_adapter._adapter.create_copilot_client", return_value=client):
             sid = await adapter.create_session(config)
         kwargs = client.resume_session.call_args.kwargs
         await adapter._cleanup_session(sid)
         await asyncio.sleep(0)
+        assert kwargs.get("plugin_directories") == ["/catalog/plan"]
         assert kwargs.get("excluded_tools") == ["write", "shell"]
         assert kwargs.get("system_message") == {"mode": "append", "content": "Read-only context brief"}
         assert "tools" in kwargs and kwargs["tools"] == []

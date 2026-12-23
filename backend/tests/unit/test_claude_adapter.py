@@ -1520,6 +1520,24 @@ class TestCreateSession:
         assert captured_opts[0].resume == "prev-session"
 
     @pytest.mark.asyncio
+    async def test_catalog_plugin_dirs_load_as_local_plugins(self, adapter: ClaudeAdapter) -> None:
+        captured_opts = []
+
+        def _capture_client(opts: Any) -> _FakeClaudeSDKClient:
+            captured_opts.append(opts)
+            c = _FakeClaudeSDKClient(opts)
+            c._messages = [_FakeResultMessage(result="done")]
+            return c
+
+        with patch.dict(
+            sys.modules["claude_agent_sdk"].__dict__,
+            {"ClaudeSDKClient": _capture_client},
+        ):
+            await adapter.create_session(_make_config(catalog_plugin_dirs=["/catalog/plan"]))
+
+        assert captured_opts[0].plugins == [{"type": "local", "path": "/catalog/plan"}]
+
+    @pytest.mark.asyncio
     async def test_create_session_connect_failure_cleans_up(self, adapter: ClaudeAdapter) -> None:
         config = _make_config()
 

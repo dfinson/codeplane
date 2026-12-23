@@ -957,6 +957,8 @@ class CopilotAdapter(BaseAgentAdapter):
 
             agent_roots, skill_roots = copilot_discovery_roots(config.agent)
             agent_kwargs = {"agent": config.agent, "agent_directories": agent_roots, "skill_directories": skill_roots}
+        if config.catalog_plugin_dirs:
+            agent_kwargs["plugin_directories"] = list(config.catalog_plugin_dirs)
         requested_model = config.model or ""
         if config.model:
             log.info("sdk_session_model_requested", model=config.model)

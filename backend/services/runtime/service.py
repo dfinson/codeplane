@@ -2798,15 +2798,28 @@ class RuntimeService:
     async def _apply_pinned_profile(self, job: Job, session_config: SessionConfig) -> SessionConfig:
         """Run the session under the profile revision the job pinned at launch."""
         assert job.profile_revision_id is not None
+        from backend.persistence.catalog_repo import CatalogRepository
+        from backend.services.catalog import CatalogService
+        from backend.services.profiles.profile_service import catalog_refs
+
         async with self._session_factory() as session:
             spec = await ExecutionProfileService(ExecutionProfileRepository(session), self._config).pinned(
                 job.profile_revision_id
             )
-        if spec is None:
-            raise StateConflictError(f"Job {job.id} pins a missing execution profile revision")
+            if spec is None:
+                raise StateConflictError(f"Job {job.id} pins a missing execution profile revision")
+            refs = catalog_refs(spec)
+            plugin_dirs = (
+                await CatalogService(CatalogRepository(session)).resolve_refs(
+                    refs, sdk=session_config.sdk, project_id=job.project_id or None
+                )
+                if refs
+                else []
+            )
         return dataclass_replace(
             session_config,
             agent=job.agent,
+            catalog_plugin_dirs=[str(p) for p in plugin_dirs],
             execution_capabilities=(
                 frozenset(spec.capabilities) if spec.capabilities is not None else session_config.execution_capabilities
             ),

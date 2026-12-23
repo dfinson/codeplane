@@ -2079,6 +2079,57 @@ class TestRecovery:
         assert f"{profile.latest_revision_id} can no longer be read" in (failed.failure_reason or "")
         assert recovered is not None and recovered.state != JobState.failed
 
+    async def test_pinned_profile_delivers_only_approved_catalog_content(
+        self,
+        runtime: RuntimeService,
+        session_factory: async_sessionmaker[AsyncSession],
+        config: CPLConfig,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        from dataclasses import replace
+        from pathlib import Path
+
+        from backend.models.schemas.profiles import CatalogRef, ExecutionProfileSpec
+        from backend.persistence.catalog_repo import CatalogRepository
+        from backend.persistence.execution_profile_repo import ExecutionProfileRepository
+        from backend.services.catalog import CatalogService
+        from backend.services.catalog import service as catalog_module
+        from backend.services.profiles.profile_service import ExecutionProfileService
+
+        home = tmp_path / "home"
+        monkeypatch.setattr(catalog_module, "get_codeplane_dir", lambda: home)
+        skill = tmp_path / "lib" / "skills" / "plan" / "SKILL.md"
+        skill.parent.mkdir(parents=True)
+        skill.write_text("---\nname: plan\ndescription: Plan\n---\n", encoding="utf-8")
+        async with session_factory() as session:
+            catalog = CatalogService(CatalogRepository(session))
+            source = await catalog.add_source(kind="local", local_path=str(tmp_path / "lib"))
+            await catalog.sync_source(source.id)
+            [view] = await catalog.list_items()
+            profile = await ExecutionProfileService(ExecutionProfileRepository(session), config, catalog).create(
+                "Planner", ExecutionProfileSpec(skills=[CatalogRef(source=source.name, item="plan")])
+            )
+            await session.commit()
+        job = replace(
+            _make_job(repo=config.repos[0]),
+            profile_id=profile.id,
+            profile_revision_id=profile.latest_revision_id,
+        )
+        base = SessionConfig(workspace_path=str(tmp_path), prompt="go")
+
+        with pytest.raises(StateConflictError, match="approved"):
+            await runtime._apply_pinned_profile(job, base)
+
+        async with session_factory() as session:
+            await CatalogService(CatalogRepository(session)).approve(
+                view.item.id, content_sha=view.item.content_sha or ""
+            )
+            await session.commit()
+        applied = await runtime._apply_pinned_profile(job, base)
+        [plugin_dir] = applied.catalog_plugin_dirs
+        assert (Path(plugin_dir) / "skills" / "plan" / "SKILL.md").is_file()
+
     async def test_recover_failure_records_an_interruption_reason_instead_of_the_exception(
         self,
         runtime: RuntimeService,
