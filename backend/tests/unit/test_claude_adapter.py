@@ -1,6 +1,6 @@
 """Unit tests for backend.services.claude_adapter — ClaudeAdapter.
 
-All claude_code_sdk imports are mocked so the tests run without the SDK installed.
+All claude_agent_sdk imports are mocked so the tests run without the SDK installed.
 """
 
 from __future__ import annotations
@@ -26,7 +26,7 @@ from backend.tests.unit.test_decision_service import session_factory as session_
 from backend.tests.unit.test_recipe_runs import sessions as sessions
 
 # ---------------------------------------------------------------------------
-# Fake claude_code_sdk types (injected before the adapter is imported)
+# Fake claude_agent_sdk types (injected before the adapter is imported)
 # ---------------------------------------------------------------------------
 
 
@@ -114,7 +114,7 @@ class _FakeResultMessage:
         self.is_error = is_error
 
 
-class _FakeClaudeCodeOptions:
+class _FakeClaudeAgentOptions:
     resume: Any = None
     mcp_servers: Any = None
 
@@ -168,8 +168,8 @@ class _FakeClaudeSDKClient:
 
 
 def _build_fake_sdk_module() -> ModuleType:
-    """Build a fake ``claude_code_sdk`` module with all types the adapter imports."""
-    mod = ModuleType("claude_code_sdk")
+    """Build a fake ``claude_agent_sdk`` module with all types the adapter imports."""
+    mod = ModuleType("claude_agent_sdk")
     mod.PermissionResultAllow = _FakePermissionResultAllow
     mod.PermissionResultDeny = _FakePermissionResultDeny
     mod.TextBlock = _FakeTextBlock
@@ -180,7 +180,7 @@ def _build_fake_sdk_module() -> ModuleType:
     mod.UserMessage = _FakeUserMessage
     mod.AssistantMessage = _FakeAssistantMessage
     mod.ResultMessage = _FakeResultMessage
-    mod.ClaudeCodeOptions = _FakeClaudeCodeOptions
+    mod.ClaudeAgentOptions = _FakeClaudeAgentOptions
     mod.HookMatcher = _FakeHookMatcher
     mod.ClaudeSDKClient = _FakeClaudeSDKClient
     mod.StreamEvent = _FakeStreamEvent
@@ -190,21 +190,21 @@ def _build_fake_sdk_module() -> ModuleType:
 
 # Inject the fake module before importing the adapter.
 # Force-set (not setdefault) because other test files in the suite may have
-# already imported the real claude_code_sdk by the time this module loads.
+# already imported the real claude_agent_sdk by the time this module loads.
 _fake_sdk = _build_fake_sdk_module()
-sys.modules["claude_code_sdk"] = _fake_sdk
+sys.modules["claude_agent_sdk"] = _fake_sdk
 
-# Also provide the _errors submodule so ``from claude_code_sdk._errors import``
+# Also provide the _errors submodule so ``from claude_agent_sdk._errors import``
 # works inside _consume_messages.
-_fake_errors = ModuleType("claude_code_sdk._errors")
+_fake_errors = ModuleType("claude_agent_sdk._errors")
 _fake_errors.MessageParseError = type("MessageParseError", (Exception,), {})
-sys.modules["claude_code_sdk._errors"] = _fake_errors
+sys.modules["claude_agent_sdk._errors"] = _fake_errors
 
-# Provide the types submodule so ``from claude_code_sdk.types import StreamEvent``
+# Provide the types submodule so ``from claude_agent_sdk.types import StreamEvent``
 # works inside _consume_messages.
-_fake_types = ModuleType("claude_code_sdk.types")
+_fake_types = ModuleType("claude_agent_sdk.types")
 _fake_types.StreamEvent = _FakeStreamEvent
-sys.modules["claude_code_sdk.types"] = _fake_types
+sys.modules["claude_agent_sdk.types"] = _fake_types
 
 # If the adapter was already imported with the real SDK, purge it so it
 # re-imports with our fakes above.
@@ -1250,7 +1250,7 @@ class TestComplete:
                 raise OSError("stream cleanup failed")
 
         with (
-            patch.dict(sys.modules["claude_code_sdk"].__dict__, {"query": query}),
+            patch.dict(sys.modules["claude_agent_sdk"].__dict__, {"query": query}),
             patch("backend.services.claude_adapter._adapter.COMPLETION_TIMEOUT_S", 0.05),
             patch.object(registry, "_resolve_completion_adapter", return_value=adapter),
             completion_context(
@@ -1303,7 +1303,7 @@ class TestComplete:
             yield _FakeResultMessage(result=native_text, usage={"input_tokens": 7}, total_cost_usd=0.1)
 
         with (
-            patch.dict(sys.modules["claude_code_sdk"].__dict__, {"query": query}),
+            patch.dict(sys.modules["claude_agent_sdk"].__dict__, {"query": query}),
             patch.object(registry, "_resolve_completion_adapter", return_value=adapter),
             completion_context(
                 CompletionContext(max_output_bytes=4, job_id="job-1", execution_epoch="epoch", execution_contract=pin)
@@ -1343,7 +1343,7 @@ class TestComplete:
             yield _FakeResultMessage(result="", usage={"input_tokens": 7}, total_cost_usd=0.1)
 
         with (
-            patch.dict(sys.modules["claude_code_sdk"].__dict__, {"query": query}),
+            patch.dict(sys.modules["claude_agent_sdk"].__dict__, {"query": query}),
             completion_context(CompletionContext(role="title")),
             pytest.raises(UtilityCompletionError) as caught,
         ):
@@ -1362,12 +1362,27 @@ class TestComplete:
             yield _FakeAssistantMessage(content=[_FakeTextBlock("Hello")])
             yield _FakeResultMessage(result="World")
 
-        with patch.dict(sys.modules["claude_code_sdk"].__dict__, {"query": _fake_query}):
+        with patch.dict(sys.modules["claude_agent_sdk"].__dict__, {"query": _fake_query}):
             result = await adapter.complete("test prompt")
 
         assert result.text is not None
         assert "Hello" in result.text
         assert "World" in result.text
+
+    @pytest.mark.asyncio
+    async def test_complete_keeps_default_system_prompt_unless_overridden(self, adapter: ClaudeAdapter) -> None:
+        seen: list[Any] = []
+
+        async def _fake_query(**kwargs: Any):
+            seen.append(kwargs["options"].system_prompt)
+            yield _FakeAssistantMessage(content=[_FakeTextBlock("ok")])
+            yield _FakeResultMessage(result="")
+
+        with patch.dict(sys.modules["claude_agent_sdk"].__dict__, {"query": _fake_query}):
+            await adapter.complete("a")
+            await adapter.complete("b", system_message="be terse")
+
+        assert seen == [{"type": "preset", "preset": "claude_code"}, "be terse"]
 
     @pytest.mark.asyncio
     async def test_complete_handles_exception(self, adapter: ClaudeAdapter) -> None:
@@ -1378,7 +1393,7 @@ class TestComplete:
         from backend.services.adapters.agent_adapter import UtilityCompletionError
 
         with (
-            patch.dict(sys.modules["claude_code_sdk"].__dict__, {"query": _exploding_query}),
+            patch.dict(sys.modules["claude_agent_sdk"].__dict__, {"query": _exploding_query}),
             pytest.raises(UtilityCompletionError, match="failed"),
         ):
             await adapter.complete("test")
@@ -1392,7 +1407,7 @@ class TestComplete:
             yield _FakeResultMessage(result="")
 
         with (
-            patch.dict(sys.modules["claude_code_sdk"].__dict__, {"query": oversized}),
+            patch.dict(sys.modules["claude_agent_sdk"].__dict__, {"query": oversized}),
             completion_context(CompletionContext(max_output_bytes=4)),
             pytest.raises(UtilityCompletionError) as failure,
         ):
@@ -1403,7 +1418,7 @@ class TestComplete:
             yield _FakeResultMessage(result="")
 
         with (
-            patch.dict(sys.modules["claude_code_sdk"].__dict__, {"query": empty}),
+            patch.dict(sys.modules["claude_agent_sdk"].__dict__, {"query": empty}),
             pytest.raises(UtilityCompletionError) as failure,
         ):
             await adapter.complete("test")
@@ -1420,7 +1435,7 @@ class TestCreateSession:
         client = _FakeClaudeSDKClient()
         client.connect = AsyncMock(side_effect=asyncio.CancelledError())
         with (
-            patch.dict(sys.modules["claude_code_sdk"].__dict__, {"ClaudeSDKClient": lambda opts: client}),
+            patch.dict(sys.modules["claude_agent_sdk"].__dict__, {"ClaudeSDKClient": lambda opts: client}),
             patch("backend.services.claude_adapter._adapter._kill_sdk_subprocess") as release,
             pytest.raises(asyncio.CancelledError),
         ):
@@ -1434,7 +1449,7 @@ class TestCreateSession:
         fake_client.connect = AsyncMock()
         fake_client.query = AsyncMock()
         fake_client._messages = []
-        with patch.dict(sys.modules["claude_code_sdk"].__dict__, {"ClaudeSDKClient": lambda opts: fake_client}):
+        with patch.dict(sys.modules["claude_agent_sdk"].__dict__, {"ClaudeSDKClient": lambda opts: fake_client}):
             session_id = await adapter.create_session(_make_config(defer_start=True))
         fake_client.connect.assert_awaited_once_with(None)
         fake_client.query.assert_not_awaited()
@@ -1449,7 +1464,7 @@ class TestCreateSession:
         fake_client._messages = [_FakeResultMessage(result="done")]
 
         with patch.dict(
-            sys.modules["claude_code_sdk"].__dict__,
+            sys.modules["claude_agent_sdk"].__dict__,
             {"ClaudeSDKClient": lambda opts: fake_client},
         ):
             session_id = await adapter.create_session(config)
@@ -1474,7 +1489,7 @@ class TestCreateSession:
             return c
 
         with patch.dict(
-            sys.modules["claude_code_sdk"].__dict__,
+            sys.modules["claude_agent_sdk"].__dict__,
             {"ClaudeSDKClient": _capture_client},
         ):
             await adapter.create_session(config)
@@ -1497,7 +1512,7 @@ class TestCreateSession:
             return c
 
         with patch.dict(
-            sys.modules["claude_code_sdk"].__dict__,
+            sys.modules["claude_agent_sdk"].__dict__,
             {"ClaudeSDKClient": _capture_client},
         ):
             await adapter.create_session(config)
@@ -1514,7 +1529,7 @@ class TestCreateSession:
 
         with (
             patch.dict(
-                sys.modules["claude_code_sdk"].__dict__,
+                sys.modules["claude_agent_sdk"].__dict__,
                 {"ClaudeSDKClient": lambda opts: _FailingClient()},
             ),
             pytest.raises(ConnectionError),

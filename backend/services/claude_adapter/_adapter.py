@@ -29,7 +29,7 @@ from backend.services.claude_adapter._helpers import (
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Callable
 
-    from claude_code_sdk.types import HookContext, HookJSONOutput
+    from claude_agent_sdk.types import HookContext, HookJSONOutput
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
     from backend.models.domain import SessionConfig
@@ -121,7 +121,7 @@ class ClaudeAdapter(BaseAgentAdapter):
         Wraps the base adapter's ``_evaluate_permission`` to return SDK-
         specific PermissionResultAllow / PermissionResultDeny objects.
         """
-        from claude_code_sdk import PermissionResultAllow, PermissionResultDeny
+        from claude_agent_sdk import PermissionResultAllow, PermissionResultDeny
 
         # Map Claude tool names to permission_policy kinds
         _claude_tool_kind: dict[str, str] = {
@@ -192,18 +192,18 @@ class ClaudeAdapter(BaseAgentAdapter):
 
     async def _consume_messages(self, session_id: str, client: object) -> None:
         """Consume messages from the ClaudeSDKClient and translate to SessionEvents."""
-        from claude_code_sdk import (
+        from claude_agent_sdk import (
             AssistantMessage,
             ResultMessage,
             SystemMessage,
             UserMessage,
         )
-        from claude_code_sdk.types import StreamEvent
+        from claude_agent_sdk.types import StreamEvent
 
         # Guard against SDK message-parse failures for unknown event types
         # (e.g. rate_limit_event in SDK ≤0.0.25).
         try:
-            from claude_code_sdk._errors import MessageParseError
+            from claude_agent_sdk._errors import MessageParseError
         except ImportError:
             MessageParseError = None  # type: ignore[assignment,misc]  # noqa: N806
 
@@ -319,7 +319,7 @@ class ClaudeAdapter(BaseAgentAdapter):
         message: object,
     ) -> None:
         """Handle a UserMessage — extract ToolResultBlocks for telemetry/transcript."""
-        from claude_code_sdk import ToolResultBlock
+        from claude_agent_sdk import ToolResultBlock
 
         content = getattr(message, "content", None)
         job_id = self._session_to_job.get(session_id)
@@ -337,7 +337,7 @@ class ClaudeAdapter(BaseAgentAdapter):
         message: object,
     ) -> None:
         """Translate an AssistantMessage's content blocks into pipeline events."""
-        from claude_code_sdk import TextBlock, ThinkingBlock, ToolResultBlock, ToolUseBlock
+        from claude_agent_sdk import TextBlock, ThinkingBlock, ToolResultBlock, ToolUseBlock
 
         content_blocks = getattr(message, "content", []) or []
         model = getattr(message, "model", "") or ""
@@ -595,7 +595,7 @@ class ClaudeAdapter(BaseAgentAdapter):
     # ------------------------------------------------------------------
 
     async def create_session(self, config: SessionConfig) -> str:
-        from claude_code_sdk import ClaudeCodeOptions, ClaudeSDKClient
+        from claude_agent_sdk import ClaudeAgentOptions, ClaudeSDKClient
 
         from backend.services.action_policy.session_policy import SessionPolicy
 
@@ -636,12 +636,12 @@ class ClaudeAdapter(BaseAgentAdapter):
         self._stderr_file_objects[session_id] = stderr_file
 
         # Build options
-        options = ClaudeCodeOptions(
+        options = ClaudeAgentOptions(
             cwd=config.workspace_path,
             model=config.model,
             permission_mode="default",  # Always use callback — policy router handles all decisions
             can_use_tool=self._build_can_use_tool(config, session_id),
-            append_system_prompt=system_prompt,
+            system_prompt={"type": "preset", "preset": "claude_code", "append": system_prompt},
             extra_args={"debug-to-stderr": None},
             debug_stderr=stderr_file,
             include_partial_messages=True,
@@ -657,7 +657,7 @@ class ClaudeAdapter(BaseAgentAdapter):
             options.disallowed_tools = excluded_tools
         standalone = isinstance(self._policy_router.get(config.job_id), SessionPolicy)
         if config.execution_capabilities is not None or standalone:
-            from claude_code_sdk import HookMatcher
+            from claude_agent_sdk import HookMatcher
 
             async def _guard_invocation(
                 request: dict[str, Any], tool_use_id: str | None, context: HookContext
@@ -889,9 +889,9 @@ class ClaudeAdapter(BaseAgentAdapter):
         excluded_tools: list[str] | None = None,
     ) -> CompletionResult:
         """Single-turn completion using the Claude Agent SDK."""
-        from claude_code_sdk import (
+        from claude_agent_sdk import (
             AssistantMessage,
-            ClaudeCodeOptions,
+            ClaudeAgentOptions,
             PermissionResultDeny,
             ResultMessage,
             TextBlock,
@@ -907,14 +907,17 @@ class ClaudeAdapter(BaseAgentAdapter):
             tool_attempted = True
             return PermissionResultDeny(message="Text-only utility sessions cannot invoke tools")
 
-        options = ClaudeCodeOptions(
+        options = ClaudeAgentOptions(
             max_turns=1,
             model=model or "claude-haiku-4-5",
             permission_mode="default",
             allowed_tools=[],
             disallowed_tools=sorted(set(excluded_tools or ()) | {"*"}),
             can_use_tool=_deny_tool,
-            system_prompt=system_message,
+            # claude-agent-sdk sends an empty prompt for None; keep the CLI default instead.
+            system_prompt=system_message
+            if system_message is not None
+            else {"type": "preset", "preset": "claude_code"},
             extra_args={"tools": ""},
         )
 

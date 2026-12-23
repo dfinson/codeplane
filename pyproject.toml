@@ -31,7 +31,7 @@ dependencies = [
     "mcp>=1.9,<2",
     # Windows ConPTY terminal backend (POSIX uses the stdlib pty module)
     "pywinpty>=2.0 ; sys_platform == 'win32'",
-    "claude-code-sdk>=0.0.25,<0.1",
+    "claude-agent-sdk>=0.2.197,<0.3",
     "httpx>=0.28,<1",
     "dishka[fastapi]>=1.9.1,<2",
     "pyjwt[crypto]>=2.12.0,<3",

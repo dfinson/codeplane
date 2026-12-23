@@ -167,7 +167,7 @@ _DESCRIPTORS: dict[str, AdapterDescriptor] = {
     "claude": AdapterDescriptor(
         id="claude",
         provider_family="anthropic-claude",
-        supported_versions=(">=0.0.25,<0.1",),
+        supported_versions=(">=0.2.197,<0.3",),
         channels=frozenset({"sdk-events", "sdk-control", "sdk-tool-hooks"}),
         hooks=("PreToolUse", "can_use_tool"),
         ownership="managed-sdk-session",
@@ -219,7 +219,7 @@ class AdapterRegistry:
 
     def dependency_readiness(self, sdk: AgentSDK | str) -> AdapterReadiness:
         descriptor = self.describe(sdk)
-        package = "github-copilot-sdk" if descriptor.id == "copilot" else "claude-code-sdk"
+        package = "github-copilot-sdk" if descriptor.id == "copilot" else "claude-agent-sdk"
         try:
             installed = version(package)
         except PackageNotFoundError:
@@ -228,7 +228,7 @@ class AdapterRegistry:
         compatible = match is not None and (
             (int(match[1]) == 1 and (int(match[2]) > 0 or int(match[3]) >= 34))
             if descriptor.id == "copilot"
-            else int(match[1]) == 0 and int(match[2]) == 0 and int(match[3]) >= 25
+            else int(match[1]) == 0 and int(match[2]) == 2 and int(match[3]) >= 197
         )
         return AdapterReadiness(
             compatible, None if compatible else "Provider version is outside the supported release range", installed

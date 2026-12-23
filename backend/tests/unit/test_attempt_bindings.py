@@ -466,11 +466,11 @@ async def test_sdk_callback_ownership_spans_capability_parser_wait(
                 result.get("permissionDecision") == "deny" if boundary == "pre_tool" else result.kind == "reject"
             )
     else:
-        import claude_code_sdk
+        import claude_agent_sdk
 
         client.connect = AsyncMock()
         factory = MagicMock(return_value=client)
-        monkeypatch.setattr(claude_code_sdk, "ClaudeSDKClient", factory)
+        monkeypatch.setattr(claude_agent_sdk, "ClaudeSDKClient", factory)
         monkeypatch.setattr(adapter, "_consume_messages", AsyncMock())
         sid = await adapter.create_session(config)
         options = factory.call_args.args[0]
@@ -487,7 +487,7 @@ async def test_sdk_callback_ownership_spans_capability_parser_wait(
         def denied(result):
             if boundary == "pre_tool":
                 return result.get("hookSpecificOutput", {}).get("permissionDecision") == "deny"
-            return isinstance(result, claude_code_sdk.PermissionResultDeny)
+            return isinstance(result, claude_agent_sdk.PermissionResultDeny)
 
     entered, release = asyncio.Event(), asyncio.Event()
 
