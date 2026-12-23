@@ -12,9 +12,33 @@ if TYPE_CHECKING:
 # Response header a route sets to let the security middleware relax framing to same-origin.
 # The middleware removes it before the response leaves the server.
 FRAME_OPT_IN_HEADER = "X-CodePlane-Frame"
+FRAME_SAME_ORIGIN = "sameorigin"
+FRAME_SANDBOXED_HTML = "sandboxed-html"
 
-# Types browsers render without executing document scripts. SVG and HTML are excluded:
-# served inline from this origin they would run with the operator's session.
+# HTML documents (rendered specs, reports) run their own scripts, but only inside a CSP
+# sandbox: the document gets an opaque origin even when opened directly, so it never sees
+# the operator's cookies or same-origin API, and it may not open any network connection.
+# Inline and eval'd scripts are allowed because self-contained renders bundle everything.
+SANDBOXED_HTML_CSP = "; ".join(
+    [
+        "sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox",
+        "default-src 'none'",
+        "script-src 'unsafe-inline' 'unsafe-eval' data: blob:",
+        "style-src 'unsafe-inline' data: blob:",
+        "img-src data: blob:",
+        "font-src data:",
+        "media-src data: blob:",
+        "connect-src 'none'",
+        "form-action 'none'",
+        "base-uri 'none'",
+        "frame-ancestors 'self'",
+    ]
+)
+
+HTML_TYPES = frozenset({"text/html", "application/xhtml+xml"})
+
+# Types browsers render without executing document scripts. SVG is excluded: served
+# inline from this origin it would run with the operator's session.
 INLINE_MEDIA_TYPES = frozenset(
     {
         "application/pdf",
@@ -32,12 +56,20 @@ INLINE_MEDIA_TYPES = frozenset(
 
 
 def media_file_response(path: Path, media_type: str, filename: str, *, inline: bool) -> FileResponse:
-    if inline and media_type in INLINE_MEDIA_TYPES:
-        return FileResponse(
-            path=str(path),
-            media_type=media_type,
-            filename=filename,
-            content_disposition_type="inline",
-            headers={FRAME_OPT_IN_HEADER: "sameorigin"},
+    if inline:
+        frame = (
+            FRAME_SAME_ORIGIN
+            if media_type in INLINE_MEDIA_TYPES
+            else FRAME_SANDBOXED_HTML
+            if media_type.split(";")[0].strip().lower() in HTML_TYPES
+            else None
         )
+        if frame is not None:
+            return FileResponse(
+                path=str(path),
+                media_type=media_type,
+                filename=filename,
+                content_disposition_type="inline",
+                headers={FRAME_OPT_IN_HEADER: frame},
+            )
     return FileResponse(path=str(path), media_type=media_type, filename=filename)

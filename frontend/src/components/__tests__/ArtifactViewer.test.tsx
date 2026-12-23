@@ -63,12 +63,13 @@ describe("ArtifactViewer", () => {
 });
 
 describe("ArtifactPreview", () => {
-  it("renders HTML in a fully sandboxed frame", async () => {
+  it("renders HTML from the server-sandboxed inline URL with scripts confined to the frame", async () => {
     vi.mocked(fetchArtifactText).mockResolvedValue("<h1>Spec</h1><script>alert(1)</script>");
     render(<ArtifactPreview artifact={{ id: "h1", name: "spec.html", mimeType: "text/html" }} />);
     const frame = await screen.findByTitle("spec.html preview");
-    expect(frame).toHaveAttribute("sandbox", "");
-    expect(frame).toHaveAttribute("srcdoc", "<h1>Spec</h1><script>alert(1)</script>");
+    expect(frame).toHaveAttribute("src", "/api/artifacts/h1?inline=true");
+    expect(frame.getAttribute("sandbox")?.split(" ")).not.toContain("allow-same-origin");
+    expect(frame).not.toHaveAttribute("srcdoc");
   });
 
   it("loads images from the inline URL without fetching text", () => {

@@ -254,13 +254,18 @@ class TestDownloadArtifact:
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
         ("name", "mime", "framable"),
-        [("doc.pdf", "application/pdf", True), ("shot.png", "image/png", True), ("x.svg", "image/svg+xml", False)],
+        [
+            ("doc.pdf", "application/pdf", "sameorigin"),
+            ("shot.png", "image/png", "sameorigin"),
+            ("spec.html", "text/html", "sandboxed-html"),
+            ("x.svg", "image/svg+xml", None),
+        ],
     )
-    async def test_inline_download_allows_same_origin_framing_only_for_safe_media(
+    async def test_inline_download_frames_safe_media_and_sandboxes_html(
         self,
         name: str,
         mime: str,
-        framable: bool,
+        framable: str | None,
         client: AsyncClient,
         seed_job: SeedJobFn,
         session_factory: async_sessionmaker[AsyncSession],
@@ -284,7 +289,7 @@ class TestDownloadArtifact:
         assert FRAME_OPT_IN_HEADER not in plain.headers
         if framable:
             assert inline.headers["content-disposition"].startswith("inline")
-            assert inline.headers[FRAME_OPT_IN_HEADER] == "sameorigin"
+            assert inline.headers[FRAME_OPT_IN_HEADER] == framable
         else:
             assert inline.headers["content-disposition"].startswith("attachment")
             assert FRAME_OPT_IN_HEADER not in inline.headers
