@@ -1135,7 +1135,7 @@ export function continueJob(
 export function resumeJob(
   jobId: string,
   instruction?: string,
-): Promise<{ id: string; state: string; branch: string | null; worktreePath: string | null; createdAt: string; updatedAt: string }> {
+): Promise<{ id: string; state: string; branch: string | null; worktreePath: string | null; createdAt: string; updatedAt: string; operatorPausedAt?: string | null }> {
   return request(`/jobs/${encodeURIComponent(jobId)}/resume`, {
     method: "POST",
     body: JSON.stringify(instruction?.trim() ? { instruction } : {}),

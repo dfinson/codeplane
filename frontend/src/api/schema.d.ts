@@ -5887,6 +5887,8 @@ export interface components {
              * @default 0
              */
             openDecisionCount: number;
+            /** Operatorpausedat */
+            operatorPausedAt?: string | null;
         };
         /**
          * JobSnapshotResponse
@@ -8007,6 +8009,8 @@ export interface components {
              * @default 0
              */
             openDecisionCount: number;
+            /** Operatorpausedat */
+            operatorPausedAt?: string | null;
             recipeRun: components["schemas"]["RecipeRunResponse"];
         };
         /** RecipeRetryPolicy */

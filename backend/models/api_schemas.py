@@ -339,6 +339,8 @@ class JobResponse(CamelModel):
     pr_review_decision: PullRequestReview | None = None
     profile_name: str | None = None
     open_decision_count: int = 0
+    operator_paused_at: datetime | None = None
+    """Set while an operator pause holds the Job's tools; Resume lifts it in place."""
 
     @field_validator("project_id", mode="before")
     @classmethod
@@ -376,6 +378,7 @@ class JobResponse(CamelModel):
             merge_status=job.merge_status,
             resolution=job.resolution,
             archived_at=job.archived_at,
+            operator_paused_at=job.operator_paused_at,
             failure_reason=present_failure_reason(job.failure_reason),
             model=job.model,
             sdk=job.sdk,

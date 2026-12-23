@@ -912,6 +912,7 @@ export function CuratedFeed({
     setPausing(true);
     try {
       await pauseJob(jobId);
+      useStore.getState().patchJob(jobId, { operatorPausedAt: new Date().toISOString() });
       if (isCurrent()) toast.info("Agent paused");
     } catch (err) {
       if (isCurrent()) toast.error("Failed to pause");

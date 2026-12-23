@@ -546,9 +546,10 @@ async def resume_job(
             admission,
             expected_current=previous_admission.id if previous_admission is not None else None,
         )
+        # The pause clears in the claim's transaction, so a failed write cannot leave a claimed job paused.
+        pause_cleared = lift_operator_pause and await host._clear_operator_pause_in(session, job_id)
         await session.commit()
-        # Under the same hold as the claim, so a pause committed meanwhile is not silently dropped.
-        lifted_generation = await host._lift_operator_pause(job_id) if lift_operator_pause else None
+        lifted_generation = host._record_pause_lift(job_id) if pause_cleared else None
 
     # Reload job and start execution
     async with host._session_factory() as session:

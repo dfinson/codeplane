@@ -1860,6 +1860,56 @@ class TestJobLifecycle:
         live.resume_tools.assert_not_called()
         assert await self._operator_paused_at(session_factory, job.id) is not None
 
+    async def test_gate_approval_does_not_release_a_newer_hold_from_another_sidecar(
+        self,
+        runtime: RuntimeService,
+        session_factory: async_sessionmaker[AsyncSession],
+        config: CPLConfig,
+    ) -> None:
+        job = _make_job(repo=config.repos[0], state=JobState.running)
+        await _create_db_job(session_factory, job)
+        live = MagicMock()
+        live.session_id = "sdk-1"
+
+        async def second_sidecar_holds_meanwhile(message: str) -> None:
+            await runtime.handle_sidecar_gate(job.id, "reviewer", "hold", "second look")
+
+        live.send_message = AsyncMock(side_effect=second_sidecar_holds_meanwhile)
+        runtime._agent_sessions[job.id] = live
+        runtime._active_gates[job.id] = {"arbiter": "hold"}  # type: ignore[assignment]
+
+        await runtime.resolve_sidecar_gate(job.id, "approve", "carry on")
+
+        assert runtime._active_gates[job.id] == {"arbiter": "hold", "reviewer": "second look"}
+        live.resume_tools.assert_not_called()
+
+    async def test_explicit_resume_bumps_the_pause_generation_only_after_commit(
+        self,
+        runtime: RuntimeService,
+        session_factory: async_sessionmaker[AsyncSession],
+        config: CPLConfig,
+    ) -> None:
+        job = _make_job(repo=config.repos[0], state=JobState.review)
+        await _create_db_job(session_factory, job)
+        await runtime._set_operator_paused(job.id, paused=True)
+        before = runtime._pause_generation(job.id)
+        clear = runtime._clear_operator_pause_in
+        seen: list[int] = []
+
+        async def observing_clear(session: AsyncSession, job_id: str) -> bool:
+            cleared = await clear(session, job_id)
+            seen.append(runtime._pause_generation(job_id))
+            return cleared
+
+        runtime._clear_operator_pause_in = observing_clear  # type: ignore[method-assign]
+        runtime.start_or_enqueue = AsyncMock()  # type: ignore[method-assign]
+
+        await runtime.resume_job(job.id, "again", lift_operator_pause=True)
+
+        assert seen == [before]
+        assert runtime._pause_generation(job.id) == before + 1
+        assert await self._operator_paused_at(session_factory, job.id) is None
+
     async def test_gate_approval_whose_restart_is_declined_keeps_the_gate(
         self,
         runtime: RuntimeService,

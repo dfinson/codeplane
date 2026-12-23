@@ -3835,14 +3835,22 @@ class RuntimeService:
         """Count of pause changes, so a rollback can tell whether a newer pause or resume superseded it."""
         return self._pause_generations.get(job_id, 0)
 
-    async def _lift_operator_pause(self, job_id: str) -> int | None:
-        """End an operator pause for an accepted resume. Call under the job's execution hold.
+    async def _clear_operator_pause_in(self, session: AsyncSession, job_id: str) -> bool:
+        """Clear an operator pause inside the caller's claim transaction. Call under the job's execution hold.
 
-        Returns the generation of the lift, or ``None`` when the job was not paused.
+        Returns whether a pause was cleared, so the caller can call ``_record_pause_lift`` after commit.
         """
-        if not await self._operator_paused(job_id):
-            return None
-        await self._set_operator_paused(job_id, paused=False)
+        repo = JobRepository(session)
+        job = await repo.get(job_id)
+        if job is None or job.operator_paused_at is None:
+            return False
+        await repo.set_operator_paused(job_id, paused=False)
+        return True
+
+    def _record_pause_lift(self, job_id: str) -> int:
+        """Apply a committed pause clear to in-memory state and return its generation."""
+        self._pause_generations[job_id] = self._pause_generation(job_id) + 1
+        self._apply_pause_to_attempts(job_id, paused=False)
         return self._pause_generation(job_id)
 
     async def _restore_lifted_pause(self, job_id: str, generation: int | None) -> None:
@@ -3949,9 +3957,11 @@ class RuntimeService:
         """
         if verdict in ("approve", "pass", "ok"):
             # Resume if previously gated.
-            gates = self._active_gates.get(job_id, {})
-            gates.pop(sidecar_name, None)
-            if not gates:
+            # Gate sets are replaced, never mutated, so an approval in flight can tell they changed.
+            gates = {name: why for name, why in self._active_gates.get(job_id, {}).items() if name != sidecar_name}
+            if gates:
+                self._active_gates[job_id] = gates
+            else:
                 self._active_gates.pop(job_id, None)
                 # No sidecar holds the job any more, even if an operator pause keeps the tools blocked.
                 if self._sidecar_dispatcher is not None:
@@ -3967,7 +3977,7 @@ class RuntimeService:
             return
 
         # Record the active gate.
-        self._active_gates.setdefault(job_id, {})[sidecar_name] = reason or verdict
+        self._active_gates[job_id] = {**self._active_gates.get(job_id, {}), sidecar_name: reason or verdict}
         await self._native_executions.cancel_job(job_id)
 
         # Check if this is an imported session (soft gate via messaging).

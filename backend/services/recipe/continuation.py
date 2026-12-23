@@ -41,14 +41,16 @@ async def resume_recipe_job(
     """Admit a recipe continuation for a Job.
 
     ``lift_operator_pause`` ends an operator pause only when this call accepts a new start,
-    so a retried request key never clears a pause set after its original admission.
+    so a retried request key never clears a pause set after its original admission. When the
+    current run is still active and only paused, it lifts the pause in place instead, so the
+    waiting turn proceeds without a continuation.
     """
     if host._shutting_down:
         raise StateConflictError("The runtime is shutting down and cannot admit continuation.")
     note = (instruction or "").strip() or "Continue the current task from where you left off and finish it."
     request_key = start_request_key or f"resume:{uuid4()}"
     start = False
-    accepted = False
+    pause_cleared = False
     lifted_generation: int | None = None
     async with host._session_factory() as session:
         repository = RecipeRunRepository(session)
@@ -84,15 +86,21 @@ async def resume_recipe_job(
                 raise StateConflictError("This unresolved run cannot be resumed before its effects are reconciled.")
             if selection is not None:
                 raise StateConflictError("An unfinished run cannot adopt a different revision or input selection.")
-            if job.state != JobState.failed:
+            if lift_operator_pause and job.state == JobState.running and job.operator_paused_at is not None:
+                # The active run's next turn is only waiting on the pause; lifting it wakes that turn in place.
+                async with serialized_write(host._session_factory) as session:
+                    pause_cleared = await host._clear_operator_pause_in(session, job_id)
+                run = previous
+            elif job.state != JobState.failed:
                 raise StateConflictError("The unfinished recipe is already active or awaiting recovery.")
-            async with serialized_write(host._session_factory) as session:
-                await JobRepository(session).reset_for_recovery(
-                    job.id, job.session_count, expected_states=(JobState.failed,)
-                )
-            run = previous
-            start = True
-            accepted = True
+            else:
+                async with serialized_write(host._session_factory) as session:
+                    await JobRepository(session).reset_for_recovery(
+                        job.id, job.session_count, expected_states=(JobState.failed,)
+                    )
+                    pause_cleared = lift_operator_pause and await host._clear_operator_pause_in(session, job_id)
+                run = previous
+                start = True
         else:
             if existing is not None and existing.continuation_of_id != previous.id:
                 raise StateConflictError("This start request key identifies a different admission.")
@@ -147,8 +155,9 @@ async def resume_recipe_job(
                         merge_status=job.merge_status,
                         expected_states=(job.state,),
                     )
+                    # The pause clears in the admission's transaction, so a failed write cannot leave it behind.
+                    pause_cleared = lift_operator_pause and await host._clear_operator_pause_in(session, job_id)
                     start = True
-                    accepted = True
                 elif (
                     run.resolved_at is None
                     and current is not None
@@ -163,8 +172,8 @@ async def resume_recipe_job(
                             job.id, job.session_count, expected_states=(JobState.failed,)
                         )
                     start = job.state in {JobState.running, JobState.queued, JobState.failed}
-        if accepted and lift_operator_pause:
-            lifted_generation = await host._lift_operator_pause(job_id)
+        if pause_cleared:
+            lifted_generation = host._record_pause_lift(job_id)
         async with host._session_factory() as session:
             job = await JobRepository(session).get(job_id)
         assert job is not None
