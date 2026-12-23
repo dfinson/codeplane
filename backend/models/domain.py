@@ -149,7 +149,7 @@ class GitMergeOutcome(StrEnum):
     pr_created = "pr_created"
 
 
-# Job state machine — authoritative transition table (see SPEC.md §12.2).
+# Job state machine — authoritative transition table.
 #
 #   None ──► preparing ──► queued ──► running ──► review ──► completed
 #                │            │          │  ▲        │  ▲        │

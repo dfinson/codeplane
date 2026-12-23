@@ -82,7 +82,7 @@ log = structlog.get_logger()
 
 
 # Set by the restart helper on the replacement process's environment before
-# exec (SPEC.md CAP-5; matches backend/services/dev_restart/restart_helper.py's
+# exec (matches backend/services/dev_restart/restart_helper.py's
 # ``env["CODEPLANE_RESTART_REQUEST_ID"] = request_id``). Absent on every normal
 # ``cpl up`` launch, which is exactly what keeps readiness-marker publication —
 # and the lazy import of the shared restart-protocol module below — out of the
@@ -110,13 +110,13 @@ async def _publish_restart_readiness(
     non-empty when the replacement process was launched by the restart
     helper). The marker is the developer's signal that startup recovery *and*
     any deferred remote validation for this run both already completed
-    *successfully* — not merely that the port is reachable (SPEC.md CAP-5).
+    *successfully* — not merely that the port is reachable.
     If either step fails or is cancelled, the marker is deliberately **not**
     written and the failure is re-raised (no broad failure-tolerance catch
     that publishes readiness anyway) — the helper's readiness wait should time
     out and report a real failure rather than observe a false "ready" signal.
     Diagnostic detail (which phase failed, why) is redacted structlog output
-    only; per ARCHITECTURE-SPINE.md AD-12 and the locked wire contract, the
+    only; per the locked wire contract, the
     marker itself carries nothing but ``{requestId, pid, writtenAt}`` — no
     error text, tokens, or hostnames.
     """
@@ -1288,7 +1288,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             name="cloudflare-access-check",
         )
 
-    # --- Restart readiness marker (SPEC.md CAP-5) ---
+    # --- Restart readiness marker ---
     # Only present on a restart-triggered launch — the helper sets this on
     # the replacement process's environment before exec. Absent on every
     # normal ``cpl up`` startup, so the lazy restart-protocol import above

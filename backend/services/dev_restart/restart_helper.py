@@ -841,8 +841,8 @@ def _run_claimed(
         # Local readiness alone is success for a local profile (AD-4: "local
         # profile -> succeeded"). A remote profile additionally requires the
         # recorded tunnel origin to be reachable again before the restart is
-        # considered successful (Story 1.6/SPEC.md CAP-6) — origin
-        # resolution and the bounded probe are owned entirely by
+        # considered successful. Origin resolution and the bounded probe are
+        # owned entirely by
         # restart_remote; this only wires the phase transition and failure
         # handling around it, never duplicating probe/network logic locally.
         if request.launch_profile.remote:

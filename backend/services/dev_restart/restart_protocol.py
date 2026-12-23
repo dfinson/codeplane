@@ -272,7 +272,7 @@ def get_request_paths(request_id: str) -> RestartRequestPaths:
 
 @dataclass(frozen=True, slots=True)
 class RestartTimeouts:
-    """Restart phase timeouts. Defaults match SPEC.md; every field is CLI-overridable and logged."""
+    """Restart phase timeouts. Every field is CLI-overridable and logged."""
 
     adoption_seconds: float = 5.0
     response_grace_seconds: float = 2.0

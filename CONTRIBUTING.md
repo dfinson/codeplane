@@ -123,7 +123,7 @@ Graceful server restart that preserves running jobs:
 | `CPL_CLOUDFLARE_HOSTNAME` | Cloudflare public hostname | _(none)_ |
 | `OTEL_EXPORTER_ENDPOINT` | OTLP exporter endpoint | _(none — local only)_ |
 
-Additional configuration is managed via `config.yaml` and per-repo `.codeplane.yml` overrides. See [SPEC.md §10](SPEC.md) for details.
+Additional configuration is managed via `config.yaml` and per-repo `.codeplane.yml` overrides.
 
 ## Project Structure
 
@@ -204,7 +204,6 @@ codeplane/
 ├── docs/                              # Documentation + assets
 ├── Makefile                           # Build / run / test targets
 ├── .env.sample                        # Environment variable template
-├── SPEC.md                            # Full product specification
 └── pyproject.toml                     # Python project + tool config
 ```
 
@@ -251,7 +250,7 @@ Use [conventional commits](https://www.conventionalcommits.org/):
 ```
 feat: add job creation endpoint
 fix: handle worktree creation failure
-docs: update spec section 14
+docs: update setup instructions
 test: add state machine transition tests
 chore: update dependencies
 ```

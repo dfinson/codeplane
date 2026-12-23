@@ -3,7 +3,7 @@
 Maps adapter-provided turnId changes to step lifecycle events. Pure state
 machine — no LLM, no heuristics, no time-gap guessing.
 
-SDK-agnostic: depends on the adapter contract (§2.2) not on SDK internals.
+SDK-agnostic: depends on the adapter contract, not on SDK internals.
 The adapters guarantee non-empty turn_id on every transcript event. If an
 adapter violates this, the tracker logs a warning and assigns the event to
 the current step (no phantom split).

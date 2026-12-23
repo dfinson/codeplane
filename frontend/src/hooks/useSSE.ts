@@ -12,7 +12,7 @@ import { beginJobRead, useStore } from "../store";
 import { normalizeTFEvent, type TFSessionEvent } from "../store/sseNormalize";
 import type { JobSummary } from "../store";
 
-/** Reconnection parameters per SPEC §3.5 */
+/** Reconnection parameters */
 const INITIAL_DELAY_MS = 1000;
 const BACKOFF_MULTIPLIER = 2;
 const MAX_DELAY_MS = 30_000;

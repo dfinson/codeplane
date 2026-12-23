@@ -1,6 +1,6 @@
 """Permission policy — hard-gated command detection.
 
-Detects the SPEC §18.2 hard-gated git operations and defines the
+Detects the hard-gated git operations and defines the
 ``PermissionRequest`` context passed to the action_policy router/classifier,
 which makes every other runtime policy decision.
 """
@@ -64,7 +64,7 @@ def _strip_quoted_strings(cmd: str) -> str:
     return _QUOTED_STRING_RE.sub('""', cmd)
 
 
-# Matches the other SPEC §18.2 hard-gated git operations (merge / pull / rebase /
+# Matches the other hard-gated git operations (merge / pull / rebase /
 # cherry-pick).  These bypass CodePlane's managed merge workflow or implicitly
 # merge remote changes, so they are always routed to the operator.
 _GIT_HARD_GATE_RE = re.compile(
@@ -73,8 +73,7 @@ _GIT_HARD_GATE_RE = re.compile(
 )
 
 # Force-pushes rewrite published history and can destroy a protected branch.
-# SPEC §18.2's table does not enumerate them, but binding condition §3 requires
-# force-push to reach a human unconditionally — and TraceForge would otherwise
+# Force-push must reach a human unconditionally — and TraceForge would otherwise
 # classify it as an ordinary (waivable) network mutation.  Detecting it here, in
 # the CP structural pre-check that runs BEFORE governance scoring, keeps the hard
 # gate independent of any trust grant or budget waiver (defence in depth).
@@ -85,15 +84,15 @@ _GIT_FORCE_PUSH_RE = re.compile(
 
 
 def is_hard_gated_command(command: str) -> bool:
-    """Return True if *command* is a SPEC §18.2 hard-gated git operation.
+    """Return True if *command* is a hard-gated git operation.
 
     Covers ``git merge``, ``git pull``, ``git rebase``, ``git cherry-pick``,
     ``git reset --hard`` and force-pushes (``git push --force`` /
     ``--force-with-lease`` / ``-f``). These are **always** routed to the operator
     for approval regardless of the active preset, trust grants, or governance
     budget — a defence-in-depth backstop that runs *before* governance scoring so
-    a wholesale governance verdict or a trust grant can never silently waive them
-    (binding condition §3). Quoted-string contents are stripped first to avoid
+    a wholesale governance verdict or a trust grant can never silently waive them.
+    Quoted-string contents are stripped first to avoid
     false positives from commit messages and other quoted arguments.
     """
     stripped = _strip_quoted_strings(command)

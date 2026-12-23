@@ -10,12 +10,8 @@ labels: enhancement
 
 ## Proposed Solution
 
-<!-- How should it work? Reference SPEC.md sections if applicable -->
+<!-- How should it work? -->
 
 ## Alternatives Considered
 
 <!-- Other approaches you thought about -->
-
-## Spec Reference if relevant
-
-<!-- Link to relevant SPEC.md section(s) or ROADMAP.md phase, if any -->
