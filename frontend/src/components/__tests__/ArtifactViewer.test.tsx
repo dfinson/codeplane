@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fetchArtifacts, fetchArtifactText } from "../../api/client";
 import { useStore } from "../../store";
 import ArtifactViewer, { ArtifactPreview } from "../ArtifactViewer";
@@ -18,6 +18,10 @@ beforeEach(() => {
     jobs: {},
     artifactVersions: {},
   });
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
 });
 
 describe("ArtifactViewer", () => {
@@ -60,6 +64,33 @@ describe("ArtifactViewer", () => {
     await waitFor(() => expect(fetchArtifacts).toHaveBeenCalledTimes(2));
     expect(screen.getByText("No artifacts collected")).toBeInTheDocument();
   });
+
+  it("returns focus to the clicked opener even when the click did not focus it", async () => {
+    vi.mocked(fetchArtifacts).mockResolvedValue({
+      items: [{
+        id: "r1", jobId: "job-1", name: "r.html", type: "document", mimeType: "text/html",
+        sizeBytes: 10, phase: "execution", createdAt: "2026-08-02T20:00:00Z",
+      }],
+      collectionStatus: "completed",
+      collectionError: null,
+      collectionUpdatedAt: "2026-08-02T20:00:00Z",
+    } as never);
+
+    render(<ArtifactViewer jobId="job-1" />);
+    // The row's tooltip measures itself when focus returns to the opener.
+    vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+    const group = await screen.findByRole("button", { name: /Agent Files/ });
+    fireEvent.click(group);
+    const opener = screen.getByRole("button", { name: "Open r.html" });
+    // Safari does not focus a button on pointer click, so focus stays elsewhere.
+    group.focus();
+    fireEvent.click(opener);
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.keyDown(dialog, { key: "Escape" });
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(opener).toHaveFocus());
+  });
 });
 
 describe("ArtifactPreview", () => {
@@ -67,7 +98,7 @@ describe("ArtifactPreview", () => {
     render(<ArtifactPreview artifact={{ id: "h1", name: "spec.html", mimeType: "text/html" }} />);
     const frame = screen.getByTitle("spec.html preview");
     expect(frame).toHaveAttribute("src", "/api/artifacts/h1?inline=true");
-    expect(frame.getAttribute("sandbox")?.split(" ")).not.toContain("allow-same-origin");
+    expect(frame).toHaveAttribute("sandbox", "allow-scripts");
     expect(frame).not.toHaveAttribute("srcdoc");
     expect(fetchArtifactText).not.toHaveBeenCalled();
   });

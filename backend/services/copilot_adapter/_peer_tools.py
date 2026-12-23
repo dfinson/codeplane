@@ -49,6 +49,17 @@ class DecisionRequest(BaseModel):
         description="Optional Markdown shown with the question, such as the relevant specification excerpt.",
     )
 
+    @field_validator("question", "why", "recommendation", "spec_note", mode="before")
+    @classmethod
+    def _strip(cls, value: object) -> object:
+        # Whitespace-only text would show a blank question or an empty recommendation button.
+        return value.strip() if isinstance(value, str) else value
+
+    @field_validator("alternatives")
+    @classmethod
+    def _drop_blank_alternatives(cls, value: list[str]) -> list[str]:
+        return [item.strip() for item in value if item.strip()]
+
 
 class DirectoryRequest(BaseModel):
     offset: int = Field(default=0, ge=0)

@@ -27,7 +27,7 @@ from backend.services.claude_adapter._helpers import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator
+    from collections.abc import AsyncIterator, Callable
 
     from claude_code_sdk.types import HookContext, HookJSONOutput
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -879,19 +879,29 @@ class ClaudeAdapter(BaseAgentAdapter):
             _kill_sdk_subprocess(self._clients.get(session_id))
             self._cleanup_session(session_id)
 
-    async def send_message(self, session_id: str, message: str) -> None:
+    async def send_message(
+        self,
+        session_id: str,
+        message: str,
+        *,
+        admission: Callable[[], contextlib.AbstractAsyncContextManager[None]] | None = None,
+    ) -> None:
         from backend.services.completers.copilot_steer import NativeDeliveryError
 
         client = self._clients.get(session_id)
         if client is None:
             log.warning("claude_send_no_session", session_id=session_id)
             raise NativeDeliveryError("Managed Claude session is no longer live")
-        try:
-            # Start a new turn on the existing session
-            await client.query(message)
-        except (OSError, RuntimeError) as exc:
-            log.warning("claude_send_message_failed", session_id=session_id, exc_info=True)
-            raise NativeDeliveryError("Managed Claude delivery is unknown", uncertain=True) from exc
+        async with admission() if admission is not None else contextlib.nullcontext():
+            live = self._clients.get(session_id)
+            if live is None or live is not client:
+                raise NativeDeliveryError("Managed Claude session is no longer live")
+            try:
+                # Start a new turn on the existing session
+                await live.query(message)
+            except (OSError, RuntimeError) as exc:
+                log.warning("claude_send_message_failed", session_id=session_id, exc_info=True)
+                raise NativeDeliveryError("Managed Claude delivery is unknown", uncertain=True) from exc
 
     async def interrupt_session(self, session_id: str) -> None:
         client = self._clients.get(session_id)

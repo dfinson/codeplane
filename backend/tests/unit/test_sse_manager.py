@@ -771,3 +771,52 @@ class TestSSEManager:
         assert "event: snapshot" in frames[0]
         assert "q-open" in frames[0]
         assert "q-answered" not in "".join(frames[1:])
+
+    @pytest.mark.asyncio
+    async def test_replay_after_snapshot_keeps_resolutions_for_jobs_it_omits(self) -> None:
+        """A job archived while the client was away is not in the snapshot, so its resolution still closes it."""
+        mgr = SSEManager()
+        conn = SSEConnection()
+        mgr.register(conn)
+
+        now = datetime.now(UTC)
+        omitted = new_event(
+            event_id="res-archived",
+            session_id="job-archived",
+            timestamp=now,
+            kind=EventKind.approval_resolved,
+            payload={"approval_id": "q-archived", "kind": "question", "resolution": "answered"},
+        )
+        listed = new_event(
+            event_id="res-listed",
+            session_id="job-1",
+            timestamp=now,
+            kind=EventKind.approval_resolved,
+            payload={"approval_id": "q-listed", "kind": "question", "resolution": "answered"},
+        )
+        logs = [
+            new_event(
+                event_id=f"evt-{i}",
+                session_id="job-1",
+                timestamp=now,
+                kind=EventKind.log_line_emitted,
+                payload={"seq": i},
+            )
+            for i in range(MAX_REPLAY_EVENTS)
+        ]
+
+        event_repo = AsyncMock()
+        event_repo.list_after.return_value = _stored([omitted, listed, *logs])
+        event_repo.list_latest_progress_previews.return_value = {}
+        job_repo = AsyncMock()
+        job_repo.list_all.return_value = [_make_job_domain("job-1")]
+        decision_repo = AsyncMock()
+        decision_repo.list_pending.return_value = []
+
+        await mgr.replay_events(conn, event_repo, job_repo, last_event_id=0, decision_repo=decision_repo)
+
+        frames = _frames(conn)
+        assert "event: snapshot" in frames[0]
+        replayed = "".join(frames[1:])
+        assert "q-archived" in replayed
+        assert "q-listed" not in replayed

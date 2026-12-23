@@ -90,7 +90,7 @@ class PlanProducingAdapter(AgentAdapterInterface):
             payload={"content": "Here is my plan."},
         )
 
-    async def send_message(self, session_id: str, message: str) -> None:
+    async def send_message(self, session_id: str, message: str, *, admission: object = None) -> None:
         pass
 
     async def interrupt_session(self, session_id: str) -> None:

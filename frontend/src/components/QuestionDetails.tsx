@@ -1,24 +1,73 @@
+import { useState, type MouseEvent } from "react";
 import { ExternalLink, FileText } from "lucide-react";
 import type { DecisionLink } from "../api/types";
+import { downloadArtifactUrl } from "../api/client";
+import { isPreviewable, mimeTypeFromName } from "../lib/artifactPreview";
 import { AgentMarkdown } from "./AgentMarkdown";
+import { ArtifactPreviewDialog, type PreviewableArtifact } from "./ArtifactViewer";
 
-// Artifact links open inline so PDFs and images render in the new tab instead of downloading.
-function linkHref(url: string): string {
-  return /^\/api\/artifacts\/[^/?#]+$/.test(url) ? `${url}?inline=true` : url;
+const LINK_CLASS =
+  "inline-flex min-h-[44px] items-center gap-1 rounded border border-border bg-muted/40 px-2 text-foreground/80 hover:text-foreground sm:min-h-0 sm:py-0.5";
+
+function artifactId(url: string): string | null {
+  return /^\/api\/artifacts\/([^/?#]+)$/.exec(url)?.[1] ?? null;
 }
 
 /**
  * The evidence an agent attached to a question: the options it weighed, links to
  * read before answering, and an optional Markdown note such as a specification excerpt.
+ *
+ * Artifact links open in the artifact viewer when the label's file type is one it
+ * renders; any other artifact downloads, and external links open in a new tab.
  */
 export function QuestionDetails({ alternatives, links, specNote }: {
   alternatives?: string[] | null;
   links?: DecisionLink[] | null;
   specNote?: string | null;
 }) {
+  const [preview, setPreview] = useState<PreviewableArtifact | null>(null);
+  const [opener, setOpener] = useState<HTMLElement | null>(null);
   const options = alternatives?.filter((a) => a.trim()) ?? [];
   const refs = links ?? [];
   if (!options.length && !refs.length && !specNote) return null;
+
+  const renderLink = (link: DecisionLink) => {
+    const id = artifactId(link.url);
+    if (!id) {
+      return (
+        <a href={link.url} target="_blank" rel="noreferrer" className={LINK_CLASS}>
+          <ExternalLink size={11} aria-hidden="true" />
+          {link.label}
+        </a>
+      );
+    }
+    const mimeType = mimeTypeFromName(link.label);
+    const artifact = mimeType ? { id, name: link.label, mimeType } : null;
+    if (!artifact || !isPreviewable(artifact)) {
+      return (
+        <a href={downloadArtifactUrl(id)} download className={LINK_CLASS}>
+          <FileText size={11} aria-hidden="true" />
+          {link.label}
+        </a>
+      );
+    }
+    return (
+      <a
+        href={downloadArtifactUrl(id)}
+        aria-haspopup="dialog"
+        onClick={(event: MouseEvent<HTMLAnchorElement>) => {
+          event.preventDefault();
+          setOpener(event.currentTarget);
+          setPreview(artifact);
+        }}
+        className={LINK_CLASS}
+      >
+        <FileText size={11} aria-hidden="true" />
+        {link.label}
+      </a>
+    );
+  };
+
   return (
     <div className="space-y-2 text-xs">
       {options.length > 0 && (
@@ -31,19 +80,7 @@ export function QuestionDetails({ alternatives, links, specNote }: {
       )}
       {refs.length > 0 && (
         <ul className="flex flex-wrap gap-1.5" aria-label="Links from the agent">
-          {refs.map((link, index) => (
-            <li key={index}>
-              <a
-                href={linkHref(link.url)}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex min-h-[44px] items-center gap-1 rounded border border-border bg-muted/40 px-2 text-foreground/80 hover:text-foreground sm:min-h-0 sm:py-0.5"
-              >
-                {link.url.startsWith("/api/artifacts/") ? <FileText size={11} aria-hidden="true" /> : <ExternalLink size={11} aria-hidden="true" />}
-                {link.label}
-              </a>
-            </li>
-          ))}
+          {refs.map((link, index) => <li key={index}>{renderLink(link)}</li>)}
         </ul>
       )}
       {specNote && (
@@ -53,6 +90,14 @@ export function QuestionDetails({ alternatives, links, specNote }: {
             <AgentMarkdown content={specNote} />
           </div>
         </details>
+      )}
+      {preview && (
+        <ArtifactPreviewDialog
+          artifact={preview}
+          open
+          onOpenChange={(open) => { if (!open) setPreview(null); }}
+          returnFocusTo={opener}
+        />
       )}
     </div>
   );

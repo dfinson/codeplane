@@ -1121,6 +1121,56 @@ describe("snapshot SSE event", () => {
     expect(useStore.getState().approvals.stale).toBeUndefined();
   });
 
+  it("keeps the answered REST row of a question a snapshot dropped, but not a pending one", () => {
+    const pending = {
+      id: "q-answered",
+      jobId: "job-1",
+      description: "Keep the legacy endpoint?",
+      proposedAction: null,
+      requestedAt: "2025-01-01T00:00:00Z",
+      resolvedAt: null,
+      resolution: null,
+      requiresExplicitApproval: true,
+      kind: "question",
+    } as ApprovalRequest;
+    const answered = {
+      ...pending,
+      resolvedAt: "2025-01-01T00:01:00Z",
+      resolution: "approved",
+      notes: "Yes, keep it for one release.",
+    } as ApprovalRequest;
+    for (const stale of [false, true]) {
+      useStore.setState({ approvals: { [pending.id]: pending }, decisionMarks: {} });
+      useStore.getState().dispatchSSEEvent("snapshot", {
+        jobs: [{ ...makeJob({ id: "job-1", state: "running" }) }],
+        pendingApprovals: [],
+        generatedAt: "2025-01-01T00:05:00Z",
+      });
+      expect(useStore.getState().approvals[pending.id]).toBeUndefined();
+
+      const readSeq = beginJobRead();
+      if (stale) {
+        useStore.getState().dispatchSSEEvent("job.state_changed", {
+          jobId: "job-1", previousState: "running", newState: "review", timestamp: "2025-01-01T00:06:00Z",
+        });
+      }
+      // A REST read that still shows the question pending must not reopen it.
+      useStore.getState().hydrateJob(
+        makeHydratedSnapshot(makeJob({ id: "job-1", state: "running" }), { approvals: [pending] }),
+        readSeq,
+      );
+      expect(useStore.getState().jobs["job-1"]!.state).toBe(stale ? "review" : "running");
+      expect(useStore.getState().approvals[pending.id]).toBeUndefined();
+
+      // The answered row with its operator notes is history and shows in the feed.
+      useStore.getState().hydrateJob(
+        makeHydratedSnapshot(makeJob({ id: "job-1", state: "running" }), { approvals: [answered] }),
+        stale ? readSeq : beginJobRead(),
+      );
+      expect(useStore.getState().approvals[pending.id]).toEqual(answered);
+    }
+  });
+
   it("keeps counting decisions requested after the snapshot toward the job banner", () => {
     useStore.setState({
       approvals: {
@@ -1519,6 +1569,20 @@ describe("inbox invalidation", () => {
       dispatch("tracker.operation_updated", {});
       vi.runAllTimers();
       expect(invalidate).toHaveBeenCalledTimes(1);
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: INBOX_QUERY_KEY });
+    } finally {
+      invalidate.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it("refreshes the inbox after a reconnect snapshot", async () => {
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    vi.useFakeTimers();
+    const invalidate = vi.spyOn(queryClient, "invalidateQueries").mockResolvedValue();
+    try {
+      useStore.getState().dispatchSSEEvent("snapshot", { jobs: [], pendingApprovals: [] });
+      vi.runAllTimers();
       expect(invalidate).toHaveBeenCalledWith({ queryKey: INBOX_QUERY_KEY });
     } finally {
       invalidate.mockRestore();

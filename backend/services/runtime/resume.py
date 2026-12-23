@@ -274,29 +274,29 @@ async def recover_active_job(
         recovery_marker = object()
         host._recoveries[job_id] = recovery_marker
 
-    async with host._session_factory() as session:
-        job_repo = JobRepository(session)
-        reloaded = await job_repo.get(job_id)
-    if reloaded is None:
-        if host._recoveries.get(job_id) is recovery_marker:
-            host._recoveries.pop(job_id, None)
-        raise JobNotFoundError(f"Job {job_id} not found after recovery reset")
-
-    if deferred_handoff is not None:
-        host._handoffs[job_id] = deferred_handoff
     try:
-        await host.start_or_enqueue(
-            reloaded,
-            override_prompt=override_prompt,
-            resume_sdk_session_id=resume_sdk_session_id,
-        )
-    except Exception:
-        log.error("recovery_start_failed", job_id=job_id, exc_info=True)
+        async with host._session_factory() as session:
+            reloaded = await JobRepository(session).get(job_id)
+        if reloaded is None:
+            raise JobNotFoundError(f"Job {job_id} not found after recovery reset")
+        if deferred_handoff is not None:
+            host._handoffs[job_id] = deferred_handoff
+        try:
+            await host.start_or_enqueue(
+                reloaded,
+                override_prompt=override_prompt,
+                resume_sdk_session_id=resume_sdk_session_id,
+            )
+        except Exception:
+            log.error("recovery_start_failed", job_id=job_id, exc_info=True)
+            if deferred_handoff is not None and host._handoffs.get(job_id) is deferred_handoff:
+                host._handoffs.pop(job_id, None)
+            await rollback_recovery(host, job_id, snapshot, new_session_count)
+            raise
+    except BaseException:
+        # Any failure, cancellation included, must release the reservation or later recoveries are refused.
         if host._recoveries.get(job_id) is recovery_marker:
             host._recoveries.pop(job_id, None)
-        if deferred_handoff is not None and host._handoffs.get(job_id) is deferred_handoff:
-            host._handoffs.pop(job_id, None)
-        await rollback_recovery(host, job_id, snapshot, new_session_count)
         raise
 
     if snapshot.state == JobState.waiting_for_approval:

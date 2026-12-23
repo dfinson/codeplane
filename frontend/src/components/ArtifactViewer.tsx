@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import {
   type LucideIcon,
   Download,
@@ -28,6 +28,15 @@ import { Spinner } from "./ui/spinner";
 import { Tooltip } from "./ui/tooltip";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "./ui/dialog";
 import { useStore } from "../store";
+import {
+  IMAGE_MIMES,
+  MAX_TEXT_PREVIEW_BYTES,
+  PDF_MIME,
+  VIDEO_MIMES,
+  isHtmlArtifact,
+  isMediaPreviewable,
+  isPreviewable,
+} from "../lib/artifactPreview";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -124,33 +133,6 @@ function classifyArtifact(a: Artifact): DisplayType {
 // Helpers
 // ---------------------------------------------------------------------------
 
-const PREVIEWABLE_MIMES = new Set([
-  "text/plain",
-  "text/markdown",
-  "text/html",
-  "text/csv",
-  "application/json",
-]);
-
-const IMAGE_MIMES = new Set([
-  "image/png",
-  "image/jpeg",
-  "image/gif",
-  "image/webp",
-  "image/svg+xml",
-  "image/bmp",
-  "image/x-icon",
-  "image/avif",
-]);
-
-const VIDEO_MIMES = new Set([
-  "video/mp4",
-  "video/webm",
-  "video/ogg",
-]);
-
-const PDF_MIME = "application/pdf";
-
 // Mirrors the server's INLINE_MEDIA_TYPES: other types download instead of opening in a tab.
 const INLINE_TAB_MIMES = new Set([
   PDF_MIME,
@@ -162,17 +144,6 @@ const INLINE_TAB_MIMES = new Set([
   "image/bmp",
   ...VIDEO_MIMES,
 ]);
-
-function isMediaPreviewable(a: Pick<Artifact, "mimeType">): boolean {
-  return IMAGE_MIMES.has(a.mimeType) || VIDEO_MIMES.has(a.mimeType) || a.mimeType === PDF_MIME;
-}
-
-const MAX_TEXT_PREVIEW_BYTES = 512 * 1024;
-
-function isPreviewable(a: Artifact): boolean {
-  if (isHtmlArtifact(a) || isMediaPreviewable(a)) return true;
-  return PREVIEWABLE_MIMES.has(a.mimeType) && a.sizeBytes < MAX_TEXT_PREVIEW_BYTES;
-}
 
 function isMarkdownArtifact(a: Pick<Artifact, "name" | "mimeType">): boolean {
   return a.mimeType === "text/markdown" || a.name.split(".").pop()?.toLowerCase() === "md";
@@ -310,20 +281,15 @@ type PreviewMode = "preview" | "raw";
 /** Minimal artifact identity needed to render a preview. */
 export type PreviewableArtifact = Pick<Artifact, "id" | "name" | "mimeType"> & { sizeBytes?: number };
 
-// Mirrors the server's inline HTML types: anything else is sent as an attachment.
-const HTML_MIMES = new Set(["text/html", "application/xhtml+xml"]);
-
-function isHtmlArtifact(a: Pick<Artifact, "mimeType">): boolean {
-  return HTML_MIMES.has(a.mimeType.split(";")[0]!.trim().toLowerCase());
-}
-
 /**
  * Renders one artifact. `fill` stretches the preview to its container (used by
  * the expanded dialog); otherwise previews are capped for inline display.
  *
  * HTML loads from the inline URL, which the server answers with a CSP sandbox:
  * the document runs its own scripts (diagrams, charts, toggles) under an opaque
- * origin with no network access, so it cannot reach the operator's session.
+ * origin, so it cannot read the operator's session. The CSP blocks fetch/XHR,
+ * external subresources and form submissions, but it does not guarantee no
+ * network access: the document can still navigate its own frame.
  * The iframe repeats the sandbox for defense in depth. Media uses the same URL
  * so the server allows same-origin framing for PDFs.
  */
@@ -485,10 +451,15 @@ export function ArtifactPreviewDialog({
   artifact,
   open,
   onOpenChange,
+  returnFocusTo,
 }: {
   artifact: PreviewableArtifact | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** The control that opened the dialog. Pass the click's `currentTarget`:
+   *  Safari does not focus buttons on pointer click, so the active element is
+   *  not a reliable opener. */
+  returnFocusTo?: HTMLElement | null;
 }) {
   const isHtml = artifact != null && isHtmlArtifact(artifact);
   const opensInTab = artifact != null && (isHtml || INLINE_TAB_MIMES.has(artifact.mimeType));
@@ -496,8 +467,9 @@ export function ArtifactPreviewDialog({
   // opener and hand focus back to it on close.
   const openerRef = useRef<HTMLElement | null>(null);
   useLayoutEffect(() => {
-    if (open) openerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-  }, [open]);
+    if (!open) return;
+    openerRef.current = returnFocusTo ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
+  }, [open, returnFocusTo]);
   return (
     <Dialog open={open && artifact != null} onOpenChange={onOpenChange}>
       <DialogContent
@@ -555,6 +527,11 @@ export function ArtifactPreviewDialog({
 function ArtifactRow({ artifact, displayType }: { artifact: Artifact; displayType: DisplayType }) {
   const [expanded, setExpanded] = useState(false);
   const [fullView, setFullView] = useState(false);
+  const [opener, setOpener] = useState<HTMLElement | null>(null);
+  const openFullView = (event: MouseEvent<HTMLElement>) => {
+    setOpener(event.currentTarget);
+    setFullView(true);
+  };
   const Icon = TYPE_ICON[displayType] ?? TYPE_ICON[artifact.type] ?? FileText;
   const canPreview = isPreviewable(artifact);
   // Rendered documents are unreadable in an inline row, so they open full viewport.
@@ -570,7 +547,7 @@ function ArtifactRow({ artifact, displayType }: { artifact: Artifact; displayTyp
           <div className="flex min-w-0 items-center gap-2">
             {canPreview ? (
               <button
-                onClick={() => (opensFullView ? setFullView(true) : setExpanded((e) => !e))}
+                onClick={(event) => (opensFullView ? openFullView(event) : setExpanded((e) => !e))}
                 aria-expanded={opensFullView ? undefined : expanded}
                 aria-haspopup={opensFullView ? "dialog" : undefined}
                 className="flex min-w-0 max-w-full items-center gap-1.5 text-left hover:text-foreground transition-colors"
@@ -602,7 +579,7 @@ function ArtifactRow({ artifact, displayType }: { artifact: Artifact; displayTyp
             <Tooltip content={`Open ${artifact.name}`}>
               <button
                 type="button"
-                onClick={() => setFullView(true)}
+                onClick={openFullView}
                 aria-label={`Open ${artifact.name}`}
                 className="inline-flex items-center justify-center w-8 h-8 text-muted-foreground hover:text-foreground transition-colors"
               >
@@ -630,7 +607,7 @@ function ArtifactRow({ artifact, displayType }: { artifact: Artifact; displayTyp
           </td>
         </tr>
       )}
-      {fullView && <ArtifactPreviewDialog artifact={artifact} open={fullView} onOpenChange={setFullView} />}
+      {fullView && <ArtifactPreviewDialog artifact={artifact} open={fullView} onOpenChange={setFullView} returnFocusTo={opener} />}
     </>
   );
 }

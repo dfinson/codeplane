@@ -600,3 +600,30 @@ async def test_a_second_recovery_is_refused_while_one_is_reserved(monkeypatch, r
         await resume.recover_active_job(host, "job-1", instruction="carry on")
     reset.assert_not_awaited()
     host.start_or_enqueue.assert_not_awaited()
+
+
+async def test_request_decision_tool_rejects_blank_questions_and_drops_blank_options(native_sdk_modules):
+    from copilot.tools import ToolInvocation
+
+    decide = AsyncMock(return_value={"status": "queued", "decisionId": "dec-1"})
+    config = SessionConfig(
+        workspace_path="/repo",
+        prompt="Task",
+        peer_directory_handler=AsyncMock(),
+        peer_message_handler=AsyncMock(),
+        decision_request_handler=decide,
+    )
+    tool = build_peer_tools(config)[0]
+    blank = await tool.handler(ToolInvocation(arguments={"question": "   "}))
+    assert blank.result_type == "failure"
+    decide.assert_not_awaited()
+
+    await tool.handler(
+        ToolInvocation(
+            arguments={"question": "  Ship it?  ", "recommendation": "  ", "alternatives": ["Wait", " ", ""]}
+        )
+    )
+    kwargs = decide.await_args.kwargs
+    assert kwargs["question"] == "Ship it?"
+    assert not kwargs["recommendation"]
+    assert kwargs["alternatives"] == ["Wait"]

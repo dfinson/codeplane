@@ -1158,7 +1158,13 @@ class CopilotAdapter(BaseAgentAdapter):
             )
         return bool(token)
 
-    async def send_message(self, session_id: str, message: str) -> None:
+    async def send_message(
+        self,
+        session_id: str,
+        message: str,
+        *,
+        admission: Callable[[], contextlib.AbstractAsyncContextManager[None]] | None = None,
+    ) -> None:
         from copilot._jsonrpc import JsonRpcError, ProcessExitedError
 
         from backend.services.completers.copilot_steer import NativeDeliveryError
@@ -1169,7 +1175,10 @@ class CopilotAdapter(BaseAgentAdapter):
             raise NativeDeliveryError("Managed Copilot session is no longer live")
         explicit_account = await self._validate_session_account(session_id)
         try:
-            await session.send(message, mode="immediate")
+            async with admission() if admission is not None else contextlib.nullcontext():
+                if self._sessions.get(session_id) is not session:
+                    raise NativeDeliveryError("Managed Copilot session is no longer live")
+                await session.send(message, mode="immediate")
         except (JsonRpcError, ProcessExitedError, ConnectionError) as exc:
             if explicit_account:
                 from backend.services.inference_account import InferenceAccountError

@@ -14,7 +14,8 @@ from backend.services.adapters.agent_adapter import CompletionResult
 from backend.services.adapters.base_adapter import BaseAgentAdapter
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator
+    from collections.abc import AsyncIterator, Callable
+    from contextlib import AbstractAsyncContextManager
 
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -67,10 +68,19 @@ class E2EFakeCopilotAdapter(BaseAgentAdapter):
                 break
             yield event
 
-    async def send_message(self, session_id: str, message: str) -> None:
+    async def send_message(
+        self,
+        session_id: str,
+        message: str,
+        *,
+        admission: Callable[[], AbstractAsyncContextManager[None]] | None = None,
+    ) -> None:
         queue = self._queues.get(session_id)
         if queue is None:
             return
+        if admission is not None:
+            async with admission():
+                pass
         job_id = self._session_to_job.get(session_id, session_id)
         reply = self._make_assistant_reply(message)
         self._emit_tf(

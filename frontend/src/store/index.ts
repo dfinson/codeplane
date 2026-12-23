@@ -625,6 +625,11 @@ export const useStore = create<AppState>((set, get) => ({
         base.orchestrationEvents[jobId] ?? [],
       );
 
+      // A decision marked resolved (e.g. omitted by a reconnect snapshot) rejects only a
+      // still-pending REST row; a row carrying its resolution is answered history and is kept.
+      const isResolvedLocally = (a: { id: string; resolution?: string | null }) =>
+        s.decisionMarks[a.id] === "resolved" && !a.resolution;
+
       if (currentJob && isJobReadStale(jobId, readSeq)) {
         // The snapshot may predate an applied event. Keep the live job,
         // approvals and streaming state, and fill only slices never loaded.
@@ -635,7 +640,7 @@ export const useStore = create<AppState>((set, get) => ({
           (a) =>
             (a.kind === "question" || currentJob.state === "waiting_for_approval") &&
             !s.approvals[a.id] &&
-            s.decisionMarks[a.id] !== "resolved",
+            !isResolvedLocally(a),
         );
         return {
           ...(unseenApprovals.length > 0 && {
@@ -658,9 +663,9 @@ export const useStore = create<AppState>((set, get) => ({
       }
       markJobReadApplied(jobId, readSeq);
 
-      // Snapshot approvals win over the store's entries for this job, except ones resolved locally.
+      // Snapshot approvals win over the store's entries for this job, except pending rows resolved locally.
       const incomingJobApprovals = Object.fromEntries(
-        (snapshot.approvals ?? []).filter((a) => s.decisionMarks[a.id] !== "resolved").map((a) => [a.id, a]),
+        (snapshot.approvals ?? []).filter((a) => !isResolvedLocally(a)).map((a) => [a.id, a]),
       );
       // Drop any in-flight streaming state for this job
       const dropJobKeys = <T,>(entries: Record<string, T>) => Object.fromEntries(
@@ -707,6 +712,9 @@ export const useStore = create<AppState>((set, get) => ({
     // never drives a derived state transition.
     const jobsBefore = get().jobs;
     if (eventType === "snapshot") {
+      // A snapshot can drop decisions answered offline without replaying their
+      // resolution, so the Inbox query cache must be refreshed explicitly.
+      scheduleInboxRefresh();
       const handler = sseHandlers[eventType];
       if (handler) {
         const update = handler(get(), payload, get, eventType);
