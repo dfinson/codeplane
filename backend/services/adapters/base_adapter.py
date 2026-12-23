@@ -216,6 +216,8 @@ class BaseAgentAdapter(AgentAdapterInterface):
         from backend.services.action_policy.session_policy import SessionPolicy
 
         self._permission_generations[session_id] = object()
+        if config.start_tools_paused:
+            self._paused_sessions.add(session_id)
         self._session_workspaces[session_id] = config.workspace_path
         self._session_protected_paths[session_id] = tuple(config.protected_paths)
         router = self._policy_router.get(config.job_id)

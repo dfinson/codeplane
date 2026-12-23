@@ -666,6 +666,7 @@ class TestSSEManager:
             last_event_id=0,
             decision_repo=decision_repo,
         )
+        replayed_by = datetime.now(UTC)
 
         frames = _frames(conn)
         assert "event: snapshot" in frames[0]
@@ -674,5 +675,5 @@ class TestSSEManager:
         assert snapshot_data["pendingApprovals"][0]["id"] == "apr-1"
         assert snapshot_data["pendingApprovals"][0]["description"] == "Delete file?"
         assert snapshot_data["pendingApprovals"][0]["proposedAction"] == "rm file.txt"
-        assert datetime.fromisoformat(snapshot_data["generatedAt"]) >= now
+        assert now <= datetime.fromisoformat(snapshot_data["generatedAt"]) <= replayed_by
         decision_repo.list_pending.assert_called_once_with(job_id="job-1")

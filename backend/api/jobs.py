@@ -517,9 +517,12 @@ async def resume_job(
             expected_run_id=body.expected_run_id,
             start_request_key=body.start_request_key,
             selection=body.workflow,
+            lift_operator_pause=True,
         )
         return RecipeResumeResponse(**job_to_response(job).model_dump(), recipe_run=run)
-    job = await runtime_service.resume_job(job_id, body.instruction if body is not None else None)
+    job = await runtime_service.resume_job(
+        job_id, body.instruction if body is not None else None, lift_operator_pause=True
+    )
     return job_to_response(job)
 
 

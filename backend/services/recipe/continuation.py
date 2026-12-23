@@ -9,7 +9,7 @@ from uuid import uuid4
 
 import structlog
 
-from backend.models.domain import JobNotFoundError, JobSource, JobState, StateConflictError
+from backend.models.domain import JobNotFoundError, JobSource, JobState, StartDeclinedError, StateConflictError
 from backend.models.events import EventKind, EventMetadata, new_event
 from backend.models.schemas.recipes import RecipeCodeReference
 from backend.persistence.database import serialized_write
@@ -79,7 +79,9 @@ async def resume_recipe_job(
             if job.state != JobState.failed:
                 raise StateConflictError("The unfinished recipe is already active or awaiting recovery.")
             async with serialized_write(host._session_factory) as session:
-                await JobRepository(session).reset_for_recovery(job.id, job.session_count)
+                await JobRepository(session).reset_for_recovery(
+                    job.id, job.session_count, expected_states=(JobState.failed,)
+                )
             run = previous
             start = True
         else:
@@ -134,6 +136,7 @@ async def resume_recipe_job(
                         job.id,
                         job.session_count + 1,
                         merge_status=job.merge_status,
+                        expected_states=(job.state,),
                     )
                     start = True
                 elif (
@@ -146,7 +149,9 @@ async def resume_recipe_job(
                     and not await RecipeRunRepository(session).has_attempts(run.id)
                 ):
                     if job.state == JobState.failed:
-                        await JobRepository(session).reset_for_recovery(job.id, job.session_count)
+                        await JobRepository(session).reset_for_recovery(
+                            job.id, job.session_count, expected_states=(JobState.failed,)
+                        )
                     start = job.state in {JobState.running, JobState.queued, JobState.failed}
         async with host._session_factory() as session:
             job = await JobRepository(session).get(job_id)
@@ -154,6 +159,9 @@ async def resume_recipe_job(
     if start:
         try:
             await host.start_or_enqueue(job, override_prompt=note)
+        except StartDeclinedError:
+            # A cancel won the race; the job and run keep the state it committed.
+            raise
         except Exception as exc:
             async with serialized_write(host._session_factory) as session:
                 await RecipeRunRepository(session).mark_interrupted(run.id, f"Continuation startup failed: {exc}")

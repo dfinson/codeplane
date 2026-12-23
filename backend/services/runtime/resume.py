@@ -129,11 +129,22 @@ async def ensure_resumable_worktree(host: RuntimeService, job_repo: JobRepositor
         ) from exc
 
 
-async def rollback_recovery(host: RuntimeService, job_id: str, snapshot: RecoverySnapshot) -> None:
-    """Restore job state after a failed recovery attempt."""
+# A failed start leaves the row running (reverted) or failed (its own state conflict). Any other
+# state, such as canceled, was committed concurrently and must not be overwritten.
+_RESTORABLE_AFTER_FAILED_START = (JobState.running, JobState.failed)
+
+
+async def rollback_recovery(
+    host: RuntimeService, job_id: str, snapshot: RecoverySnapshot, new_session_count: int
+) -> None:
+    """Restore job state after a failed recovery attempt.
+
+    The restore only applies while the row still holds the recovery reset, so a cancel or
+    finish committed while the start was failing is kept.
+    """
     async with host._session_factory() as session:
         job_repo = JobRepository(session)
-        await job_repo.restore_after_failed_resume(
+        restored = await job_repo.restore_after_failed_resume(
             job_id,
             previous_state=snapshot.state,
             previous_session_count=snapshot.session_count,
@@ -143,8 +154,12 @@ async def rollback_recovery(host: RuntimeService, job_id: str, snapshot: Recover
             archived_at=snapshot.archived_at,
             merge_status=GitMergeOutcome(snapshot.merge_status) if snapshot.merge_status else None,
             pr_url=snapshot.pr_url,
+            expected_states=_RESTORABLE_AFTER_FAILED_START,
+            expected_session_count=new_session_count,
         )
         await session.commit()
+    if not restored:
+        log.info("recovery_restore_skipped", job_id=job_id)
 
 
 async def recover_active_job(
@@ -270,7 +285,7 @@ async def recover_active_job(
             host._recoveries.pop(job_id, None)
         if deferred_handoff is not None and host._handoffs.get(job_id) is deferred_handoff:
             host._handoffs.pop(job_id, None)
-        await rollback_recovery(host, job_id, snapshot)
+        await rollback_recovery(host, job_id, snapshot, new_session_count)
         raise
 
     if snapshot.state == JobState.waiting_for_approval:
@@ -549,7 +564,7 @@ async def resume_job(
                 admission,
                 reason="Continuation startup failed before start_or_enqueue returned",
             )
-            await job_repo.restore_after_failed_resume(
+            restored = await job_repo.restore_after_failed_resume(
                 job_id,
                 previous_state=previous_state,
                 previous_session_count=previous_session_count,
@@ -559,8 +574,12 @@ async def resume_job(
                 archived_at=previous_archived_at,
                 merge_status=previous_merge_status,
                 pr_url=previous_pr_url,
+                expected_states=_RESTORABLE_AFTER_FAILED_START,
+                expected_session_count=new_session_count,
             )
             await session.commit()
+        if not restored:
+            log.info("resume_restore_skipped", job_id=job_id)
         raise
 
     # Publish session_resumed only after startup succeeds so callers do not

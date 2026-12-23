@@ -46,6 +46,7 @@ from backend.models.domain import (
     Resolution,
     ServiceInitError,
     SessionConfig,
+    StartDeclinedError,
     StateConflictError,
 )
 from backend.models.events import (
@@ -96,9 +97,6 @@ from backend.services.runtime.resume import (
 )
 from backend.services.runtime.resume import (
     resume_orphaned as _resume_orphaned_impl,
-)
-from backend.services.runtime.resume import (
-    rollback_recovery as _rollback_recovery_impl,
 )
 from backend.services.runtime.telemetry import RuntimeTelemetry
 from backend.services.runtime.verify import (
@@ -154,10 +152,20 @@ class AgentSession:
     ) -> AsyncIterator[SessionEvent]:
         self._adapter = adapter
         self.execution_token = uuid.uuid4().hex
-        self._session_id = await adapter.create_session(
-            dataclass_replace(config, execution_token=self.execution_token),
+        session_id = await adapter.create_session(
+            dataclass_replace(
+                config,
+                execution_token=self.execution_token,
+                start_tools_paused=config.start_tools_paused or self.tools_paused,
+            ),
         )
-        async for event in adapter.stream_events(self._session_id):
+        self._session_id = session_id
+        # A pause or resume can land while the session is being created; apply the latest one.
+        if self.tools_paused:
+            adapter.pause_tools(session_id)
+        else:
+            adapter.resume_tools(session_id)
+        async for event in adapter.stream_events(session_id):
             yield event
 
     async def send_message(self, message: str) -> None:
@@ -629,6 +637,9 @@ class RuntimeService:
                 session_token=session_token,
             )
             return updated_job
+        except StartDeclinedError:
+            log.info("setup_and_start_declined", job_id=job.id)
+            return job
         except Exception:
             log.error("setup_and_start_failed", job_id=job.id, exc_info=True)
             await self._fail_job(job.id, "Job setup failed")
@@ -742,7 +753,11 @@ class RuntimeService:
                     raise JobNotFoundError(f"Job {job_id} no longer exists.")
                 if job.state not in {JobState.running, JobState.waiting_for_approval}:
                     raise StateConflictError("Only an active recipe Job can be recovered.")
-                await repository.reset_for_recovery(job_id, job.session_count)
+                await repository.reset_for_recovery(
+                    job_id,
+                    job.session_count,
+                    expected_states=(JobState.running, JobState.waiting_for_approval),
+                )
                 await session.commit()
                 job = await repository.get(job_id)
                 assert job is not None
@@ -752,10 +767,6 @@ class RuntimeService:
             await self.start_or_enqueue(job, override_prompt=instruction)
             return job
         return await _recover_active_job_impl(self, job_id, instruction=instruction)
-
-    async def _rollback_recovery(self, job_id: str, snapshot: RecoverySnapshot) -> None:
-        """Restore job state after a failed recovery attempt."""
-        await _rollback_recovery_impl(self, job_id, snapshot)
 
     async def _start_job(
         self, job: Job, override_prompt: str | None = None, resume_sdk_session_id: str | None = None
@@ -814,14 +825,17 @@ class RuntimeService:
             recipe_run = await RecipeRunRepository(session).get_for_job(job.id)
             await session.commit()
         if not claimed:
-            log.warning("job_start_claim_lost", job_id=job.id)
-            return
+            # A cancel or finish committed after the caller's reset. Tell the caller its start did not happen.
+            log.info("job_start_claim_lost", job_id=job.id)
+            raise StartDeclinedError(f"Job {job.id} ended before it could start.")
 
         agent_session = AgentSession()
         starting_task = asyncio.current_task()
         if starting_task is not None:
             self._starting_tasks[job.id] = starting_task
         async with self._execution_control.hold(job.id):
+            # A pause or gate set while the job was queued or between sessions must still bind the new session.
+            agent_session.tools_paused = await self._holds_tools(job.id)
             self._agent_sessions[job.id] = agent_session
 
         # The DB CAS already set the state to running; publish the event
@@ -3320,8 +3334,8 @@ class RuntimeService:
         self._operator_cancels.add(job_id)
         await self._native_executions.cancel_job(job_id)
         self._queued_session_tokens.pop(job_id, None)
-        # A waiting entry must not outlive the cancel: claim_for_start accepts
-        # canceled rows (for resume), so dequeuing it would restart the job.
+        # A waiting entry must not outlive the cancel, or a later dequeue would try to
+        # start it and then decline at the claim, which refuses terminal rows.
         self._pending_starts.pop(job_id, None)
         self._queued_override_prompts.pop(job_id, None)
         self._queued_resume_session_ids.pop(job_id, None)
@@ -3408,25 +3422,19 @@ class RuntimeService:
                     job_id, message, resume_tools=resume_tools, resume_canceled=resume_canceled
                 )
             if not resume_tools:
-                # A resumed session starts with tools unpaused, which would silently drop the hold.
-                # In-memory gates are lost with the session, so also check the persisted hold.
-                from backend.persistence.decision_repo import DecisionRepository
-
-                async with self._execution_control.hold(job_id), self._session_factory() as session:
-                    persisted = await JobRepository(session).get(job_id)
-                    held = (
-                        bool(self._active_gates.get(job_id))
-                        or job_id in self._waiting_for_approval
-                        or (persisted is not None and persisted.state == JobState.waiting_for_approval)
-                        or await DecisionRepository(session).has_blocking_approvals(job_id)
-                    )
+                # A resumed session would start without the hold, so refuse until it is resolved.
+                async with self._execution_control.hold(job_id):
+                    held = await self._is_held(job_id)
                 if held:
                     raise StateConflictError(
                         "Job is held and has no live session; resolve the hold before messaging it"
                     )
+            else:
+                await self._set_operator_paused(job_id, paused=False)
             return await self._resume_orphaned(job_id, message, resume_canceled=resume_canceled)
         if resume_tools:
             # Lift any tool block from a previous pause before sending.
+            await self._set_operator_paused(job_id, paused=False)
             agent_session.resume_tools()
         now = datetime.now(UTC)
         await agent_session.send_message(message)
@@ -3643,6 +3651,36 @@ class RuntimeService:
         """Auto-resume a job that has no live agent session."""
         return await _resume_orphaned_impl(self, job_id, message, resume_canceled=resume_canceled)
 
+    async def _set_operator_paused(self, job_id: str, *, paused: bool) -> None:
+        async with self._session_factory() as session:
+            try:
+                await JobRepository(session).set_operator_paused(job_id, paused=paused)
+            except JobNotFoundError:
+                return
+            await session.commit()
+
+    async def _holds_tools(self, job_id: str) -> bool:
+        """Whether an operator pause or sidecar gate holds the job's tools. Call under the job's execution hold."""
+        if self._active_gates.get(job_id):
+            return True
+        job = await self._get_job(job_id)
+        return job is not None and job.operator_paused_at is not None
+
+    async def _is_held(self, job_id: str) -> bool:
+        """Whether a pause, gate or pending approval holds the job. Call under the job's execution hold.
+
+        In-memory holds are lost with the session, so the persisted ones are checked too.
+        """
+        from backend.persistence.decision_repo import DecisionRepository
+
+        if job_id in self._waiting_for_approval or await self._holds_tools(job_id):
+            return True
+        async with self._session_factory() as session:
+            persisted = await JobRepository(session).get(job_id)
+            if persisted is not None and persisted.state == JobState.waiting_for_approval:
+                return True
+            return await DecisionRepository(session).has_blocking_approvals(job_id)
+
     async def pause_job(self, job_id: str) -> bool:
         """Forcefully pause a running agent. Returns True if sent.
 
@@ -3656,14 +3694,19 @@ class RuntimeService:
             "Please stop what you are doing right now and wait. "
             "Do not take any further actions until the operator sends a follow-up message."
         )
-        agent_session = self._agent_sessions.get(job_id)
+        async with self._execution_control.hold(job_id):
+            job = await self._get_job(job_id)
+            if job is None or job.state in TERMINAL_STATES:
+                return native_paused
+            # The pause outlives the session, so a session restarted for any reason starts paused.
+            await self._set_operator_paused(job_id, paused=True)
+            agent_session = self._agent_sessions.get(job_id)
+            if agent_session is not None:
+                # Block all tool calls immediately so the agent cannot act.
+                agent_session.pause_tools()
         if agent_session is None:
-            if native_paused:
-                return True
-            log.warning("pause_job_no_session", job_id=job_id)
-            return False
-        # Block all tool calls immediately so the agent cannot act.
-        agent_session.pause_tools()
+            log.info("job_paused_without_session", job_id=job_id, native=native_paused)
+            return True
         # Interrupt the current turn so the agent stops immediately.
         try:
             await agent_session.interrupt()
@@ -3697,7 +3740,7 @@ class RuntimeService:
             # Resume if previously gated.
             self._active_gates.get(job_id, {}).pop(sidecar_name, None)
             agent_session = self._agent_sessions.get(job_id)
-            if agent_session is not None and not self._active_gates.get(job_id):
+            if agent_session is not None and not await self._holds_tools(job_id):
                 agent_session.resume_tools()
                 if self._sidecar_dispatcher is not None:
                     self._sidecar_dispatcher.set_gated(job_id, gated=False)
@@ -3760,12 +3803,12 @@ class RuntimeService:
 
         if action == "approve":
             self._active_gates.pop(job_id, None)
-            # send_message resumes tools internally — correct for approve.
+            # The gate is gone, so only an operator pause can still hold the tools.
             if message:
-                await self.send_message(job_id, message)
+                await self.send_message(job_id, message, resume_tools=not await self._holds_tools(job_id))
             else:
                 agent_session = self._agent_sessions.get(job_id)
-                if agent_session is not None:
+                if agent_session is not None and not await self._holds_tools(job_id):
                     agent_session.resume_tools()
             if self._sidecar_dispatcher is not None:
                 self._sidecar_dispatcher.set_gated(job_id, gated=False)
@@ -3806,6 +3849,8 @@ class RuntimeService:
                         override_prompt=override_prompt,
                         resume_sdk_session_id=resume_sdk_session_id,
                     )
+                except StartDeclinedError:
+                    log.info("dequeue_start_declined", job_id=job.id)
                 except Exception:
                     if self._shutting_down:
                         return
@@ -3950,11 +3995,19 @@ class RuntimeService:
         """Create and start a new follow-up job with parent-job handoff context."""
         return await _create_followup_job_impl(self, job_id, instruction)
 
-    async def resume_job(self, job_id: str, instruction: str | None = None) -> Job:
-        """Resume a terminal or review job in-place."""
+    async def resume_job(
+        self, job_id: str, instruction: str | None = None, *, lift_operator_pause: bool = False
+    ) -> Job:
+        """Resume a terminal or review job in-place.
+
+        ``lift_operator_pause`` marks an explicit operator resume, which ends an operator pause.
+        Automatic resumes leave the pause in place, so the restarted session starts paused.
+        """
         from backend.persistence.recipe_run_repo import RecipeRunRepository
         from backend.services.recipe.continuation import resume_recipe_job
 
+        if lift_operator_pause:
+            await self._set_operator_paused(job_id, paused=False)
         async with self._session_factory() as session:
             run = await RecipeRunRepository(session).get_for_job(job_id)
         if run is not None:
@@ -3970,9 +4023,12 @@ class RuntimeService:
         expected_run_id: str,
         start_request_key: str | None = None,
         selection: RecipeSelection | None = None,
+        lift_operator_pause: bool = False,
     ) -> tuple[Job, RecipeRunResponse]:
         from backend.services.recipe.continuation import resume_recipe_job
 
+        if lift_operator_pause:
+            await self._set_operator_paused(job_id, paused=False)
         return await resume_recipe_job(
             self,
             job_id,
@@ -4164,6 +4220,8 @@ class RuntimeService:
                     await self._recover_active_job(job.id)
                 except IntegrationDisabledError as exc:
                     await self._fail_job(job.id, str(exc))
+                except StartDeclinedError:
+                    log.info("orphaned_job_recovery_declined", job_id=job.id)
                 except Exception:
                     log.error("orphaned_job_recovery_failed", job_id=job.id, exc_info=True)
                     await self._fail_job(job.id, RESTART_RECOVERY_FAILED_REASON)
@@ -4186,6 +4244,8 @@ class RuntimeService:
                 await self.start_or_enqueue(job)
             except IntegrationDisabledError as exc:
                 await self._fail_job(job.id, str(exc))
+            except StartDeclinedError:
+                log.info("queued_job_recovery_declined", job_id=job.id)
             except Exception:
                 # The start path already failed or re-queued this Job; one bad Job must not abort startup.
                 log.error("queued_job_recovery_failed", job_id=job.id, exc_info=True)

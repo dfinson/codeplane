@@ -348,6 +348,9 @@ class JobRow(Base):
     # was requested); the story drain loop appends a new version and clears it.
     # Story content itself lives only in job_story_versions.
     story_refresh_requested_at: Mapped[datetime | None] = mapped_column(TZDateTime, nullable=True)
+    # Set while the operator has paused the job's tools. It outlives the agent session, so a
+    # restarted session starts paused until the operator resumes the job.
+    operator_paused_at: Mapped[datetime | None] = mapped_column(TZDateTime, nullable=True)
     trail_state_snapshot: Mapped[str | None] = mapped_column(Text, nullable=True)  # JSON
     artifact_collection_status: Mapped[str] = mapped_column(
         String, nullable=False, default="pending", server_default="pending"

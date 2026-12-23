@@ -406,7 +406,7 @@ async def test_held_job_without_live_session_is_not_resumed_for_an_answer(monkey
 
     @asynccontextmanager
     async def session_factory():
-        yield MagicMock()
+        yield MagicMock(commit=AsyncMock())
 
     monkeypatch.setattr(
         recipe_run_repo, "RecipeRunRepository", lambda _s: MagicMock(get_for_job=AsyncMock(return_value=None))
@@ -415,7 +415,10 @@ async def test_held_job_without_live_session_is_not_resumed_for_an_answer(monkey
     monkeypatch.setattr(
         service_module,
         "JobRepository",
-        lambda _s: MagicMock(get=AsyncMock(return_value=SimpleNamespace(state=stored))),
+        lambda _s: MagicMock(
+            get=AsyncMock(return_value=SimpleNamespace(state=stored)),
+            set_operator_paused=AsyncMock(),
+        ),
     )
     monkeypatch.setattr(
         decision_repo,
@@ -427,7 +430,7 @@ async def test_held_job_without_live_session_is_not_resumed_for_an_answer(monkey
     service._execution_control = ExecutionControl()
     service._agent_sessions = {}
     service._native_executions = MagicMock(for_job=MagicMock(return_value=None), owns_job=AsyncMock(return_value=False))
-    service._get_job = AsyncMock(return_value=SimpleNamespace(source=JobSource.managed))
+    service._get_job = AsyncMock(return_value=SimpleNamespace(source=JobSource.managed, operator_paused_at=None))
     service._active_gates = {"job-1": {"policy": "hold"}} if gated_by == "sidecar" else {}
     service._waiting_for_approval = {"job-1"} if gated_by == "approval" else set()
     service._resume_orphaned = AsyncMock(return_value=True)

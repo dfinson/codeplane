@@ -884,6 +884,31 @@ class TestCreationPhasePreservation:
         default_branch.assert_not_awaited()
         create_worktree.assert_not_awaited()
 
+    @pytest.mark.asyncio
+    async def test_final_persistence_suffixes_an_id_inserted_after_its_check(self, job_service, session):
+        spec = JobSpec(
+            repo="/repos/test",
+            prompt="Concurrent create race",
+            base_ref="main",
+            title="Named task",
+            worktree_name="raced-name",
+        )
+        first = await job_service.prepare_job(spec)
+        second = await job_service.prepare_job(spec)
+        await job_service.persist_prepared_job(first)
+        # The other create lands between this create's existence check and its insert.
+        real_get = job_service._job_repo.get
+
+        async def stale_first_get(job_id):
+            return None if job_id == "raced-name" else await real_get(job_id)
+
+        with patch.object(job_service._job_repo, "get", side_effect=stale_first_get):
+            collided = await job_service.persist_prepared_job(second)
+        await session.commit()
+
+        assert collided.id == collided.worktree_name == "raced-name-2"
+        assert await JobRepository(session).list_ids() == {"raced-name", "raced-name-2"}
+
 
 class TestStartCoordinator:
     @pytest.fixture(autouse=True)

@@ -71,6 +71,8 @@ Task description:
 from backend.validators import BRANCH_RE as _BRANCH_RE  # noqa: E402
 from backend.validators import WORKTREE_RE as _WORKTREE_RE  # noqa: E402
 
+_MAX_SLUG_LEN = 30  # WORKTREE_RE allows at most 30 characters
+
 
 def _sanitize_branch(raw: str) -> str | None:
     """Validate and sanitize a generated branch name. Returns None if invalid."""
@@ -196,7 +198,10 @@ def heuristic_slug(prompt: str, *, max_words: int = 4, fallback: str = "task") -
     if not meaningful:
         meaningful = words
     chosen = meaningful[:max_words]
-    slug = "-".join(chosen)
+    # Drop trailing words rather than falling back to a shared generic name when the slug is too long.
+    while len(chosen) > 1 and len("-".join(chosen)) > _MAX_SLUG_LEN:
+        chosen = chosen[:-1]
+    slug = "-".join(chosen)[:_MAX_SLUG_LEN]
     slug = re.sub(r"-{2,}", "-", slug).strip("-")
     if not slug or not _WORKTREE_RE.match(slug):
         return fallback

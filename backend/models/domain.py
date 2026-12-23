@@ -208,6 +208,14 @@ class StateConflictError(CodePlaneError):
     """Raised when a job action conflicts with its current state."""
 
 
+class StartDeclinedError(StateConflictError):
+    """Raised when a job leaves its startable state (for example a cancel) before its start is claimed."""
+
+
+class JobIdConflictError(StateConflictError):
+    """Raised when a concurrent create already inserted a job with the same ID."""
+
+
 class ChildDepthExceededError(StateConflictError):
     """Raised when an automated spawn would exceed ``runtime.max_child_depth``."""
 
@@ -774,6 +782,8 @@ class SessionConfig:
     execution_epoch: str | None = None
     execution_token: str | None = None
     defer_start: bool = False
+    # Pause tools before the first prompt is sent, so a hold placed before the session existed is honored.
+    start_tools_paused: bool = False
 
 
 @dataclass(frozen=True)
@@ -978,6 +988,7 @@ class Job:
     pr_checks: PullRequestChecks | None = None
     pr_review_decision: PullRequestReview | None = None
     pr_checked_at: datetime | None = None
+    operator_paused_at: datetime | None = None
 
     @property
     def execution_repo(self) -> str:
