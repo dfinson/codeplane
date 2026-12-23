@@ -742,7 +742,7 @@ class TestJobControl:
         )
         assert resp.status_code == 200
         assert resp.json()["state"] == "running"
-        mock_runtime_service.resume_job.assert_called_once_with(jid, "Continue with the fix")
+        mock_runtime_service.resume_job.assert_called_once_with(jid, "Continue with the fix", lift_operator_pause=True)
 
     async def test_resume_not_found(
         self,
@@ -789,7 +789,7 @@ class TestJobControl:
         resp = await client.post(f"/api/jobs/{jid}/resume", json={})
         assert resp.status_code == 200
         assert resp.json()["state"] == "running"
-        mock_runtime_service.resume_job.assert_called_once_with(jid, None)
+        mock_runtime_service.resume_job.assert_called_once_with(jid, None, lift_operator_pause=True)
 
     # ── Models ──
 

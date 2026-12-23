@@ -20,7 +20,7 @@ from sqlalchemy.pool import StaticPool
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
 
-from backend.models.domain import Artifact, Job, JobNotFoundError, JobState
+from backend.models.domain import Artifact, Job, JobIdConflictError, JobNotFoundError, JobState
 from backend.models.events import EventKind, new_event
 from backend.persistence.artifact_repo import ArtifactRepository
 from backend.persistence.database import _set_sqlite_pragmas
@@ -190,7 +190,7 @@ class TestDuplicatePKs:
         repo = JobRepository(session)
         await repo.create(_make_job("job-dup"))
         await session.flush()
-        with pytest.raises(IntegrityError):
+        with pytest.raises(JobIdConflictError):
             await repo.create(_make_job("job-dup"))
             await session.flush()
 

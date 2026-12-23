@@ -1332,6 +1332,30 @@ class TestJobLifecycle:
         # Tool block should be cleared
         assert len(slow_adapter._paused) == 0
 
+    async def test_send_message_lifts_pause_under_the_execution_hold(
+        self,
+        runtime: RuntimeService,
+        session_factory: async_sessionmaker[AsyncSession],
+        config: CPLConfig,
+    ) -> None:
+        """A resume cannot interleave with a pause that holds the job."""
+        job = _make_job(repo=config.repos[0], state=JobState.running)
+        await _create_db_job(session_factory, job)
+        await runtime.pause_job(job.id)
+        live = MagicMock()
+        live.send_message = AsyncMock()
+        runtime._agent_sessions[job.id] = live
+
+        async with runtime._execution_control.hold(job.id):
+            resume = asyncio.create_task(runtime.send_message(job.id, "carry on"))
+            await asyncio.sleep(0.05)
+            live.resume_tools.assert_not_called()
+            assert await self._operator_paused_at(session_factory, job.id) is not None
+        await resume
+
+        live.resume_tools.assert_called_once()
+        assert await self._operator_paused_at(session_factory, job.id) is None
+
     @staticmethod
     async def _operator_paused_at(session_factory: async_sessionmaker[AsyncSession], job_id: str) -> object:
         from backend.persistence.job_repo import JobRepository

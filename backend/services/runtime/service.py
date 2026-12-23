@@ -3433,9 +3433,11 @@ class RuntimeService:
                 await self._set_operator_paused(job_id, paused=False)
             return await self._resume_orphaned(job_id, message, resume_canceled=resume_canceled)
         if resume_tools:
-            # Lift any tool block from a previous pause before sending.
-            await self._set_operator_paused(job_id, paused=False)
-            agent_session.resume_tools()
+            # Lift any tool block from a previous pause before sending. Under the hold so a
+            # concurrent pause cannot leave the persisted and live pause states disagreeing.
+            async with self._execution_control.hold(job_id):
+                await self._set_operator_paused(job_id, paused=False)
+                agent_session.resume_tools()
         now = datetime.now(UTC)
         await agent_session.send_message(message)
         # Publish immediately so the operator message appears in the transcript
