@@ -233,8 +233,9 @@ class ArtifactService:
 
         Scans the top-level of ``{config_dir}/session-state/{sdk_session_id}/`` and
         the ``files/`` subdirectory for markdown, HTML, images, PDFs and videos
-        (see ``_SESSION_STORAGE_EXTENSIONS``), storing each as an artifact.  Other subdirectories (e.g. ``checkpoints/``) are intentionally
-        skipped to avoid capturing auto-generated files.
+        (see ``_SESSION_STORAGE_EXTENSIONS``), storing each as an artifact.  Other
+        subdirectories (e.g. ``checkpoints/``) are intentionally skipped to avoid
+        capturing auto-generated files.
 
         On subsequent sessions, existing artifacts of the same kind and name are
         updated in-place rather than duplicated, so the artifacts panel shows one

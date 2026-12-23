@@ -3110,7 +3110,9 @@ class RuntimeService:
         try:
             await self.send_operator_message(decision.job_id, "\n".join(parts))
         except Exception:
-            log.warning("question_answer_delivery_failed", decision_id=decision.id, job_id=decision.job_id, exc_info=True)
+            log.warning(
+                "question_answer_delivery_failed", decision_id=decision.id, job_id=decision.job_id, exc_info=True
+            )
 
     async def send_operator_message(self, job_id: str, content: str) -> bool:
         job = await self._get_job(job_id)

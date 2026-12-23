@@ -5,8 +5,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from backend.models.domain import SessionConfig, StateConflictError
-from backend.services.adapters.capability_guard import DECISION_REQUEST_TOOL
 from backend.services.adapters.agent_adapter import AgentAdapterInterface
+from backend.services.adapters.capability_guard import DECISION_REQUEST_TOOL
 from backend.services.copilot_adapter._peer_tools import build_peer_tools
 from backend.services.runtime.attempt_bindings import AttemptBindings
 from backend.services.runtime.service import AgentSession, RuntimeService
@@ -159,6 +159,7 @@ async def test_verification_drops_main_execution_peer_tools():
         await run_followup_turn(host, "job", "Verify", base, None, None, None)
     assert configs[0].peer_directory_handler is None
     assert configs[0].peer_message_handler is None
+
 
 async def test_request_decision_tool_forwards_question_links_and_note(native_sdk_modules):
     from copilot.tools import ToolInvocation
