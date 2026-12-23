@@ -665,7 +665,7 @@ class BaseAgentAdapter(AgentAdapterInterface):
         metadata = self._event_metadata(session_id)
         if not self._permission_fence_is_current(session_id, fence):
             return DecisionResolution.rejected
-        description = f"⚠️ Hard-gated command (§18.2) — requires operator approval: {shell_cmd}"
+        description = f"⚠️ Hard-gated command — requires operator approval: {shell_cmd}"
         proposed = json.dumps(tool_input, default=str) if tool_input else shell_cmd
         approval = await self._decision_service.create_request(
             job_id=job_id,

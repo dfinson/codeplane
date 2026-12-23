@@ -91,8 +91,8 @@ def is_hard_gated_command(command: str) -> bool:
     ``--force-with-lease`` / ``-f``). These are **always** routed to the operator
     for approval regardless of the active preset, trust grants, or governance
     budget — a defence-in-depth backstop that runs *before* governance scoring so
-    a wholesale governance verdict or a trust grant can never silently waive them
-    (binding condition §3). Quoted-string contents are stripped first to avoid
+    a wholesale governance verdict or a trust grant can never silently waive them.
+    Quoted-string contents are stripped first to avoid
     false positives from commit messages and other quoted arguments.
     """
     stripped = _strip_quoted_strings(command)

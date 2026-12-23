@@ -250,7 +250,7 @@ Use [conventional commits](https://www.conventionalcommits.org/):
 ```
 feat: add job creation endpoint
 fix: handle worktree creation failure
-docs: update spec section 14
+docs: update setup instructions
 test: add state machine transition tests
 chore: update dependencies
 ```
