@@ -3018,6 +3018,24 @@ class TestQueueAdvance:
             await runtime.setup_and_start(job)
         fail.assert_not_awaited()
 
+    async def test_setup_does_not_fail_a_refused_job_whose_row_is_gone(
+        self,
+        runtime: RuntimeService,
+        config: CPLConfig,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        job = _make_job(job_id="job-1", repo=config.repos[0], state=JobState.queued)
+        service = MagicMock()
+        service.setup_workspace = AsyncMock(return_value=job)
+        monkeypatch.setattr(runtime, "_make_job_service", lambda _session: service)
+        monkeypatch.setattr(runtime, "start_or_enqueue", AsyncMock(side_effect=StateConflictError("claim lost")))
+        fail = AsyncMock()
+        monkeypatch.setattr(runtime, "_fail_job", fail)
+
+        with pytest.raises(StateConflictError):
+            await runtime.setup_and_start(job)
+        fail.assert_not_awaited()
+
     async def test_setup_forwards_the_handoff_prompt_to_the_scheduler(
         self,
         runtime: RuntimeService,
