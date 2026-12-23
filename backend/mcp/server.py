@@ -42,6 +42,7 @@ from backend.models.api_schemas import (
 )
 from backend.models.domain import (
     DecisionCategory,
+    DecisionKind,
     DecisionResolution,
     JobNotFoundError,
     JobState,
@@ -619,6 +620,12 @@ def _register_approval_tool(mcp: FastMCP, mcp_state: MCPState) -> None:
                 and (request is None or not has_operator_token(request))
             ):
                 return {"error": "Forbidden: authorization decisions require the operator MCP token", "status": 403}
+            if (
+                existing is not None
+                and existing.kind == DecisionKind.question
+                and (request is None or not has_operator_token(request))
+            ):
+                return {"error": "Forbidden: agent questions require the operator MCP token", "status": 403}
             try:
                 a = await svc.resolve(
                     decision_id,

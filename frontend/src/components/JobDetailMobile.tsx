@@ -241,6 +241,8 @@ export function MobileBottomNav({
       ].map(({ id, icon: Icon, label, count }: { id: string; icon: typeof Radio; label: string; count?: number }) => (
         <button
           key={id}
+          aria-label={count ? `${label}, ${count} ${count === 1 ? "artifact" : "artifacts"}` : label}
+          aria-current={tab === id && !mobileActivityOpen ? "page" : undefined}
           onClick={() => { setMobileActivityOpen(false); setMobileMoreOpen(false); handleTabChange(id); }}
           className={cn(
             "flex flex-col items-center justify-center gap-0.5 flex-1 pt-1.5 pb-1 min-w-0 transition-colors landscape:flex-row landscape:gap-1 landscape:py-0.5",
@@ -252,7 +254,7 @@ export function MobileBottomNav({
           <span className="relative">
             <Icon size={20} strokeWidth={tab === id && !mobileActivityOpen ? 2.5 : 1.5} className="landscape:!size-4" />
             {count ? (
-              <span aria-label={`${count} ${count === 1 ? "artifact" : "artifacts"}`} className="absolute -right-2.5 -top-1 min-w-[1rem] rounded-full bg-primary px-1 text-center text-[0.625rem] font-semibold leading-4 text-primary-foreground">{count}</span>
+              <span aria-hidden="true" className="absolute -right-2.5 -top-1 min-w-[1rem] rounded-full bg-primary px-1 text-center text-[0.625rem] font-semibold leading-4 text-primary-foreground">{count}</span>
             ) : null}
           </span>
           <span className={cn("text-[0.6875rem] leading-tight truncate landscape:sr-only", tab === id && !mobileActivityOpen && "font-semibold")}>{label}</span>
