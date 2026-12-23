@@ -1356,6 +1356,27 @@ class TestJobLifecycle:
         live.resume_tools.assert_called_once()
         assert await self._operator_paused_at(session_factory, job.id) is None
 
+    async def test_orphan_resume_lifts_pause_under_the_execution_hold(
+        self,
+        runtime: RuntimeService,
+        session_factory: async_sessionmaker[AsyncSession],
+        config: CPLConfig,
+    ) -> None:
+        """Without a live session, the pause clear still waits for a concurrent pause."""
+        job = _make_job(repo=config.repos[0], state=JobState.running)
+        await _create_db_job(session_factory, job)
+        await runtime.pause_job(job.id)
+        runtime._resume_orphaned = AsyncMock(return_value=True)  # type: ignore[method-assign]
+
+        async with runtime._execution_control.hold(job.id):
+            resume = asyncio.create_task(runtime.send_message(job.id, "carry on"))
+            await asyncio.sleep(0.05)
+            assert await self._operator_paused_at(session_factory, job.id) is not None
+        assert await resume is True
+
+        assert await self._operator_paused_at(session_factory, job.id) is None
+        runtime._resume_orphaned.assert_awaited_once()
+
     @staticmethod
     async def _operator_paused_at(session_factory: async_sessionmaker[AsyncSession], job_id: str) -> object:
         from backend.persistence.job_repo import JobRepository

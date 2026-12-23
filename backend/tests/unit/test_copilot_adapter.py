@@ -1980,6 +1980,7 @@ class TestExplicitInferenceAccount:
         import traceback
 
         from backend.services.inference_account import InferenceAccountError
+        from backend.services.runtime.execution_control import ExecutionControl
         from backend.services.runtime.service import AgentSession, RuntimeService
 
         with (
@@ -1999,6 +2000,7 @@ class TestExplicitInferenceAccount:
             runtime._event_bus = AsyncMock()
             runtime._step_tracker = None
             runtime._echo_suppress = {}
+            runtime._execution_control = ExecutionControl()
             runtime._session_factory = MagicMock()
             runtime._session_factory.return_value.__aenter__ = AsyncMock()
             runtime._native_executions = MagicMock()
