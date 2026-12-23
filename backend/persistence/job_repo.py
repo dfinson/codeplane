@@ -20,6 +20,7 @@ from backend.models.db import (
 )
 from backend.models.domain import (
     GitMergeOutcome,
+    InvalidStateTransitionError,
     Job,
     JobIdConflictError,
     JobMode,
@@ -589,8 +590,27 @@ class JobRepository(BaseRepository):
         updated_at: datetime,
         completed_at: datetime | None = None,
         failure_reason: str | None = None,
+        *,
+        expected_state: JobState | None = None,
     ) -> None:
-        """Update a job's state and timestamps."""
+        """Update a job's state and timestamps.
+
+        With ``expected_state`` the write is a compare-and-set, so a state committed after the
+        caller validated the transition (such as a cancel) raises instead of being overwritten.
+        """
+        if expected_state is not None:
+            claimed = await self._session.execute(
+                update(JobRow)
+                .where(JobRow.id == job_id, JobRow.state == expected_state)
+                .values(state=new_state)
+                .returning(JobRow.id)
+                .execution_options(synchronize_session=False)
+            )
+            if claimed.scalar_one_or_none() is None:
+                current = await self._session.scalar(select(JobRow.state).where(JobRow.id == job_id))
+                if current is None:
+                    raise JobNotFoundError(f"Job {job_id!r} not found")
+                raise InvalidStateTransitionError(JobState(current), new_state)
         updates: dict[str, Any] = {"state": new_state, "updated_at": updated_at}
         if completed_at is not None:
             updates["completed_at"] = completed_at

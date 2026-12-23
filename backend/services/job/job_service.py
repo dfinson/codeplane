@@ -711,7 +711,9 @@ class JobService:
 
         now = datetime.now(UTC)
         completed_at = now if new_state in TERMINAL_STATES else None
-        await self._job_repo.update_state(job_id, new_state, now, completed_at, failure_reason=failure_reason)
+        await self._job_repo.update_state(
+            job_id, new_state, now, completed_at, failure_reason=failure_reason, expected_state=job.state
+        )
 
         job.state = new_state
         job.updated_at = now
