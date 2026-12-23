@@ -161,6 +161,9 @@ class TestStateMachine:
     def test_queued_to_canceled(self) -> None:
         validate_state_transition(JobState.queued, JobState.canceled)
 
+    def test_queued_to_failed(self) -> None:
+        validate_state_transition(JobState.queued, JobState.failed)
+
     def test_queued_to_review_invalid(self) -> None:
         with pytest.raises(InvalidStateTransitionError):
             validate_state_transition(JobState.queued, JobState.review)

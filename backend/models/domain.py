@@ -167,7 +167,8 @@ class GitMergeOutcome(StrEnum):
 _VALID_TRANSITIONS: dict[JobState | None, set[JobState]] = {
     None: {JobState.preparing, JobState.running, JobState.queued},
     JobState.preparing: {JobState.queued, JobState.failed, JobState.canceled},
-    JobState.queued: {JobState.running, JobState.canceled},
+    # A queued Job whose start is refused (integration disabled, shutdown) fails.
+    JobState.queued: {JobState.running, JobState.failed, JobState.canceled},
     JobState.running: {
         JobState.waiting_for_approval,
         JobState.review,

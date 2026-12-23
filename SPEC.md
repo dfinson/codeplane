@@ -2895,6 +2895,7 @@ Jobs in `review` carry a **resolution status** that tracks how the job's changes
 | `preparing` | Workspace creation failed | `failed` |
 | `preparing` | `job.canceled` | `canceled` |
 | `queued` | Capacity opens | `running` |
+| `queued` | Start refused (integration disabled, runtime shutting down) | `failed` |
 | `queued` | `job.canceled` | `canceled` |
 | `running` | `permission.requested` | `waiting_for_approval` |
 | `running` | `job.review` (agent done) | `review` |

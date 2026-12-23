@@ -57,6 +57,7 @@ stateDiagram-v2
 | `preparing` | `failed` | Setup error |
 | `preparing` | `canceled` | Operator cancels during setup |
 | `queued` | `running` | Agent session starts |
+| `queued` | `failed` | Start refused (integration disabled or server shutting down) |
 | `queued` | `canceled` | Operator cancels before start |
 | `running` | `waiting_for_approval` | Agent requests permission for risky action |
 | `running` | `review` | Agent completes task successfully |

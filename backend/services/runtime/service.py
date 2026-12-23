@@ -648,7 +648,9 @@ class RuntimeService:
             return job
         except (IntegrationDisabledError, StateConflictError) as exc:
             log.warning("setup_and_start_refused", job_id=job.id, reason=str(exc))
-            await self._fail_job(job.id, str(exc))
+            current = await self._get_job(job.id)
+            if current is None or current.state != JobState.failed:
+                await self._fail_job(job.id, str(exc))
             raise
         except Exception:
             log.error("setup_and_start_start_failed", job_id=job.id, exc_info=True)

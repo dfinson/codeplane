@@ -2262,6 +2262,30 @@ class TestRecovery:
         assert "prepared worktree" in (broken_row.failure_reason or "")
         assert healthy_row is not None and healthy_row.state == JobState.review
 
+    async def test_recover_fails_a_queued_job_whose_integration_is_disabled(
+        self,
+        runtime: RuntimeService,
+        session_factory: async_sessionmaker[AsyncSession],
+        config: CPLConfig,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        from backend.persistence.job_repo import JobRepository
+        from backend.services.adapters.integration_policy import IntegrationPolicy
+
+        await _create_db_job(session_factory, _make_job(job_id="job-1", repo=config.repos[0], state=JobState.queued))
+
+        def refuse(self: IntegrationPolicy, sdk: str) -> None:
+            raise IntegrationDisabledError("The copilot integration is disabled")
+
+        monkeypatch.setattr(IntegrationPolicy, "require_enabled", refuse)
+
+        await runtime.recover_on_startup()
+
+        async with session_factory() as session:
+            row = await JobRepository(session).get("job-1")
+        assert row is not None and row.state == JobState.failed
+        assert row.failure_reason == "The copilot integration is disabled"
+
 
 # ---------------------------------------------------------------------------
 # RuntimeService — shutdown
@@ -2950,17 +2974,47 @@ class TestQueueAdvance:
     ) -> None:
         job = _make_job(job_id="job-1", repo=config.repos[0], state=JobState.queued)
         await _create_db_job(session_factory, job)
-        service = MagicMock()
-        service.setup_workspace = AsyncMock(return_value=job)
-        monkeypatch.setattr(runtime, "_make_job_service", lambda _session: service)
+        real_make_job_service = runtime._make_job_service
+
+        def make_job_service(session: AsyncSession) -> object:
+            service = real_make_job_service(session)
+            service.setup_workspace = AsyncMock(return_value=job)
+            return service
+
+        monkeypatch.setattr(runtime, "_make_job_service", make_job_service)
         refusal = IntegrationDisabledError("The claude integration is disabled")
         monkeypatch.setattr(runtime, "start_or_enqueue", AsyncMock(side_effect=refusal))
-        fail = AsyncMock()
-        monkeypatch.setattr(runtime, "_fail_job", fail)
 
         with pytest.raises(IntegrationDisabledError):
             await runtime.setup_and_start(job)
-        fail.assert_awaited_once_with("job-1", "The claude integration is disabled")
+
+        from backend.persistence.job_repo import JobRepository
+
+        async with session_factory() as session:
+            after = await JobRepository(session).get("job-1")
+        assert after is not None
+        assert after.state == JobState.failed
+        assert after.failure_reason == "The claude integration is disabled"
+
+    async def test_setup_does_not_refail_a_job_the_start_path_already_failed(
+        self,
+        runtime: RuntimeService,
+        session_factory: async_sessionmaker[AsyncSession],
+        config: CPLConfig,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        job = _make_job(job_id="job-1", repo=config.repos[0], state=JobState.queued)
+        await _create_db_job(session_factory, _make_job(job_id="job-1", repo=config.repos[0], state=JobState.failed))
+        service = MagicMock()
+        service.setup_workspace = AsyncMock(return_value=job)
+        monkeypatch.setattr(runtime, "_make_job_service", lambda _session: service)
+        monkeypatch.setattr(runtime, "start_or_enqueue", AsyncMock(side_effect=StateConflictError("claim lost")))
+        fail = AsyncMock()
+        monkeypatch.setattr(runtime, "_fail_job", fail)
+
+        with pytest.raises(StateConflictError):
+            await runtime.setup_and_start(job)
+        fail.assert_not_awaited()
 
     async def test_setup_forwards_the_handoff_prompt_to_the_scheduler(
         self,
