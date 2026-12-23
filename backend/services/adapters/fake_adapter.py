@@ -24,6 +24,9 @@ if TYPE_CHECKING:
     from backend.services.job.decision_service import DecisionService
 
 
+HOLD_MARKER = "[e2e-hold]"
+
+
 class E2EFakeCopilotAdapter(BaseAgentAdapter):
     """Scripted adapter that produces a short, deterministic job lifecycle."""
 
@@ -135,6 +138,12 @@ class E2EFakeCopilotAdapter(BaseAgentAdapter):
                     {"timestamp": datetime.now(UTC).isoformat(), "reason": "planning complete"},
                 )
                 return
+
+            if config.session_kind == "job" and HOLD_MARKER in prompt:
+                # Specs that need an active job keep it running until it is canceled or aborted.
+                # Only the job's own session holds: the preflight curator also sees the
+                # instructions, and holding it would block job start until its timeout.
+                await asyncio.Event().wait()
 
             reply = self._make_assistant_reply(prompt)
             turn_id = f"fake-turn-{uuid.uuid4().hex[:12]}"
