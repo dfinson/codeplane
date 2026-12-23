@@ -1097,6 +1097,7 @@ describe("snapshot SSE event", () => {
       approvals: {
         stale: question("stale", "2025-01-01T00:00:00Z"),
         newer: question("newer", "2025-01-01T00:10:00Z"),
+        boundary: question("boundary", "2025-01-01T00:05:00Z"),
         other: { ...question("other", "2025-01-01T00:00:00Z"), jobId: "job-2" },
       },
     });
@@ -1108,6 +1109,8 @@ describe("snapshot SSE event", () => {
     const approvals = useStore.getState().approvals;
     expect(approvals.stale).toBeUndefined();
     expect(approvals.newer).toBeDefined();
+    // Requested at the snapshot instant: the pending read may not have seen it, so it is kept.
+    expect(approvals.boundary).toBeDefined();
     // job-2 is not in this job-scoped snapshot, so its question is left alone.
     expect(approvals.other).toBeDefined();
 

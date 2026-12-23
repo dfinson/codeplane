@@ -750,13 +750,14 @@ class JobRepository(BaseRepository):
         """Persist or clear the Copilot SDK session ID for future resumption."""
         await self._update_row(job_id, sdk_session_id=sdk_session_id)
 
-    async def claim_for_start(self, job_id: str, *, allow_terminal: bool = True) -> bool:
+    async def claim_for_start(self, job_id: str, *, allow_terminal: bool = False) -> bool:
         """Atomically claim a job for execution using a DB-level compare-and-swap.
 
         Sets state to 'running' only if the current state allows starting.
         Returns True if this call won the race, False if another caller
-        already claimed the job. ``allow_terminal=False`` refuses a job that
-        reached a terminal state (such as a cancel) after the caller read it.
+        already claimed the job. By default a job that reached a terminal state
+        (such as a cancel) after the caller read it is refused. Pass
+        ``allow_terminal=True`` only to deliberately revive a terminal job.
         """
         from datetime import UTC, datetime
 
