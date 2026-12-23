@@ -777,7 +777,9 @@ def _is_legacy_session_document(artifact: Artifact) -> bool:
 
     That collector only stored ``.md`` files, and only it used the ``files/`` prefix:
     the workspace collector stored flat names. A top-level ``.md`` row could be either,
-    so it is left alone rather than risk overwriting a workspace document.
+    so it is left alone rather than risk overwriting a workspace document. The cost is
+    that a top-level session document such as ``plan.md`` from an older run gets a new
+    session row next to the old one, which then stops updating.
     """
     name = artifact.name.replace("\\", "/")
     return artifact.type == ArtifactType.document and name.startswith("files/") and name.lower().endswith(".md")

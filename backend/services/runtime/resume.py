@@ -485,7 +485,12 @@ async def resume_job(
             resume_sdk_session_id = None
 
         _require_execution_released(host, job_id)
-        await job_repo.reset_for_resume(job_id, new_session_count, merge_status=resume_merge_status)
+        await job_repo.reset_for_resume(
+            job_id,
+            new_session_count,
+            merge_status=resume_merge_status,
+            expected_states=resumable_states,
+        )
         admission = ExecutionAdmission(
             id=str(uuid.uuid4()),
             job_id=job_id,

@@ -6,9 +6,11 @@ from typing import TYPE_CHECKING
 
 import pytest
 from sqlalchemy import event as sa_event
+from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
-from backend.models.domain import JobState
+from backend.models.db import JobRow
+from backend.models.domain import JobState, StateConflictError
 from backend.persistence.database import _set_sqlite_pragmas
 from backend.persistence.job_repo import JobRepository
 from backend.persistence.project_repo import ProjectRepository
@@ -61,3 +63,33 @@ class TestJobRepository:
 
         assert paths == ["/repos/test/.wt/job-run"]
         assert set(names) == {"named-wt", "job-prep", "job-run"}
+
+    @pytest.mark.asyncio
+    async def test_resume_claim_refuses_a_cancel_committed_after_the_state_check(self, session: AsyncSession) -> None:
+        await ProjectRepository(session).create("proj-1", "Payments", ["/repos/test"])
+        repo = JobRepository(session)
+        await repo.create(make_job(id="job-1", state=JobState.review))
+        await session.commit()
+        checked = await repo.get("job-1")
+        assert checked is not None and checked.state == JobState.review
+
+        await session.execute(update(JobRow).where(JobRow.id == "job-1").values(state=JobState.canceled))
+        await session.commit()
+
+        with pytest.raises(StateConflictError):
+            await repo.reset_for_resume("job-1", 2, expected_states={JobState.review})
+        await session.rollback()
+        after = await repo.get("job-1")
+        assert after is not None and after.state == JobState.canceled
+
+    @pytest.mark.asyncio
+    async def test_resume_claim_runs_a_job_still_in_an_expected_state(self, session: AsyncSession) -> None:
+        await ProjectRepository(session).create("proj-1", "Payments", ["/repos/test"])
+        repo = JobRepository(session)
+        await repo.create(make_job(id="job-1", state=JobState.review))
+        await session.commit()
+
+        await repo.reset_for_resume("job-1", 2, expected_states={JobState.review})
+        await session.commit()
+        after = await repo.get("job-1")
+        assert after is not None and after.state == JobState.running and after.session_count == 2

@@ -33,6 +33,7 @@ from backend.persistence.repository import BaseRepository
 
 if TYPE_CHECKING:
     import builtins
+    from collections.abc import Collection
     from datetime import datetime
 
     from backend.models.execution_contracts import ExecutionAdmission
@@ -89,11 +90,11 @@ class JobRepository(BaseRepository):
         return await ExecutionAdmissionRepository(self._session).declare(admission, expected_current=None)
 
     async def _update_row(self, job_id: str, **updates: Any) -> None:
-        """Fetch a job row by ID and apply field updates with optimistic locking.
+        """Fetch a job row by ID and apply field updates.
 
-        Increments the ``version`` column on every update. If the row was
-        concurrently modified (version mismatch after flush), the caller's
-        session should detect the stale state on commit.
+        Increments the ``version`` column on every update but does not check it, so a
+        concurrent write is overwritten. Callers that must not overwrite one use a
+        compare-and-set update instead.
         """
         result = await self._session.execute(select(JobRow).where(JobRow.id == job_id))
         row = result.scalar_one_or_none()
@@ -599,10 +600,25 @@ class JobRepository(BaseRepository):
         new_session_count: int,
         *,
         merge_status: GitMergeOutcome | None = None,
+        expected_states: Collection[JobState] | None = None,
     ) -> None:
-        """Reset a terminal job back to running state for resumption."""
+        """Reset a terminal job back to running state for resumption.
+
+        With ``expected_states`` the claim is a compare-and-set on the stored state, so a
+        state change committed after the caller's read (such as a cancel) is refused.
+        """
         from datetime import UTC, datetime
 
+        if expected_states is not None:
+            claimed = await self._session.execute(
+                update(JobRow)
+                .where(JobRow.id == job_id, JobRow.state.in_(list(expected_states)))
+                .values(state=JobState.running)
+                .returning(JobRow.id)
+                .execution_options(synchronize_session=False)
+            )
+            if claimed.scalar_one_or_none() is None:
+                raise StateConflictError(f"Job {job_id} left its resumable state before it was claimed")
         await self._update_row(
             job_id,
             state=JobState.running,

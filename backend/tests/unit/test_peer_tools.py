@@ -426,8 +426,8 @@ async def test_held_job_without_live_session_is_not_resumed_for_an_answer(monkey
 
 
 @pytest.mark.parametrize(("resume_canceled", "refused"), [(False, True), (True, False)])
-async def test_answer_resume_refuses_a_job_canceled_before_the_claim(monkeypatch, resume_canceled, refused):
-    """Cancellation can commit after the answer's pre-check, so the resume claim re-checks it."""
+async def test_answer_resume_refuses_a_job_already_canceled_when_resume_reads_it(monkeypatch, resume_canceled, refused):
+    """Cancellation can commit after the answer's pre-check, so resume re-reads the state."""
     from contextlib import asynccontextmanager
     from types import SimpleNamespace
 
