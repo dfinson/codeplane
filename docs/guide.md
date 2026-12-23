@@ -319,6 +319,37 @@ This means your 50th job in a repo starts with context your first job didn't hav
 
 ---
 
+## Catalog: marketplaces, skills, plugins and MCP servers
+
+The Catalog (**Settings > Catalog**) brings plugins, skills, agents and MCP servers from outside sources into agent sessions. CodePlane reuses each vendor's own mechanisms instead of a bespoke installer: marketplace plugins install through the `copilot plugin` and `claude plugin` CLIs, and sessions load content as plugin directories the Copilot SDK and claude-agent-sdk read natively.
+
+### Sources
+
+| Source | What CodePlane does |
+|--------|---------------------|
+| Copilot marketplace | Registers or tracks a marketplace the `copilot` CLI knows, lists its plugins, installs through the CLI |
+| Claude marketplace | Same, through the `claude` CLI |
+| Git library | Clones a repository at a ref into an immutable snapshot and scans it for plugins, skills, agents and MCP servers |
+| Local folder | Scans a folder on disk the same way |
+
+Refreshing a source rescans it. Libraries such as CohortEX are ordinary sources: CodePlane has no built-in knowledge of any one library.
+
+### Approval
+
+Nothing reaches a session until you approve an item. Approval is bound to the item's content hash, so when a refresh finds different content the item moves to **Changed** and needs a fresh review before sessions use it again.
+
+Hooks are approved separately, one at a time. Each hook shows its event, matcher and the exact command it runs. A hook you have not allowed is left out of the plugin directory the session loads, even when the rest of the item is approved. Review hooks from the item in the Catalog or from the **Catalog** panel in Settings, which lists every hook awaiting a decision.
+
+The **Only allow sources on the allowlist** setting is off by default. Turn it on to refuse approval and session use of anything from a source you have not marked as allowlisted.
+
+### Using catalog content
+
+Profiles carry catalog content: in **Settings > Profiles**, pick skills, plugins, MCP servers and agents under **Catalog content**. A job that uses the profile loads those items when they are approved, run on the job's SDK and are not turned off for its project. A job fails to start rather than silently dropping an item that does not meet those conditions.
+
+Items are on for every project by default. Turn an item off for a project from its detail view in the Catalog.
+
+---
+
 ## Additional Features
 
 ### Terminal
