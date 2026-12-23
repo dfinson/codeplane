@@ -340,7 +340,8 @@ describe("JobDetailScreen", () => {
       </MemoryRouter>,
     );
 
-    expect(await screen.findByRole("button", { name: /Artifacts/i })).toBeInTheDocument();
+    // Desktop tab strip and mobile bottom bar both render in jsdom.
+    expect((await screen.findAllByRole("button", { name: /Artifacts/i })).length).toBeGreaterThan(0);
     await waitFor(() => expect(fetchArtifacts).toHaveBeenCalledTimes(1));
 
     act(() => {
