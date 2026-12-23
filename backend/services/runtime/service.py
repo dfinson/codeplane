@@ -606,6 +606,7 @@ class RuntimeService:
         self,
         job: Job,
         session_token: str | None = None,
+        override_prompt: str | None = None,
     ) -> Job:
         """Background task: create worktree for a ``preparing`` job then start it.
 
@@ -634,6 +635,7 @@ class RuntimeService:
 
             await self.start_or_enqueue(
                 updated_job,
+                override_prompt=override_prompt,
                 session_token=session_token,
             )
             return updated_job

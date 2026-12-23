@@ -459,7 +459,7 @@ async def rerun_job(
     await session.commit()
 
     if job.state != JobState.failed:
-        await runtime_service.start_or_enqueue(job)
+        await runtime_service.setup_and_start(job)
         job = await svc.get_job(job.id)
 
     return _job_to_create_response(job)

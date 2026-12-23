@@ -707,7 +707,8 @@ async def create_followup_job(host: RuntimeService, job_id: str, instruction: st
         await session.commit()
 
     if followup.state != JobState.failed:
-        await host.start_or_enqueue(followup, override_prompt=override_prompt)
+        # create_job leaves the follow-up in ``preparing``; it needs its worktree before it can be claimed.
+        await host.setup_and_start(followup, override_prompt=override_prompt)
 
         # Emit context_handoff for the new follow-up job
         await host._event_bus.publish(

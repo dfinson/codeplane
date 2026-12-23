@@ -633,7 +633,10 @@ class TestJobsCrud:
         data = resp.json()
         # New job should have a different ID
         assert data["id"] != jid
-        mock_runtime_service.start_or_enqueue.assert_called()
+        # A rerun is created in ``preparing``, so it must go through workspace setup before the scheduler.
+        mock_runtime_service.setup_and_start.assert_awaited_once()
+        assert mock_runtime_service.setup_and_start.await_args.args[0].id == data["id"]
+        mock_runtime_service.start_or_enqueue.assert_not_called()
 
     async def test_rerun_not_found(self, client: AsyncClient) -> None:
         resp = await client.post("/api/jobs/ghost/rerun")

@@ -896,7 +896,7 @@ async def test_create_followup_job_uses_parent_handoff_context(runtime: RuntimeS
     parent.profile_id = "factory"
     parent.profile_revision_id = "factory-r2"
 
-    child = _make_job(job_id="child", state=JobState.queued)
+    child = _make_job(job_id="child", state=JobState.preparing)
     child.prompt = "Add regression coverage"
 
     fake_service = SimpleNamespace(
@@ -905,6 +905,7 @@ async def test_create_followup_job_uses_parent_handoff_context(runtime: RuntimeS
     )
     runtime._make_job_service = lambda session: fake_service  # type: ignore[assignment, return-value]
     runtime._build_followup_handoff_prompt_for_job = AsyncMock(return_value="FOLLOWUP HANDOFF")  # type: ignore[method-assign]
+    runtime.setup_and_start = AsyncMock(return_value=child)  # type: ignore[method-assign]
     runtime.start_or_enqueue = AsyncMock(return_value=None)  # type: ignore[method-assign]
 
     result = await runtime.create_followup_job("parent", "  Add regression coverage  ")
@@ -931,7 +932,10 @@ async def test_create_followup_job_uses_parent_handoff_context(runtime: RuntimeS
             profile_revision_id="factory-r2",
         )
     )
-    runtime.start_or_enqueue.assert_awaited_once_with(child, override_prompt="FOLLOWUP HANDOFF")
+    # The follow-up is created in ``preparing``, so it needs workspace setup; going straight to the
+    # scheduler would lose the start claim.
+    runtime.setup_and_start.assert_awaited_once_with(child, override_prompt="FOLLOWUP HANDOFF")
+    runtime.start_or_enqueue.assert_not_awaited()
     assert fake_service.get_job.await_args_list[1].args == ("child",)
 
 
@@ -2860,6 +2864,25 @@ class TestQueueAdvance:
 
         assert await runtime.setup_and_start(job) is job
         fail.assert_not_awaited()
+
+    async def test_setup_forwards_the_handoff_prompt_to_the_scheduler(
+        self,
+        runtime: RuntimeService,
+        session_factory: async_sessionmaker[AsyncSession],
+        config: CPLConfig,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        job = _make_job(job_id="job-1", repo=config.repos[0], state=JobState.queued)
+        await _create_db_job(session_factory, job)
+        service = MagicMock()
+        service.setup_workspace = AsyncMock(return_value=job)
+        monkeypatch.setattr(runtime, "_make_job_service", lambda _session: service)
+        start = AsyncMock()
+        monkeypatch.setattr(runtime, "start_or_enqueue", start)
+
+        await runtime.setup_and_start(job, override_prompt="FOLLOWUP HANDOFF")
+
+        start.assert_awaited_once_with(job, override_prompt="FOLLOWUP HANDOFF", session_token=None)
 
     async def test_failed_start_keeps_a_queued_jobs_resume_context(
         self,
