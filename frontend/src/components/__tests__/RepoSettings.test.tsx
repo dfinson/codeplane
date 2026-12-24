@@ -18,6 +18,10 @@ vi.mock("../../api/client", () => ({
   createTrackerLink: vi.fn(),
   detachTrackerLink: vi.fn(),
   updateProject: vi.fn(),
+  deleteProject: vi.fn(),
+  openRepoFolder: vi.fn(),
+  pickFolder: vi.fn(),
+  browseDirectories: vi.fn(),
 }));
 
 vi.mock("sonner", () => ({
@@ -32,6 +36,7 @@ import {
   fetchRepoDetail,
   fetchTrackerLinks,
   updateProject,
+  deleteProject,
 } from "../../api/client";
 import { RepoSettings } from "../RepoSettings";
 import { PROJECTS_QUERY_KEY } from "../../lib/queryKeys";
@@ -70,7 +75,7 @@ describe("RepoSettings", () => {
           </Routes>
         </MemoryRouter>,
       );
-      await screen.findByText("Project configuration");
+      await screen.findByText("Integrations & board sync");
       expect(screen.queryByRole("heading", { level: 1 })).not.toBeInTheDocument();
       expect(screen.queryByRole("option", { name: "Inference only" })).not.toBeInTheDocument();
       if (provider) {
@@ -139,6 +144,13 @@ describe("RepoSettings", () => {
       summary: null,
     } as unknown as TrackerLinkResponse);
 
+    vi.mocked(updateProject).mockResolvedValueOnce({
+      id: "project-1",
+      name: "Alpha project v2",
+      repoPaths: ["/repo/app", "/repo/shared"],
+      createdAt: "2024-01-01T00:00:00Z",
+      updatedAt: "2024-01-03T00:00:00Z",
+    } as unknown as ProjectResponse);
     vi.mocked(updateProject).mockResolvedValue({
       id: "project-1",
       name: "Alpha project v2",
@@ -156,7 +168,7 @@ describe("RepoSettings", () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByText("Project configuration")).toBeInTheDocument();
+      expect(screen.getByText("Integrations & board sync")).toBeInTheDocument();
     });
 
     expect(screen.getByText("Integrations & board sync")).toBeInTheDocument();
@@ -181,16 +193,14 @@ describe("RepoSettings", () => {
 
     const nameInput = screen.getByDisplayValue("Alpha project");
     fireEvent.change(nameInput, { target: { value: "Alpha project v2" } });
+    fireEvent.click(screen.getByRole("button", { name: "Rename" }));
+    await waitFor(() => expect(updateProject).toHaveBeenCalledWith("project-1", { name: "Alpha project v2" }));
 
-    const addInput = screen.getByPlaceholderText("/absolute/path/to/repo");
-    fireEvent.change(addInput, { target: { value: "/repo/new-tool" } });
-    fireEvent.click(screen.getByRole("button", { name: /add/i }));
-
-    fireEvent.click(screen.getByRole("button", { name: /save project/i }));
+    fireEvent.change(screen.getByLabelText("Add a repository"), { target: { value: "/repo/new-tool" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
 
     await waitFor(() => {
       expect(updateProject).toHaveBeenCalledWith("project-1", {
-        name: "Alpha project v2",
         repoPaths: ["/repo/app", "/repo/shared", "/repo/new-tool"],
         confirmRepoRemoval: false,
       });
@@ -201,10 +211,69 @@ describe("RepoSettings", () => {
     });
 
     fireEvent.click(screen.getByRole("button", { name: "Remove shared" }));
-    fireEvent.click(screen.getByRole("button", { name: /save project/i }));
-
-    expect(await screen.findByText("Remove repositories from this Project?")).toBeInTheDocument();
+    expect(await screen.findByText("Remove shared from this Project?")).toBeInTheDocument();
     expect(screen.getByText(/Historical Jobs remain in Job History/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(updateProject).toHaveBeenCalledWith("project-1", {
+      repoPaths: ["/repo/app", "/repo/new-tool"],
+      confirmRepoRemoval: true,
+    }));
+  });
+
+  it("deletes the project after confirmation", async () => {
+    vi.mocked(fetchProject).mockResolvedValue({
+      id: "project-1", name: "Alpha project", repoPaths: ["/repo/app"],
+      createdAt: "2024-01-01T00:00:00Z", updatedAt: "2024-01-02T00:00:00Z",
+    } as ProjectResponse);
+    vi.mocked(fetchCredentials).mockResolvedValue({ credentials: [] });
+    vi.mocked(fetchTrackerLinks).mockResolvedValue({ trackerLinks: [] } as TrackerLinkListResponse);
+    vi.mocked(deleteProject).mockResolvedValue(undefined);
+
+    renderWithQuery(
+      <MemoryRouter initialEntries={["/projects/id/project-1"]}>
+        <Routes>
+          <Route path="/projects/id/:projectId" element={<RepoSettings />} />
+          <Route path="/projects" element={<div>Projects list</div>} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    await screen.findByDisplayValue("Alpha project");
+    fireEvent.click(screen.getByRole("button", { name: "Delete project" }));
+    expect(await screen.findByText("Delete Alpha project?")).toBeInTheDocument();
+    const buttons = screen.getAllByRole("button", { name: "Delete project" });
+    fireEvent.click(buttons[buttons.length - 1]!);
+    await waitFor(() => expect(deleteProject).toHaveBeenCalledWith("project-1"));
+    expect(await screen.findByText("Projects list")).toBeInTheDocument();
+  });
+
+  it("links the repository remote on the repository route", async () => {
+    vi.mocked(fetchProject).mockResolvedValue({
+      id: "project-1", name: "Alpha project", repoPaths: ["/repo/app"],
+      createdAt: "2024-01-01T00:00:00Z", updatedAt: "2024-01-02T00:00:00Z",
+    } as ProjectResponse);
+    vi.mocked(fetchRepoDetail).mockResolvedValue({
+      path: "/repo/app",
+      originUrl: "git@github.com:example/app.git",
+      baseBranch: "main",
+      currentBranch: "main",
+      platform: "github",
+      activeJobCount: 0,
+      recentJobs: [],
+    } as unknown as RepoDetailResponse);
+    vi.mocked(fetchCredentials).mockResolvedValue({ credentials: [] });
+    vi.mocked(fetchTrackerLinks).mockResolvedValue({ trackerLinks: [] } as TrackerLinkListResponse);
+
+    renderWithQuery(
+      <MemoryRouter initialEntries={[`/projects/id/project-1/repos/${encodeURIComponent("/repo/app")}/settings`]}>
+        <Routes>
+          <Route path="/projects/id/:projectId/repos/:repoPath/settings" element={<RepoSettings />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByRole("link", { name: /git@github\.com:example\/app\.git/ }))
+      .toHaveAttribute("href", "https://github.com/example/app");
   });
 
   it("clears the previous Project when navigation fails", async () => {
@@ -302,7 +371,7 @@ describe("RepoSettings", () => {
     fireEvent.change(screen.getByDisplayValue("Current project"), {
       target: { value: "Current project updated" },
     });
-    fireEvent.click(screen.getByRole("button", { name: /save project/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Rename" }));
     await waitFor(() => expect(updateProject).toHaveBeenCalledWith(
       "project-2",
       expect.objectContaining({ name: "Current project updated" }),

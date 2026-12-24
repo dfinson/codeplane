@@ -276,7 +276,7 @@ function HistoryRow({ job, onNavigate }: { job: JobSummary; onNavigate: () => vo
           {job.completedAt && <span>{new Date(job.completedAt).toLocaleDateString()}</span>}
         </div>
         <Tooltip content={job.prompt}>
-          <p className="text-xs text-foreground/60 truncate mt-0.5">{job.prompt}</p>
+          <p className="text-xs text-foreground/80 truncate mt-0.5">{job.prompt}</p>
         </Tooltip>
         <JobLineage jobId={job.id} parentJobId={job.parentJobId} />
       </div>

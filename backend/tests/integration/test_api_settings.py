@@ -749,6 +749,79 @@ class TestBrowseDirectories:
         assert resp.status_code == 403
 
 
+class TestNativeFolderActions:
+    """POST /api/settings/pick-folder and /api/settings/repos/{path}/open-folder"""
+
+    @pytest.mark.asyncio
+    async def test_pick_folder_returns_choice(
+        self, client: AsyncClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from backend.services import desktop
+
+        (tmp_path / ".git").mkdir()
+        seen: list[str | None] = []
+
+        def fake_pick(initial: str | None) -> str:
+            seen.append(initial)
+            return str(tmp_path)
+
+        monkeypatch.setattr(desktop, "pick_folder", fake_pick)
+        resp = await client.post("/api/settings/pick-folder", json={"initialPath": "~"})
+        assert resp.status_code == 200
+        assert resp.json() == {"path": str(tmp_path), "isGitRepo": True}
+        assert seen == ["~"]
+
+    @pytest.mark.asyncio
+    async def test_pick_folder_cancel(self, client: AsyncClient, monkeypatch: pytest.MonkeyPatch) -> None:
+        from backend.services import desktop
+
+        monkeypatch.setattr(desktop, "pick_folder", lambda _initial: None)
+        resp = await client.post("/api/settings/pick-folder", json={})
+        assert resp.status_code == 200
+        assert resp.json()["path"] is None
+
+    @pytest.mark.asyncio
+    async def test_pick_folder_refuses_proxied_request(
+        self, client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from backend.services import desktop
+
+        def boom(_initial: str | None) -> str:
+            raise AssertionError("picker must not open for remote requests")
+
+        monkeypatch.setattr(desktop, "pick_folder", boom)
+        resp = await client.post(
+            "/api/settings/pick-folder", json={}, headers={"X-Forwarded-For": "203.0.113.5"}
+        )
+        assert resp.status_code == 409
+
+    @pytest.mark.asyncio
+    async def test_open_folder_only_for_managed_repos(
+        self, client: AsyncClient, app: FastAPI, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from backend.services import desktop
+
+        opened: list[str] = []
+        monkeypatch.setattr(desktop, "open_folder", opened.append)
+
+        resp = await client.post(f"/api/settings/repos/{quote(str(tmp_path / 'other'), safe='')}/open-folder")
+        assert resp.status_code == 404
+        assert opened == []
+
+    @pytest.mark.asyncio
+    async def test_open_folder_for_project_repo(
+        self, client: AsyncClient, detail_repo_path: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from backend.services import desktop
+
+        opened: list[str] = []
+        monkeypatch.setattr(desktop, "open_folder", opened.append)
+
+        resp = await client.post(f"/api/settings/repos/{quote(detail_repo_path, safe='')}/open-folder")
+        assert resp.status_code == 204
+        assert opened == [detail_repo_path]
+
+
 # ---------------------------------------------------------------------------
 # Platform Status
 # ---------------------------------------------------------------------------

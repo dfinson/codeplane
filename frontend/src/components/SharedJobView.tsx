@@ -156,7 +156,7 @@ export function SharedJobView() {
       <nav aria-label="Breadcrumb" className="mb-2">
         <ol className="flex items-center gap-2 text-xs text-muted-foreground">
           <li>CodePlane</li>
-          <li aria-hidden="true" className="text-muted-foreground/50">/</li>
+          <li aria-hidden="true" className="text-muted-foreground/75">/</li>
           <li aria-current="page">Shared View</li>
         </ol>
       </nav>

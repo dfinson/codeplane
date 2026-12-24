@@ -1241,6 +1241,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/settings/pick-folder": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Pick Folder
+         * @description Open the operating system folder picker and return the chosen folder.
+         */
+        post: operations["pick_folder_api_settings_pick_folder_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/settings/repos/{repo_path}/open-folder": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Open Repo Folder
+         * @description Reveal a managed repository folder in the OS file manager.
+         */
+        post: operations["open_repo_folder_api_settings_repos__repo_path__open_folder_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/settings/cleanup-worktrees": {
         parameters: {
             query?: never;
@@ -7362,6 +7402,21 @@ export interface components {
              */
             roles: string[];
         };
+        /** PickFolderRequest */
+        PickFolderRequest: {
+            /** Initialpath */
+            initialPath?: string | null;
+        };
+        /** PickFolderResponse */
+        PickFolderResponse: {
+            /** Path */
+            path?: string | null;
+            /**
+             * Isgitrepo
+             * @default false
+             */
+            isGitRepo: boolean;
+        };
         /** PinMetricRequest */
         PinMetricRequest: {
             /** Name */
@@ -13465,6 +13520,68 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["CreateRepoResponse"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    pick_folder_api_settings_pick_folder_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PickFolderRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PickFolderResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    open_repo_folder_api_settings_repos__repo_path__open_folder_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                repo_path: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

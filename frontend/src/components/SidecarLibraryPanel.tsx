@@ -180,25 +180,25 @@ export function SidecarLibraryPanel() {
                     <p className="text-sm font-medium text-foreground truncate">{t.name}</p>
                   </Tooltip>
                   {phase && (
-                    <Badge variant="secondary" className="text-[0.6875rem] px-1.5 py-0">
+                    <Badge variant="secondary" className="text-[0.75rem] px-1.5 py-0">
                       {phase}
                     </Badge>
                   )}
                   {scopeVal !== "global" && (
-                    <Badge variant="outline" className="text-[0.6875rem] px-1.5 py-0">
+                    <Badge variant="outline" className="text-[0.75rem] px-1.5 py-0">
                       {scopeVal}
                     </Badge>
                   )}
                   {hasGate && (
                     <Tooltip content="This sidecar can gate (approve/reject) agent actions">
-                      <Badge variant="outline" className="text-[0.6875rem] px-1.5 py-0 border-amber-500/50 text-amber-600">
+                      <Badge variant="outline" className="text-[0.75rem] px-1.5 py-0 border-amber-500/50 text-amber-600">
                         gate
                       </Badge>
                     </Tooltip>
                   )}
                   {hasAgentMsg && (
                     <Tooltip content="This sidecar can inject messages into the agent's conversation">
-                      <Badge variant="outline" className="text-[0.6875rem] px-1.5 py-0 border-blue-500/50 text-blue-600">
+                      <Badge variant="outline" className="text-[0.75rem] px-1.5 py-0 border-blue-500/50 text-blue-600">
                         agent message
                       </Badge>
                     </Tooltip>

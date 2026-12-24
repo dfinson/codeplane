@@ -116,7 +116,7 @@ export function KanbanBoard({ inProgressPrepend, inProgressPrependCount = 0 }: K
             className="pl-8 pr-8 h-8 text-sm"
           />
           {!query && (
-            <kbd className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 hidden md:inline rounded border border-border px-1 py-px font-mono text-[0.6875rem] text-muted-foreground leading-none">
+            <kbd className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 hidden md:inline rounded border border-border px-1 py-px font-mono text-[0.75rem] text-muted-foreground leading-none">
               /
             </kbd>
           )}

@@ -131,12 +131,12 @@ export function PhaseBox({
             </span>
           )}
           {totalDuration > 0 && (
-            <span className="text-[0.6875rem] opacity-40 ml-auto shrink-0">{formatDuration(totalDuration)}</span>
+            <span className="text-[0.75rem] opacity-40 ml-auto shrink-0">{formatDuration(totalDuration)}</span>
           )}
           {hasFailure && (
             <span className={cn(
-              "text-[0.6875rem] font-medium shrink-0 ml-1",
-              hasSubsequentActivity ? "text-muted-foreground/50" : "text-amber-400",
+              "text-[0.75rem] font-medium shrink-0 ml-1",
+              hasSubsequentActivity ? "text-muted-foreground/75" : "text-amber-400",
             )}>
               {hasSubsequentActivity ? "recovered" : "error"}
             </span>
@@ -147,7 +147,7 @@ export function PhaseBox({
           <Tooltip content="View changes in diff viewer">
             <button
               onClick={handleViewChanges}
-              className="flex items-center gap-1 px-2 py-1 rounded text-[0.6875rem] font-medium text-primary/70 hover:text-primary hover:bg-primary/10 transition-colors shrink-0"
+              className="flex items-center gap-1 px-2 py-1 rounded text-[0.75rem] font-medium text-primary/70 hover:text-primary hover:bg-primary/10 transition-colors shrink-0"
             >
               <GitBranch size={10} />
               <span>View Changes</span>
@@ -170,7 +170,7 @@ export function PhaseBox({
           <Icon size={12} className={cn("shrink-0", KIND_ICON_COLORS[cluster.kind])} />
           <span className="font-medium">{cluster.label}</span>
           {totalDuration > 0 && (
-            <span className="text-[0.6875rem] opacity-40 ml-auto shrink-0">{formatDuration(totalDuration)}</span>
+            <span className="text-[0.75rem] opacity-40 ml-auto shrink-0">{formatDuration(totalDuration)}</span>
           )}
           <ChevronDown size={11} className="opacity-40 shrink-0" />
         </button>
@@ -178,7 +178,7 @@ export function PhaseBox({
           <Tooltip content="View changes in diff viewer">
             <button
               onClick={handleViewChanges}
-              className="flex items-center gap-1 px-2 py-1 rounded text-[0.6875rem] font-medium text-primary/70 hover:text-primary hover:bg-primary/10 transition-colors shrink-0"
+              className="flex items-center gap-1 px-2 py-1 rounded text-[0.75rem] font-medium text-primary/70 hover:text-primary hover:bg-primary/10 transition-colors shrink-0"
             >
               <GitBranch size={10} />
               <span>View Changes</span>
@@ -245,7 +245,7 @@ export function SubAgentBubble({
           !hasResult && "cursor-default",
         )}
       >
-        <GitFork size={12} className={cn("shrink-0", isRunning ? "text-primary" : "text-muted-foreground/40")} />
+        <GitFork size={12} className={cn("shrink-0", isRunning ? "text-primary" : "text-muted-foreground/75")} />
         <span className={cn(
           "text-xs flex-1 min-w-0",
           isRunning ? "text-foreground/80 font-medium" : "text-muted-foreground",
@@ -256,7 +256,7 @@ export function SubAgentBubble({
           )}
         </span>
         {totalDuration > 0 && !isRunning && (
-          <span className="text-[0.6875rem] text-muted-foreground/30 shrink-0">{formatDuration(totalDuration)}</span>
+          <span className="text-[0.75rem] text-muted-foreground/30 shrink-0">{formatDuration(totalDuration)}</span>
         )}
         {hasResult && (
           expanded
@@ -273,7 +273,7 @@ export function SubAgentBubble({
         <div className="border-t border-border/20 px-3 py-2">
           <div className="flex gap-2.5">
             <div className="shrink-0 w-5 h-5 rounded-full bg-muted/30 flex items-center justify-center mt-0.5">
-              <SdkIcon sdk={sdk} size={12} fallback={<Bot size={11} className="text-muted-foreground/50" />} />
+              <SdkIcon sdk={sdk} size={12} fallback={<Bot size={11} className="text-muted-foreground/75" />} />
             </div>
             <div className="flex-1 min-w-0 text-xs text-foreground/80 leading-relaxed max-h-80 overflow-y-auto">
               <HighlightedMarkdown content={hideAbsolutePaths(result!, worktreeRoot)} />
@@ -317,7 +317,7 @@ export function FileChip({
       )}
     >
       <span className="truncate max-w-[140px] sm:max-w-[200px]">{file.fileName}</span>
-      {editCount && <span className="text-[0.625rem] opacity-50">×{editCount}</span>}
+      {editCount && <span className="text-[0.75rem] opacity-50">×{editCount}</span>}
     </button>
   );
 }
@@ -331,7 +331,7 @@ function InlinePreview({ file, kind }: { file: PhaseFile; kind: ClusterKind }) {
     <div>
       {kind !== "execute" && kind !== "search" && (
         <div
-          className="px-3 py-1 text-[0.75rem] font-mono text-muted-foreground/60 border-b border-border/10"
+          className="px-3 py-1 text-[0.75rem] font-mono text-muted-foreground/85 border-b border-border/10"
           title={file.relativePath}
         >
           {file.relativePath}
@@ -402,7 +402,7 @@ function CommandPreview({ entries }: { entries: TranscriptEntry[] }) {
           <Tooltip content="Open terminal in worktree">
             <button
               onClick={handleOpenTerminal}
-              className="shrink-0 p-1.5 sm:p-1 rounded text-foreground/60 hover:text-primary hover:bg-primary/20 transition-colors min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 flex items-center justify-center"
+              className="shrink-0 p-1.5 sm:p-1 rounded text-foreground/80 hover:text-primary hover:bg-primary/20 transition-colors min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 flex items-center justify-center"
               aria-label="Open terminal"
             >
               <Terminal size={15} className="sm:w-3 sm:h-3" />
@@ -413,7 +413,7 @@ function CommandPreview({ entries }: { entries: TranscriptEntry[] }) {
       {isRunning && liveOutput && (
         <pre
           ref={outputRef}
-          className="px-3 py-1.5 text-[0.75rem] sm:text-[0.75rem] text-muted-foreground/80 whitespace-pre-wrap break-words max-h-48 overflow-y-auto border-l-2 border-primary/30 bg-zinc-950/20"
+          className="px-3 py-1.5 text-[0.75rem] sm:text-[0.75rem] text-muted-foreground/90 whitespace-pre-wrap break-words max-h-48 overflow-y-auto border-l-2 border-primary/30 bg-zinc-950/20"
         >
           <Ansi>{processTerminalOutput(hideAbsolutePaths(liveOutput, worktreeRoot))}</Ansi>
           <span className="inline-block w-1.5 h-3 bg-primary/70 animate-pulse rounded-sm align-middle ml-0.5" />
@@ -454,7 +454,7 @@ export function DiffLines({ oldStr, newStr }: { oldStr: string; newStr: string }
         const isCollapse = line.text === "···";
         if (isCollapse) {
           return (
-            <div key={i} className="text-muted-foreground/40 select-none px-1">
+            <div key={i} className="text-muted-foreground/75 select-none px-1">
               {"  ".repeat(gutterWidth)}  ···
             </div>
           );
@@ -469,7 +469,7 @@ export function DiffLines({ oldStr, newStr }: { oldStr: string; newStr: string }
               "px-1 whitespace-pre",
               line.type === "del" && "bg-red-500/10 text-red-400/80",
               line.type === "add" && "bg-green-500/10 text-green-400/80",
-              line.type === "ctx" && "text-muted-foreground/60",
+              line.type === "ctx" && "text-muted-foreground/85",
             )}
           >
             <span className="text-muted-foreground/30 select-none">{oldGutter} {newGutter} </span>
@@ -478,7 +478,7 @@ export function DiffLines({ oldStr, newStr }: { oldStr: string; newStr: string }
         );
       })}
       {capped && (
-        <div className="text-muted-foreground/40 text-[0.6875rem] px-1 py-0.5">
+        <div className="text-muted-foreground/75 text-[0.75rem] px-1 py-0.5">
           +{lines.length - MAX_DIFF_LINES} more lines
         </div>
       )}
@@ -516,7 +516,7 @@ function EditPreview({ entries }: { entries: TranscriptEntry[]; filePath?: strin
                 ) : null;
               })}
               {edits.length > 6 && (
-                <div className="text-muted-foreground/50 text-[0.6875rem]">+{edits.length - 6} more</div>
+                <div className="text-muted-foreground/75 text-[0.75rem]">+{edits.length - 6} more</div>
               )}
             </div>
           );
@@ -530,7 +530,7 @@ function EditPreview({ entries }: { entries: TranscriptEntry[]; filePath?: strin
               <Pencil size={10} className="text-amber-400 shrink-0" />
               <span>{failed ? "Failed" : "Applied"}</span>
               {entry.toolDurationMs != null && (
-                <span className="text-[0.6875rem] opacity-40">{formatDuration(entry.toolDurationMs)}</span>
+                <span className="text-[0.75rem] opacity-40">{formatDuration(entry.toolDurationMs)}</span>
               )}
             </div>
             {typeof oldStr === "string" && typeof newStr === "string" && (
@@ -558,7 +558,7 @@ function ReadPreview({ entries, filePath }: { entries: TranscriptEntry[]; filePa
   return (
     <div className="text-[0.8125rem] sm:text-xs">
       {range && (
-        <div className="px-3 py-1 text-muted-foreground/60">{range}</div>
+        <div className="px-3 py-1 text-muted-foreground/85">{range}</div>
       )}
       {entry.result && (
         <SyntaxBlock
@@ -590,7 +590,7 @@ function CreatePreview({ entries, filePath }: { entries: TranscriptEntry[]; file
         <FilePlus size={10} className="text-green-400 shrink-0" />
         <span>Created</span>
         {entry.toolDurationMs != null && (
-          <span className="text-[0.6875rem] opacity-40">{formatDuration(entry.toolDurationMs)}</span>
+          <span className="text-[0.75rem] opacity-40">{formatDuration(entry.toolDurationMs)}</span>
         )}
       </div>
       {fileContent ? (
@@ -618,7 +618,7 @@ function SearchPreview({ entries }: { entries: TranscriptEntry[] }) {
   return (
     <div className="text-[0.8125rem] sm:text-xs">
       {lines != null && (
-        <div className="px-3 py-1 text-muted-foreground/60">→ {lines} results</div>
+        <div className="px-3 py-1 text-muted-foreground/85">→ {lines} results</div>
       )}
       {entry.result && (
         <SyntaxBlock content={hideAbsolutePaths(entry.result, worktreeRoot)} maxLength={600} />

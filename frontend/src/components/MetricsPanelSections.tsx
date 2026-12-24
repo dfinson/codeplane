@@ -148,7 +148,7 @@ export function FileAccessSection({ fileAccess, worktreeRoot }: { fileAccess: Fi
         {expanded ? <ChevronDown size={12} className="text-muted-foreground shrink-0" /> : <ChevronRight size={12} className="text-muted-foreground shrink-0" />}
         <BookOpen size={12} className="text-muted-foreground shrink-0" />
         <span className="text-xs font-medium text-foreground flex-1 text-left">File Access</span>
-        <span className="text-[0.6875rem] text-muted-foreground tabular-nums">
+        <span className="text-[0.75rem] text-muted-foreground tabular-nums">
           {stats.uniqueFiles} files · {stats.totalReads}R / {stats.totalWrites}W
           {stats.rereadCount > 0 && <span className="text-yellow-400 ml-1">({stats.rereadCount} re-reads)</span>}
         </span>

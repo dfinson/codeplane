@@ -177,7 +177,7 @@ export function MobileStatusRail({
                     className="flex w-full items-center gap-2 rounded-sm px-3 py-2 text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
                   >
                     <TerminalSquare size={13} /> Terminal
-                    {jobTerminalCount > 0 && <span className="ml-auto text-[0.6875rem] font-semibold text-primary">×{jobTerminalCount}</span>}
+                    {jobTerminalCount > 0 && <span className="ml-auto text-[0.75rem] font-semibold text-primary">×{jobTerminalCount}</span>}
                   </button>
                 </PopoverPrimitive.Close>
               </>
@@ -229,7 +229,7 @@ export function MobileBottomNav({
         )}
       >
         <ListTree size={20} strokeWidth={mobileActivityOpen ? 2.5 : 1.5} className="landscape:!size-4" />
-        <span className={cn("text-[0.6875rem] leading-tight truncate landscape:sr-only", mobileActivityOpen && "font-semibold")}>Activity</span>
+        <span className={cn("text-[0.75rem] leading-tight truncate landscape:sr-only", mobileActivityOpen && "font-semibold")}>Activity</span>
       </button>}
       {[
         { id: "live", icon: Radio, label: hasRecipe ? "Run" : "Live" },
@@ -254,10 +254,10 @@ export function MobileBottomNav({
           <span className="relative">
             <Icon size={20} strokeWidth={tab === id && !mobileActivityOpen ? 2.5 : 1.5} className="landscape:!size-4" />
             {count ? (
-              <span aria-hidden="true" className="absolute -right-2.5 -top-1 min-w-[1rem] rounded-full bg-primary px-1 text-center text-[0.625rem] font-semibold leading-4 text-primary-foreground">{count}</span>
+              <span aria-hidden="true" className="absolute -right-2.5 -top-1 min-w-[1rem] rounded-full bg-primary px-1 text-center text-[0.75rem] font-semibold leading-4 text-primary-foreground">{count}</span>
             ) : null}
           </span>
-          <span className={cn("text-[0.6875rem] leading-tight truncate landscape:sr-only", tab === id && !mobileActivityOpen && "font-semibold")}>{label}</span>
+          <span className={cn("text-[0.75rem] leading-tight truncate landscape:sr-only", tab === id && !mobileActivityOpen && "font-semibold")}>{label}</span>
         </button>
       ))}
       {/* More overflow: Metrics */}
@@ -270,7 +270,7 @@ export function MobileBottomNav({
           )}
         >
           <MoreHorizontal size={20} strokeWidth={mobileMoreOpen || tab === "metrics" ? 2.5 : 1.5} className="landscape:!size-4" />
-          <span className={cn("text-[0.6875rem] leading-tight truncate landscape:sr-only", (mobileMoreOpen || tab === "metrics") && "font-semibold")}>More</span>
+          <span className={cn("text-[0.75rem] leading-tight truncate landscape:sr-only", (mobileMoreOpen || tab === "metrics") && "font-semibold")}>More</span>
         </button>
         {mobileMoreOpen && (
           <div className="absolute bottom-full right-0 mb-2 mr-1 rounded-md border border-border bg-popover shadow-lg py-1 min-w-[140px] animate-in fade-in-0 zoom-in-95">

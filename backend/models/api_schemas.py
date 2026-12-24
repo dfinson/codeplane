@@ -1380,6 +1380,15 @@ class BrowseDirectoryResponse(CamelModel):
     items: list[BrowseEntry]
 
 
+class PickFolderRequest(CamelModel):
+    initial_path: str | None = None
+
+
+class PickFolderResponse(CamelModel):
+    path: str | None = None
+    is_git_repo: bool = False
+
+
 class WorkspaceFileResponse(CamelModel):
     path: str
     content: str

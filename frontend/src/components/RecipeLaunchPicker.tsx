@@ -107,25 +107,25 @@ export function RecipeLaunchPicker({ onChange, onCustomChange }: {
     </label>
     {drafts?.nextCursor != null && <Button variant="outline" size="sm" onClick={() => setDraftPage({ after: drafts.nextCursor!, highWater: drafts.highWater })}>More workflows</Button>}
     {draftPage.after > 0 && <Button variant="outline" size="sm" onClick={() => setDraftPage({ after: 0, highWater: draftPage.highWater })}>First workflows</Button>}
-    {definitionId && <label className="block text-xs text-muted-foreground">Published revision
-      <select aria-label="Launch workflow revision" className="mt-1 h-9 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring" value={revision?.id ?? ""} onChange={(event) => {
+    {definitionId && <label className="block text-xs text-muted-foreground">Published version
+      <select aria-label="Workflow version" className="mt-1 h-9 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring" value={revision?.id ?? ""} onChange={(event) => {
         onChange(null);
         setValues({});
         setRevision(revisions?.items.find((item) => item.id === event.target.value) ?? null);
       }}>
-        <option value="">Select an immutable revision</option>
-        {revision && !revisions?.items.some((item) => item.id === revision.id) && <option value={revision.id}>Revision {revision.revision}</option>}
-        {revisions?.items.map((item) => <option key={item.id} value={item.id}>Revision {item.revision} / {item.publishedAt}</option>)}
+        <option value="">Choose a version</option>
+        {revision && !revisions?.items.some((item) => item.id === revision.id) && <option value={revision.id}>Version {revision.revision}</option>}
+        {revisions?.items.map((item) => <option key={item.id} value={item.id}>Version {item.revision} / {new Date(item.publishedAt).toLocaleDateString()}</option>)}
       </select>
     </label>}
-    {definitionId && revisions?.nextCursor != null && <Button variant="outline" size="sm" onClick={() => setRevisionPage({ after: revisions.nextCursor!, highWater: revisions.highWater })}>More revisions</Button>}
-    {definitionId && revisions?.items.length === 0 && !loading && <p className="text-sm">This workflow has no published revisions. Save and publish a valid definition before launch.</p>}
+    {definitionId && revisions?.nextCursor != null && <Button variant="outline" size="sm" onClick={() => setRevisionPage({ after: revisions.nextCursor!, highWater: revisions.highWater })}>More versions</Button>}
+    {definitionId && revisions?.items.length === 0 && !loading && <p className="text-sm">This workflow has not been published yet. Open it in Workflows and press Publish.</p>}
     {loading && <p role="status" className="text-xs text-muted-foreground">Loading workflow...</p>}
     {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
     {listError && <p role="alert" className="text-sm text-destructive">Workflow list: {listError}</p>}
     {(error || listError) && <Button variant="outline" size="sm" onClick={() => setRefresh((value) => value + 1)}>Retry workflow read</Button>}
     {revision && <>
-      <p className="text-sm font-semibold">{revision.definition.name} / revision {revision.revision}</p>
+      <p className="text-sm font-semibold">{revision.definition.name} / version {revision.revision}</p>
       <p className="text-xs text-muted-foreground">This published graph controls planning, gates and each step's agent, so the profile and execution mode do not apply.</p>
       {Object.entries(revision.definition.parameters ?? {}).map(([name, parameter]) => name === "request" && parameter.type === "string" ?
         <p key={name} className="text-xs text-muted-foreground">The Job request supplies the required request input.</p> :
@@ -143,7 +143,7 @@ export function RecipeLaunchPicker({ onChange, onCustomChange }: {
             <p className="whitespace-pre-wrap text-xs">{step.instructions}</p>
             <pre className="whitespace-pre-wrap break-words text-xs">{JSON.stringify({ runner: step.runner, inputs: step.inputs, outputs: step.outputs, dependsOn: step.dependsOn, routes: step.routes, retry: step.retry }, null, 2)}</pre>
           </div>)}
-          {Object.values(revision.blocks).map((block) => <details key={block.revisionId} className="rounded-md border border-border p-3"><summary className="cursor-pointer text-sm">Pinned block {block.definition.name} / revision {block.revision}</summary><pre className="mt-2 whitespace-pre-wrap break-words text-xs">{JSON.stringify(block, null, 2)}</pre></details>)}
+          {Object.values(revision.blocks).map((block) => <details key={block.revisionId} className="rounded-md border border-border p-3"><summary className="cursor-pointer text-sm">Reusable step {block.definition.name} / version {block.revision}</summary><pre className="mt-2 whitespace-pre-wrap break-words text-xs">{JSON.stringify(block, null, 2)}</pre></details>)}
         </div>
       </details>
     </>}

@@ -159,7 +159,7 @@ export function JobDetailSidebar({
               >
                 <TerminalSquare size={18} />
                 {jobTerminalCount > 0 && (
-                  <span className="absolute top-1 right-1 text-[0.625rem] font-bold text-primary">{jobTerminalCount}</span>
+                  <span className="absolute top-1 right-1 text-[0.75rem] font-bold text-primary">{jobTerminalCount}</span>
                 )}
               </button>
             </Tooltip>
@@ -231,7 +231,7 @@ export function JobDetailSidebar({
                       ...(job.completedAt ? [["Done", new Date(job.completedAt).toLocaleString()]] : []),
                     ].map(([label, value]) => (
                       <div key={label} className="min-w-0">
-                        <p className="text-[0.6875rem] text-muted-foreground/70 uppercase font-semibold tracking-wide">{label}</p>
+                        <p className="text-[0.75rem] text-muted-foreground/90 uppercase font-semibold tracking-wide">{label}</p>
                         <p className="text-[0.75rem] text-foreground/80 truncate" title={String(value)}>{value}</p>
                       </div>
                     ))}
@@ -359,7 +359,7 @@ export function JobDetailSidebar({
                       <span className="truncate">{label}</span>
                       {id === "artifacts" && artifactCount > 0 && (
                         <Tooltip content={`${artifactCount} artifact${artifactCount === 1 ? "" : "s"}`}>
-                          <span className="ml-auto text-[0.6875rem] leading-none bg-muted text-muted-foreground rounded-full px-1.5 py-0.5 font-normal">
+                          <span className="ml-auto text-[0.75rem] leading-none bg-muted text-muted-foreground rounded-full px-1.5 py-0.5 font-normal">
                             {artifactCount}
                           </span>
                         </Tooltip>
@@ -375,7 +375,7 @@ export function JobDetailSidebar({
                       <span>Terminal</span>
                       {jobTerminalCount > 0 && (
                         <Tooltip content={`${jobTerminalCount} terminal${jobTerminalCount === 1 ? "" : "s"} open for this job`}>
-                          <span className="ml-auto text-[0.6875rem] font-semibold text-primary">×{jobTerminalCount}</span>
+                          <span className="ml-auto text-[0.75rem] font-semibold text-primary">×{jobTerminalCount}</span>
                         </Tooltip>
                       )}
                     </button>

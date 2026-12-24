@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import os
 from pathlib import Path
 
 import structlog
 from dishka.integrations.fastapi import DishkaRoute, FromDishka
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -25,6 +26,8 @@ from backend.models.api_schemas import (
     CleanupWorktreesResponse,
     CreateRepoRequest,
     CreateRepoResponse,
+    PickFolderRequest,
+    PickFolderResponse,
     PlatformStatusListResponse,
     PlatformStatusResponse,
     RegisterRepoRequest,
@@ -43,7 +46,9 @@ from backend.models.db import JobRow
 from backend.models.domain import ACTIVE_STATES
 from backend.persistence.job_repo import JobRepository
 from backend.persistence.project_repo import ProjectRepository
+from backend.services import desktop
 from backend.services.adapters.platform_adapter import PlatformRegistry, detect_platform
+from backend.services.auth.middleware import is_localhost
 from backend.services.git.git_service import GitError, GitService
 from backend.services.project.repo_membership import list_managed_repo_paths
 from backend.services.settings_service import apply_settings_update, config_to_settings_response
@@ -54,6 +59,15 @@ router = APIRouter(tags=["settings"], route_class=DishkaRoute)
 async def _is_project_member(repo_path: str, project_repo: ProjectRepository) -> bool:
     resolved = str(Path(repo_path).expanduser().resolve())
     return any(resolved in project.repo_paths for project in await project_repo.list())
+
+
+_PROXY_HEADERS = ("x-forwarded-for", "forwarded", "cf-connecting-ip", "cf-access-jwt-assertion")
+
+
+def _require_local_desktop(request: Request) -> None:
+    """Native windows open on the server machine, so only its own browser may ask for them."""
+    if not is_localhost(request) or any(request.headers.get(h) for h in _PROXY_HEADERS):
+        raise HTTPException(status_code=409, detail="Only available in a browser on the machine running CodePlane.")
 
 
 @router.get("/settings", response_model=SettingsResponse)
@@ -350,6 +364,38 @@ async def create_repo_endpoint(
 
     register_repo(config, repo_path)
     return CreateRepoResponse(path=repo_path, name=resolved.name)
+
+
+@router.post("/settings/pick-folder", response_model=PickFolderResponse)
+async def pick_folder(body: PickFolderRequest, request: Request) -> PickFolderResponse:
+    """Open the operating system folder picker and return the chosen folder."""
+    _require_local_desktop(request)
+    try:
+        chosen = await asyncio.to_thread(desktop.pick_folder, body.initial_path)
+    except OSError as exc:
+        raise HTTPException(status_code=409, detail="No folder picker is available on this machine.") from exc
+    if chosen is None:
+        return PickFolderResponse(path=None)
+    return PickFolderResponse(path=chosen, is_git_repo=(Path(chosen) / ".git").exists())
+
+
+@router.post("/settings/repos/{repo_path:path}/open-folder", status_code=204)
+async def open_repo_folder(
+    repo_path: str,
+    request: Request,
+    config: FromDishka[CPLConfig],
+    project_repo: FromDishka[ProjectRepository],
+) -> None:
+    """Reveal a managed repository folder in the OS file manager."""
+    _require_local_desktop(request)
+    resolved = str(Path(repo_path).expanduser().resolve())
+    managed = {str(Path(r).expanduser().resolve()) for r in await list_managed_repo_paths(config, project_repo)}
+    if resolved not in managed or not Path(resolved).is_dir():
+        raise HTTPException(status_code=404, detail="Repository not found")
+    try:
+        await asyncio.to_thread(desktop.open_folder, resolved)
+    except OSError as exc:
+        raise HTTPException(status_code=409, detail="Could not open the folder on this machine.") from exc
 
 
 @router.delete("/settings/repos/{repo_path:path}", status_code=204)

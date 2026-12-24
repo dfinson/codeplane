@@ -576,13 +576,13 @@ function ArtifactRow({ artifact, displayType }: { artifact: Artifact; displayTyp
                 )}
                 <Icon size={14} className="text-muted-foreground shrink-0" />
                 <span className="truncate">{artifact.name}</span>
-                {exportSubLabel && <span className="text-[0.6875rem] text-muted-foreground px-1.5 py-0.5 rounded bg-accent/50">{exportSubLabel}</span>}
+                {exportSubLabel && <span className="text-[0.75rem] text-muted-foreground px-1.5 py-0.5 rounded bg-accent/50">{exportSubLabel}</span>}
               </button>
             ) : (
               <>
                 <Icon size={14} className="text-muted-foreground shrink-0" />
                 <span className="truncate">{artifact.name}</span>
-                {exportSubLabel && <span className="text-[0.6875rem] text-muted-foreground px-1.5 py-0.5 rounded bg-accent/50">{exportSubLabel}</span>}
+                {exportSubLabel && <span className="text-[0.75rem] text-muted-foreground px-1.5 py-0.5 rounded bg-accent/50">{exportSubLabel}</span>}
               </>
             )}
           </div>

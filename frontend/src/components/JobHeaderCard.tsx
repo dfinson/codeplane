@@ -271,7 +271,7 @@ export function JobHeaderCard({
 
           {/* Collapsed inline context */}
           {!expanded && (
-            <span className="text-xs text-muted-foreground/70 truncate min-w-0">
+            <span className="text-xs text-muted-foreground/90 truncate min-w-0">
               {job.progressHeadline && isActive
                 ? job.progressHeadline
                 : (isPreparing || isActiveSetupStep(job.setupStep))
@@ -295,7 +295,7 @@ export function JobHeaderCard({
         {expanded && (
           <div className="px-4 pb-2.5 space-y-2.5">
             {(job.description || job.prompt) && (
-              <p className="text-sm text-foreground/60 line-clamp-2">{job.description ?? job.prompt}</p>
+              <p className="text-sm text-foreground/80 line-clamp-2">{job.description ?? job.prompt}</p>
             )}
 
             {job.progressHeadline && isActive && (

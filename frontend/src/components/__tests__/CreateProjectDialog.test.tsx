@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { act, render, screen, waitFor, fireEvent, within } from "@testing-library/react";
+import { act, render, screen, waitFor, fireEvent } from "@testing-library/react";
 
 vi.mock("../../api/client", () => ({
   createProject: vi.fn(),
@@ -8,10 +8,11 @@ vi.mock("../../api/client", () => ({
   createRepo: vi.fn(),
   unregisterRepo: vi.fn(),
   browseDirectories: vi.fn(),
+  pickFolder: vi.fn(),
 }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() } }));
 
-import { createProject, registerRepo, createRepo, browseDirectories, unregisterRepo } from "../../api/client";
+import { createProject, registerRepo, createRepo, browseDirectories, pickFolder, unregisterRepo } from "../../api/client";
 import { CreateProjectDialog } from "../CreateProjectDialog";
 import { toast } from "sonner";
 
@@ -22,6 +23,8 @@ beforeEach(() => {
   vi.mocked(createRepo).mockReset();
   vi.mocked(unregisterRepo).mockReset();
   vi.mocked(unregisterRepo).mockResolvedValue(undefined);
+  vi.mocked(pickFolder).mockReset();
+  vi.mocked(pickFolder).mockResolvedValue({ path: "/home/user/repo-a", isGitRepo: true });
   vi.mocked(browseDirectories).mockReset();
   vi.mocked(browseDirectories).mockResolvedValue({
     current: "/home/user",
@@ -33,20 +36,50 @@ beforeEach(() => {
   });
 });
 
-async function selectRowPath(name: string) {
-  const row = (await screen.findByText(name)).closest("div");
-  if (!row) throw new Error(`Could not find row for ${name}`);
-  fireEvent.click(within(row).getByRole("button", { name: /use|selected/i }));
+async function addExistingFolder() {
+  fireEvent.click(screen.getByRole("button", { name: "Add existing folder…" }));
+  await screen.findByText("repo-a");
 }
 
-async function selectCurrentFolder() {
-  const current = await screen.findByText("Current folder");
-  const row = current.parentElement;
-  if (!row) throw new Error("Could not find current folder row");
-  fireEvent.click(within(row).getByRole("button", { name: "Use" }));
+function setFolder(label: string, value: string) {
+  fireEvent.change(screen.getByLabelText(label), { target: { value } });
 }
 
 describe("CreateProjectDialog", () => {
+  it("adds a picked folder immediately and fills the Project name from it", async () => {
+    render(<CreateProjectDialog open onClose={() => {}} onCreated={vi.fn()} />);
+    await addExistingFolder();
+    expect(pickFolder).toHaveBeenCalledOnce();
+    expect(screen.getByText("/home/user/repo-a")).toBeInTheDocument();
+    expect(screen.getByLabelText("Project name")).toHaveValue("repo-a");
+  });
+
+  it("rejects a picked folder that is not a git repository", async () => {
+    vi.mocked(pickFolder).mockResolvedValueOnce({ path: "/home/user/docs", isGitRepo: false });
+    render(<CreateProjectDialog open onClose={() => {}} onCreated={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Add existing folder…" }));
+    expect(await screen.findByText(/docs is not a git repository/)).toBeInTheDocument();
+    expect(screen.queryByText("/home/user/docs")).not.toBeInTheDocument();
+  });
+
+  it("does nothing when the folder picker is cancelled", async () => {
+    vi.mocked(pickFolder).mockResolvedValueOnce({ path: null, isGitRepo: false });
+    render(<CreateProjectDialog open onClose={() => {}} onCreated={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Add existing folder…" }));
+    await waitFor(() => expect(pickFolder).toHaveBeenCalledOnce());
+    expect(screen.getByText(/No repositories yet/)).toBeInTheDocument();
+  });
+
+  it("falls back to typing a path when the system picker is unavailable", async () => {
+    vi.mocked(pickFolder).mockRejectedValueOnce(Object.assign(new Error("not local"), { status: 409 }));
+    render(<CreateProjectDialog open onClose={() => {}} onCreated={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Add existing folder…" }));
+    await screen.findByLabelText("Repository folder");
+    setFolder("Repository folder", "/srv/app");
+    fireEvent.click(screen.getByRole("button", { name: "Add repository" }));
+    expect(await screen.findByText("/srv/app")).toBeInTheDocument();
+  });
+
   it("does not apply a delayed clone to a reopened Project form", async () => {
     let finish!: (value: Awaited<ReturnType<typeof registerRepo>>) => void;
     const pending = new Promise<Awaited<ReturnType<typeof registerRepo>>>((resolve) => { finish = resolve; });
@@ -54,10 +87,10 @@ describe("CreateProjectDialog", () => {
     const onClose = vi.fn();
     const onCreated = vi.fn();
     const { rerender } = render(<CreateProjectDialog open onClose={onClose} onCreated={onCreated} />);
-    fireEvent.click(screen.getByRole("button", { name: "Clone repository" }));
+    fireEvent.click(screen.getByRole("button", { name: "Clone from URL" }));
     fireEvent.change(screen.getByLabelText("Repository URL"), { target: { value: "https://example.com/old.git" } });
-    await selectCurrentFolder();
-    fireEvent.click(screen.getAllByRole("button", { name: "Clone repository" })[1]!);
+    setFolder("Clone into folder", "/home/user");
+    fireEvent.click(screen.getByRole("button", { name: "Clone repository" }));
     await waitFor(() => expect(registerRepo).toHaveBeenCalledOnce());
     rerender(<CreateProjectDialog open={false} onClose={onClose} onCreated={onCreated} />);
     rerender(<CreateProjectDialog open onClose={onClose} onCreated={onCreated} />);
@@ -79,8 +112,8 @@ describe("CreateProjectDialog", () => {
     const pending = new Promise<Awaited<ReturnType<typeof createRepo>>>((resolve) => { finish = resolve; });
     vi.mocked(createRepo).mockReturnValueOnce(pending);
     render(<CreateProjectDialog open onClose={vi.fn()} onCreated={vi.fn()} />);
-    fireEvent.click(screen.getByRole("button", { name: "Create local repository" }));
-    await selectCurrentFolder();
+    fireEvent.click(screen.getByRole("button", { name: "New empty repository" }));
+    setFolder("Create inside folder", "/home/user");
     fireEvent.change(screen.getByLabelText("Repository name"), { target: { value: "first" } });
     fireEvent.click(screen.getByRole("button", { name: "Create repository" }));
     await waitFor(() => expect(createRepo).toHaveBeenCalledWith("/home/user", "first"));
@@ -94,8 +127,8 @@ describe("CreateProjectDialog", () => {
   it("blocks creation with an error when no name is entered", async () => {
     render(<CreateProjectDialog open onClose={() => {}} onCreated={vi.fn()} />);
 
-    await selectRowPath("repo-a");
-    fireEvent.click(screen.getByRole("button", { name: "Add repository" }));
+    await addExistingFolder();
+    fireEvent.change(screen.getByLabelText("Project name"), { target: { value: "" } });
     fireEvent.click(screen.getByRole("button", { name: "Create Project" }));
 
     expect(await screen.findByText("Project name is required.")).toBeInTheDocument();
@@ -109,7 +142,7 @@ describe("CreateProjectDialog", () => {
     fireEvent.click(screen.getByRole("button", { name: "Create Project" }));
 
     expect(
-      await screen.findByText("Add at least one member repository before creating the Project."),
+      await screen.findByText("Add at least one repository before creating the Project."),
     ).toBeInTheDocument();
     expect(createProject).not.toHaveBeenCalled();
   });
@@ -123,8 +156,7 @@ describe("CreateProjectDialog", () => {
     const onCreated = vi.fn();
     render(<CreateProjectDialog open onClose={() => {}} onCreated={onCreated} />);
 
-    await selectRowPath("repo-a");
-    fireEvent.click(screen.getByRole("button", { name: "Add repository" }));
+    await addExistingFolder();
     fireEvent.change(screen.getByLabelText("Project name"), { target: { value: "My Project" } });
     fireEvent.click(screen.getByRole("button", { name: "Create Project" }));
 
@@ -146,12 +178,12 @@ describe("CreateProjectDialog", () => {
     });
     render(<CreateProjectDialog open onClose={() => {}} onCreated={vi.fn()} />);
 
-    fireEvent.click(screen.getAllByRole("button", { name: "Clone repository" })[0]!);
+    fireEvent.click(screen.getByRole("button", { name: "Clone from URL" }));
     fireEvent.change(screen.getByLabelText("Repository URL"), {
       target: { value: "https://example.com/repo.git" },
     });
-    await selectCurrentFolder();
-    fireEvent.click(screen.getAllByRole("button", { name: "Clone repository" })[1]!);
+    setFolder("Clone into folder", "/home/user");
+    fireEvent.click(screen.getByRole("button", { name: "Clone repository" }));
 
     await waitFor(() =>
       expect(registerRepo).toHaveBeenCalledWith(
@@ -167,8 +199,8 @@ describe("CreateProjectDialog", () => {
     vi.mocked(createRepo).mockResolvedValueOnce({ path: "/home/user/new-repo", name: "new-repo" });
     render(<CreateProjectDialog open onClose={() => {}} onCreated={vi.fn()} />);
 
-    fireEvent.click(screen.getByRole("button", { name: "Create local repository" }));
-    await selectCurrentFolder();
+    fireEvent.click(screen.getByRole("button", { name: "New empty repository" }));
+    setFolder("Create inside folder", "/home/user");
     fireEvent.change(screen.getByLabelText("Repository name"), { target: { value: "new-repo" } });
     fireEvent.click(screen.getByRole("button", { name: "Create repository" }));
 
@@ -181,8 +213,7 @@ describe("CreateProjectDialog", () => {
     const onCreated = vi.fn();
     render(<CreateProjectDialog open onClose={() => {}} onCreated={onCreated} />);
 
-    await selectRowPath("repo-a");
-    fireEvent.click(screen.getByRole("button", { name: "Add repository" }));
+    await addExistingFolder();
     fireEvent.change(screen.getByLabelText("Project name"), { target: { value: "My Project" } });
     fireEvent.click(screen.getByRole("button", { name: "Create Project" }));
 
@@ -200,12 +231,12 @@ describe("CreateProjectDialog", () => {
     vi.mocked(createProject).mockRejectedValueOnce(new Error("Project save failed"));
     render(<CreateProjectDialog open onClose={() => {}} onCreated={vi.fn()} />);
 
-    fireEvent.click(screen.getByRole("button", { name: "Clone repository" }));
+    fireEvent.click(screen.getByRole("button", { name: "Clone from URL" }));
     fireEvent.change(screen.getByLabelText("Repository URL"), {
       target: { value: "https://example.com/repo.git" },
     });
-    await selectCurrentFolder();
-    fireEvent.click(screen.getAllByRole("button", { name: "Clone repository" })[1]!);
+    setFolder("Clone into folder", "/home/user");
+    fireEvent.click(screen.getByRole("button", { name: "Clone repository" }));
     await screen.findByText("cloned-repo");
     fireEvent.change(screen.getByLabelText("Project name"), { target: { value: "My Project" } });
     fireEvent.click(screen.getByRole("button", { name: "Create Project" }));
@@ -220,8 +251,7 @@ describe("CreateProjectDialog", () => {
     vi.mocked(createProject).mockRejectedValueOnce(new Error("Project save failed"));
     render(<CreateProjectDialog open onClose={() => {}} onCreated={vi.fn()} />);
 
-    await selectRowPath("repo-a");
-    fireEvent.click(screen.getByRole("button", { name: "Add repository" }));
+    await addExistingFolder();
     fireEvent.change(screen.getByLabelText("Project name"), { target: { value: "My Project" } });
     fireEvent.click(screen.getByRole("button", { name: "Create Project" }));
 

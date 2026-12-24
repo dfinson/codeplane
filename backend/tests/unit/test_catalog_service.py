@@ -504,6 +504,37 @@ async def test_install_failure_log_survives_the_request_rollback(
 
 
 @pytest.mark.asyncio
+async def test_vendor_install_holds_the_source_lock_through_the_cli_call(
+    session: AsyncSession, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from backend.services.catalog import service as catalog_module
+
+    monkeypatch.setenv("COPILOT_HOME", str(tmp_path / "copilot"))
+    runner = FakeRunner(
+        {
+            ("plugin", "marketplace", "list"): json.dumps([{"name": "awesome", "source": "github/awesome"}]),
+            ("plugin", "marketplace", "browse"): json.dumps([{"name": "tools", "description": "Tools"}]),
+            ("plugin", "list"): "[]",
+        }
+    )
+    held: list[bool] = []
+
+    async def run(argv: list[str], cwd: Path | None) -> CliResult:
+        if argv[1:3] in (["plugin", "install"], ["plugin", "uninstall"]):
+            held.append(catalog_module._SYNC_LOCKS[source.id].locked())
+            return CliResult(0, "ok", "")
+        return await runner(argv, cwd)
+
+    svc = _service(session, tmp_path / "home", copilot_cli=CopilotCli(runner=run, binary="copilot"))
+    source = await svc.add_source(kind="copilot_marketplace", name="awesome")
+    await svc.sync_source(source.id)
+    [view] = await svc.list_items()
+    await svc.install(view.item.id)
+    await svc.uninstall(view.item.id)
+    assert held == [True, True]
+
+
+@pytest.mark.asyncio
 async def test_claude_listing_parses_available_and_installed(tmp_path: Path) -> None:
     install_path = _plugin(tmp_path / "cache" / "tools")
     listing = {

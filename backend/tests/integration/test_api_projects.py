@@ -405,3 +405,56 @@ class TestUpdateProject:
 
         resp = await client.get(f"/api/settings/projects/{project_id}")
         assert resp.json()["name"] == "Reflected"
+
+
+class TestDeleteProject:
+    @pytest.mark.asyncio
+    async def test_delete_unused_project_frees_its_repo(self, client: AsyncClient) -> None:
+        created = await client.post(
+            "/api/settings/projects",
+            json={"name": "Disposable", "repoPaths": ["/test/disposable"]},
+        )
+        project_id = created.json()["id"]
+
+        resp = await client.delete(f"/api/settings/projects/{project_id}")
+        assert resp.status_code == 204
+        assert (await client.get(f"/api/settings/projects/{project_id}")).status_code == 404
+        again = await client.post(
+            "/api/settings/projects",
+            json={"name": "Reuse", "repoPaths": ["/test/disposable"]},
+        )
+        assert again.status_code == 201
+
+    @pytest.mark.asyncio
+    async def test_delete_refused_while_jobs_reference_project(
+        self, client: AsyncClient, session_factory: async_sessionmaker[AsyncSession]
+    ) -> None:
+        created = await client.post(
+            "/api/settings/projects",
+            json={"name": "Has history", "repoPaths": ["/test/has-history"]},
+        )
+        project_id = created.json()["id"]
+        async with session_factory() as session:
+            session.add(
+                JobRow(
+                    id="job-history",
+                    repo=_resolved("/test/has-history"),
+                    project_id=project_id,
+                    prompt="p",
+                    state="completed",
+                    base_ref="main",
+                    created_at=datetime.now(UTC),
+                    updated_at=datetime.now(UTC),
+                )
+            )
+            await session.commit()
+
+        resp = await client.delete(f"/api/settings/projects/{project_id}")
+        assert resp.status_code == 409
+        assert "1 jobs" in resp.text
+        assert (await client.get(f"/api/settings/projects/{project_id}")).status_code == 200
+
+    @pytest.mark.asyncio
+    async def test_delete_missing_project_returns_404(self, client: AsyncClient) -> None:
+        resp = await client.delete("/api/settings/projects/does-not-exist")
+        assert resp.status_code == 404

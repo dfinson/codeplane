@@ -6,7 +6,7 @@ import {
   type ReactNode,
 } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { ChevronRight, Copy, Plus, Trash2 } from "lucide-react";
+import { ChevronLeft, ChevronRight, Copy, Plus, Trash2 } from "lucide-react";
 import {
   copyRecipeRevision,
   createRecipeDraft,
@@ -325,16 +325,24 @@ function finiteJson(value: unknown): boolean {
   return true;
 }
 
-export function RecipeDefinitionEditor() {
-  const { definitionId } = useParams<{ definitionId?: string }>();
+function WorkflowEditorBody({ definitionId }: { definitionId?: string }) {
   const navigate = useNavigate();
-  const [library, setLibrary] = useState<RecipeDraftList | null>(null);
-  const [libraryError, setLibraryError] = useState<string | null>(null);
   const [draft, setDraft] = useState<RecipeDraft | null>(null);
   const [definition, setDefinition] = useState<RecipeDefinition | null>(null);
   const [revisions, setRevisions] = useState<RecipeRevisionList | null>(null);
   const [publishedId, setPublishedId] = useState("");
   const [publication, setPublication] = useState<RecipeRevision | null>(null);
+  const [library, setLibrary] = useState<RecipeDraftList | null>(null);
+  const loadLibrary = useCallback(async () => {
+    try {
+      setLibrary(await fetchRecipes());
+    } catch {
+      setLibrary(null);
+    }
+  }, []);
+  useEffect(() => {
+    void loadLibrary();
+  }, [loadLibrary]);
   const [publicationReadError, setPublicationReadError] = useState<
     string | null
   >(null);
@@ -358,7 +366,6 @@ export function RecipeDefinitionEditor() {
   const owner = useRef(0);
   const selectedRef = useRef("");
   const blockRequest = useRef(0);
-  const libraryRequest = useRef(0);
   const revisionRequest = useRef(0);
   const publicationRef = useRef<RecipeRevision | null>(null);
 
@@ -390,33 +397,6 @@ export function RecipeDefinitionEditor() {
     },
     [selectStep],
   );
-
-  const loadLibrary = useCallback(async (after = 0, highWater?: number) => {
-    const request = ++libraryRequest.current;
-    try {
-      const result = await fetchRecipes(after, highWater);
-      if (libraryRequest.current !== request) return;
-      setLibrary((previous) => ({
-        ...result,
-        items: after
-          ? [...(previous?.items ?? []), ...result.items]
-          : result.items,
-      }));
-      setLibraryError(null);
-    } catch (failure) {
-      if (libraryRequest.current === request)
-        setLibraryError(
-          failure instanceof Error ? failure.message : String(failure),
-        );
-    }
-  }, []);
-
-  useEffect(() => {
-    void loadLibrary();
-    return () => {
-      libraryRequest.current += 1;
-    };
-  }, [loadLibrary]);
 
   useEffect(() => {
     const request = ++owner.current;
@@ -705,7 +685,6 @@ export function RecipeDefinitionEditor() {
     try {
       const copied = await copyRecipeRevision(publishedId, copyName.trim());
       if (owner.current !== request) return;
-      void loadLibrary();
       navigate(`/workflows/${encodeURIComponent(copied.id)}`);
     } catch (failure) {
       if (owner.current === request)
@@ -722,7 +701,7 @@ export function RecipeDefinitionEditor() {
       );
       return;
     }
-    navigate(id ? `/workflows/${encodeURIComponent(id)}` : "/workflows");
+    navigate(id ? `/workflows/${encodeURIComponent(id)}` : "/workflows/new");
     if (!id && !definitionId) {
       owner.current += 1;
       publicationRef.current = null;
@@ -842,7 +821,7 @@ export function RecipeDefinitionEditor() {
             {definition.description || "Configure work, not an execution."}
           </p>
           <p className="mt-1 text-xs text-muted-foreground">
-            Active runs keep their pinned definitions.
+            Jobs already running keep the version they started with.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -850,8 +829,8 @@ export function RecipeDefinitionEditor() {
             {publicationReadError
               ? "Published; draft refresh needed"
               : draft
-                ? `Draft version ${draft.version}`
-                : "New draft"}
+                ? `Saved (v${draft.version})`
+                : "Not saved yet"}
             {dirty ? " / unsaved" : ""}
           </span>
           <Button
@@ -865,7 +844,7 @@ export function RecipeDefinitionEditor() {
             disabled={busy || invalidJson || Boolean(publicationReadError)}
             onClick={() => void persist(true)}
           >
-            Publish revision
+            Publish
           </Button>
         </div>
       </header>
@@ -875,8 +854,7 @@ export function RecipeDefinitionEditor() {
           aria-label="Publication receipt"
           className="rounded-md border border-primary/30 bg-primary/5 p-3 text-sm"
         >
-          Published revision {currentPublication.revision}. Checksum{" "}
-          {currentPublication.checksum.slice(0, 12)}.
+          Published as version {currentPublication.revision}. New jobs use it.
         </div>
       )}
       {currentPublication && publicationReadError && (
@@ -885,7 +863,7 @@ export function RecipeDefinitionEditor() {
           className="space-y-2 rounded-md border border-border p-3 text-sm"
         >
           <p>
-            Publication succeeded. Draft/history refresh failed:{" "}
+            Publication succeeded. reloading the workflow failed:{" "}
             {publicationReadError}
           </p>
           <Button
@@ -911,48 +889,26 @@ export function RecipeDefinitionEditor() {
         </Button>
       )}
       <div className="flex flex-wrap items-center gap-2">
-        <select
-          aria-label="Workflow library"
-          className={`${inputStyle} sm:max-w-md`}
-          value={draft?.id ?? ""}
+        <Button
+          variant="ghost"
           disabled={busy}
-          onChange={(event) => chooseDefinition(event.target.value)}
+          onClick={() => {
+            if (dirty || invalidJson) {
+              setError("Save your changes or discard them before leaving this workflow.");
+              return;
+            }
+            navigate("/workflows");
+          }}
         >
-          <option value="">New definition</option>
-          {draft && !library?.items.some((item) => item.id === draft.id) && (
-            <option value={draft.id}>{draft.definition.name}</option>
-          )}
-          {library?.items.map((item) => (
-            <option key={item.id} value={item.id}>
-              {item.definition.name} / {item.definition.kind}
-            </option>
-          ))}
-        </select>
+          <ChevronLeft size={14} /> All workflows
+        </Button>
         <Button
           variant="secondary"
           disabled={busy}
           onClick={() => chooseDefinition("")}
         >
-          <Plus size={14} /> New draft
+          <Plus size={14} /> New workflow
         </Button>
-        {library?.nextCursor != null && (
-          <Button
-            variant="ghost"
-            onClick={() =>
-              void loadLibrary(library.nextCursor ?? 0, library.highWater)
-            }
-          >
-            More definitions
-          </Button>
-        )}
-        {libraryError && (
-          <div role="alert" className="text-xs text-red-500">
-            {libraryError}{" "}
-            <button className="underline" onClick={() => void loadLibrary()}>
-              Retry library read
-            </button>
-          </div>
-        )}
       </div>
       <fieldset
         disabled={busy || Boolean(publicationReadError)}
@@ -967,7 +923,7 @@ export function RecipeDefinitionEditor() {
             }
           />
           <select
-            aria-label="Definition kind"
+            aria-label="Workflow type"
             className={inputStyle}
             value={definition.kind}
             onChange={(event) => {
@@ -979,7 +935,7 @@ export function RecipeDefinitionEditor() {
             }}
           >
             <option value="recipe">Workflow</option>
-            <option value="block">Reusable block</option>
+            <option value="block">Reusable step</option>
           </select>
         </div>
         <Input
@@ -1099,7 +1055,7 @@ export function RecipeDefinitionEditor() {
                     ))}
                   </select>
                   <p className="break-all font-mono text-[0.75rem] text-muted-foreground">
-                    Stable ID: {selected.id}
+                    ID: {selected.id}
                   </p>
                 </Row>
                 <Row label="Instructions">
@@ -2381,7 +2337,7 @@ export function RecipeDefinitionEditor() {
             className="space-y-1 text-sm"
           >
             {validation.valid
-              ? "Definition valid. Saving or publishing does not execute it."
+              ? "No problems found. Saving or publishing does not run anything."
               : validation.issues.map((issue, index) => (
                   <button
                     key={`${issue.path}-${index}`}
@@ -2405,29 +2361,28 @@ export function RecipeDefinitionEditor() {
         {(revisions || currentPublication) && (
           <div className="flex flex-wrap items-center gap-2">
             <select
-              aria-label="Published revision"
+              aria-label="Published version"
               className={`${inputStyle} sm:max-w-xs`}
               value={publishedId}
               onChange={(event) => setPublishedId(event.target.value)}
             >
-              <option value="">Choose published revision...</option>
+              <option value="">Choose a published version...</option>
               {currentPublication &&
                 !revisions?.items.some(
                   (item) => item.id === currentPublication.id,
                 ) && (
                   <option value={currentPublication.id}>
-                    Revision {currentPublication.revision} /{" "}
-                    {currentPublication.checksum.slice(0, 12)}
+                    Version {currentPublication.revision}
                   </option>
                 )}
               {revisions?.items.map((item) => (
                 <option key={item.id} value={item.id}>
-                  Revision {item.revision} / {item.checksum.slice(0, 12)}
+                  Version {item.revision} / {new Date(item.publishedAt).toLocaleDateString()}
                 </option>
               ))}
             </select>
             <Input
-              aria-label="Copied definition name"
+              aria-label="Duplicate name"
               className="sm:max-w-xs"
               value={copyName}
               onChange={(event) => setCopyName(event.target.value)}
@@ -2439,7 +2394,7 @@ export function RecipeDefinitionEditor() {
               }
               onClick={() => void copyPublished()}
             >
-              <Copy size={13} /> Copy to independent draft
+              <Copy size={13} /> Duplicate as new workflow
             </Button>
             {revisions?.nextCursor != null && draft && (
               <Button
@@ -2476,12 +2431,127 @@ export function RecipeDefinitionEditor() {
                     });
                 }}
               >
-                More revisions
+                More versions
               </Button>
             )}
           </div>
         )}
       </div>
+    </div>
+  );
+}
+
+export function RecipeDefinitionEditor() {
+  const { definitionId } = useParams<{ definitionId?: string }>();
+  if (!definitionId) return <WorkflowLibrary />;
+  return (
+    <WorkflowEditorBody
+      definitionId={definitionId === "new" ? undefined : definitionId}
+    />
+  );
+}
+
+function WorkflowLibrary() {
+  const navigate = useNavigate();
+  const [library, setLibrary] = useState<RecipeDraftList | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const request = useRef(0);
+
+  const load = useCallback(async (after = 0, highWater?: number) => {
+    const current = ++request.current;
+    try {
+      const result = await fetchRecipes(after, highWater);
+      if (request.current !== current) return;
+      setLibrary((previous) => ({
+        ...result,
+        items: after ? [...(previous?.items ?? []), ...result.items] : result.items,
+      }));
+      setError(null);
+    } catch (failure) {
+      if (request.current === current)
+        setError(failure instanceof Error ? failure.message : String(failure));
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+    return () => {
+      request.current += 1;
+    };
+  }, [load]);
+
+  return (
+    <div className="mx-auto max-w-[1000px] space-y-4">
+      <header className="flex flex-wrap items-start justify-between gap-4">
+        <div className="min-w-0 flex-1">
+          <h1 className="text-xl font-semibold">Workflows</h1>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Step-by-step plans an agent follows. Open one to edit it.
+          </p>
+        </div>
+        <Button onClick={() => navigate("/workflows/new")}>
+          <Plus size={14} /> New workflow
+        </Button>
+      </header>
+      {error && (
+        <div role="alert" className="rounded-md border border-red-500/30 bg-red-500/5 p-3 text-sm">
+          {error}{" "}
+          <button className="underline" onClick={() => void load()}>
+            Retry
+          </button>
+        </div>
+      )}
+      {!library && !error && <p role="status">Loading workflows...</p>}
+      {library && library.items.length === 0 && (
+        <div className="rounded-lg border border-dashed border-border p-8 text-center">
+          <p className="text-sm text-muted-foreground">No workflows yet.</p>
+          <Button className="mt-3" onClick={() => navigate("/workflows/new")}>
+            <Plus size={14} /> Create your first workflow
+          </Button>
+        </div>
+      )}
+      {library && library.items.length > 0 && (
+        <ul aria-label="Workflows" className="divide-y divide-border rounded-lg border border-border bg-card">
+          {library.items.map((item) => (
+            <li key={item.id}>
+              <button
+                type="button"
+                className="flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-accent focus-visible:bg-accent focus-visible:outline-none"
+                onClick={() => navigate(`/workflows/${encodeURIComponent(item.id)}`)}
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="truncate font-medium">
+                    {item.definition.name || "Untitled workflow"}
+                  </div>
+                  {item.definition.description && (
+                    <div className="truncate text-sm text-muted-foreground">
+                      {item.definition.description}
+                    </div>
+                  )}
+                </div>
+                <span className="shrink-0 rounded-full border border-border px-2 py-0.5 text-xs text-muted-foreground">
+                  {item.definition.kind === "block" ? "Reusable step" : "Workflow"}
+                </span>
+                <span className="hidden shrink-0 text-xs text-muted-foreground sm:inline">
+                  {(item.definition.steps ?? []).length} steps
+                </span>
+                <span className="hidden shrink-0 text-xs text-muted-foreground sm:inline">
+                  Updated {new Date(item.updatedAt).toLocaleDateString()}
+                </span>
+                <ChevronRight size={16} className="shrink-0 text-muted-foreground" />
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {library?.nextCursor != null && (
+        <Button
+          variant="ghost"
+          onClick={() => void load(library.nextCursor ?? 0, library.highWater)}
+        >
+          Show more
+        </Button>
+      )}
     </div>
   );
 }

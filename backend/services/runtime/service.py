@@ -2835,6 +2835,13 @@ class RuntimeService:
             return session_config
         return await self._apply_pinned_profile(job, session_config)
 
+    async def _refresh_catalog_plugins_for(self, job_id: str, session_config: SessionConfig) -> SessionConfig:
+        """Load *job_id* and refresh its catalog plugins (verification, self-review, resume fallback)."""
+        job = await self._get_job(job_id)
+        if job is None:
+            return session_config
+        return await self._refresh_catalog_plugins(job, session_config)
+
     async def _prepare_execution_contract_for_start(
         self, job_id: str, *, required_policy: str | None = None
     ) -> StartIntent | None:

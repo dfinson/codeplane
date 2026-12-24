@@ -300,14 +300,14 @@ export function MetricsPanel({ jobId, isRunning = false }: { jobId: string; isRu
                       <p className="text-sm font-bold tabular-nums">{formatUsd(jobContext.job.cost)}</p>
                       <p className="text-muted-foreground">This Job</p>
                       {jobContext.repoAvg && (
-                        <p className="text-[0.6875rem] text-muted-foreground/70">avg {formatUsd(jobContext.repoAvg.avgCost)}</p>
+                        <p className="text-[0.75rem] text-muted-foreground/90">avg {formatUsd(jobContext.repoAvg.avgCost)}</p>
                       )}
                     </div>
                     <div>
                       <p className="text-sm font-bold tabular-nums">{jobContext.job.durationMs ? formatDuration(jobContext.job.durationMs) : "—"}</p>
                       <p className="text-muted-foreground">Duration</p>
                       {jobContext.repoAvg && jobContext.repoAvg.avgDurationMs > 0 && (
-                        <p className="text-[0.6875rem] text-muted-foreground/70">avg {formatDuration(jobContext.repoAvg.avgDurationMs)}</p>
+                        <p className="text-[0.75rem] text-muted-foreground/90">avg {formatDuration(jobContext.repoAvg.avgDurationMs)}</p>
                       )}
                     </div>
                     {(jobContext.job.diffLinesAdded + jobContext.job.diffLinesRemoved > 0 || (jobContext.repoAvg && jobContext.repoAvg.avgDiffLines > 0)) && (
@@ -315,7 +315,7 @@ export function MetricsPanel({ jobId, isRunning = false }: { jobId: string; isRu
                       <p className="text-sm font-bold tabular-nums">{jobContext.job.diffLinesAdded + jobContext.job.diffLinesRemoved}</p>
                       <p className="text-muted-foreground">Diff Lines</p>
                       {jobContext.repoAvg && (
-                        <p className="text-[0.6875rem] text-muted-foreground/70">avg {Math.round(jobContext.repoAvg.avgDiffLines)}</p>
+                        <p className="text-[0.75rem] text-muted-foreground/90">avg {Math.round(jobContext.repoAvg.avgDiffLines)}</p>
                       )}
                     </div>
                     )}
@@ -337,7 +337,7 @@ export function MetricsPanel({ jobId, isRunning = false }: { jobId: string; isRu
                         <span>
                           <Badge
                             variant="outline"
-                            className={`text-[0.6875rem] cursor-help ${
+                            className={`text-[0.75rem] cursor-help ${
                               isWarning ? "border-yellow-500/40 text-yellow-400" :
                               "border-blue-500/40 text-blue-400"
                             }`}
@@ -492,22 +492,22 @@ export function MetricsPanel({ jobId, isRunning = false }: { jobId: string; isRu
                                 <div className="ml-4 space-y-2 pb-1 border-l border-border/50 pl-3">
                                   {/* Description */}
                                   {ACTIVITY_DESCRIPTIONS[bucket.bucket] && (
-                                    <div className="text-[0.6875rem] text-muted-foreground/80 italic">
+                                    <div className="text-[0.75rem] text-muted-foreground/90 italic">
                                       {ACTIVITY_DESCRIPTIONS[bucket.bucket]}
                                     </div>
                                   )}
                                   {/* Per-activity token & cost summary */}
-                                  <div className="grid grid-cols-3 gap-1 text-[0.6875rem] text-muted-foreground">
+                                  <div className="grid grid-cols-3 gap-1 text-[0.75rem] text-muted-foreground">
                                     <div>
-                                      <div className="text-muted-foreground/60">Input</div>
+                                      <div className="text-muted-foreground/85">Input</div>
                                       <div className="tabular-nums">{formatTokens(bucket.inputTokens)}</div>
                                     </div>
                                     <div>
-                                      <div className="text-muted-foreground/60">Output</div>
+                                      <div className="text-muted-foreground/85">Output</div>
                                       <div className="tabular-nums">{formatTokens(bucket.outputTokens)}</div>
                                     </div>
                                     <div>
-                                      <div className="text-muted-foreground/60">Cost/turn</div>
+                                      <div className="text-muted-foreground/85">Cost/turn</div>
                                       <div className="tabular-nums">{formatUsd(costPerTurn)}</div>
                                     </div>
                                   </div>
@@ -517,11 +517,11 @@ export function MetricsPanel({ jobId, isRunning = false }: { jobId: string; isRu
                                     if (tools && tools.length > 0) {
                                       return (
                                         <div className="space-y-1">
-                                          <div className="text-[0.6875rem] text-muted-foreground/60 font-medium uppercase tracking-wider">Tools</div>
+                                          <div className="text-[0.75rem] text-muted-foreground/85 font-medium uppercase tracking-wider">Tools</div>
                                           <div className="flex flex-wrap gap-x-3 gap-y-0.5">
                                             {tools.map((t) => (
-                                              <span key={t.name} className="text-[0.6875rem] text-muted-foreground">
-                                                {t.name} <span className="text-muted-foreground/50">×{t.count}</span>
+                                              <span key={t.name} className="text-[0.75rem] text-muted-foreground">
+                                                {t.name} <span className="text-muted-foreground/75">×{t.count}</span>
                                               </span>
                                             ))}
                                           </div>
@@ -574,11 +574,11 @@ export function MetricsPanel({ jobId, isRunning = false }: { jobId: string; isRu
                                   <div className="h-full rounded-full bg-blue-500" style={{ width: `${Math.max(widthPct, 3)}%` }} />
                                 </div>
                                 {(bucket.intent || actions.length > 0) && (
-                                  <div className="ml-7 text-[0.75rem] text-muted-foreground/80 space-y-0.5">
+                                  <div className="ml-7 text-[0.75rem] text-muted-foreground/90 space-y-0.5">
                                     {bucket.intent && <div className="italic">{bucket.intent}</div>}
                                     {actions.map((a, i) => (
-                                      <div key={i} className="flex items-center gap-1.5 text-muted-foreground/60">
-                                        <span className="text-[0.625rem] px-1 py-px rounded bg-muted text-muted-foreground/50 shrink-0">{formatActivityBucket(a.activity)}</span>
+                                      <div key={i} className="flex items-center gap-1.5 text-muted-foreground/85">
+                                        <span className="text-[0.75rem] px-1 py-px rounded bg-muted text-muted-foreground/75 shrink-0">{formatActivityBucket(a.activity)}</span>
                                         <span>• {a.text}</span>
                                       </div>
                                     ))}
@@ -648,12 +648,12 @@ export function MetricsPanel({ jobId, isRunning = false }: { jobId: string; isRu
                                 <ul className="space-y-0.5">
                                   {accomplished.slice(0, 4).map((item, i) => (
                                     <li key={i} className="text-xs text-muted-foreground flex gap-1.5">
-                                      <span className="text-muted-foreground/50 shrink-0">·</span>
+                                      <span className="text-muted-foreground/75 shrink-0">·</span>
                                       <span>{item.what}</span>
                                     </li>
                                   ))}
                                   {accomplished.length > 4 && (
-                                    <li className="text-xs text-muted-foreground/60 pl-3">
+                                    <li className="text-xs text-muted-foreground/85 pl-3">
                                       and {accomplished.length - 4} more
                                     </li>
                                   )}
@@ -665,7 +665,7 @@ export function MetricsPanel({ jobId, isRunning = false }: { jobId: string; isRu
                                 </p>
                               )}
                               {summary?.resume_instructions && (
-                                <p className="text-xs text-muted-foreground/70 italic">
+                                <p className="text-xs text-muted-foreground/90 italic">
                                   Next: {summary.resume_instructions}
                                 </p>
                               )}

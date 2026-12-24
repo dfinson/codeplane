@@ -156,7 +156,7 @@ function MiniFeedItem({ item }: { item: FeedItem }) {
         {(hasMessage || (hasReasoning && !hasTools)) && (
           <div className="min-w-0 rounded-lg bg-card/60 px-2.5 py-2 space-y-1.5">
             {hasReasoning && (
-              <div className="text-xs text-foreground/60 leading-snug border-l-2 border-primary/30 pl-2.5">
+              <div className="text-xs text-foreground/80 leading-snug border-l-2 border-primary/30 pl-2.5">
                 <div className="flex items-start gap-1.5">
                   <Brain size={12} className="shrink-0 text-primary/50 mt-0.5" />
                   <p className="whitespace-pre-wrap italic max-h-32 overflow-y-auto">
@@ -174,7 +174,7 @@ function MiniFeedItem({ item }: { item: FeedItem }) {
         )}
 
         {hasReasoning && hasTools && !hasMessage && (
-          <div className="text-xs text-foreground/60 leading-snug border-l-2 border-primary/30 pl-2.5">
+          <div className="text-xs text-foreground/80 leading-snug border-l-2 border-primary/30 pl-2.5">
             <div className="flex items-start gap-1.5">
               <Brain size={12} className="shrink-0 text-primary/50 mt-0.5" />
               <p className="whitespace-pre-wrap italic max-h-32 overflow-y-auto">
@@ -264,14 +264,14 @@ export const SecondarySessionCard = memo(function SecondarySessionCard({
         )}
 
         {/* Elapsed time */}
-        <span className="text-[0.75rem] text-muted-foreground/50 tabular-nums shrink-0">
+        <span className="text-[0.75rem] text-muted-foreground/75 tabular-nums shrink-0">
           {elapsedSince(session.startedAt, session.completedAt)}
         </span>
       </div>
 
       {/* Latest reasoning preview (when collapsed & not duplicating the output) */}
       {!expanded && latestReasoning && !outputDuplicatesReasoning && (
-        <p className="text-[0.75rem] text-muted-foreground/60 mt-1.5 line-clamp-1 leading-relaxed pl-[22px]">
+        <p className="text-[0.75rem] text-muted-foreground/85 mt-1.5 line-clamp-1 leading-relaxed pl-[22px]">
           {latestReasoning.content}
         </p>
       )}

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useParams, Link } from "react-router-dom";
-import { Copy, GitBranch, Globe, Plus, Trash2 } from "lucide-react";
+import { useParams, Link, useNavigate } from "react-router-dom";
+import { ExternalLink, FolderOpen, GitBranch, Globe, Plus, Trash2 } from "lucide-react";
+import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
   fetchProject,
@@ -10,6 +11,8 @@ import {
   createTrackerLink,
   detachTrackerLink,
   updateProject,
+  deleteProject,
+  openRepoFolder,
 } from "../api/client";
 import type { Credential } from "../api/client";
 import type { ProjectResponse, RepoDetailResponse, TrackerLinkResponse } from "../api/types";
@@ -19,10 +22,41 @@ import { Input } from "./ui/input";
 import { ConfirmDialog } from "./ui/confirm-dialog";
 import { useUpsertProject } from "../hooks/useProjects";
 import { pathBasename } from "../lib/paths";
+import { PROJECTS_QUERY_KEY } from "../lib/queryKeys";
+import { DirectoryField } from "./DirectoryField";
+
+/** Turns a git remote (https, ssh:// or scp-style git@host:owner/repo) into a browsable https URL. */
+export function remoteWebUrl(remote: string): string | null {
+  const trimmed = remote.trim();
+  let url: string | null = null;
+  const scp = /^[\w.-]+@([^:/]+):(.+)$/.exec(trimmed);
+  if (scp) {
+    url = `https://${scp[1]}/${scp[2]}`;
+  } else {
+    try {
+      const parsed = new URL(trimmed);
+      if (!["http:", "https:", "ssh:", "git:"].includes(parsed.protocol)) return null;
+      url = `https://${parsed.hostname}${parsed.pathname}`;
+    } catch {
+      return null;
+    }
+  }
+  return url.replace(/\.git$/, "").replace(/\/$/, "");
+}
+
+async function openInFileExplorer(path: string) {
+  try {
+    await openRepoFolder(path);
+  } catch (error) {
+    toast.error(`Could not open the folder: ${String(error)}`);
+  }
+}
 
 export function RepoSettings() {
   const { projectId, repoPath } = useParams<{ projectId: string; repoPath?: string }>();
   const upsertProject = useUpsertProject();
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
 
   const [loading, setLoading] = useState(true);
   const [detail, setDetail] = useState<RepoDetailResponse | null>(null);
@@ -35,8 +69,10 @@ export function RepoSettings() {
   const [externalRef, setExternalRef] = useState("");
   const [newRepoPath, setNewRepoPath] = useState("");
   const [saving, setSaving] = useState(false);
+  const [addingRepo, setAddingRepo] = useState(false);
   const [attachingTracker, setAttachingTracker] = useState(false);
-  const [removalConfirmOpen, setRemovalConfirmOpen] = useState(false);
+  const [repoToRemove, setRepoToRemove] = useState<string | null>(null);
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const [trackerLinkToDetach, setTrackerLinkToDetach] = useState<TrackerLinkResponse | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const loadGeneration = useRef(0);
@@ -97,44 +133,94 @@ export function RepoSettings() {
     return () => { loadGeneration.current += 1; };
   }, [load]);
 
-  const persistProject = useCallback(async (confirmRepoRemoval: boolean) => {
+  const applyUpdated = useCallback((updated: ProjectResponse) => {
+    setProject(updated);
+    setProjectName(updated.name);
+    setRepoPaths(updated.repoPaths);
+    upsertProject(updated);
+  }, [upsertProject]);
+
+  const saveName = useCallback(async () => {
     if (!project || project.id !== projectId) return;
     const savingProjectId = project.id;
+    const trimmedName = projectName.trim();
+    if (!trimmedName) {
+      toast.error("Give the Project a name.");
+      return;
+    }
     setSaving(true);
     try {
-      const trimmedName = projectName.trim();
-      const uniquePaths = [...new Set(repoPaths.filter((path) => path.trim()))].map((path) => path.trim());
-      if (uniquePaths.length === 0) {
-        throw new Error("A Project must contain at least one repository.");
-      }
-      const updated = await updateProject(project.id, {
-        name: trimmedName || project.name,
-        repoPaths: uniquePaths,
-        confirmRepoRemoval,
-      });
+      const updated = await updateProject(project.id, { name: trimmedName });
       if (currentProjectId.current !== savingProjectId) return;
-      setProject(updated);
-      setProjectName(updated.name);
-      setRepoPaths(updated.repoPaths);
-      upsertProject(updated);
-      toast.success("Project updated");
+      applyUpdated(updated);
+      toast.success("Project renamed");
     } catch (error) {
       toast.error(String(error));
-      if (confirmRepoRemoval) throw error;
     } finally {
       setSaving(false);
     }
-  }, [upsertProject, project, projectId, projectName, repoPaths]);
+  }, [applyUpdated, project, projectId, projectName]);
 
-  const saveProject = useCallback(async () => {
+  const addRepository = useCallback(async () => {
     if (!project) return;
-    const removed = project.repoPaths.filter((path) => !repoPaths.includes(path));
-    if (removed.length > 0) {
-      setRemovalConfirmOpen(true);
+    const trimmed = newRepoPath.trim();
+    if (!trimmed) {
+      toast.error("Choose a repository folder first.");
       return;
     }
-    await persistProject(false);
-  }, [persistProject, project, repoPaths]);
+    if (project.repoPaths.includes(trimmed)) {
+      toast.error("That repository is already in this Project.");
+      return;
+    }
+    setAddingRepo(true);
+    try {
+      const updated = await updateProject(project.id, {
+        repoPaths: [...project.repoPaths, trimmed],
+        confirmRepoRemoval: false,
+      });
+      applyUpdated(updated);
+      setNewRepoPath("");
+      toast.success(`Added ${pathBasename(trimmed)}`);
+    } catch (error) {
+      toast.error(String(error));
+    } finally {
+      setAddingRepo(false);
+    }
+  }, [applyUpdated, newRepoPath, project]);
+
+  const confirmRemoveRepository = useCallback(async () => {
+    if (!project || !repoToRemove) return;
+    try {
+      const updated = await updateProject(project.id, {
+        repoPaths: project.repoPaths.filter((path) => path !== repoToRemove),
+        confirmRepoRemoval: true,
+      });
+      applyUpdated(updated);
+      toast.success(`Removed ${pathBasename(repoToRemove)}`);
+      setRepoToRemove(null);
+      if (repoPath === repoToRemove) {
+        navigate(`/projects/id/${encodeURIComponent(project.id)}/settings`, { replace: true });
+      }
+    } catch (error) {
+      toast.error(String(error));
+      throw error;
+    }
+  }, [applyUpdated, navigate, project, repoPath, repoToRemove]);
+
+  const confirmDeleteProject = useCallback(async () => {
+    if (!project) return;
+    try {
+      await deleteProject(project.id);
+      queryClient.setQueryData<ProjectResponse[]>(PROJECTS_QUERY_KEY, (current = []) =>
+        current.filter((item) => item.id !== project.id));
+      void queryClient.invalidateQueries({ queryKey: PROJECTS_QUERY_KEY });
+      toast.success(`Deleted ${project.name}`);
+      navigate("/projects", { replace: true });
+    } catch (error) {
+      toast.error(String(error));
+      throw error;
+    }
+  }, [navigate, project, queryClient]);
 
   const credentialMap = Object.fromEntries(credentials.map((credential) => [credential.id, credential]));
 
@@ -198,64 +284,80 @@ export function RepoSettings() {
         </div>
       ) : (
         <div className="space-y-4">
-          <div className="rounded-lg border border-border bg-card p-5 space-y-4">
-            <div className="flex items-center justify-between gap-3">
-              <h3 className="text-sm font-semibold">Project configuration</h3>
-              <Button size="sm" onClick={saveProject} loading={saving}>Save project</Button>
-            </div>
+          <div className="rounded-lg border border-border bg-card p-5 space-y-5">
+            <h3 className="text-sm font-semibold">Project</h3>
 
-            <div className="space-y-2">
-              <label className="text-xs text-muted-foreground">Project name</label>
-              <Input value={projectName} onChange={(event) => setProjectName(event.target.value)} placeholder="Project name" />
-            </div>
+            <form
+              className="space-y-2"
+              onSubmit={(event) => { event.preventDefault(); void saveName(); }}
+            >
+              <label htmlFor="project-name" className="text-xs text-muted-foreground">Name</label>
+              <div className="flex gap-2">
+                <Input
+                  id="project-name"
+                  value={projectName}
+                  onChange={(event) => setProjectName(event.target.value)}
+                  placeholder="Project name"
+                />
+                <Button
+                  type="submit"
+                  size="sm"
+                  loading={saving}
+                  disabled={projectName.trim() === project.name}
+                >
+                  Rename
+                </Button>
+              </div>
+            </form>
 
             <div className="space-y-2">
               <div className="flex items-center justify-between gap-2">
-                <label className="text-xs text-muted-foreground">Member repositories</label>
-                <span className="text-[0.6875rem] text-muted-foreground">{repoPaths.length} total</span>
+                <span className="text-xs text-muted-foreground">Repositories</span>
+                <span className="text-xs text-muted-foreground">{repoPaths.length} total</span>
               </div>
-              <div className="flex flex-wrap gap-1.5">
-                {repoPaths.length === 0 ? (
-                  <p className="text-xs text-muted-foreground">No member repositories yet.</p>
-                ) : repoPaths.map((path) => (
-                  <div key={path} className="flex items-center gap-1 rounded-full bg-muted px-2 py-1 text-[0.6875rem] font-mono">
-                    <Link
-                      to={`/projects/id/${encodeURIComponent(project.id)}/repos/${encodeURIComponent(path)}/settings`}
-                      className="truncate max-w-[16rem] hover:underline"
-                      title="Open repository details"
-                    >
-                      {pathBasename(path)}
-                    </Link>
-                    <button
+              <ul className="divide-y divide-border rounded-md border border-border">
+                {repoPaths.map((path) => (
+                  <li key={path} className="flex items-center gap-2 px-3 py-2">
+                    <div className="min-w-0 flex-1">
+                      <Link
+                        to={`/projects/id/${encodeURIComponent(project.id)}/repos/${encodeURIComponent(path)}/settings`}
+                        className="block truncate text-sm font-medium hover:underline"
+                        title="Open repository details"
+                      >
+                        {pathBasename(path)}
+                      </Link>
+                      <p className="truncate font-mono text-xs text-muted-foreground" title={path}>{path}</p>
+                    </div>
+                    <Button
                       type="button"
-                      aria-label={`Remove ${pathBasename(path)}`}
-                      className="text-muted-foreground hover:text-foreground"
-                      disabled={repoPaths.length === 1}
-                      title={repoPaths.length === 1 ? "A Project must retain at least one repository" : undefined}
-                      onClick={() => setRepoPaths((items) => items.filter((item) => item !== path))}
+                      variant="ghost"
+                      size="sm"
+                      aria-label={`Open ${pathBasename(path)} in file explorer`}
+                      title="Open in file explorer"
+                      onClick={() => void openInFileExplorer(path)}
                     >
-                      <Trash2 size={10} />
-                    </button>
-                  </div>
+                      <FolderOpen size={14} />
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      aria-label={`Remove ${pathBasename(path)}`}
+                      disabled={repoPaths.length === 1}
+                      title={repoPaths.length === 1 ? "A Project needs at least one repository" : "Remove from Project"}
+                      onClick={() => setRepoToRemove(path)}
+                    >
+                      <Trash2 size={14} />
+                    </Button>
+                  </li>
                 ))}
-              </div>
-              <div className="flex gap-2 pt-1">
-                <Input
-                  value={newRepoPath}
-                  onChange={(event) => setNewRepoPath(event.target.value)}
-                  placeholder="/absolute/path/to/repo"
-                />
-                <Button
-                  type="button"
-                  variant="secondary"
-                  onClick={() => {
-                    const trimmed = newRepoPath.trim();
-                    if (!trimmed) return;
-                    setRepoPaths((items) => [...new Set([...items, trimmed])]);
-                    setNewRepoPath("");
-                  }}
-                >
-                  <Plus size={12} />
+              </ul>
+              <div className="flex items-end gap-2 pt-1">
+                <div className="min-w-0 flex-1">
+                  <DirectoryField label="Add a repository" value={newRepoPath} onChange={setNewRepoPath} />
+                </div>
+                <Button type="button" variant="secondary" onClick={addRepository} loading={addingRepo}>
+                  <Plus size={14} />
                   Add
                 </Button>
               </div>
@@ -316,7 +418,7 @@ export function RepoSettings() {
                     <div className="flex items-center justify-between gap-3">
                       <p className="text-xs font-medium">{link.externalRef}</p>
                       <div className="flex items-center gap-2">
-                        <span className="text-[0.6875rem] text-muted-foreground">
+                        <span className="text-[0.75rem] text-muted-foreground">
                           {credentialMap[link.credentialId]?.label ?? link.credentialId}
                         </span>
                         <button
@@ -344,34 +446,34 @@ export function RepoSettings() {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
                 <div>
                   <p className="text-xs text-muted-foreground mb-1">Folder</p>
-                  <p className="flex items-center gap-1.5 font-mono text-xs text-foreground">
-                    <span className="break-all">{pathBasename(detail.path)}</span>
-                    <button
-                      type="button"
-                      className="rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
-                      title="Copy the folder location"
-                      aria-label="Copy the folder location"
-                      onClick={() => {
-                        if (!navigator.clipboard) {
-                          toast.error("Clipboard is unavailable.");
-                          return;
-                        }
-                        void navigator.clipboard.writeText(detail.path).then(
-                          () => toast.success("Folder location copied"),
-                          () => toast.error("Could not copy the folder location."),
-                        );
-                      }}
-                    >
-                      <Copy size={11} />
-                    </button>
-                  </p>
+                  <button
+                    type="button"
+                    className="inline-flex items-center gap-1.5 text-left font-mono text-xs text-primary hover:underline"
+                    title={`Open ${detail.path} in file explorer`}
+                    onClick={() => void openInFileExplorer(detail.path)}
+                  >
+                    <FolderOpen size={12} className="shrink-0" />
+                    <span className="break-all">{detail.path}</span>
+                  </button>
                 </div>
                 {detail.originUrl && (
                   <div>
                     <p className="text-xs text-muted-foreground mb-1 flex items-center gap-1">
-                      <Globe size={10} /> Origin URL
+                      <Globe size={10} /> Remote
                     </p>
-                    <p className="font-mono text-xs text-foreground break-all">{detail.originUrl}</p>
+                    {remoteWebUrl(detail.originUrl) ? (
+                      <a
+                        href={remoteWebUrl(detail.originUrl) ?? undefined}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1.5 font-mono text-xs text-primary hover:underline"
+                      >
+                        <span className="break-all">{detail.originUrl}</span>
+                        <ExternalLink size={12} className="shrink-0" />
+                      </a>
+                    ) : (
+                      <p className="font-mono text-xs text-foreground break-all">{detail.originUrl}</p>
+                    )}
                   </div>
                 )}
                 {detail.baseBranch && (
@@ -410,24 +512,36 @@ export function RepoSettings() {
               </div>
             </div>
           )}
+          <div className="rounded-lg border border-red-500/40 bg-card p-5 space-y-3">
+            <h3 className="text-sm font-semibold">Delete project</h3>
+            <p className="text-sm text-muted-foreground">
+              Removes this Project from CodePlane. Repository folders on disk are not touched.
+              Projects with job history cannot be deleted.
+            </p>
+            <Button type="button" variant="destructive" onClick={() => setDeleteConfirmOpen(true)}>
+              <Trash2 size={14} />
+              Delete project
+            </Button>
+          </div>
+
           <ConfirmDialog
-            open={removalConfirmOpen}
-            onClose={() => setRemovalConfirmOpen(false)}
-            onConfirm={() => persistProject(true)}
-            title="Remove repositories from this Project?"
-            description="Removal is blocked while active Jobs or TaskLinks depend on a repository."
-            confirmLabel="Remove repositories"
+            open={repoToRemove !== null}
+            onClose={() => setRepoToRemove(null)}
+            onConfirm={confirmRemoveRepository}
+            title={`Remove ${repoToRemove ? pathBasename(repoToRemove) : "repository"} from this Project?`}
+            description="The folder on disk is not touched. Removal is blocked while active jobs or planned tasks use this repository."
+            confirmLabel="Remove"
           >
-            <div className="space-y-2 text-sm text-muted-foreground">
-              <p>Historical Jobs remain in Job History and are never deleted.</p>
-              <p>Project TrackerLinks remain attached. Repository detail views stop appearing here.</p>
-              <ul className="list-disc pl-5 font-mono text-xs">
-                {project?.repoPaths.filter((path) => !repoPaths.includes(path)).map((path) => (
-                  <li key={path}>{pathBasename(path)}</li>
-                ))}
-              </ul>
-            </div>
+            <p className="text-sm text-muted-foreground">Historical Jobs remain in Job History and are never deleted.</p>
           </ConfirmDialog>
+          <ConfirmDialog
+            open={deleteConfirmOpen}
+            onClose={() => setDeleteConfirmOpen(false)}
+            onConfirm={confirmDeleteProject}
+            title={`Delete ${project.name}?`}
+            description="Board links and catalog settings for this Project are removed. Repository folders on disk are not touched."
+            confirmLabel="Delete project"
+          />
           <ConfirmDialog
             open={trackerLinkToDetach !== null}
             onClose={() => setTrackerLinkToDetach(null)}

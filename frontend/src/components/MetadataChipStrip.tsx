@@ -123,7 +123,7 @@ function CostChip({ job, onCostClick }: { job: JobSummary; onCostClick?: () => v
             )}
           </div>
           {onCostClick && (
-            <p className="mt-1 text-[0.6875rem] text-primary/70">Click for full breakdown →</p>
+            <p className="mt-1 text-[0.75rem] text-primary/70">Click for full breakdown →</p>
           )}
         </div>,
         document.body,

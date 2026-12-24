@@ -5,7 +5,23 @@ module.exports = {
   theme: {
     extend: {
       fontFamily: {
-        mono: ['"JetBrains Mono"', '"Fira Code"', '"Cascadia Code"', 'monospace'],
+        sans: [
+          '"Segoe UI Variable Text"',
+          '"Segoe UI"',
+          "system-ui",
+          "-apple-system",
+          "BlinkMacSystemFont",
+          "Roboto",
+          '"Helvetica Neue"',
+          "Arial",
+          "sans-serif",
+        ],
+        mono: ['"JetBrains Mono"', '"Cascadia Code"', '"Fira Code"', "Consolas", "monospace"],
+      },
+      // Raised from Tailwind's 12px/14px so dense UI text stays legible on dark surfaces.
+      fontSize: {
+        xs: ["0.8125rem", { lineHeight: "1.25rem" }],
+        sm: ["0.9375rem", { lineHeight: "1.375rem" }],
       },
       colors: {
         border: "hsl(var(--border))",

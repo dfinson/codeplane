@@ -52,14 +52,14 @@ export const HandoffCard = memo(function HandoffCard({ handoff }: { handoff: Con
         <span className="text-[0.75rem] font-medium uppercase tracking-wide opacity-70">
           Context Handoff
         </span>
-        <span className="text-[0.75rem] text-muted-foreground/60 mx-1">·</span>
-        <span className="text-[0.75rem] text-muted-foreground/80 flex-1 min-w-0 truncate">
+        <span className="text-[0.75rem] text-muted-foreground/85 mx-1">·</span>
+        <span className="text-[0.75rem] text-muted-foreground/90 flex-1 min-w-0 truncate">
           {config.label}
         </span>
       </div>
 
       {/* Summary line */}
-      <p className="text-[0.8125rem] text-foreground/70 mt-1.5 pl-[21px] leading-relaxed">
+      <p className="text-[0.8125rem] text-foreground/85 mt-1.5 pl-[21px] leading-relaxed">
         {handoff.summary}
       </p>
 

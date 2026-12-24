@@ -78,7 +78,7 @@ export function InboxScreen() {
             <div key={key} className="space-y-2">
               <h3 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                 <Icon size={12} aria-hidden="true" />{label}
-                <span className="ml-1 font-normal normal-case tracking-normal text-muted-foreground/70">{count(group.length)}</span>
+                <span className="ml-1 font-normal normal-case tracking-normal text-muted-foreground/90">{count(group.length)}</span>
               </h3>
               {group.map((item) => <InboxRow key={item.id} item={item} showProject={!scope.projectId} />)}
             </div>
@@ -169,10 +169,10 @@ export function InboxRow({ item, showProject }: { item: InboxItem; showProject: 
           <h4 className="font-medium">{item.kind === "decision" ? approvalTitle(item.title, item.detail, worktreeRoot) : hideAbsolutePaths(item.title, worktreeRoot)}</h4>
           <p className="flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
             {showProject && item.projectName && (
-              <span className="rounded border border-border bg-muted/50 px-1 text-[0.6875rem] text-foreground/80">{item.projectName}</span>
+              <span className="rounded border border-border bg-muted/50 px-1 text-[0.75rem] text-foreground/80">{item.projectName}</span>
             )}
             {item.fromCoordinator && item.kind !== "decision" && (
-              <span title="This is the project's orchestrator session." className="inline-flex items-center gap-0.5 rounded border border-border bg-muted/50 px-1 text-[0.6875rem] text-foreground/80">
+              <span title="This is the project's orchestrator session." className="inline-flex items-center gap-0.5 rounded border border-border bg-muted/50 px-1 text-[0.75rem] text-foreground/80">
                 <Crown size={10} aria-hidden="true" />Orchestrator
               </span>
             )}
@@ -184,10 +184,10 @@ export function InboxRow({ item, showProject }: { item: InboxItem; showProject: 
             <time dateTime={item.createdAt} title={formatDateTime(item.createdAt)}>{timeAgo(item.createdAt)}</time>
           </p>
           {workflowGate
-            ? gateAction && <p className="text-xs text-muted-foreground/80">{hideAbsolutePaths(gateAction, worktreeRoot)}</p>
+            ? gateAction && <p className="text-xs text-muted-foreground/90">{hideAbsolutePaths(gateAction, worktreeRoot)}</p>
             : item.detail && !approval && (item.kind === "decision"
             ? <div className="mt-1"><ProposedAction text={item.detail} jobId={item.jobId} worktreeRoot={worktreeRoot} /></div>
-            : <p className="text-xs text-muted-foreground/80">{hideAbsolutePaths(item.detail, worktreeRoot)}</p>)}
+            : <p className="text-xs text-muted-foreground/90">{hideAbsolutePaths(item.detail, worktreeRoot)}</p>)}
           {item.why && <p className="text-xs"><span className="text-muted-foreground">Why: </span>{hideAbsolutePaths(item.why, worktreeRoot)}</p>}
           {item.recommendation && <p className="text-xs"><span className="text-muted-foreground">Recommended: </span>{hideAbsolutePaths(item.recommendation, worktreeRoot)}</p>}
           {workflowGate && <p className="text-xs text-muted-foreground">Workflow gate: open the session to fill in its outputs and decide.</p>}

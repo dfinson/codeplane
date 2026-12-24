@@ -229,7 +229,7 @@ export function TerminalDrawer() {
               "bg-muted-foreground/40"
             )} />
             {session.jobId && (
-              <GitBranch size={9} className="text-muted-foreground/60 shrink-0 -mr-0.5" />
+              <GitBranch size={9} className="text-muted-foreground/85 shrink-0 -mr-0.5" />
             )}
             <span className="max-w-[120px] md:max-w-[180px] truncate">
               {session.label || pathBasename(session.cwd) || "Terminal"}
@@ -261,7 +261,7 @@ export function TerminalDrawer() {
 
         {/* Connection status label for active tab */}
         {activeStatus && activeStatus !== "connected" && (
-          <span className="text-[0.6875rem] text-muted-foreground/70 shrink-0 mr-1">
+          <span className="text-[0.75rem] text-muted-foreground/90 shrink-0 mr-1">
             {activeStatus === "connecting" ? "Connecting…" :
              activeStatus === "reconnecting" ? "Reconnecting…" :
              "Disconnected"}
@@ -320,7 +320,7 @@ export function TerminalDrawer() {
               }
             }}
             placeholder="Find in terminal…"
-            className="flex-1 bg-transparent text-xs text-foreground placeholder:text-muted-foreground/50 outline-none min-w-0"
+            className="flex-1 bg-transparent text-xs text-foreground placeholder:text-muted-foreground/75 outline-none min-w-0"
           />
           <Tooltip content="Previous match"><button onClick={handleSearchPrev} className="p-1 rounded text-muted-foreground hover:text-foreground" aria-label="Previous match">&#x25B2;</button></Tooltip>
           <Tooltip content="Next match"><button onClick={handleSearchNext} className="p-1 rounded text-muted-foreground hover:text-foreground" aria-label="Next match">&#x25BC;</button></Tooltip>

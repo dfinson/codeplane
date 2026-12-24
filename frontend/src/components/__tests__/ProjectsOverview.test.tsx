@@ -11,9 +11,10 @@ vi.mock("../../api/client", () => ({
   createRepo: vi.fn(),
   unregisterRepo: vi.fn(),
   browseDirectories: vi.fn(),
+  pickFolder: vi.fn(),
 }));
 
-import { fetchProjectsSummary, createProject, browseDirectories } from "../../api/client";
+import { fetchProjectsSummary, createProject, browseDirectories, pickFolder } from "../../api/client";
 import { ProjectsOverview } from "../ProjectsOverview";
 
 function makeSummary(overrides: Partial<any> = {}) {
@@ -32,6 +33,8 @@ function makeSummary(overrides: Partial<any> = {}) {
 beforeEach(() => {
   vi.mocked(fetchProjectsSummary).mockReset();
   vi.mocked(createProject).mockReset();
+  vi.mocked(pickFolder).mockReset();
+  vi.mocked(pickFolder).mockResolvedValue({ path: "/home/user/new-repo", isGitRepo: true });
   vi.mocked(browseDirectories).mockReset();
   vi.mocked(browseDirectories).mockResolvedValue({
     current: "/home/user",
@@ -196,10 +199,8 @@ describe("ProjectsOverview", () => {
     await waitFor(() => expect(screen.getByText("No Projects registered")).toBeInTheDocument());
     fireEvent.click(screen.getByRole("button", { name: /New Project/i }));
 
-    const repoRow = (await screen.findByText("new-repo")).closest("div");
-    if (!repoRow) throw new Error("Repository row not found");
-    fireEvent.click(within(repoRow).getByRole("button", { name: "Use" }));
-    fireEvent.click(screen.getByRole("button", { name: "Add repository" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Add existing folder…" }));
+    await screen.findByText("/home/user/new-repo");
     fireEvent.change(screen.getByLabelText("Project name"), { target: { value: "New Project" } });
     fireEvent.click(screen.getByRole("button", { name: "Create Project" }));
 

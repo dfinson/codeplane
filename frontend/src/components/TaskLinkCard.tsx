@@ -48,7 +48,7 @@ function DependencyList({ dependencies }: { dependencies: TaskLinkDependencyView
         {visibleDependencies.map((dependency) => (
           <li
             key={dependency.id}
-            className={dependency.resolved ? "text-foreground/80" : "font-mono text-[0.75rem] text-muted-foreground/80"}
+            className={dependency.resolved ? "text-foreground/80" : "font-mono text-[0.75rem] text-muted-foreground/90"}
             title={dependency.resolved ? undefined : dependency.id}
           >
             {dependency.label}
@@ -64,7 +64,7 @@ function DependencyList({ dependencies }: { dependencies: TaskLinkDependencyView
             {dependencies.slice(2).map((dependency) => (
               <li
                 key={dependency.id}
-                className={dependency.resolved ? "text-foreground/80" : "font-mono text-[0.75rem] text-muted-foreground/80"}
+                className={dependency.resolved ? "text-foreground/80" : "font-mono text-[0.75rem] text-muted-foreground/90"}
                 title={dependency.resolved ? undefined : dependency.id}
               >
                 {dependency.label}

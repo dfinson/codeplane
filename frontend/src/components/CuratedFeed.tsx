@@ -212,7 +212,7 @@ function ReasoningHint({ content, streamingText }: { content: string; streamingT
 
   return (
     <div className={cn(
-      "text-xs text-foreground/60 leading-snug border-l-2 pl-2.5",
+      "text-xs text-foreground/80 leading-snug border-l-2 pl-2.5",
       isLiveStreaming ? "animate-reasoning-pulse" : "border-primary/30",
     )}>
       <button
@@ -332,7 +332,7 @@ export function InlineApprovalCard({ approval, onOpenSession, showTitle = true }
       isResolved ? "border-border/40 bg-card/30" : "border-amber-600/30 bg-amber-950/10",
     )}>
       <div className="flex items-start gap-2.5">
-        <ShieldQuestion size={15} className={cn("shrink-0 mt-0.5", isResolved ? "text-muted-foreground/40" : isPlanApproval ? "text-blue-400" : "text-amber-400")} />
+        <ShieldQuestion size={15} className={cn("shrink-0 mt-0.5", isResolved ? "text-muted-foreground/75" : isPlanApproval ? "text-blue-400" : "text-amber-400")} />
         <div className="flex-1 min-w-0 space-y-2">
           {showTitle && (isQuestion
             ? <p className="text-sm text-foreground/80">{hideAbsolutePaths(approval.question || approval.description, worktreeRoot)}</p>
@@ -341,7 +341,7 @@ export function InlineApprovalCard({ approval, onOpenSession, showTitle = true }
           {isQuestion && showTitle && approval.recommendation && <p className="text-xs"><span className="text-muted-foreground">Recommended: </span>{hideAbsolutePaths(approval.recommendation, worktreeRoot)}</p>}
           {isQuestion && <QuestionDetails alternatives={approval.alternatives} links={approval.links} specNote={approval.specNote} />}
           {isQuestion ? null : isPlanApproval && planSteps.length > 0 ? (
-            <ol className="text-[0.75rem] text-muted-foreground/80 bg-black/20 rounded px-3 py-2 space-y-1 list-decimal list-inside max-h-48 overflow-auto">
+            <ol className="text-[0.75rem] text-muted-foreground/90 bg-black/20 rounded px-3 py-2 space-y-1 list-decimal list-inside max-h-48 overflow-auto">
               {planSteps.map((step: PlanStep, i: number) => (
                 <li key={step.planStepId ?? i} className="leading-relaxed">
                   {step.label}
@@ -351,22 +351,22 @@ export function InlineApprovalCard({ approval, onOpenSession, showTitle = true }
           ) : hasAction && approval.proposedAction ? (
             <ProposedAction text={approval.proposedAction} jobId={approval.jobId} resolution={isResolved ? outcome : null} />
           ) : needsPlan ? (
-            <p className="text-xs text-muted-foreground/70">
+            <p className="text-xs text-muted-foreground/90">
               {planLoad === "failed" ? "The plan could not be loaded. Open the session to review it before approving." : "Loading the plan..."}
             </p>
           ) : null}
           {isResolved ? (
             hasActionBadge ? (
               // The action's status badge already states the outcome; only the decision note adds information.
-              approval.notes ? <p className="text-xs text-muted-foreground/60 break-words">{outcome === "withdrawn" ? approval.notes : `Note: ${approval.notes}`}</p> : null
+              approval.notes ? <p className="text-xs text-muted-foreground/85 break-words">{outcome === "withdrawn" ? approval.notes : `Note: ${approval.notes}`}</p> : null
             ) : (
-              <div className="flex items-center gap-1.5 text-xs text-muted-foreground/50">
+              <div className="flex items-center gap-1.5 text-xs text-muted-foreground/75">
                 {outcome === "approved"
                   ? <><CheckCircle2 size={12} className="text-emerald-400/60" /> {isQuestion ? "Went with the recommendation" : "Approved"}</>
                   : outcome === "withdrawn"
                     ? <>Withdrawn</>
                     : isQuestion
-                      ? <><MessageCircleQuestion size={12} className="text-muted-foreground/60" /> Answered</>
+                      ? <><MessageCircleQuestion size={12} className="text-muted-foreground/85" /> Answered</>
                       : <><XCircleIcon size={12} className="text-red-400/60" /> Rejected</>
                 }
                 {approval.notes && <span className="truncate" title={approval.notes}>: {approval.notes}</span>}
@@ -376,7 +376,7 @@ export function InlineApprovalCard({ approval, onOpenSession, showTitle = true }
             <div className="space-y-2">
               <textarea
                 aria-label={mode === "ask" ? "Your question for the agent" : isQuestion ? "Your answer for the agent" : "What the agent should do instead"}
-                className="w-full text-xs bg-black/30 border border-border/40 rounded px-2 py-1.5 text-foreground/80 placeholder:text-muted-foreground/40 resize-none focus:outline-none focus:border-primary/40"
+                className="w-full text-xs bg-black/30 border border-border/40 rounded px-2 py-1.5 text-foreground/80 placeholder:text-muted-foreground/75 resize-none focus:outline-none focus:border-primary/40"
                 rows={3}
                 placeholder={mode === "ask"
                   ? "What do you need to know before deciding?"
@@ -398,7 +398,7 @@ export function InlineApprovalCard({ approval, onOpenSession, showTitle = true }
                     {resolving ? <Spinner className="w-3 h-3" /> : mode === "ask" ? "Send question" : isQuestion ? "Send answer" : isPlanApproval ? "Send revision" : "Reject"}
                   </Button>
                 </Tooltip>
-                <Button size="sm" variant="ghost" onClick={close} disabled={!!resolving} className={cn(buttonSize, "text-muted-foreground/60")}>
+                <Button size="sm" variant="ghost" onClick={close} disabled={!!resolving} className={cn(buttonSize, "text-muted-foreground/85")}>
                   Cancel
                 </Button>
               </div>
@@ -498,7 +498,7 @@ function InlineBatchApprovalCard({ batch }: { batch: BatchApproval }) {
       isResolved ? "border-border/40 bg-card/30" : "border-amber-600/30 bg-amber-950/10",
     )}>
       <div className="flex items-start gap-2.5">
-        <ShieldQuestion size={15} className={cn("shrink-0 mt-0.5", isResolved ? "text-muted-foreground/40" : "text-amber-400")} />
+        <ShieldQuestion size={15} className={cn("shrink-0 mt-0.5", isResolved ? "text-muted-foreground/75" : "text-amber-400")} />
         <div className="flex-1 min-w-0 space-y-2">
           <p className="text-sm font-medium text-foreground/80">
             {batch.actions.length === 1
@@ -507,7 +507,7 @@ function InlineBatchApprovalCard({ batch }: { batch: BatchApproval }) {
           </p>
           <div className="space-y-1">
             {batch.actions.map((action) => (
-              <div key={action.id} className="flex items-start gap-1.5 text-xs text-muted-foreground/70">
+              <div key={action.id} className="flex items-start gap-1.5 text-xs text-muted-foreground/90">
                 <span className="text-amber-400/80 font-mono shrink-0">{ACTION_ICON[action.recommendedAction] ?? "●"}</span>
                 <span className="min-w-0 break-words whitespace-pre-wrap">
                   {action.description}
@@ -517,7 +517,7 @@ function InlineBatchApprovalCard({ batch }: { batch: BatchApproval }) {
             ))}
           </div>
           {isResolved ? (
-            <div className="flex items-center gap-1.5 text-xs text-muted-foreground/50">
+            <div className="flex items-center gap-1.5 text-xs text-muted-foreground/75">
               {batch.resolution === "approved"
                 ? <><CheckCircle2 size={12} className="text-emerald-400/60" /> Approved</>
                 : batch.resolution === "partial"
@@ -574,11 +574,11 @@ function DividerLine({ entry }: { entry: TranscriptEntry }) {
         {isStep ? (
           <CheckCircle2 size={12} className="text-emerald-400/70" />
         ) : (
-          <Milestone size={12} className="text-muted-foreground/40" />
+          <Milestone size={12} className="text-muted-foreground/75" />
         )}
         <span className={cn(
           "text-[0.75rem] font-medium tracking-wide",
-          isStep ? "text-foreground/60" : "text-muted-foreground/40 uppercase",
+          isStep ? "text-foreground/80" : "text-muted-foreground/75 uppercase",
         )}>
           {text}
         </span>
@@ -613,14 +613,14 @@ function AgentActivityBar({ jobId, sdk, jobState }: { jobId: string; sdk?: strin
         {preflightActive ? (
           <Telescope size={14} className="text-blue-400" />
         ) : (
-          <SdkIcon sdk={sdk} size={14} fallback={<Bot size={13} className="text-muted-foreground/60" />} />
+          <SdkIcon sdk={sdk} size={14} fallback={<Bot size={13} className="text-muted-foreground/85" />} />
         )}
         <span className={cn(
           "absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full",
           isApproval ? "bg-amber-400 animate-pulse" : "bg-emerald-400",
         )} style={{ animationDuration: "2s" }} />
       </div>
-      {headline && <span className="text-xs text-muted-foreground/70 truncate flex-1 min-w-0">{headline}</span>}
+      {headline && <span className="text-xs text-muted-foreground/90 truncate flex-1 min-w-0">{headline}</span>}
       {!headline && <span className="flex-1" aria-hidden="true" />}
       <Clock size={10} className="text-muted-foreground/30 shrink-0" aria-hidden="true" />
       <span className="sr-only">{headline || "Agent is working"}</span>
@@ -1032,7 +1032,7 @@ export function CuratedFeed({
           <div
             className={cn(
               "flex items-center gap-2 transition-colors cursor-text",
-              searchOpen ? "text-foreground" : "text-muted-foreground/40 hover:text-muted-foreground/60",
+              searchOpen ? "text-foreground" : "text-muted-foreground/75 hover:text-muted-foreground/85",
             )}
             onClick={() => { if (!searchOpen) { setSearchOpen(true); setTimeout(() => searchInputRef.current?.focus(), 0); } }}
           >
@@ -1048,30 +1048,30 @@ export function CuratedFeed({
                     if (e.key === "Enter") { e.preventDefault(); if (e.shiftKey) { prevMatch(); } else { nextMatch(); } }
                   }}
                   placeholder="Search transcript…"
-                  className="flex-1 bg-transparent text-base sm:text-sm text-foreground outline-none placeholder:text-muted-foreground/40"
+                  className="flex-1 bg-transparent text-base sm:text-sm text-foreground outline-none placeholder:text-muted-foreground/75"
                   autoFocus
                 />
                 {matchCount !== null && (
-                  <span className="text-[0.75rem] tabular-nums text-muted-foreground/60 shrink-0">
+                  <span className="text-[0.75rem] tabular-nums text-muted-foreground/85 shrink-0">
                     {matchCount > 0 ? `${currentMatchPos + 1}/${matchCount}` : "0 results"}
                   </span>
                 )}
                 {matchCount !== null && matchCount > 0 && (
                   <div className="flex items-center shrink-0">
                     <Tooltip content="Previous match (Shift+Enter)">
-                      <button onClick={prevMatch} className="p-1.5 min-h-[44px] min-w-[32px] flex items-center justify-center text-muted-foreground/50 hover:text-muted-foreground" aria-label="Previous match">
+                      <button onClick={prevMatch} className="p-1.5 min-h-[44px] min-w-[32px] flex items-center justify-center text-muted-foreground/75 hover:text-muted-foreground" aria-label="Previous match">
                         <ChevronUp size={14} />
                       </button>
                     </Tooltip>
                     <Tooltip content="Next match (Enter)">
-                      <button onClick={nextMatch} className="p-1.5 min-h-[44px] min-w-[32px] flex items-center justify-center text-muted-foreground/50 hover:text-muted-foreground" aria-label="Next match">
+                      <button onClick={nextMatch} className="p-1.5 min-h-[44px] min-w-[32px] flex items-center justify-center text-muted-foreground/75 hover:text-muted-foreground" aria-label="Next match">
                         <ChevronDown size={14} />
                       </button>
                     </Tooltip>
                   </div>
                 )}
                 <Tooltip content="Close search">
-                  <button onClick={() => { setSearchOpen(false); setSearchQuery(""); onSearchHighlightRef.current?.(null); }} className="p-1.5 min-h-[44px] sm:min-h-0 min-w-[44px] sm:min-w-0 flex items-center justify-center text-muted-foreground/40 hover:text-muted-foreground shrink-0">
+                  <button onClick={() => { setSearchOpen(false); setSearchQuery(""); onSearchHighlightRef.current?.(null); }} className="p-1.5 min-h-[44px] sm:min-h-0 min-w-[44px] sm:min-w-0 flex items-center justify-center text-muted-foreground/75 hover:text-muted-foreground shrink-0">
                     <X size={14} />
                   </button>
                 </Tooltip>
@@ -1079,7 +1079,7 @@ export function CuratedFeed({
             ) : (
               <>
                 <span className="flex-1 text-base sm:text-sm">Search…</span>
-                <kbd className="hidden sm:inline text-[0.6875rem] text-muted-foreground/30 font-mono shrink-0">{navigator.platform.includes("Mac") ? "⌘" : "Ctrl"}+F</kbd>
+                <kbd className="hidden sm:inline text-[0.75rem] text-muted-foreground/30 font-mono shrink-0">{navigator.platform.includes("Mac") ? "⌘" : "Ctrl"}+F</kbd>
               </>
             )}
           </div>
@@ -1204,7 +1204,7 @@ export function CuratedFeed({
                   <button
                     onClick={handlePause}
                     disabled={pausing}
-                    className="p-1.5 text-muted-foreground/40 hover:text-amber-400 transition-colors"
+                    className="p-1.5 text-muted-foreground/75 hover:text-amber-400 transition-colors"
                   >
                     <PauseCircle size={15} />
                   </button>

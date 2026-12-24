@@ -61,7 +61,7 @@ export function BudgetCard({ scorecard }: { scorecard: ScorecardResponse }) {
         {budget.map((b) => (
           <div key={b.sdk} className="flex items-center justify-between text-xs">
             <div className="flex items-center gap-1.5">
-              <Badge variant="outline" className="text-[0.6875rem]">{b.sdk}</Badge>
+              <Badge variant="outline" className="text-[0.75rem]">{b.sdk}</Badge>
               <span className="text-muted-foreground">{b.jobCount} jobs</span>
             </div>
             <div className="flex items-center gap-3">

@@ -375,20 +375,25 @@ class CatalogService:
         if install and await self._repo.enforce_allowlist() and not source.allowlisted:
             raise CatalogValidationError(f"Source {source.name!r} is not on the allowlist")
         cli = self._cli(source.kind)
-        try:
-            result = await (cli.install if install else cli.uninstall)(item.name, source.name)
-        except VendorCliError as exc:
-            await self._repo.set_installed(item_id, installed=item.installed, log=str(exc), now=_now())
-            # Keep the failure log: the error below makes the request roll back.
+        # One lock spans the CLI call, the rescan and the status writes, so a
+        # concurrent install and uninstall of the same source cannot interleave
+        # and record a state the vendor CLI no longer has.
+        async with _sync_lock(source.id):
+            # Nothing is written yet, so no SQLite write lock is held while the CLI runs.
             await self._repo.commit()
-            raise CatalogVendorError(str(exc)) from exc
-        # The rescan runs the vendor CLI again. Write nothing before it, so the
-        # request does not hold SQLite's write lock while a subprocess runs.
-        await self.sync_source(source.id)
-        if not install:
-            await self._repo.revoke_approval(item_id)
-        if await self._repo.get_item(item_id) is not None:
-            await self._repo.set_installed(item_id, installed=install, log=result.output or None, now=_now())
+            try:
+                result = await (cli.install if install else cli.uninstall)(item.name, source.name)
+            except VendorCliError as exc:
+                await self._repo.set_installed(item_id, installed=item.installed, log=str(exc), now=_now())
+                # Keep the failure log: the error below makes the request roll back.
+                await self._repo.commit()
+                raise CatalogVendorError(str(exc)) from exc
+            await self._sync_source(source.id)
+            if not install:
+                await self._repo.revoke_approval(item_id)
+            if await self._repo.get_item(item_id) is not None:
+                await self._repo.set_installed(item_id, installed=install, log=result.output or None, now=_now())
+            await self._repo.commit()
         return await self.item_view(item_id)
 
     # -- items and trust --------------------------------------------------
