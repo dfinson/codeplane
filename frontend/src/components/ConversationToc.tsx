@@ -7,38 +7,42 @@ import { transcriptAnchor } from "../lib/transcriptIdentity";
 
 export interface ConversationTurn {
   anchor: string;
-  /** Sidecar-written title for this exchange, once the reply finished. */
-  title: string | null;
+  /** Sidecar-written title for this exchange. */
+  title: string;
   question: string;
   answer: string;
   timestamp: string;
 }
 
-/** One entry per message you sent, paired with the reply that followed it. */
+/**
+ * One entry per exchange the sidecar has titled: a message you sent and the reply
+ * that followed it. Exchanges still being answered, or that could not be titled,
+ * have no entry.
+ */
 export function useConversationTurns(jobId: string): ConversationTurn[] {
   const transcript = useStore(selectJobTranscript(jobId));
   const titles = useStore(selectConversationTitles(jobId));
   return useMemo(() => {
     const turns: ConversationTurn[] = [];
+    let current: ConversationTurn | null = null;
     for (const entry of transcript) {
       if (entry.kind === "message.user" && entry.content.trim()) {
-        turns.push({ anchor: transcriptAnchor(entry), title: (entry.eventId && titles[entry.eventId]) || null, question: entry.content.trim(), answer: "", timestamp: entry.timestamp });
-      } else if (entry.kind === "message.assistant" && turns.length > 0) {
-        const last = turns[turns.length - 1]!;
-        last.answer = last.answer ? `${last.answer}\n${entry.content}` : entry.content;
+        const title = entry.eventId ? titles[entry.eventId] : undefined;
+        current = title
+          ? { anchor: transcriptAnchor(entry), title, question: entry.content.trim(), answer: "", timestamp: entry.timestamp }
+          : null;
+        if (current) turns.push(current);
+      } else if (entry.kind === "message.assistant" && current) {
+        current.answer = current.answer ? `${current.answer}\n${entry.content}` : entry.content;
       }
     }
     return turns;
   }, [transcript, titles]);
 }
 
-function firstLine(text: string): string {
-  return text.split("\n").find((line) => line.trim())?.trim() ?? text;
-}
-
 /**
- * The table of contents of a conversation: what you asked, newest last,
- * searchable across both your messages and the replies.
+ * The table of contents of a conversation: sidecar titles for its exchanges,
+ * newest last, searchable across the titles, your messages and the replies.
  */
 export function ConversationToc({
   jobId,
@@ -56,7 +60,7 @@ export function ConversationToc({
   const needle = query.trim().toLowerCase();
   const shown = useMemo(
     () => needle
-      ? turns.filter((t) => [t.title ?? "", t.question, t.answer].some((text) => text.toLowerCase().includes(needle)))
+      ? turns.filter((t) => [t.title, t.question, t.answer].some((text) => text.toLowerCase().includes(needle)))
       : turns,
     [turns, needle],
   );
@@ -80,9 +84,7 @@ export function ConversationToc({
         )}
       </div>
       <ol className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-2 pb-2">
-        {turns.length === 0 ? (
-          <li className="px-2 py-3 text-xs text-muted-foreground">Your messages appear here.</li>
-        ) : shown.length === 0 ? (
+        {shown.length === 0 ? (
           <li className="px-2 py-3 text-xs text-muted-foreground">Nothing matches "{query.trim()}".</li>
         ) : shown.map((turn) => (
           <li key={turn.anchor}>
@@ -95,13 +97,7 @@ export function ConversationToc({
                 activeAnchor === turn.anchor ? "bg-accent" : "hover:bg-accent/50",
               )}
             >
-              {turn.title ? (
-                <span className="line-clamp-2 text-sm text-foreground">{turn.title}</span>
-              ) : (
-                <span className="line-clamp-2 text-sm italic text-muted-foreground" title="Title appears once the reply finishes">
-                  {firstLine(turn.question)}
-                </span>
-              )}
+              <span className="line-clamp-2 text-sm text-foreground">{turn.title}</span>
               {turn.timestamp && (
                 <time dateTime={turn.timestamp} title={formatDateTime(turn.timestamp)} className="text-xs text-muted-foreground">
                   {timeAgo(turn.timestamp)}

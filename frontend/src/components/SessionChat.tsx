@@ -5,7 +5,7 @@ import { ActivityPanel } from "./ActivityPanel";
 import { ActivityTimeline } from "./ActivityTimeline";
 import { CuratedFeed } from "./CuratedFeed";
 import { ProgressPeekBar } from "./ProgressPanel";
-import { ConversationToc } from "./ConversationToc";
+import { ConversationToc, useConversationTurns } from "./ConversationToc";
 
 /** A request from outside the chat to jump to a step, e.g. from the review tab. */
 export interface SessionChatNavigation {
@@ -212,6 +212,8 @@ function ConversationLayout({
   mobileHeightClass: string;
 }) {
   const [scrollToAnchor, setScrollToAnchor] = useState<string | null>(null);
+  // Contents exist only once the sidecar has titled an exchange.
+  const hasContents = useConversationTurns(jobId).length > 0;
   useEffect(() => setScrollToAnchor(null), [jobId]);
   const jumpTo = useCallback((anchor: string) => {
     // Clear first so choosing the same entry twice scrolls again.
@@ -221,10 +223,12 @@ function ConversationLayout({
 
   return (
     <div className="relative flex flex-row md:h-full md:min-h-0">
-      <aside className="hidden md:flex w-64 shrink-0 flex-col border-r border-border">
-        <ConversationToc jobId={jobId} activeAnchor={scrollToAnchor} onSelect={jumpTo} className="h-full" />
-      </aside>
-      {tocOpen && (
+      {hasContents && (
+        <aside className="hidden md:flex w-64 shrink-0 flex-col border-r border-border">
+          <ConversationToc jobId={jobId} activeAnchor={scrollToAnchor} onSelect={jumpTo} className="h-full" />
+        </aside>
+      )}
+      {hasContents && tocOpen && (
         <div className="md:hidden absolute inset-0 z-30 flex">
           <div className="w-[85%] max-w-xs h-full bg-card border-r border-border shadow-xl animate-slide-left overflow-hidden flex flex-col">
             <div className="flex items-center justify-between px-3 pt-2">
@@ -252,14 +256,16 @@ function ConversationLayout({
         </div>
       )}
       <div className={`${mobileHeightClass} md:h-full min-h-[22rem] flex-1 min-w-0 flex flex-col`}>
-        <button
-          type="button"
-          onClick={() => onTocOpenChange(true)}
-          className="md:hidden flex items-center gap-2 border-b border-border px-3 py-2 text-sm text-muted-foreground min-h-[44px]"
-        >
-          <ListTree size={14} aria-hidden="true" />
-          Contents
-        </button>
+        {hasContents && (
+          <button
+            type="button"
+            onClick={() => onTocOpenChange(true)}
+            className="md:hidden flex items-center gap-2 border-b border-border px-3 py-2 text-sm text-muted-foreground min-h-[44px]"
+          >
+            <ListTree size={14} aria-hidden="true" />
+            Contents
+          </button>
+        )}
         <div className="flex-1 min-h-0">
           <CuratedFeed
             jobId={jobId}

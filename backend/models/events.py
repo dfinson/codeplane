@@ -142,6 +142,8 @@ class EventKind(StrEnum):
     context_handoff = "context.handoff"
     # --- Sidecar title for one operator message and the reply it received ---
     conversation_title = "conversation.title"
+    # Every titling attempt for an exchange failed. Internal, never streamed.
+    conversation_title_failed = "conversation.title.failed"
     # --- Orchestration relationships (G5/G6) ---
     job_child_created = "job.child_created"
     agent_spawned = "agent.spawned"
