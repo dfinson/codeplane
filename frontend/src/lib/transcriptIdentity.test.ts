@@ -4,6 +4,7 @@ import {
   mergeTranscriptEntries,
   sameTranscriptEntry,
   transcriptReactKey,
+  transcriptAnchor,
   removePairedToolStarts,
 } from "./transcriptIdentity";
 
@@ -98,5 +99,13 @@ describe("transcript identity", () => {
   it("produces unique React keys for entries without canonical identity", () => {
     const item = entry({ eventId: undefined, sequence: undefined });
     expect(transcriptReactKey(item, 0)).not.toBe(transcriptReactKey(item, 1));
+  });
+});
+
+describe("transcriptAnchor", () => {
+  it("anchors history loaded over REST, which carries no sequence", () => {
+    const loaded = entry({ kind: "message.user", content: "hi", eventId: "evt-7", sequence: undefined });
+    expect(transcriptAnchor(loaded)).toBe(transcriptAnchor({ ...loaded, sequence: 42 }));
+    expect(transcriptAnchor(loaded)).not.toBe(transcriptAnchor({ ...loaded, eventId: "evt-8" }));
   });
 });

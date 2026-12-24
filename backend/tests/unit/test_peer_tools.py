@@ -142,6 +142,7 @@ async def test_verification_drops_main_execution_peer_tools():
     host = MagicMock(spec=RuntimeService)
     host._echo_suppress = {}
     host._agent_sessions = {}
+    host._refresh_catalog_plugins_for = AsyncMock(side_effect=lambda job_id, config: config)
     configs = []
 
     async def execute(self, config, adapter):

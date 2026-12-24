@@ -55,16 +55,15 @@ async def start_global_orchestrator(
         raise HTTPException(status_code=422, detail=f"Unknown execution profile {exc.args[0]!r}") from exc
     project = await project_service.ensure_global_project()
     await session.commit()
-    summaries = await project_service.summary_all()
     try:
-        job, existing = await jobs.start_global_coordinator(project, pin, body.prompt, summaries)
+        job, existing = await jobs.start_global_coordinator(project, pin, body.prompt)
         if not existing:
             await session.commit()
     except IntegrityError:
         # A concurrent request started the orchestrator first; ux_jobs_active_coordinator
         # rejected this insert. Return the winner.
         await session.rollback()
-        job, existing = await jobs.start_global_coordinator(project, pin, body.prompt, summaries)
+        job, existing = await jobs.start_global_coordinator(project, pin, body.prompt)
         if not existing:
             raise
     if not existing:

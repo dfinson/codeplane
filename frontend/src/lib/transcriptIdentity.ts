@@ -68,6 +68,14 @@ export function mergeTranscriptEntries(
   return merged;
 }
 
+/**
+ * A stable anchor for jumping to an entry in the feed. History loaded over
+ * REST carries no sequence, so the event identity comes first.
+ */
+export function transcriptAnchor(entry: TranscriptEntry): string {
+  return transcriptIdentity(entry) ?? `at:${entry.kind}:${entry.timestamp}`;
+}
+
 export function transcriptReactKey(entry: TranscriptEntry, index: number): string {
   return transcriptIdentity(entry) ?? `transcript:${index}`;
 }

@@ -772,6 +772,9 @@ class SessionConfig:
     # Used by sidecars and preflight to define their own identity instead of
     # inheriting the main agent's "proceed with task execution" framing.
     system_prompt_override: str | None = None
+    # Role instructions appended to the system message (hidden from the transcript),
+    # for example the orchestrator's identity and how it uses CodePlane's tools.
+    system_instructions: str | None = None
     # Maximum agent turns before the session is forcibly ended (None = SDK default)
     max_turns: int | None = None
     # Built-in tools to block (e.g. ["Bash", "Write", "Edit"] for read-only sessions)
@@ -928,9 +931,14 @@ class TaskLink:
 
 @dataclass
 class MCPServerConfig:
-    command: str
-    args: list[str]
+    """A local (stdio) server launched by command, or a remote server reached over HTTP."""
+
+    command: str = ""
+    args: list[str] = field(default_factory=list)
     env: dict[str, str] | None = None
+    type: Literal["stdio", "http"] = "stdio"
+    url: str | None = None
+    headers: dict[str, str] | None = None
 
 
 @dataclass

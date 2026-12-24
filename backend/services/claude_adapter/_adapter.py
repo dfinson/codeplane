@@ -184,6 +184,7 @@ class ClaudeAdapter(BaseAgentAdapter):
                     paths=[file_name] if file_name else (),
                     command=full_cmd,
                     dialect="bash" if tool_name == "Bash" else None,
+                    arguments=input_data,
                 )
             except CapabilityDeniedError as exc:
                 log.warning("execution_capability_denied", job_id=job_id, reason=str(exc))
@@ -639,6 +640,8 @@ class ClaudeAdapter(BaseAgentAdapter):
         # Workspace memory — curated context hidden from transcript
         if config.memory_context:
             system_prompt = system_prompt + "\n\n## Workspace Memory\n\n" + config.memory_context
+        if config.system_instructions:
+            system_prompt = system_prompt + "\n\n## Role Instructions\n\n" + config.system_instructions
 
         session_id = str(uuid.uuid4())
         queue: asyncio.Queue[SessionEvent | None] = asyncio.Queue()
@@ -724,6 +727,7 @@ class ClaudeAdapter(BaseAgentAdapter):
                         paths=permission_request.possible_paths or (),
                         command=permission_request.full_command_text,
                         dialect="bash" if tool_name == "Bash" else None,
+                        arguments=arguments,
                     )
                     if not self._permission_fence_is_current(session_id, fence):
                         raise CapabilityDeniedError("Tool callback no longer owns the current execution")
@@ -761,13 +765,19 @@ class ClaudeAdapter(BaseAgentAdapter):
         mcp_config: dict[str, Any] = {}
         if config.mcp_servers:
             for name, srv in config.mcp_servers.items():
-                entry: dict[str, Any] = {
-                    "type": "stdio",
-                    "command": srv.command,
-                    "args": srv.args,
-                }
-                if srv.env:
-                    entry["env"] = srv.env
+                entry: dict[str, Any]
+                if srv.type == "http":
+                    if not srv.url:
+                        continue
+                    entry = {"type": "http", "url": srv.url}
+                    if srv.headers:
+                        entry["headers"] = srv.headers
+                else:
+                    if not srv.command:
+                        continue
+                    entry = {"type": "stdio", "command": srv.command, "args": srv.args}
+                    if srv.env:
+                        entry["env"] = srv.env
                 mcp_config[name] = entry
 
         if mcp_config:

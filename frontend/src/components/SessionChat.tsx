@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { PanelLeftClose } from "lucide-react";
+import { ListTree, PanelLeftClose } from "lucide-react";
 import { useStore } from "../store";
 import { ActivityPanel } from "./ActivityPanel";
 import { ActivityTimeline } from "./ActivityTimeline";
 import { CuratedFeed } from "./CuratedFeed";
 import { ProgressPeekBar } from "./ProgressPanel";
+import { ConversationToc } from "./ConversationToc";
 
 /** A request from outside the chat to jump to a step, e.g. from the review tab. */
 export interface SessionChatNavigation {
@@ -103,6 +104,21 @@ export function SessionChat({
     setSelectedTurnId(turnId);
   }, []);
 
+  if (conversational) {
+    return (
+      <ConversationLayout
+        jobId={jobId}
+        jobState={jobState}
+        sdk={sdk}
+        interactive={interactive}
+        pausable={pausable}
+        tocOpen={mobileProgressOpen}
+        onTocOpenChange={onMobileProgressOpenChange}
+        mobileHeightClass={mobileHeightClass}
+      />
+    );
+  }
+
   return (
     <div className="flex flex-row relative md:h-full md:min-h-0">
       <ActivityPanel
@@ -166,6 +182,94 @@ export function SessionChat({
               stepTurnIds={stepTurnIds}
             />
           </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The orchestrator conversation: a searchable contents list of what you asked
+ * beside the chat. No job progress, steps or session handoffs; it is a chat.
+ */
+function ConversationLayout({
+  jobId,
+  jobState,
+  sdk,
+  interactive,
+  pausable,
+  tocOpen,
+  onTocOpenChange,
+  mobileHeightClass,
+}: {
+  jobId: string;
+  jobState: string;
+  sdk?: string;
+  interactive: boolean;
+  pausable: boolean;
+  tocOpen: boolean;
+  onTocOpenChange: (open: boolean) => void;
+  mobileHeightClass: string;
+}) {
+  const [scrollToAnchor, setScrollToAnchor] = useState<string | null>(null);
+  useEffect(() => setScrollToAnchor(null), [jobId]);
+  const jumpTo = useCallback((anchor: string) => {
+    // Clear first so choosing the same entry twice scrolls again.
+    setScrollToAnchor(null);
+    requestAnimationFrame(() => setScrollToAnchor(anchor));
+  }, []);
+
+  return (
+    <div className="relative flex flex-row md:h-full md:min-h-0">
+      <aside className="hidden md:flex w-64 shrink-0 flex-col border-r border-border">
+        <ConversationToc jobId={jobId} activeAnchor={scrollToAnchor} onSelect={jumpTo} className="h-full" />
+      </aside>
+      {tocOpen && (
+        <div className="md:hidden absolute inset-0 z-30 flex">
+          <div className="w-[85%] max-w-xs h-full bg-card border-r border-border shadow-xl animate-slide-left overflow-hidden flex flex-col">
+            <div className="flex items-center justify-between px-3 pt-2">
+              <span className="text-sm font-medium">Contents</span>
+              <button
+                type="button"
+                onClick={() => onTocOpenChange(false)}
+                aria-label="Close contents"
+                className="p-2 -m-1 text-muted-foreground hover:text-foreground"
+              >
+                <PanelLeftClose size={15} />
+              </button>
+            </div>
+            <ConversationToc
+              jobId={jobId}
+              activeAnchor={scrollToAnchor}
+              onSelect={(anchor) => {
+                onTocOpenChange(false);
+                jumpTo(anchor);
+              }}
+              className="flex-1"
+            />
+          </div>
+          <div className="flex-1 bg-black/40" onClick={() => onTocOpenChange(false)} />
+        </div>
+      )}
+      <div className={`${mobileHeightClass} md:h-full min-h-[22rem] flex-1 min-w-0 flex flex-col`}>
+        <button
+          type="button"
+          onClick={() => onTocOpenChange(true)}
+          className="md:hidden flex items-center gap-2 border-b border-border px-3 py-2 text-sm text-muted-foreground min-h-[44px]"
+        >
+          <ListTree size={14} aria-hidden="true" />
+          Contents
+        </button>
+        <div className="flex-1 min-h-0">
+          <CuratedFeed
+            jobId={jobId}
+            sdk={sdk}
+            interactive={interactive}
+            conversational
+            jobState={jobState}
+            pausable={pausable}
+            scrollToAnchor={scrollToAnchor}
+          />
         </div>
       </div>
     </div>

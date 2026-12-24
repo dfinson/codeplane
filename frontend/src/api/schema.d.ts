@@ -4803,12 +4803,12 @@ export interface components {
         };
         /** CreateJobRequest */
         CreateJobRequest: {
-            /** Repo */
-            repo: string;
-            /** Prompt */
-            prompt: string;
             /** Projectid */
             projectId?: string | null;
+            /** Repo */
+            repo?: string | null;
+            /** Prompt */
+            prompt: string;
             /** Baseref */
             baseRef?: string | null;
             /** Branch */

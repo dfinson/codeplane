@@ -202,10 +202,11 @@ async def create_job(
     """
     import asyncio
 
+    target_repo, target_project_id = await svc.resolve_launch_target(body.project_id, body.repo)
     spec = JobSpec(
-        repo=body.repo,
+        repo=target_repo,
         prompt=body.prompt,
-        project_id=body.project_id,
+        project_id=target_project_id,
         base_ref=body.base_ref,
         branch=body.branch,
         title=body.title,
@@ -258,7 +259,7 @@ async def create_job(
         # Fire-and-forget background task: fill in the real title/description
         # via the naming LLM (job creation itself never waits on this).
         if job.title is None:
-            resolved_repo = await svc.validate_repo_async(body.repo)
+            resolved_repo = await svc.validate_repo_async(target_repo)
 
             async def _enrich_naming() -> None:
                 try:

@@ -136,3 +136,44 @@ async def test_peer_tools_use_narrow_capabilities_only_as_custom_tools(tmp_path)
     excluded = excluded_tools_for_capabilities(frozenset({"read"}), [])
     assert "codeplane_send_peer_message" in excluded
     assert "codeplane_list_peer_sessions" not in excluded
+
+
+async def test_sdk_tool_search_is_a_read_unless_an_mcp_server_supplies_it(tmp_path) -> None:
+    for name in ("tool_search_tool", "tool_search_tool_regex"):
+        await enforce_invocation_capabilities(
+            frozenset({"read"}), workspace=str(tmp_path), tool_name=name, arguments={"pattern": "codeplane"}
+        )
+        await enforce_tool_capabilities(
+            frozenset({"read"}), workspace=str(tmp_path), kind="custom-tool", tool_name=name
+        )
+        with pytest.raises(CapabilityDeniedError):
+            await enforce_tool_capabilities(frozenset({"read"}), workspace=str(tmp_path), kind="mcp", tool_name=name)
+
+
+async def test_codeplane_mcp_reads_need_read_and_mutations_need_delegate(tmp_path) -> None:
+    read = frozenset({"read"})
+    await enforce_tool_capabilities(
+        read,
+        workspace=str(tmp_path),
+        kind="mcp",
+        tool_name="codeplane_job",
+        arguments={"action": "list"},
+        mcp_server="codeplane-control",
+    )
+    await enforce_tool_capabilities(
+        read, workspace=str(tmp_path), kind="", tool_name="mcp__codeplane-control__codeplane_health", arguments={}
+    )
+    for kwargs in [
+        {"tool_name": "codeplane_job", "arguments": {"action": "create"}, "mcp_server": "codeplane-control"},
+        {"tool_name": "codeplane_job", "arguments": {"action": "list"}, "mcp_server": "repo-server"},
+    ]:
+        with pytest.raises(CapabilityDeniedError):
+            await enforce_tool_capabilities(read, workspace=str(tmp_path), kind="mcp", **kwargs)
+    await enforce_tool_capabilities(
+        frozenset({"read", "delegate"}),
+        workspace=str(tmp_path),
+        kind="mcp",
+        tool_name="codeplane_job",
+        arguments={"action": "create"},
+        mcp_server="codeplane-control",
+    )

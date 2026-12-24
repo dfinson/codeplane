@@ -16,13 +16,6 @@ import { Tooltip } from "./ui/tooltip";
 import { pathBasename } from "../lib/paths";
 import { RecipeLaunchPicker } from "./RecipeLaunchPicker";
 
-interface RepoOption {
-  value: string;
-  label: string;
-  projectId: string;
-  projectName: string;
-}
-
 function sdkStatusDescription(sdk: SDKInfo): string | undefined {
   if (!sdk.enabled) return sdk.hint || "Not installed";
   if (sdk.status === "not_configured") return sdk.hint || "Not authenticated";
@@ -44,10 +37,10 @@ export function JobCreationScreen() {
   const modelsLoadingBySdk = useStore((s) => s.modelsLoadingBySdk);
   const loadModelsForSdk = useStore((s) => s.loadModelsForSdk);
 
-  const [repos, setRepos] = useState<RepoOption[]>([]);
+  const [projects, setProjects] = useState<ProjectResponse[]>([]);
+  const [projectsLoaded, setProjectsLoaded] = useState(false);
+  const [projectId, setProjectId] = useState<string | null>(null);
   const [repo, setRepo] = useState<string | null>(null);
-  const [scopedProject, setScopedProject] = useState<ProjectResponse | null>(null);
-  const [repoLocked, setRepoLocked] = useState(false);
   const [prompt, setPrompt] = useState("");
   const [baseRef, setBaseRef] = useState("");
   const [baseRefEdited, setBaseRefEdited] = useState(false);
@@ -182,34 +175,26 @@ export function JobCreationScreen() {
     fetchProjects()
       .then((r) => {
         if (cancelled) return;
-        const scoped = requestedProjectId
-          ? r.items.find((project) => project.id === requestedProjectId) ?? null
-          : null;
-        const sourceProjects = scoped ? [scoped] : r.items;
-        const items = sourceProjects.flatMap((project) =>
-          project.repoPaths.map((path) => ({
-            value: path,
-            label: `${project.name} · ${pathBasename(path) || path}`,
-            projectId: project.id,
-            projectName: project.name,
-          })),
-        );
-        const singleScopedRepo = scoped?.repoPaths.length === 1 ? scoped.repoPaths[0] : null;
-        const requestedRepoValue = requestedRepo && items.some((item) => item.value === requestedRepo)
-          ? requestedRepo
-          : null;
-
-        setScopedProject(scoped);
-        setRepoLocked(Boolean(singleScopedRepo));
-        setRepos(items);
-        setRepo((prev) => {
-          if (singleScopedRepo) return singleScopedRepo;
-          if (requestedRepoValue) return requestedRepoValue;
-          return prev && items.some((item) => item.value === prev) ? prev : null;
-        });
+        const usable = r.items.filter((project) => project.repoPaths.length > 0);
+        // A deep link may name the Project directly, or only a repository that belongs to one.
+        const initial =
+          usable.find((project) => project.id === requestedProjectId) ??
+          (requestedRepo ? usable.find((project) => project.repoPaths.includes(requestedRepo)) : undefined);
+        setProjects(usable);
+        if (initial) {
+          setProjectId(initial.id);
+          setRepo(
+            initial.repoPaths.length === 1
+              ? initial.repoPaths[0]!
+              : requestedRepo && initial.repoPaths.includes(requestedRepo) ? requestedRepo : null,
+          );
+        }
       })
       .catch(() => {
         if (!cancelled) toast.error("Failed to load Projects");
+      })
+      .finally(() => {
+        if (!cancelled) setProjectsLoaded(true);
       });
     return () => { cancelled = true; };
   }, [requestedProjectId, requestedRepo]);
@@ -286,7 +271,21 @@ export function JobCreationScreen() {
     return () => { cancelled = true; };
   }, [model, repo]);
 
-  const selectedProjectId = repos.find((item) => item.value === repo)?.projectId ?? scopedProject?.id ?? null;
+  const selectedProject = projects.find((project) => project.id === projectId) ?? null;
+  const selectedProjectId = selectedProject?.id ?? null;
+  const projectItems = projects.map((project) => ({
+    value: project.id,
+    label: project.name,
+    description: project.repoPaths.length === 1
+      ? pathBasename(project.repoPaths[0]!) || project.repoPaths[0]
+      : `${project.repoPaths.length} repositories`,
+  }));
+  const repoItems = (selectedProject?.repoPaths ?? []).map((path) => ({
+    value: path,
+    label: pathBasename(path) || path,
+    description: path,
+  }));
+  const multiRepoProject = (selectedProject?.repoPaths.length ?? 0) > 1;
   const formIdentity = JSON.stringify([repo, prompt, selectedProjectId, preset, modeOverride, activeSdk, effectiveCredentialId, model, customRecipe, recipeSelection, activeProfile?.id]);
   useLayoutEffect(() => {
     generation.current += 1;
@@ -306,7 +305,7 @@ export function JobCreationScreen() {
   }, []);
 
   const handleSubmit = useCallback(async () => {
-    if (!repo || !prompt.trim() || (customRecipe && !recipeSelection) || voiceState !== "idle" || submittingRef.current || (effectiveCredentialId && (accountModelsLoading || accountModelsError))) return;
+    if (!selectedProjectId || !repo || !prompt.trim() || (customRecipe && !recipeSelection) || voiceState !== "idle" || submittingRef.current || (effectiveCredentialId && (accountModelsLoading || accountModelsError))) return;
     submittingRef.current = true;
     const operationGeneration = generation.current;
     const isCurrent = () => generation.current === operationGeneration;
@@ -341,7 +340,7 @@ export function JobCreationScreen() {
         sdk: activeSdk !== defaultSdk ? activeSdk : undefined,
         copilotCredentialId: effectiveCredentialId ?? undefined,
         sessionToken: sessionTokenRef.current ?? undefined,
-        projectId: selectedProjectId ?? undefined,
+        projectId: selectedProjectId,
         // A workflow carries its own per-step agent policy, so it excludes the profile and mode.
         ...(customRecipe && recipeSelection
           ? { workflow: recipeSelection }
@@ -364,7 +363,8 @@ export function JobCreationScreen() {
   const sdkNotReady = currentSdkInfo && currentSdkInfo.status !== "ready"
     && !(effectiveCredentialId && currentSdkInfo.status === "not_configured");
   const createRequirements = [
-    !repo && "select a repository",
+    !selectedProjectId && "choose a project",
+    !!selectedProjectId && !repo && "choose which repository in the project to change",
     !prompt.trim() && "enter a prompt",
     customRecipe && !recipeSelection && (showAdvanced ? "finish choosing the workflow" : "finish choosing the workflow in Advanced options"),
     voiceState === "recording" && "stop voice recording",
@@ -382,34 +382,40 @@ export function JobCreationScreen() {
         <fieldset disabled={submitting} className="flex min-w-0 flex-col gap-4">
           <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:gap-2">
             <Combobox
-              label="Repository"
-              placeholder="Select a repository…"
-              items={repos}
-              value={repo}
-              onChange={(newRepo) => {
-                if (repoLocked) return;
-                setRepo(newRepo);
+              label="Project"
+              placeholder="Choose a project…"
+              items={projectItems}
+              value={projectId}
+              onChange={(nextId) => {
+                if (nextId === projectId) return;
+                const next = projects.find((project) => project.id === nextId);
+                setProjectId(nextId);
+                setRepo(next?.repoPaths.length === 1 ? next.repoPaths[0]! : null);
                 setBaseRef("");
                 setBaseRefEdited(false);
               }}
               className="flex-1"
-              disabled={repoLocked}
             />
+            {multiRepoProject && (
+              <Combobox
+                label="Repository"
+                placeholder="Choose a repository…"
+                items={repoItems}
+                value={repo}
+                onChange={(newRepo) => {
+                  setRepo(newRepo);
+                  setBaseRef("");
+                  setBaseRefEdited(false);
+                }}
+                className="flex-1"
+              />
+            )}
           </div>
-          {scopedProject && (
+          {projectsLoaded && projects.length === 0 && (
             <p className="text-xs text-muted-foreground">
-              Creating this Job in Project <span className="font-medium text-foreground">{scopedProject.name}</span>.
+              No projects yet. <Link to="/projects" className="underline">Create a project</Link> to start a job.
             </p>
           )}
-          {repoLocked ? (
-            <p className="text-xs text-muted-foreground">
-              This Project has one repository, so CodePlane preselected it.
-            </p>
-          ) : !repo && repos.length > 0 ? (
-            <p className="text-xs text-muted-foreground">
-              Choose the repository this Job should modify. CodePlane will not select one automatically.
-            </p>
-          ) : null}
 
           <PromptWithVoice
             value={prompt}
