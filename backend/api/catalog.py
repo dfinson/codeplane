@@ -36,7 +36,7 @@ def _source(source: StoredSource) -> CatalogSourceResponse:
     return CatalogSourceResponse(
         id=source.id,
         name=source.name,
-        kind=source.kind,  # type: ignore[arg-type]
+        kind=source.kind,
         url=source.url,
         pinned_ref=source.pinned_ref,
         resolved_ref=source.resolved_ref,
@@ -56,9 +56,9 @@ def _item(view: ItemView) -> CatalogItemResponse:
         id=item.id,
         source_id=item.source_id,
         source_name=view.source.name,
-        source_kind=view.source.kind,  # type: ignore[arg-type]
+        source_kind=view.source.kind,
         source_allowlisted=view.source.allowlisted,
-        kind=item.kind,  # type: ignore[arg-type]
+        kind=item.kind,
         name=item.name,
         description=item.description,
         version=item.version,
@@ -78,13 +78,13 @@ def _item(view: ItemView) -> CatalogItemResponse:
                 matcher=h.matcher,
                 command=h.command,
                 impact=h.impact,
-                decision=h.decision,  # type: ignore[arg-type]
-                previous_decision=h.previous_decision,  # type: ignore[arg-type]
+                decision=h.decision,
+                previous_decision=h.previous_decision,
             )
             for h in view.hooks
         ],
         files=sorted(item.files),
-        trust=view.trust,  # type: ignore[arg-type]
+        trust=view.trust,
         approved_sha=view.approval.content_sha if view.approval else None,
         approved_at=view.approval.approved_at if view.approval else None,
         diff=CatalogFileDiff(added=view.diff.added, removed=view.diff.removed, changed=view.diff.changed)

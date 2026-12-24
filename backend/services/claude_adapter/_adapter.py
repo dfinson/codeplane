@@ -8,7 +8,7 @@ import os
 import tempfile
 import time
 import uuid
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import structlog
 
@@ -29,7 +29,7 @@ from backend.services.claude_adapter._helpers import (
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Callable
 
-    from claude_agent_sdk.types import HookContext, HookJSONOutput
+    from claude_agent_sdk.types import HookContext, HookInput, HookJSONOutput
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
     from backend.models.domain import SessionConfig
@@ -663,8 +663,9 @@ class ClaudeAdapter(BaseAgentAdapter):
             from claude_agent_sdk import HookMatcher
 
             async def _guard_invocation(
-                request: dict[str, Any], tool_use_id: str | None, context: HookContext
+                hook_input: HookInput, tool_use_id: str | None, context: HookContext
             ) -> HookJSONOutput:
+                request = cast("dict[str, Any]", hook_input)
                 from backend.services.adapters.capability_guard import (
                     enforce_tool_capabilities,
                     invocation_permission_request,

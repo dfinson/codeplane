@@ -75,7 +75,14 @@ async def test_replace_items_keeps_survivors_and_drops_dependants_of_removed(ses
         await repo.set_approval(item_id, content_sha="s", capabilities={}, files={}, now=NOW)
         await repo.set_project_enablement("proj-1", item_id, enabled=True, now=NOW)
     await repo.set_hook_decision(
-        "b", hook_key="k", event="PreToolUse", matcher="Bash", command="x", content_sha="s2", decision="approved", now=NOW
+        "b",
+        hook_key="k",
+        event="PreToolUse",
+        matcher="Bash",
+        command="x",
+        content_sha="s2",
+        decision="approved",
+        now=NOW,
     )
 
     await repo.replace_items(

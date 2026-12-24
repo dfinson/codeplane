@@ -143,8 +143,9 @@ def find_manifest(root: Path) -> tuple[str, dict[str, Any]] | None:
 
 
 def hook_command(hook: dict[str, Any]) -> str:
-    if isinstance(hook.get("command"), str):
-        return hook["command"]
+    command = hook.get("command")
+    if isinstance(command, str):
+        return command
     shells = [f"{k}: {hook[k]}" for k in ("bash", "powershell") if isinstance(hook.get(k), str)]
     if shells:
         return "\n".join(shells)
@@ -215,7 +216,8 @@ def mcp_summary(spec: dict[str, Any]) -> str:
     if isinstance(spec.get("url"), str):
         return f"{spec.get('type', 'http')} {spec['url']}"
     command = spec.get("command")
-    args = spec.get("args") if isinstance(spec.get("args"), list) else []
+    raw_args = spec.get("args")
+    args = raw_args if isinstance(raw_args, list) else []
     if isinstance(command, str):
         return " ".join([command, *[str(a) for a in args]])
     return json.dumps(spec, sort_keys=True)
@@ -381,7 +383,8 @@ def scan_library(root: Path) -> list[ScannedItem]:
         market = read_json(root / rel)
         if market is None:
             continue
-        metadata = market.get("metadata") if isinstance(market.get("metadata"), dict) else {}
+        raw_metadata = market.get("metadata")
+        metadata = raw_metadata if isinstance(raw_metadata, dict) else {}
         plugin_root = metadata.get("pluginRoot")
         base = (inside(root, plugin_root) if isinstance(plugin_root, str) else None) or root
         for entry in market.get("plugins") or []:
