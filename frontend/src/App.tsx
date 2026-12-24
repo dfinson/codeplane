@@ -44,6 +44,9 @@ const ProjectsOverview = lazyRetry(() =>
 const InboxScreen = lazyRetry(() =>
   import("./components/InboxScreen").then((module) => ({ default: module.InboxScreen })),
 );
+const ChatScreen = lazyRetry(() =>
+  import("./components/ChatScreen").then((module) => ({ default: module.ChatScreen })),
+);
 const AgentsScreen = lazyRetry(() =>
   import("./components/AgentsScreen").then((module) => ({ default: module.AgentsScreen })),
 );
@@ -283,6 +286,8 @@ export function App() {
               <Routes>
                 {/* Global scope */}
                 <Route path="/" element={<ScopedBoard />} />
+                <Route path="/chat" element={<ChatScreen />} />
+                <Route path="/chat/:jobId" element={<ChatScreen />} />
                 <Route path="/inbox" element={<InboxScreen />} />
                 <Route path="/agents" element={<AgentsScreen />} />
                 <Route path="/agents/:jobId" element={<AgentsScreen />} />
@@ -295,6 +300,8 @@ export function App() {
                 <Route element={<ProjectScopeGate />}>
                   <Route path="/projects/id/:projectId/board" element={<ScopedBoard />} />
                   <Route path="/projects/id/:projectId/board/task/:taskLinkId" element={<ScopedBoard />} />
+                  <Route path="/projects/id/:projectId/chat" element={<ChatScreen />} />
+                  <Route path="/projects/id/:projectId/chat/:jobId" element={<ChatScreen />} />
                   <Route path="/projects/id/:projectId/inbox" element={<InboxScreen />} />
                   <Route path="/projects/id/:projectId/agents" element={<AgentsScreen />} />
                   <Route path="/projects/id/:projectId/agents/:jobId" element={<AgentsScreen />} />

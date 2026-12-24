@@ -4,8 +4,7 @@ import { Crown } from "lucide-react";
 import { toast } from "sonner";
 import { useStore } from "../store";
 import { startProjectCoordinator } from "../api/client";
-import { scopedPath } from "../hooks/useScope";
-import { isCoordinator } from "../lib/jobRole";
+import { isCoordinator, orchestratorPath } from "../lib/jobRole";
 import { LIVE_STATES } from "../lib/jobStates";
 import { Button } from "./ui/button";
 import { Tooltip } from "./ui/tooltip";
@@ -23,7 +22,7 @@ export function OrchestratorButton({ projectId }: { projectId: string }) {
       .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))[0],
   );
   const live = !!coordinator && LIVE_STATES.has(coordinator.state);
-  const sessionUrl = (id: string) => `${scopedPath(projectId, "agents")}/${encodeURIComponent(id)}`;
+  const sessionUrl = (id: string) => orchestratorPath({ id, projectId });
 
   async function open() {
     if (coordinator) {

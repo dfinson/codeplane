@@ -850,6 +850,12 @@ class JobSpec:
     profile_revision_id: str | None = None
 
 
+# Owner of the app-level orchestrator. Every Job needs a Project (AD-5), so the global
+# orchestrator belongs to this reserved Project, which project listings never return.
+GLOBAL_PROJECT_ID = "codeplane-global"
+GLOBAL_PROJECT_NAME = "CodePlane"
+
+
 @dataclass
 class Project:
     """Domain representation of a Project (AD-5) — the sole entity that owns

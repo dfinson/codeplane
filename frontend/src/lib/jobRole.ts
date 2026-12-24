@@ -5,10 +5,19 @@ export function isCoordinator(job: Pick<JobSummary, "role">): boolean {
   return job.role === "coordinator";
 }
 
-/** Where an orchestrator lives: its project's Agents view, never the job page. */
+/** Hidden project that owns the app-level orchestrator (backend GLOBAL_PROJECT_ID). */
+export const GLOBAL_PROJECT_ID = "codeplane-global";
+
+export function isGlobalOrchestrator(job: Pick<JobSummary, "role" | "projectId">): boolean {
+  return isCoordinator(job) && job.projectId === GLOBAL_PROJECT_ID;
+}
+
+/** Where an orchestrator lives: Chat, never the job page or the Agents list. */
 export function orchestratorPath(job: Pick<JobSummary, "id" | "projectId">): string {
-  const agents = job.projectId ? `/projects/id/${encodeURIComponent(job.projectId)}/agents` : "/agents";
-  return `${agents}/${encodeURIComponent(job.id)}`;
+  const chat = job.projectId && job.projectId !== GLOBAL_PROJECT_ID
+    ? `/projects/id/${encodeURIComponent(job.projectId)}/chat`
+    : "/chat";
+  return `${chat}/${encodeURIComponent(job.id)}`;
 }
 
 export type Presence = "working" | "needs_you" | "ready" | "interrupted" | "ended";

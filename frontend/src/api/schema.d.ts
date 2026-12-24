@@ -2907,6 +2907,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/settings/orchestrator": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Global Orchestrator
+         * @description Return the running app-level orchestrator, if any.
+         */
+        get: operations["get_global_orchestrator_api_settings_orchestrator_get"];
+        put?: never;
+        /**
+         * Start Global Orchestrator
+         * @description Open the app-level orchestrator, starting one when none is running.
+         */
+        post: operations["start_global_orchestrator_api_settings_orchestrator_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{project_id}/tracker-links/operations": {
         parameters: {
             query?: never;
@@ -5831,6 +5855,13 @@ export interface components {
          * @enum {string}
          */
         GitMergeOutcome: "not_merged" | "merged" | "conflict" | "pr_created";
+        /** GlobalOrchestratorResponse */
+        GlobalOrchestratorResponse: {
+            /** Jobid */
+            jobId?: string | null;
+            /** Projectid */
+            projectId: string;
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -16468,6 +16499,59 @@ export interface operations {
             path: {
                 project_id: string;
             };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StartCoordinatorRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StartCoordinatorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_global_orchestrator_api_settings_orchestrator_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GlobalOrchestratorResponse"];
+                };
+            };
+        };
+    };
+    start_global_orchestrator_api_settings_orchestrator_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
             cookie?: never;
         };
         requestBody: {
