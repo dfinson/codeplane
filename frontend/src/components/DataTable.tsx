@@ -11,24 +11,6 @@ function label(key: string): string {
   return key.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[_-]+/g, " ").trim();
 }
 
-/** Strings holding a JSON object or array (tool arguments arrive that way) render as structure, not as escaped text. */
-export function expandJson(value: unknown): unknown {
-  if (typeof value === "string") {
-    const text = value.trim();
-    if ((text.startsWith("{") && text.endsWith("}")) || (text.startsWith("[") && text.endsWith("]"))) {
-      try {
-        return expandJson(JSON.parse(text));
-      } catch {
-        return value;
-      }
-    }
-    return value;
-  }
-  if (Array.isArray(value)) return value.map(expandJson);
-  if (isRecord(value)) return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, expandJson(v)]));
-  return value;
-}
-
 function Scalar({ value, root }: { value: unknown; root: string | null }) {
   if (value === null || value === undefined || value === "") return <span className="text-muted-foreground/70">none</span>;
   if (typeof value === "boolean") return <span>{value ? "yes" : "no"}</span>;

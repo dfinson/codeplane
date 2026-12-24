@@ -87,7 +87,8 @@ def _action_record(decision: Decision) -> dict[str, Any]:
     if not isinstance(parsed, dict):
         record["action"] = parsed
         return record
-    fields = parsed.get("fields") if isinstance(parsed.get("fields"), dict) else {}
+    raw_fields = parsed.get("fields")
+    fields: dict[str, Any] = raw_fields if isinstance(raw_fields, dict) else {}
     for key in ("context", "command", "url", "path"):
         if isinstance(fields.get(key), str) and fields[key].strip():
             record[key] = fields[key]
