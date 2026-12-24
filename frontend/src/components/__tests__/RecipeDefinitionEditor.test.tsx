@@ -30,7 +30,7 @@ import { RecipeDefinitionEditor } from "../RecipeDefinitionEditor";
 const now = "2026-11-15T22:00:00Z";
 let savedDraft: RecipeDraft | null = null;
 
-function renderEditor(path = "/workflows") {
+function renderEditor(path = "/workflows/new") {
   return render(
     <MemoryRouter initialEntries={[path]}>
       <Routes>
@@ -125,7 +125,7 @@ describe("RecipeDefinitionEditor", () => {
     const receipt = savedDraft;
     if (!receipt) throw new Error("Expected the saved draft receipt");
     await act(async () => { finishRefresh(receipt); });
-    await screen.findByText("Draft version 1");
+    await screen.findByText("Saved (v1)");
     expect(createRecipeDraft).toHaveBeenCalledOnce();
     const saved = vi.mocked(createRecipeDraft).mock.calls[0]?.[0];
     expect(
@@ -158,15 +158,15 @@ describe("RecipeDefinitionEditor", () => {
   it("retains the successful publication receipt after canonical new-draft navigation", async () => {
     renderEditor();
     await screen.findByRole("heading", { name: "Step definition" });
-    fireEvent.click(screen.getByRole("button", { name: "Publish revision" }));
+    fireEvent.click(screen.getByRole("button", { name: "Publish" }));
     const receipt = await screen.findByLabelText("Publication receipt");
-    await screen.findByText("Draft version 2");
-    expect(receipt).toHaveTextContent("Published revision 1");
-    expect(screen.getByLabelText("Published revision")).toHaveValue(
+    await screen.findByText("Saved (v2)");
+    expect(receipt).toHaveTextContent("Published as version 1");
+    expect(screen.getByLabelText("Published version")).toHaveValue(
       "published-1",
     );
     expect(publishRecipe).toHaveBeenCalledOnce();
-    fireEvent.click(screen.getByRole("button", { name: "New draft" }));
+    fireEvent.click(screen.getByRole("button", { name: "New workflow" }));
     await waitFor(() =>
       expect(
         screen.queryByLabelText("Publication receipt"),
@@ -178,23 +178,23 @@ describe("RecipeDefinitionEditor", () => {
     vi.mocked(fetchRecipe).mockRejectedValueOnce(new Error("Refresh offline"));
     renderEditor();
     await screen.findByRole("heading", { name: "Step definition" });
-    fireEvent.click(screen.getByRole("button", { name: "Publish revision" }));
+    fireEvent.click(screen.getByRole("button", { name: "Publish" }));
     expect(
       await screen.findByLabelText("Publication receipt"),
-    ).toHaveTextContent("Published revision 1");
+    ).toHaveTextContent("Published as version 1");
     expect(
       await screen.findByText(
-        /Publication succeeded. Draft\/history refresh failed: Refresh offline/,
+        /Publication succeeded. reloading the workflow failed: Refresh offline/,
       ),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: "Publish revision" }),
+      screen.getByRole("button", { name: "Publish" }),
     ).toBeDisabled();
     fireEvent.click(
       screen.getByRole("button", { name: "Retry publication read" }),
     );
-    await screen.findByText("Draft version 2");
-    expect(screen.getByLabelText("Published revision")).toHaveValue(
+    await screen.findByText("Saved (v2)");
+    expect(screen.getByLabelText("Published version")).toHaveValue(
       "published-1",
     );
     expect(publishRecipe).toHaveBeenCalledOnce();
@@ -254,7 +254,7 @@ describe("RecipeDefinitionEditor", () => {
     expect(input).toHaveValue(invalid);
     expect(screen.getByRole("button", { name: "Save draft" })).toBeDisabled();
     expect(
-      screen.getByRole("button", { name: "Publish revision" }),
+      screen.getByRole("button", { name: "Publish" }),
     ).toBeDisabled();
     expect(createRecipeDraft).not.toHaveBeenCalled();
   });
@@ -274,7 +274,7 @@ describe("RecipeDefinitionEditor", () => {
     await screen.findByRole("heading", { name: "Step definition" });
     fireEvent.click(screen.getByRole("button", { name: /^Implement / }));
     fireEvent.click(screen.getByRole("button", { name: "Remove output code" }));
-    fireEvent.click(screen.getByRole("button", { name: "Publish revision" }));
+    fireEvent.click(screen.getByRole("button", { name: "Publish" }));
     const issue = await screen.findByRole("button", {
       name: /Bind an existing code output/,
     });
@@ -294,7 +294,7 @@ describe("RecipeDefinitionEditor", () => {
       target: { value: "{broken" },
     });
     expect(
-      screen.getByRole("button", { name: "Publish revision" }),
+      screen.getByRole("button", { name: "Publish" }),
     ).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: /^Verify / }));
     fireEvent.click(screen.getByRole("button", { name: /^Context brief / }));
@@ -341,7 +341,7 @@ describe("RecipeDefinitionEditor", () => {
     });
     await waitFor(() => expect(fetchRecipe).toHaveBeenCalledWith("draft-1"));
     await waitFor(() => expect(screen.queryByText("Loading workflow...")).not.toBeInTheDocument());
-    await screen.findByText("Draft version 1");
+    await screen.findByText("Saved (v1)");
     fireEvent.change(screen.getByLabelText("Runner kind"), { target: { value: "loop" } });
     expect(screen.queryByLabelText("Map items")).not.toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("Loop stop output"), { target: { value: "passed" } });
@@ -444,13 +444,13 @@ describe("RecipeDefinitionEditor", () => {
       highWater: 1,
     }));
     renderEditor();
-    await screen.findByRole("option", { name: "Verification block / block" });
     fireEvent.click(
-      screen.getByRole("button", { name: "Add step / insert block" }),
+      await screen.findByRole("button", { name: "Add step / insert block" }),
     );
     fireEvent.change(screen.getByLabelText("Runner kind"), {
       target: { value: "block" },
     });
+    await screen.findByRole("option", { name: "Verification block" });
     fireEvent.change(screen.getByLabelText("Browse reusable blocks"), {
       target: { value: block.id },
     });

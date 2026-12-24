@@ -66,7 +66,7 @@ async function addStep(page: Page, title: string) {
 
 test("map and loop steps persist through save and reload", async ({ page, request }) => {
   const recipeName = `E2E map loop ${Date.now()}`;
-  await page.goto("/workflows");
+  await page.goto("/workflows/new");
   await expect(page.getByRole("heading", { name: "Step definition" })).toBeVisible();
   await page.getByLabel("Workflow name", { exact: true }).fill(recipeName);
 
@@ -88,7 +88,7 @@ test("map and loop steps persist through save and reload", async ({ page, reques
   await expect(save).toBeEnabled();
   await save.click();
   await page.waitForURL(/\/workflows\/[^/]+$/);
-  await expect(page.getByText("Draft version 1")).toBeVisible();
+  await expect(page.getByText("Saved (v1)")).toBeVisible();
   const definitionId = decodeURIComponent(new URL(page.url()).pathname.split("/").pop() ?? "");
   expect(definitionId).not.toBe("");
 
@@ -140,7 +140,7 @@ test("map and loop steps persist through save and reload", async ({ page, reques
 });
 
 test("malformed map items block saving with an inline error", async ({ page }) => {
-  await page.goto("/workflows");
+  await page.goto("/workflows/new");
   await expect(page.getByRole("heading", { name: "Step definition" })).toBeVisible();
   await addStep(page, "Bad map");
   await page.getByLabel("Runner kind", { exact: true }).selectOption("map");

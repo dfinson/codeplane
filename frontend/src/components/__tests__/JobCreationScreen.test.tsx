@@ -361,8 +361,8 @@ describe("JobCreationScreen", () => {
     fireEvent.change(screen.getByTestId("prompt-input"), { target: { value: "Run typed work" } });
     fireEvent.click(screen.getByRole("button", { name: /Advanced options/ }));
     fireEvent.change(screen.getByLabelText("Launch workflow definition"), { target: { value: "custom" } });
-    await screen.findByRole("option", { name: /Revision 7/ });
-    fireEvent.change(screen.getByLabelText("Launch workflow revision"), { target: { value: "custom-7" } });
+    await screen.findByRole("option", { name: /Version 7/ });
+    fireEvent.change(screen.getByLabelText("Workflow version"), { target: { value: "custom-7" } });
     expect(screen.getByRole("button", { name: "Create Job" })).toBeDisabled();
     fireEvent.change(screen.getByLabelText("Workflow input count"), { target: { value: '"3"' } });
     expect(screen.getByRole("button", { name: "Create Job" })).toBeDisabled();
