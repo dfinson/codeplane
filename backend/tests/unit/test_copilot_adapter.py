@@ -3194,6 +3194,61 @@ class TestCapabilityPermissions:
         assert allowed is None, "Capability approval must not override ordinary permission policy"
         await adapter.abort_session(sid)
 
+    async def test_hook_denied_call_completion_is_reported_as_not_executed(self, adapter, tmp_path) -> None:
+        client = MagicMock()
+        session = _FakeCopilotSession("denied-session")
+        client.create_session = AsyncMock(return_value=session)
+        client.stop = AsyncMock()
+        client.force_stop = AsyncMock()
+        config = _make_config(workspace_path=str(tmp_path), execution_capabilities=frozenset({"read"}))
+        with patch("backend.services.copilot_adapter._adapter.create_copilot_client", return_value=client):
+            sid = await adapter.create_session(config)
+        adapter._schedule_db_write = lambda coro: coro.close()
+        hook = client.create_session.call_args.kwargs["hooks"]["on_pre_tool_use"]
+        denied = await hook(
+            {
+                "toolName": "bash",
+                "toolArgs": {"command": "echo changed > file"},
+                "toolCallId": "tc-denied",
+                "cwd": str(tmp_path),
+                "timestamp": 0,
+            },
+            {"session_id": sid},
+        )
+        assert denied["permissionDecision"] == "deny"
+        for call_id in ("tc-denied", "tc-ran"):
+            session.fire_event(
+                _FakeSdkSessionEvent(
+                    "tool.execution_complete",
+                    _FakeEventData(
+                        tool_call_id=call_id,
+                        tool_name="bash",
+                        mcp_tool_name=None,
+                        success=False,
+                        result=None,
+                        partial_output=None,
+                        turn_id="t1",
+                    ),
+                )
+            )
+            await asyncio.sleep(0)
+        events = []
+        while not adapter._queues[sid].empty():
+            event = adapter._queues[sid].get_nowait()
+            if event is not None:
+                events.append(event)
+        by_call = {
+            e.payload["tool_call_id"]: e
+            for e in events
+            if e.kind in {EventKind.tool_call_completed, EventKind.tool_call_failed}
+        }
+        assert by_call["tc-denied"].kind == EventKind.tool_call_failed
+        assert by_call["tc-denied"].payload["executed"] is False
+        assert by_call["tc-ran"].kind == EventKind.tool_call_completed
+        assert "executed" not in by_call["tc-ran"].payload
+        assert adapter._denied_calls == {}
+        await adapter.abort_session(sid)
+
 
 # ---------------------------------------------------------------------------
 # Tests: pause_tools / resume_tools — tool blocking

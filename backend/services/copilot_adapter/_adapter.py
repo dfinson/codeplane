@@ -185,6 +185,9 @@ class CopilotAdapter(BaseAgentAdapter):
         # Populated on tool.execution_start, drained on tool.execution_complete to
         # compute duration_ms and carry start-time context (re-homed from EventPipeline).
         self._tool_buf: dict[tuple[str, str], dict[str, Any]] = {}
+        # Calls the pre-tool hook denied. The SDK still reports their completion,
+        # which must not read as evidence that the tool ran.
+        self._denied_calls: dict[tuple[str, str], str] = {}
 
     def _begin_session_cleanup(self, session_id: str) -> asyncio.Task[None]:
         existing = self._stop_tasks.get(session_id)
@@ -230,6 +233,8 @@ class CopilotAdapter(BaseAgentAdapter):
             self._log_seqs.pop(job_id, None)
         for key in [key for key in self._tool_buf if key[0] == session_id]:
             self._tool_buf.pop(key, None)
+        for key in [key for key in self._denied_calls if key[0] == session_id]:
+            self._denied_calls.pop(key, None)
         if not last_for_job:
             self._session_to_job.pop(session_id, None)
         super()._cleanup_session_state(session_id)
@@ -576,6 +581,25 @@ class CopilotAdapter(BaseAgentAdapter):
                 start = buffered.get("start")
                 duration_ms = (time.monotonic() - start) * 1000.0 if start else None
                 intent = str(buffered.get("intent") or "")
+                denial = self._denied_calls.pop((session_id, tool_id), None)
+                if denial is not None:
+                    self._emit_tf(
+                        session_id,
+                        job_id,
+                        EventKind.tool_call_failed,
+                        {
+                            "tool_name": resolved_name,
+                            "arguments": buffered.get("arguments"),
+                            "result": result_text,
+                            "success": False,
+                            "executed": False,
+                            "error": denial,
+                            "tool_call_id": tool_id,
+                        },
+                        duration_ms=duration_ms,
+                        motivation=ToolMotivation(intent=intent) if intent else None,
+                    )
+                    return
                 self._emit_tf(
                     session_id,
                     job_id,
@@ -934,6 +958,9 @@ class CopilotAdapter(BaseAgentAdapter):
                     return {"permissionDecision": "allow" if decision == PermissionDecision.allow else "deny"}
             except CapabilityDeniedError as exc:
                 log.warning("execution_capability_denied", job_id=config.job_id, reason=str(exc))
+                call_id = request.get("toolCallId")
+                if sid and isinstance(call_id, str) and call_id:
+                    self._denied_calls[sid, call_id] = str(exc)
                 return {"permissionDecision": "deny", "permissionDecisionReason": str(exc)}
             return None
 
