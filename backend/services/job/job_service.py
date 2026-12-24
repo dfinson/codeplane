@@ -56,6 +56,7 @@ if TYPE_CHECKING:
 log = structlog.get_logger()
 
 _MAX_COUNT_LIMIT = 10_000  # upper bound for count queries that scan all jobs
+_CANCEL_ATTEMPTS = 3
 
 
 @dataclass(frozen=True)
@@ -809,12 +810,22 @@ class JobService:
         Kanban board — cancellation is a deliberate operator action.
         """
         job = await self.get_job(job_id)
-        if job.state in TERMINAL_STATES:
-            raise StateConflictError(f"Cannot cancel job {job_id}: already in terminal state '{job.state}'.")
-        try:
-            job = await self.transition_state(job_id, JobState.canceled)
-        except InvalidStateTransitionError as exc:
-            raise StateConflictError(str(exc)) from exc
+        current = job.state
+        # The agent can move the job (running -> review) between the read and the
+        # compare-and-set; the cancel then retries against the state it lost to.
+        for attempt in range(_CANCEL_ATTEMPTS):
+            if current in TERMINAL_STATES:
+                raise StateConflictError(f"Cannot cancel job {job_id}: already in terminal state '{current}'.")
+            try:
+                validate_state_transition(current, JobState.canceled)
+                now = datetime.now(UTC)
+                await self._job_repo.update_state(job_id, JobState.canceled, now, now, expected_state=current)
+                break
+            except InvalidStateTransitionError as exc:
+                if exc.from_state is None or exc.from_state == current or attempt == _CANCEL_ATTEMPTS - 1:
+                    raise StateConflictError(str(exc)) from exc
+                current = exc.from_state
+        log.info("job_state_changed", job_id=job_id, new_state=JobState.canceled)
         await self._job_repo.update_archived_at(job_id, datetime.now(UTC))
         return await self.get_job(job_id)
 

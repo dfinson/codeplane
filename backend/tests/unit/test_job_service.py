@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -596,6 +596,47 @@ class TestJobService:
         # Second cancel fails
         with pytest.raises(StateConflictError):
             await job_service.cancel_job(created.id)
+
+    @pytest.mark.asyncio
+    async def test_cancel_retries_when_job_moves_to_review_concurrently(
+        self,
+        job_service: JobService,
+        session: AsyncSession,
+    ) -> None:
+        with (
+            patch.object(
+                job_service._git,
+                "create_worktree",
+                new_callable=AsyncMock,
+                return_value=("/repos/test", "cpl/job-1"),
+            ),
+            patch.object(
+                job_service._git,
+                "get_default_branch",
+                new_callable=AsyncMock,
+                return_value="main",
+            ),
+        ):
+            created = await job_service.create_job(JobSpec(repo="/repos/test", prompt="Fix it"))
+            await session.commit()
+
+        repo = job_service._job_repo
+        original_update_state = repo.update_state
+        raced = False
+
+        async def agent_finishes_first(job_id: str, new_state: JobState, *args: Any, **kwargs: Any) -> None:
+            nonlocal raced
+            if not raced:
+                raced = True
+                await repo._update_row(job_id, state=JobState.review)
+            await original_update_state(job_id, new_state, *args, **kwargs)
+
+        with patch.object(repo, "update_state", side_effect=agent_finishes_first):
+            job = await job_service.cancel_job(created.id)
+
+        assert raced
+        assert job.state == JobState.canceled
+        assert job.archived_at is not None
 
     @pytest.mark.asyncio
     async def test_rerun_creates_new_job(
