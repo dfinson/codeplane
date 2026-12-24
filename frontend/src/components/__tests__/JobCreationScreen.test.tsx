@@ -122,10 +122,10 @@ async function renderScreen(route = "/jobs/new") {
 
 async function selectRepository() {
   // fetchProjects resolves asynchronously; a change event before the option exists selects nothing.
-  await screen.findByRole("option", { name: "My Project · my-app" });
+  await screen.findByRole("option", { name: "My Project" });
   await act(async () => {
-    fireEvent.change(screen.getByTestId("combo-Repository"), {
-      target: { value: "/repos/my-app" },
+    fireEvent.change(screen.getByTestId("combo-Project"), {
+      target: { value: "p1" },
     });
   });
 }
@@ -227,19 +227,20 @@ describe("JobCreationScreen", () => {
     expect(screen.queryByRole("option", { name: "GPT-5.4" })).not.toBeInTheDocument();
   });
 
-  it("renders Repository label", async () => {
+  it("asks for a Project first and hides the repository choice for a single-repo Project", async () => {
     await renderScreen();
-    expect(screen.getByText("Repository")).toBeInTheDocument();
+    await selectRepository();
+    expect(screen.getByTestId("combo-Project")).toHaveValue("p1");
+    expect(screen.queryByTestId("combo-Repository")).not.toBeInTheDocument();
   });
 
-  it("prefills and locks the repository for a single-repo Project flow", async () => {
+  it("preselects a deep-linked single-repo Project and creates the Job in it", async () => {
     vi.mocked(createJob).mockResolvedValueOnce({ id: "j-project" } as any);
 
-    await renderScreen("/jobs/new?projectId=p1&repo=%2Frepos%2Fmy-app");
+    await renderScreen("/jobs/new?projectId=p1");
 
-    expect(screen.getByTestId("combo-Repository")).toHaveValue("/repos/my-app");
-    expect(screen.getByTestId("combo-Repository")).toBeDisabled();
-    expect(screen.getByText(/Creating this Job in Project/i)).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByTestId("combo-Project")).toHaveValue("p1"));
+    expect(screen.queryByTestId("combo-Repository")).not.toBeInTheDocument();
 
     fireEvent.change(screen.getByTestId("prompt-input"), { target: { value: "Fix the bug" } });
     fireEvent.click(screen.getByText("Create Job"));
@@ -262,21 +263,20 @@ describe("JobCreationScreen", () => {
 
     await renderScreen("/jobs/new?projectId=p1");
 
-    const select = screen.getByTestId("combo-Repository");
+    const select = await screen.findByTestId("combo-Repository");
     expect(select).toHaveValue("");
-    expect(screen.getByText(/will not select one automatically/i)).toBeInTheDocument();
-    expect(screen.getByRole("option", { name: "My Project · api" })).toBeInTheDocument();
-    expect(screen.getByRole("option", { name: "My Project · web" })).toBeInTheDocument();
-    expect(screen.queryByRole("option", { name: "Other Project · other" })).not.toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "api" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "web" })).toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: "other" })).not.toBeInTheDocument();
+    expect(screen.getByTestId("create-job-requirements")).toHaveTextContent(/choose which repository in the project to change/);
   });
 
-  it("requires an explicit repository selection", async () => {
+  it("requires an explicit Project selection", async () => {
     await renderScreen();
 
-    expect(screen.getByTestId("combo-Repository")).toHaveValue("");
-    expect(screen.getByText(/will not select one automatically/i)).toBeInTheDocument();
+    expect(screen.getByTestId("combo-Project")).toHaveValue("");
     expect(screen.getByRole("button", { name: "Create Job" })).toBeDisabled();
-    expect(screen.getByTestId("create-job-requirements")).toHaveTextContent(/select a repository, enter a prompt/);
+    expect(screen.getByTestId("create-job-requirements")).toHaveTextContent(/choose a project, enter a prompt/);
     expect(screen.getByRole("button", { name: "Create Job" })).toHaveAttribute("aria-describedby", "create-job-requirements");
   });
 

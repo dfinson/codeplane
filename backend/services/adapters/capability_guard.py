@@ -11,7 +11,7 @@ from backend.services.auth.permission_policy import PermissionRequest
 from backend.services.auth.workspace_paths import workspace_glob_root, workspace_target
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Mapping, Sequence
     from typing import Any
 
     from backend.services.action_policy.syntax import SyntaxFacts
@@ -36,6 +36,10 @@ _READ_TOOLS = frozenset(
         "toolsearch",
     }
 )
+# SDK tool discovery only returns tool definitions; each tool found is still
+# checked when invoked. The SDK may report these as custom tools, but never MCP.
+_TOOL_DISCOVERY_TOOLS = frozenset({"toolsearch", "tool_search_tool", "tool_search_tool_regex"})
+_READ_TOOLS = _READ_TOOLS | _TOOL_DISCOVERY_TOOLS
 _WRITE_TOOLS = frozenset(
     {
         "edit",
@@ -63,6 +67,51 @@ DECISION_REQUEST_TOOL = "codeplane_request_decision"
 _PEER_READ_TOOLS = frozenset({PEER_DIRECTORY_TOOL, DECISION_REQUEST_TOOL})
 _PEER_DELEGATE_TOOLS = frozenset({PEER_MESSAGE_TOOL})
 _PURE_BASH_BUILTINS = frozenset({"pwd", "echo", "printf", "true", "false", ":"})
+
+# Reserved name for CodePlane's own MCP server when CodePlane injects it into a
+# session. Repository MCP config cannot claim it (see discover_mcp_servers), so a
+# tool under this name is the trusted server whose actions are classified below.
+CODEPLANE_MCP_SERVER = "codeplane-control"
+# Read actions per tool, and the action a call without one performs. Every other
+# action changes CodePlane state on the operator's behalf and needs delegate.
+_CODEPLANE_MCP_READ_ACTIONS: dict[str, tuple[frozenset[str], str | None]] = {
+    "codeplane_job": (frozenset({"list", "get"}), None),
+    "codeplane_pr": (frozenset(), None),
+    "codeplane_tracker": (frozenset({"status", "list"}), None),
+    "codeplane_approval": (frozenset({"list"}), None),
+    "codeplane_workspace": (frozenset({"list", "read"}), None),
+    "codeplane_artifact": (frozenset({"list", "get"}), None),
+    "codeplane_settings": (frozenset({"get"}), None),
+    "codeplane_repo": (frozenset({"list", "get"}), None),
+    "codeplane_project": (frozenset({"list", "get", "list_task_links"}), None),
+    "codeplane_health": (frozenset({"check"}), "check"),
+}
+# Tools without an action parameter that only report state.
+_CODEPLANE_MCP_READ_ONLY_TOOLS = frozenset({"codeplane_pr"})
+
+
+def _codeplane_mcp_tool(name: str, server: str | None) -> str | None:
+    """The CodePlane tool a call names, only when it targets the reserved server."""
+    if server is not None:
+        return name if server.lower() == CODEPLANE_MCP_SERVER and name in _CODEPLANE_MCP_READ_ACTIONS else None
+    for prefix in (
+        f"mcp__{CODEPLANE_MCP_SERVER}__",
+        f"{CODEPLANE_MCP_SERVER}/",
+        f"{CODEPLANE_MCP_SERVER}-",
+        f"{CODEPLANE_MCP_SERVER}__",
+    ):
+        if name.startswith(prefix):
+            base = name[len(prefix) :]
+            return base if base in _CODEPLANE_MCP_READ_ACTIONS else None
+    return None
+
+
+def _codeplane_mcp_capability(tool: str, arguments: Mapping[str, Any] | None) -> Capability:
+    if tool in _CODEPLANE_MCP_READ_ONLY_TOOLS:
+        return Capability.read
+    read_actions, default = _CODEPLANE_MCP_READ_ACTIONS[tool]
+    action = (arguments or {}).get("action", default)
+    return Capability.read if action in read_actions else Capability.delegate
 
 
 def has_explicit_file_target(tool_name: str) -> bool:
@@ -207,11 +256,16 @@ async def enforce_tool_capabilities(
     paths: Sequence[str] = (),
     command: str | None = None,
     dialect: str | None = None,
+    arguments: Mapping[str, Any] | None = None,
+    mcp_server: str | None = None,
 ) -> None:
     if capabilities is None:
         return
     grant = _grant(capabilities)
     name = tool_name.lower()
+    if kind in {"mcp", "custom-tool", "unknown", ""} and (cp_tool := _codeplane_mcp_tool(name, mcp_server)):
+        grant.require(frozenset({_codeplane_mcp_capability(cp_tool, arguments)}))
+        return
     if kind == "shell" or name in _SHELL_TOOLS or command:
         await enforce_command_capabilities(
             capabilities,
@@ -220,7 +274,7 @@ async def enforce_tool_capabilities(
             dialect=dialect,
         )
         return
-    if kind in {"custom-tool", ""} and name in _PEER_READ_TOOLS:
+    if kind in {"custom-tool", ""} and name in _PEER_READ_TOOLS | _TOOL_DISCOVERY_TOOLS:
         grant.require(frozenset({Capability.read}))
     elif kind in {"custom-tool", ""} and name in _PEER_DELEGATE_TOOLS:
         grant.require(frozenset({Capability.delegate}))

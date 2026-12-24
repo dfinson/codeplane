@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any, Never, TypedDict, cast
 
 import structlog
 
-from backend.models.domain import StateConflictError
+from backend.models.domain import MCPServerConfig, StateConflictError
 from backend.models.events import EventKind, SessionEvent, new_event
 from backend.models.session_event import ToolMotivation
 from backend.models.usage import UsageAmount
@@ -82,6 +82,26 @@ def _sdk_excluded_tools(tools: list[str] | None) -> list[str] | None:
     if tools is not None and "*" in tools:
         return ["builtin:*", "mcp:*", "custom:*"]
     return tools
+
+
+def _sdk_mcp_servers(servers: dict[str, MCPServerConfig]) -> dict[str, dict[str, Any]]:
+    """Translate CodePlane MCP server configs to the Copilot SDK's session shape."""
+    out: dict[str, dict[str, Any]] = {}
+    for name, srv in servers.items():
+        if srv.type == "http":
+            if not srv.url:
+                continue
+            entry: dict[str, Any] = {"type": "http", "url": srv.url, "tools": ["*"]}
+            if srv.headers:
+                entry["headers"] = dict(srv.headers)
+        else:
+            if not srv.command:
+                continue
+            entry = {"type": "local", "command": srv.command, "args": list(srv.args), "tools": ["*"]}
+            if srv.env:
+                entry["env"] = dict(srv.env)
+        out[name] = entry
+    return out
 
 
 _CREDENTIAL_STATUS_CODES = frozenset({401, 402, 403, 429})
@@ -328,6 +348,8 @@ class CopilotAdapter(BaseAgentAdapter):
                 paths=candidate_paths,
                 command=full_command_text,
                 dialect="powershell" if tool_name == "powershell" else None,
+                arguments=args if isinstance(args := getattr(request, "args", None), dict) else None,
+                mcp_server=getattr(request, "server_name", None) if kind_val == "mcp" else None,
             )
         except CapabilityDeniedError as exc:
             log.warning("execution_capability_denied", job_id=config.job_id, reason=str(exc))
@@ -890,6 +912,7 @@ class CopilotAdapter(BaseAgentAdapter):
                     paths=permission_request.possible_paths or (),
                     command=permission_request.full_command_text,
                     dialect="powershell" if request["toolName"] == "powershell" else None,
+                    arguments=arguments,
                 )
                 if not self._permission_fence_is_current(sid, fence):
                     raise CapabilityDeniedError("Tool callback no longer owns the current execution")
@@ -939,6 +962,8 @@ class CopilotAdapter(BaseAgentAdapter):
         # Workspace memory — curated context hidden from transcript
         if config.memory_context:
             base_prompt = base_prompt + "\n\n## Workspace Memory\n\n" + config.memory_context
+        if config.system_instructions:
+            base_prompt = base_prompt + "\n\n## Role Instructions\n\n" + config.system_instructions
 
         # Common session kwargs shared by create and resume
         system_message: SystemMessageAppendConfig = {
@@ -959,6 +984,8 @@ class CopilotAdapter(BaseAgentAdapter):
             agent_kwargs = {"agent": config.agent, "agent_directories": agent_roots, "skill_directories": skill_roots}
         if config.catalog_plugin_dirs:
             agent_kwargs["plugin_directories"] = list(config.catalog_plugin_dirs)
+        if config.mcp_servers:
+            agent_kwargs["mcp_servers"] = _sdk_mcp_servers(config.mcp_servers)
         requested_model = config.model or ""
         if config.model:
             log.info("sdk_session_model_requested", model=config.model)

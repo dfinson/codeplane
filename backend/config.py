@@ -636,6 +636,14 @@ def discover_mcp_servers(repo_path: str, config: CPLConfig) -> dict[str, Any]:
         except (OSError, yaml.YAMLError):
             log.warning("codeplane_yml_read_failed", path=str(codeplane_yml_path))
 
+    # CodePlane injects its own control server under a reserved name that the
+    # capability guard trusts; configuration must never be able to impersonate it.
+    from backend.services.adapters.capability_guard import CODEPLANE_MCP_SERVER
+
+    for name in [n for n in servers if n.lower() == CODEPLANE_MCP_SERVER]:
+        log.warning("mcp_reserved_name_ignored", name=name)
+        servers.pop(name)
+
     return servers
 
 

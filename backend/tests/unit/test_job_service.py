@@ -299,6 +299,37 @@ class TestJobService:
         assert fetched.project_id == "proj-1"
 
     @pytest.mark.asyncio
+    async def test_resolve_launch_target_uses_single_repo_project(
+        self, job_service: JobService, session: AsyncSession
+    ) -> None:
+        await ProjectRepository(session).create("proj-1", "Payments", ["/repos/test"])
+        await session.commit()
+
+        assert await job_service.resolve_launch_target("proj-1", None) == ("/repos/test", "proj-1")
+
+    @pytest.mark.asyncio
+    async def test_resolve_launch_target_requires_repo_for_multi_repo_project(
+        self, job_service: JobService, session: AsyncSession
+    ) -> None:
+        await ProjectRepository(session).create("proj-1", "Payments", ["/repos/a", "/repos/b"])
+        await session.commit()
+
+        with pytest.raises(RepoNotAllowedError, match="2 repositories"):
+            await job_service.resolve_launch_target("proj-1", None)
+        assert await job_service.resolve_launch_target("proj-1", "/repos/b") == ("/repos/b", "proj-1")
+
+    @pytest.mark.asyncio
+    async def test_resolve_launch_target_rejects_unknown_project_and_missing_target(
+        self, job_service: JobService
+    ) -> None:
+        from backend.models.domain import ProjectNotFoundError
+
+        with pytest.raises(ProjectNotFoundError):
+            await job_service.resolve_launch_target("nope", None)
+        with pytest.raises(RepoNotAllowedError):
+            await job_service.resolve_launch_target(None, None)
+
+    @pytest.mark.asyncio
     async def test_create_job_rejects_explicit_project_id_for_non_member_repo(
         self,
         job_service: JobService,

@@ -275,12 +275,15 @@ class TestJobTool:
             svc = AsyncMock()
             svc.create_job = AsyncMock(return_value=job)
             svc.get_job = AsyncMock(return_value=job)
+            svc.resolve_launch_target = AsyncMock(return_value=("/test/repo", "proj-1"))
             mock_svc_cls.return_value = svc
 
-            result = await _tool(mcp_server, "codeplane_job")(action="create", repo="/test/repo", prompt="Fix bug")
+            result = await _tool(mcp_server, "codeplane_job")(action="create", project_id="proj-1", prompt="Fix bug")
             assert result["id"] == "job-123"
             assert result["state"] == "queued"
+            svc.resolve_launch_target.assert_awaited_once_with("proj-1", None)
             created = svc.create_job.await_args.args[0]
+            assert created.repo == "/test/repo"
             assert created.profile_id == "direct"
             assert created.profile_revision_id == "direct-r1"
 

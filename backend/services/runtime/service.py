@@ -2823,7 +2823,39 @@ class RuntimeService:
             execution_capabilities=(
                 frozenset(spec.capabilities) if spec.capabilities is not None else session_config.execution_capabilities
             ),
+            **(await self._coordinator_session_fields(job, session_config) if spec.role == "coordinator" else {}),
         )
+
+    async def _coordinator_session_fields(self, job: Job, session_config: SessionConfig) -> dict[str, Any]:
+        """Give an orchestrator its role instructions and CodePlane's own MCP tools.
+
+        Without the control server an orchestrator cannot see Projects or jobs at all;
+        it is injected under a reserved name the capability guard recognises, so its
+        read actions pass under the coordinator's read capability while writes need delegate.
+        """
+        from backend.models.domain import MCPServerConfig
+        from backend.services.adapters.capability_guard import CODEPLANE_MCP_SERVER
+        from backend.services.auth.middleware import internal_mcp_endpoint
+        from backend.services.job.orchestrator_brief import orchestrator_instructions
+
+        project_name: str | None = None
+        if job.project_id:
+            from backend.persistence.project_repo import ProjectRepository
+
+            async with self._session_factory() as session:
+                project = await ProjectRepository(session).get(job.project_id)
+            project_name = project.name if project is not None else None
+        fields: dict[str, Any] = {"system_instructions": orchestrator_instructions(job.project_id, project_name)}
+        endpoint = internal_mcp_endpoint()
+        if endpoint is None:
+            log.warning("orchestrator_mcp_unavailable", job_id=job.id)
+            return fields
+        url, headers = endpoint
+        fields["mcp_servers"] = {
+            **(session_config.mcp_servers or {}),
+            CODEPLANE_MCP_SERVER: MCPServerConfig(type="http", url=url, headers=headers),
+        }
+        return fields
 
     async def _refresh_catalog_plugins(self, job: Job, session_config: SessionConfig) -> SessionConfig:
         """Check catalog approvals again before a later session in the same job starts.

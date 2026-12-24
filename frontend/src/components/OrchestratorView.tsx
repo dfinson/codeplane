@@ -137,8 +137,6 @@ export function OrchestratorView({ jobId }: { jobId: string }) {
             conversational
             jobState={job.state}
             pausable={job.state === "running"}
-            prompt={job.prompt}
-            promptTimestamp={job.createdAt}
             mobileProgressOpen={mobileProgressOpen}
             onMobileProgressOpenChange={setMobileProgressOpen}
             mobileHeightClass="h-[calc(100dvh-196px)]"

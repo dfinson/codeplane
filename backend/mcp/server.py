@@ -46,6 +46,7 @@ from backend.models.domain import (
     DecisionResolution,
     JobNotFoundError,
     JobState,
+    ProjectNotFoundError,
     RepoNotAllowedError,
     SDKModelMismatchError,
     StateConflictError,
@@ -246,7 +247,8 @@ def _register_job_tool(mcp: FastMCP, mcp_state: MCPState) -> None:
         description=(
             "Manage coding jobs. Actions: create, list, get, cancel, rerun, message."
             "\n\n"
-            "- create: repo (required), prompt (required), base_ref, branch, model, sdk, profile_id"
+            "- create: project_id (or repo), prompt (required), repo (only for multi-repo projects),"
+            " base_ref, branch, model, sdk, profile_id"
             " (execution profile such as direct, factory, review or investigation; default profile when omitted)"
             "\n- list: state (filter), limit (default 50), cursor"
             "\n- get: job_id (required)"
@@ -258,6 +260,7 @@ def _register_job_tool(mcp: FastMCP, mcp_state: MCPState) -> None:
     async def codeplane_job(
         action: Literal["create", "list", "get", "cancel", "rerun", "message"],
         job_id: str | None = None,
+        project_id: str | None = None,
         repo: str | None = None,
         prompt: str | None = None,
         content: str | None = None,
@@ -274,8 +277,8 @@ def _register_job_tool(mcp: FastMCP, mcp_state: MCPState) -> None:
         config = load_config()
 
         if action == "create":
-            if not repo or not prompt:
-                return {"error": "repo and prompt are required for create"}
+            if not prompt or not (project_id or repo):
+                return {"error": "prompt and project_id (or repo) are required for create"}
 
             from backend.persistence.database import serialized_write
 
@@ -299,10 +302,12 @@ def _register_job_tool(mcp: FastMCP, mcp_state: MCPState) -> None:
                     except StateConflictError as exc:
                         return {"error": str(exc)}
                     explicit = {name for name, value in (("model", model), ("sdk", sdk)) if value is not None}
+                    target_repo, target_project_id = await svc.resolve_launch_target(project_id, repo)
                     job = await svc.create_job(
                         apply_profile(
                             JobSpec(
-                                repo=repo,
+                                repo=target_repo,
+                                project_id=target_project_id,
                                 prompt=prompt,
                                 base_ref=base_ref,
                                 branch=branch,
@@ -313,7 +318,7 @@ def _register_job_tool(mcp: FastMCP, mcp_state: MCPState) -> None:
                             explicit,
                         )
                     )
-                except RepoNotAllowedError as exc:
+                except (RepoNotAllowedError, ProjectNotFoundError) as exc:
                     return {"error": str(exc)}
                 except SDKModelMismatchError as exc:
                     return {"error": str(exc)}

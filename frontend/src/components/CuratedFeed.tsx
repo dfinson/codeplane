@@ -34,7 +34,7 @@ import { Button } from "./ui/button";
 import { Tooltip } from "./ui/tooltip";
 import { Spinner } from "./ui/spinner";
 import { cn } from "../lib/utils";
-import { isToolOutcome } from "../lib/transcriptIdentity";
+import { isToolOutcome, transcriptAnchor } from "../lib/transcriptIdentity";
 import { ProposedAction } from "./ProposedAction";
 import { approvalTitle, parsePolicyAction } from "../lib/policyAction";
 import type { ActionCluster, AgentTurn, FeedItem } from "./CuratedFeedLogic";
@@ -645,6 +645,7 @@ export function CuratedFeed({
   onVisibleTurnId,
   visibleStepTurnId,
   scrollToSeq,
+  scrollToAnchor,
   scrollToTurnId,
   stepTurnIds,
   conversational = false,
@@ -661,6 +662,8 @@ export function CuratedFeed({
   onVisibleTurnId?: (turnId: string | null) => void;
   visibleStepTurnId?: string | null;
   scrollToSeq?: number | null;
+  /** Jump to one of your messages, by its transcriptAnchor. */
+  scrollToAnchor?: string | null;
   scrollToTurnId?: string | null;
   stepTurnIds?: string[];
   /**
@@ -701,9 +704,13 @@ export function CuratedFeed({
     [entries, jobApprovals, jobBatchApprovals],
   );
 
+  // A conversation shows what was said and decided, not the session plumbing
+  // (SDK handoffs, helper sessions) behind it.
   const feedItems = useMemo(
-    () => interleaveFeedExtras(baseFeedItems, sessionList, handoffs, orchestration),
-    [baseFeedItems, sessionList, handoffs, orchestration],
+    () => conversational
+      ? interleaveFeedExtras(baseFeedItems, [], [], orchestration)
+      : interleaveFeedExtras(baseFeedItems, sessionList, handoffs, orchestration),
+    [baseFeedItems, sessionList, handoffs, orchestration, conversational],
   );
 
   // Virtualizer — auto-scroll only when user is at the bottom.
@@ -753,6 +760,19 @@ export function CuratedFeed({
       setTimeout(() => setHighlightRange({ start: idx, end: idx }), 300);
     }
   }, [scrollToSeq, feedItems, virtualizer]);
+
+  const handledAnchorRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (scrollToAnchor == null) { handledAnchorRef.current = null; return; }
+    if (feedItems.length === 0 || handledAnchorRef.current === scrollToAnchor) return;
+    const idx = feedItems.findIndex((item) =>
+      item.type === "operator" && transcriptAnchor(item.entry) === scrollToAnchor);
+    if (idx >= 0) {
+      handledAnchorRef.current = scrollToAnchor;
+      virtualizer.scrollToIndex(idx, { align: "start", behavior: "smooth" });
+      setTimeout(() => setHighlightRange({ start: idx, end: idx }), 300);
+    }
+  }, [scrollToAnchor, feedItems, virtualizer]);
 
   // Scroll to a specific turn when scrollToTurnId is set
   const handledTurnIdRef = useRef<string | null>(null);
@@ -1017,7 +1037,7 @@ export function CuratedFeed({
   const prevMatch = useCallback(() => jumpToMatch(currentMatchPos - 1), [jumpToMatch, currentMatchPos]);
 
   const searchInputRef = useRef<HTMLInputElement>(null);
-  useHotkeys("mod+f", (e) => { e.preventDefault(); setSearchOpen(true); setTimeout(() => searchInputRef.current?.focus(), 0); }, { enableOnFormTags: true });
+  useHotkeys("mod+f", (e) => { e.preventDefault(); setSearchOpen(true); setTimeout(() => searchInputRef.current?.focus(), 0); }, { enableOnFormTags: true, enabled: !conversational });
   useHotkeys("Escape", () => { if (searchOpen) { setSearchOpen(false); setSearchQuery(""); onSearchHighlightRef.current?.(null); } }, { enableOnFormTags: true });
 
   return (
@@ -1027,7 +1047,8 @@ export function CuratedFeed({
         onScroll={handleScroll}
         className="flex-1 overflow-y-auto rounded-lg border border-border bg-card"
       >
-        {/* Inline search */}
+        {/* Inline search. A conversation searches through its table of contents instead. */}
+        {!conversational && (
         <div className="sticky top-0 z-10 px-3 sm:px-4 pt-2.5 pb-5" style={{ background: "linear-gradient(to bottom, hsl(var(--card)) 65%, hsl(var(--card) / 0) 100%)" }}>
           <div
             className={cn(
@@ -1085,6 +1106,7 @@ export function CuratedFeed({
           </div>
           <div className="mx-2 mt-2.5 mb-1 border-b border-border/40" />
         </div>
+        )}
 
         <div
           style={{ height: virtualizer.getTotalSize(), position: "relative" }}

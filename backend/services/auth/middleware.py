@@ -121,6 +121,19 @@ def internal_request_headers(url: str) -> dict[str, str]:
     return {INTERNAL_AUTH_HEADER: _internal_token}
 
 
+def internal_mcp_endpoint() -> tuple[str, dict[str, str]] | None:
+    """URL and credential for this process's own MCP server, or None before binding.
+
+    Only CodePlane's own agent sessions receive this; it is never sent to a
+    third-party server.
+    """
+    if _internal_origin is None or _internal_token is None:
+        return None
+    from backend.config import MCP_PATH
+
+    return f"{_internal_origin}{MCP_PATH}/", {INTERNAL_AUTH_HEADER: _internal_token}
+
+
 # Rate limiting: track failed attempts per IP.
 # Window + max follows OWASP brute-force mitigation guidance: short enough to
 # block automated attacks, lenient enough to avoid locking out legitimate users
