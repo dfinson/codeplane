@@ -107,6 +107,32 @@ def test_scan_library_follows_marketplace_manifest(tmp_path: Path) -> None:
     assert [i.name for i in scan_library(root)] == ["alpha"]
 
 
+def test_scan_library_keeps_standalone_items_beside_a_marketplace(tmp_path: Path) -> None:
+    root = _library(tmp_path / "lib")
+    _plugin(root / "src" / "a", "alpha")
+    _write(
+        root / ".claude-plugin" / "marketplace.json",
+        json.dumps({"name": "m", "plugins": [{"name": "alpha", "source": "src/a"}]}),
+    )
+    found = {(i.kind, i.name) for i in scan_library(root)}
+    # The marketplace picks the plugins (so plugins/tools is not offered) but
+    # standalone components are still collected.
+    assert found == {("plugin", "alpha"), ("skill", "plan"), ("agent", "scout"), ("mcp_server", "web")}
+
+
+def test_scan_library_skips_mcp_servers_that_need_source_files(tmp_path: Path) -> None:
+    root = tmp_path / "lib"
+    _write(root / "server.js", "// server\n")
+    servers = {
+        "rooted": {"command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/server.js"]},
+        "relative": {"command": "node", "args": ["./server.js"]},
+        "packaged": {"command": "npx", "args": ["-y", "docs-mcp"]},
+        "remote": {"type": "http", "url": "https://x.test/mcp"},
+    }
+    _write(root / ".mcp.json", json.dumps({"mcpServers": servers}))
+    assert {i.name for i in scan_library(root)} == {"packaged", "remote"}
+
+
 def test_hooks_parse_both_formats_and_filter_by_approval() -> None:
     claude = {
         "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "a"}, {"type": "command", "command": "b"}]}]}
@@ -162,7 +188,9 @@ async def test_only_allowed_hooks_reach_the_session(session: AsyncSession, tmp_p
     assert {h.decision for h in view.hooks} == {"pending"}
 
     guard = next(h for h in view.hooks if h.command == "guard.sh")
-    after = await svc.decide_hook(view.item.id, guard.key, allow=True)
+    with pytest.raises(StateConflictError, match="Review it again"):
+        await svc.decide_hook(view.item.id, guard.key, allow=True, content_sha="stale")
+    after = await svc.decide_hook(view.item.id, guard.key, allow=True, content_sha=view.item.content_sha or "")
     assert {h.command: h.decision for h in after.hooks} == {"guard.sh": "approved", "hello.sh": "pending"}
 
     [plugin_dir] = await svc.resolve_refs(
@@ -176,7 +204,7 @@ async def test_only_allowed_hooks_reach_the_session(session: AsyncSession, tmp_p
     assert json.loads((plugin_dir / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))["name"] == "tools"
 
     with pytest.raises(CatalogNotFoundError):
-        await svc.decide_hook(view.item.id, "missing", allow=True)
+        await svc.decide_hook(view.item.id, "missing", allow=True, content_sha=view.item.content_sha or "")
 
 
 @pytest.mark.asyncio
@@ -228,6 +256,20 @@ async def test_project_switch_sdk_and_allowlist_gate_delivery(session: AsyncSess
         await svc.check_refs([RefSpec(kind="skill", source=source.name, item="nope")])
 
 
+@pytest.mark.asyncio
+async def test_pin_is_checked_on_every_ref_to_an_item(session: AsyncSession, tmp_path: Path) -> None:
+    svc = _service(session, tmp_path / "home")
+    source = await svc.add_source(kind="local", local_path=str(_library(tmp_path / "lib")))
+    await svc.sync_source(source.id)
+    view = next(v for v in await svc.list_items() if v.item.name == "plan")
+    await svc.approve(view.item.id, content_sha=view.item.content_sha or "")
+    loose = RefSpec(kind="skill", source=source.name, item="plan")
+    pinned = RefSpec(kind="skill", source=source.name, item="plan", ref="0000")
+
+    with pytest.raises(StateConflictError, match="pinned"):
+        await svc.resolve_refs([loose, pinned], sdk="copilot", project_id=None)
+
+
 # -- vendor marketplaces -----------------------------------------------------
 
 
@@ -276,6 +318,12 @@ async def test_copilot_marketplace_sync_and_install(
     await svc.sync_source(source.id)
     views = {v.item.name: v for v in await svc.list_items()}
     assert views["tools"].trust == "unavailable" and views["tools"].item.sdks == ("copilot",)
+
+    await svc.set_enforce_allowlist(True)
+    with pytest.raises(CatalogValidationError, match="allowlist"):
+        await svc.install(views["tools"].item.id)
+    assert not any(call[:2] == ["plugin", "install"] for call in runner.calls)
+    await svc.update_source(source.id, allowlisted=True)
 
     after = await svc.install(views["tools"].item.id)
     assert ["plugin", "install", "tools@awesome"] in runner.calls
@@ -327,3 +375,44 @@ async def test_git_source_snapshot_is_commit_addressed(tmp_path: Path) -> None:
     assert sha == head and snap.name == f"src-1@{head}"
     assert not (snap / ".git").exists()
     assert {i.name for i in scan_library(snap)} == {"tools", "plan", "scout", "web"}
+
+
+@pytest.mark.asyncio
+async def test_old_snapshot_survives_until_a_sync_succeeds(
+    session: AsyncSession, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _library(tmp_path / "upstream")
+
+    def git(*args: str) -> None:
+        subprocess.run(
+            ["git", "-c", "user.name=t", "-c", "user.email=t@t", *args],
+            cwd=repo,
+            check=True,
+            capture_output=True,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+
+    git("init", "--quiet")
+    git("add", "-A")
+    git("commit", "--quiet", "-m", "init")
+    svc = _service(session, tmp_path / "home")
+    source = await svc.add_source(kind="git_library", url=repo.as_uri())
+    await svc.sync_source(source.id)
+    [first] = list(svc.sources_dir.glob(f"{source.id}@*"))
+
+    _write(repo / "skills" / "plan" / "SKILL.md", "---\nname: plan\n---\nv2\n")
+    git("commit", "--quiet", "-am", "v2")
+    real_replace = svc._repo.replace_items
+
+    async def failing_replace(*args: object, **kwargs: object) -> None:
+        raise RuntimeError("db write failed")
+
+    monkeypatch.setattr(svc._repo, "replace_items", failing_replace)
+    with pytest.raises(RuntimeError):
+        await svc.sync_source(source.id)
+    assert first.is_dir()
+
+    monkeypatch.setattr(svc._repo, "replace_items", real_replace)
+    await svc.sync_source(source.id)
+    [current] = list(svc.sources_dir.glob(f"{source.id}@*"))
+    assert current != first and not first.exists()

@@ -543,8 +543,9 @@ const refKey = (ref: CatalogRef): string => `${ref.source}/${ref.item}`;
 function CatalogRefsField({ label, kind, value, locked, onChange }: { label: string; kind: CatalogItemKind; value: CatalogRef[]; locked: boolean; onChange: (v: CatalogRef[]) => void }) {
   const items = useCatalogItems();
   const chosen = new Set(value.map(refKey));
-  const byKey = new Map<string, CatalogItem>((items.data ?? []).map((item) => [`${item.sourceName}/${item.name}`, item]));
-  const options = (items.data ?? []).filter((item: CatalogItem) => item.kind === kind && !chosen.has(`${item.sourceName}/${item.name}`));
+  const ofKind = (items.data ?? []).filter((item: CatalogItem) => item.kind === kind);
+  const byKey = new Map<string, CatalogItem>(ofKind.map((item) => [`${item.sourceName}/${item.name}`, item]));
+  const options = ofKind.filter((item) => !chosen.has(`${item.sourceName}/${item.name}`));
   return (
     <Field label={label}>
       {(id, describedBy) => (

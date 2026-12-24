@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import os
 import tempfile
 import time
 import uuid
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
 import structlog
@@ -38,6 +40,27 @@ if TYPE_CHECKING:
     from backend.services.job.decision_service import DecisionService
 
 log = structlog.get_logger()
+
+
+def _vendor_enabled_plugins(workspace_path: str | None) -> list[str]:
+    """Return plugin keys Claude's user, project or local settings enable."""
+    config_dir = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+    paths = [config_dir / "settings.json"]
+    if workspace_path:
+        paths += [
+            Path(workspace_path) / ".claude" / "settings.json",
+            Path(workspace_path) / ".claude" / "settings.local.json",
+        ]
+    keys: list[str] = []
+    for path in paths:
+        try:
+            data = json.loads(path.read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError):
+            continue
+        enabled = data.get("enabledPlugins") if isinstance(data, dict) else None
+        if isinstance(enabled, dict):
+            keys += [key for key, on in enabled.items() if isinstance(key, str) and on is not False and key not in keys]
+    return keys
 
 
 class ClaudeAdapter(BaseAgentAdapter):
@@ -635,6 +658,11 @@ class ClaudeAdapter(BaseAgentAdapter):
         self._stderr_files[session_id] = stderr_path
         self._stderr_file_objects[session_id] = stderr_file
 
+        def _capture_stderr(line: str) -> None:
+            with contextlib.suppress(OSError, ValueError):
+                stderr_file.write(line + "\n")
+                stderr_file.flush()
+
         # Build options
         options = ClaudeAgentOptions(
             cwd=config.workspace_path,
@@ -643,9 +671,16 @@ class ClaudeAdapter(BaseAgentAdapter):
             can_use_tool=self._build_can_use_tool(config, session_id),
             system_prompt={"type": "preset", "preset": "claude_code", "append": system_prompt},
             extra_args={"debug-to-stderr": None},
-            debug_stderr=stderr_file,
+            stderr=_capture_stderr,
             include_partial_messages=True,
         )
+
+        # Plugins the user enabled in Claude's own settings are not catalog-approved. Flag
+        # settings take precedence over user, project and local settings, so disabling every
+        # enabled plugin there leaves only the catalog's materialized plugin dirs loaded.
+        vendor_plugins = _vendor_enabled_plugins(config.workspace_path)
+        if vendor_plugins:
+            options.settings = json.dumps({"enabledPlugins": dict.fromkeys(vendor_plugins, False)})
 
         if config.catalog_plugin_dirs:
             options.plugins = [{"type": "local", "path": path} for path in config.catalog_plugin_dirs]

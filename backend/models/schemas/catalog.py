@@ -119,6 +119,8 @@ class ApproveCatalogItemRequest(CamelModel):
 
 class CatalogHookDecisionRequest(CamelModel):
     allow: bool
+    # The content hash the user reviewed. The decision fails if the content moved on.
+    content_sha: str = Field(min_length=1, max_length=128)
 
 
 class CatalogSettingsResponse(CamelModel):

@@ -84,7 +84,10 @@ async def test_local_source_review_and_enablement(
     assert approved.status_code == 200
     assert approved.json()["trust"] == "approved"
 
-    decided = await client.put(f"/api/catalog/items/{plugin['id']}/hooks/{hook['key']}", json={"allow": True})
+    hook_url = f"/api/catalog/items/{plugin['id']}/hooks/{hook['key']}"
+    stale_hook = await client.put(hook_url, json={"allow": True, "contentSha": "stale"})
+    assert stale_hook.status_code == 409
+    decided = await client.put(hook_url, json={"allow": True, "contentSha": plugin["contentSha"]})
     assert decided.status_code == 200
     assert decided.json()["hooks"][0]["decision"] == "approved"
 

@@ -30,8 +30,10 @@ export function CatalogHookApprovals({ item, hooks = item.hooks }: { item: Catal
   if (hooks.length === 0) return <p className="text-sm text-muted-foreground">This item has no hooks.</p>;
 
   const submit = async (hook: CatalogHook, allow: boolean) => {
+    if (!item.contentSha) return;
     try {
-      await decide.mutateAsync({ itemId: item.id, hookKey: hook.key, allow });
+      // Send the content the user is looking at, so a decision never applies to content they did not review.
+      await decide.mutateAsync({ itemId: item.id, hookKey: hook.key, allow, contentSha: item.contentSha });
       toast.success(`${allow ? "Allowed" : "Denied"} the ${hook.event} hook in ${item.name}`);
     } catch (err) {
       toast.error(`Couldn't save the decision: ${err instanceof Error ? err.message : String(err)}`);

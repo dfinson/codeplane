@@ -147,6 +147,8 @@ describe("ProfilesScreen", () => {
         { id: "i1", sourceName: "acme", name: "review", kind: "skill", trust: "unapproved" },
         { id: "i2", sourceName: "acme", name: "tdd", kind: "skill", trust: "approved" },
         { id: "i3", sourceName: "acme", name: "fs", kind: "mcp_server", trust: "approved" },
+        // Same name and source as the chosen skill, but a different kind. It must not mask the skill's state.
+        { id: "i4", sourceName: "acme", name: "review", kind: "plugin", trust: "approved" },
       ],
     } as never);
     vi.mocked(updateExecutionProfile).mockResolvedValue(custom as never);

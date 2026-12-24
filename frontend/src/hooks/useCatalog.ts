@@ -77,8 +77,10 @@ export const useApproveCatalogItem = () =>
   useCatalogMutation(({ id, contentSha }: { id: string; contentSha: string | null }) =>
     contentSha ? approveCatalogItem(id, contentSha) : revokeCatalogItem(id));
 export const useDecideCatalogHook = () =>
-  useCatalogMutation(({ itemId, hookKey, allow }: { itemId: string; hookKey: string; allow: boolean }) =>
-    decideCatalogHook(itemId, hookKey, allow));
+  useCatalogMutation(
+    ({ itemId, hookKey, allow, contentSha }: { itemId: string; hookKey: string; allow: boolean; contentSha: string }) =>
+      decideCatalogHook(itemId, hookKey, allow, contentSha),
+  );
 export const useSetProjectCatalogItem = () =>
   useCatalogMutation(({ projectId, itemId, enabled }: { projectId: string; itemId: string; enabled: boolean }) =>
     setProjectCatalogItem(projectId, itemId, enabled));

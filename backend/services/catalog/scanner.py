@@ -352,6 +352,23 @@ def scan_agent(agent_file: Path) -> ScannedItem:
     )
 
 
+def _needs_source_files(root: Path, spec: dict[str, Any]) -> bool:
+    """True when a stdio server launches files that live in the source checkout."""
+    if "cwd" in spec or "${CLAUDE_PLUGIN_ROOT}" in json.dumps(spec):
+        return True
+    raw_args = spec.get("args")
+    words = [spec.get("command"), *(raw_args if isinstance(raw_args, list) else [])]
+    for word in words:
+        if not isinstance(word, str) or not word or word.startswith("-"):
+            continue
+        if not word.startswith((".", "/", "\\")) and "/" not in word and "\\" not in word:
+            continue
+        path = inside(root, word)
+        if path is not None and path.exists():
+            return True
+    return False
+
+
 def scan_mcp_server(root: Path, name: str, spec: dict[str, Any]) -> ScannedItem:
     canonical = json.dumps(spec, sort_keys=True)
     files = {f"mcp/{name}.json": _sha256_bytes(canonical.encode())}
@@ -379,6 +396,7 @@ def scan_library(root: Path) -> list[ScannedItem]:
         return [plugin]
 
     items: list[ScannedItem] = []
+    has_marketplace = False
     for rel in MARKETPLACE_PATHS:
         market = read_json(root / rel)
         if market is None:
@@ -397,15 +415,24 @@ def scan_library(root: Path) -> list[ScannedItem]:
             if scanned is not None:
                 items.append(scanned)
         if items:
-            return items
+            has_marketplace = True
+            break
 
     plugins_dir = root / "plugins"
-    if plugins_dir.is_dir():
+    # A marketplace manifest selects the library's plugins; without one, every
+    # plugin under plugins/ is offered.
+    if not has_marketplace and plugins_dir.is_dir():
         for candidate in sorted(p for p in plugins_dir.iterdir() if p.is_dir()):
             scanned = scan_plugin(candidate)
             if scanned is not None:
                 items.append(scanned)
     items.extend(scan_skill(d) for d in skill_dirs(root, None))
     items.extend(scan_agent(f) for f in agent_files(root, None))
-    items.extend(scan_mcp_server(root, name, spec) for name, spec in mcp_servers(root, None).items())
+    # A standalone server is installed as its definition only, so one that runs
+    # files from the source checkout would not start. Ship those as plugins.
+    items.extend(
+        scan_mcp_server(root, name, spec)
+        for name, spec in mcp_servers(root, None).items()
+        if not _needs_source_files(root, spec)
+    )
     return items

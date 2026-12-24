@@ -190,10 +190,15 @@ export function revokeCatalogItem(itemId: string): Promise<CatalogItem> {
   return request(`${catalogItemPath(itemId)}/revoke`, { method: "POST" });
 }
 
-export function decideCatalogHook(itemId: string, hookKey: string, allow: boolean): Promise<CatalogItem> {
+export function decideCatalogHook(
+  itemId: string,
+  hookKey: string,
+  allow: boolean,
+  contentSha: string,
+): Promise<CatalogItem> {
   return request(`${catalogItemPath(itemId)}/hooks/${encodeURIComponent(hookKey)}`, {
     method: "PUT",
-    body: JSON.stringify({ allow }),
+    body: JSON.stringify({ allow, contentSha }),
   });
 }
 

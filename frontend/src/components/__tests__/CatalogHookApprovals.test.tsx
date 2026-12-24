@@ -39,9 +39,9 @@ describe("CatalogHookApprovals", () => {
     expect(screen.getByTestId("hook-stop-1")).toHaveTextContent("On Stop, every time");
 
     fireEvent.click(within(first).getByRole("button", { name: "Allow this hook" }));
-    await waitFor(() => expect(decideCatalogHook).toHaveBeenCalledWith("item-1", "pre-1", true));
+    await waitFor(() => expect(decideCatalogHook).toHaveBeenCalledWith("item-1", "pre-1", true, "abc"));
     fireEvent.click(within(screen.getByTestId("hook-stop-1")).getByRole("button", { name: "Deny" }));
-    await waitFor(() => expect(decideCatalogHook).toHaveBeenCalledWith("item-1", "stop-1", false));
+    await waitFor(() => expect(decideCatalogHook).toHaveBeenCalledWith("item-1", "stop-1", false, "abc"));
     expect(decideCatalogHook).toHaveBeenCalledTimes(2);
   });
 

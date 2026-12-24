@@ -4401,6 +4401,8 @@ export interface components {
         CatalogHookDecisionRequest: {
             /** Allow */
             allow: boolean;
+            /** Contentsha */
+            contentSha: string;
         };
         /** CatalogItemListResponse */
         CatalogItemListResponse: {

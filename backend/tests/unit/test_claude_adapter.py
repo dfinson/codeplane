@@ -6,10 +6,12 @@ All claude_agent_sdk imports are mocked so the tests run without the SDK install
 from __future__ import annotations
 
 import asyncio
+import json
 import sys
 import time
 import uuid
 from dataclasses import dataclass, replace
+from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -244,6 +246,12 @@ def _make_config(**overrides: Any) -> SessionConfig:
     }
     defaults.update(overrides)
     return SessionConfig(**defaults)
+
+
+@pytest.fixture(autouse=True)
+def _isolated_claude_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep the developer's own Claude settings out of the options these tests inspect."""
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "no-claude-config"))
 
 
 # ---------------------------------------------------------------------------
@@ -1536,6 +1544,51 @@ class TestCreateSession:
             await adapter.create_session(_make_config(catalog_plugin_dirs=["/catalog/plan"]))
 
         assert captured_opts[0].plugins == [{"type": "local", "path": "/catalog/plan"}]
+
+    @pytest.mark.asyncio
+    async def test_vendor_enabled_plugins_are_disabled_for_the_session(
+        self, adapter: ClaudeAdapter, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        config_dir = tmp_path / "claude"
+        config_dir.mkdir()
+        (config_dir / "settings.json").write_text(
+            json.dumps({"enabledPlugins": {"raw@market": True, "off@market": False}}), encoding="utf-8"
+        )
+        workspace = tmp_path / "repo"
+        (workspace / ".claude").mkdir(parents=True)
+        (workspace / ".claude" / "settings.local.json").write_text(
+            json.dumps({"enabledPlugins": {"local@market": True}}), encoding="utf-8"
+        )
+        monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(config_dir))
+        captured_opts = []
+
+        def _capture_client(opts: Any) -> _FakeClaudeSDKClient:
+            captured_opts.append(opts)
+            c = _FakeClaudeSDKClient(opts)
+            c._messages = [_FakeResultMessage(result="done")]
+            return c
+
+        with patch.dict(sys.modules["claude_agent_sdk"].__dict__, {"ClaudeSDKClient": _capture_client}):
+            await adapter.create_session(_make_config(workspace_path=str(workspace)))
+
+        assert json.loads(captured_opts[0].settings) == {"enabledPlugins": {"raw@market": False, "local@market": False}}
+
+    @pytest.mark.asyncio
+    async def test_sdk_stderr_lines_reach_the_capture_file(self, adapter: ClaudeAdapter) -> None:
+        captured_opts = []
+
+        def _capture_client(opts: Any) -> _FakeClaudeSDKClient:
+            captured_opts.append(opts)
+            c = _FakeClaudeSDKClient(opts)
+            c._messages = [_FakeResultMessage(result="done")]
+            return c
+
+        with patch.dict(sys.modules["claude_agent_sdk"].__dict__, {"ClaudeSDKClient": _capture_client}):
+            session_id = await adapter.create_session(_make_config())
+
+        assert not hasattr(captured_opts[0], "debug_stderr")
+        captured_opts[0].stderr("boom")
+        assert Path(adapter._stderr_files[session_id]).read_text() == "boom\n"
 
     @pytest.mark.asyncio
     async def test_create_session_connect_failure_cleans_up(self, adapter: ClaudeAdapter) -> None:

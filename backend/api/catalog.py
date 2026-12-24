@@ -198,7 +198,7 @@ async def revoke_item(item_id: str, service: FromDishka[CatalogService]) -> Cata
 async def decide_hook(
     item_id: str, hook_key: str, body: CatalogHookDecisionRequest, service: FromDishka[CatalogService]
 ) -> CatalogItemResponse:
-    return _item(await service.decide_hook(item_id, hook_key, allow=body.allow))
+    return _item(await service.decide_hook(item_id, hook_key, allow=body.allow, content_sha=body.content_sha))
 
 
 # -- projects --------------------------------------------------------------

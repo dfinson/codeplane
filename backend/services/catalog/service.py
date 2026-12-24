@@ -248,7 +248,7 @@ class CatalogService:
     async def sync_source(self, source_id: str) -> StoredSource:
         source = await self.get_source(source_id)
         try:
-            items, resolved = await self._collect(source)
+            items, resolved, snapshot = await self._collect(source)
         except (VendorCliError, OSError, ValueError) as exc:
             log.warning("catalog_sync_failed", source_id=source_id, error=str(exc))
             await self._repo.update_source(source_id, _now(), status="error", last_error=str(exc))
@@ -259,12 +259,15 @@ class CatalogService:
         if resolved is not None:
             changes["resolved_ref"] = resolved
         await self._repo.update_source(source_id, now, **changes)
+        # Items now point at the new snapshot, so older ones can go.
+        if snapshot is not None:
+            git_source.prune_snapshots(self.sources_dir, source_id, keep=snapshot)
         log.info("catalog_synced", source_id=source_id, items=len(items))
         return await self.get_source(source_id)
 
-    async def _collect(self, source: StoredSource) -> tuple[list[ItemUpsert], str | None]:
+    async def _collect(self, source: StoredSource) -> tuple[list[ItemUpsert], str | None, Path | None]:
         if source.kind in _MARKETPLACE_SDK:
-            return await self._collect_marketplace(source), None
+            return await self._collect_marketplace(source), None, None
         if source.kind == "git_library":
             root, sha = await git_source.fetch_git_source(
                 source.url or "",
@@ -273,12 +276,11 @@ class CatalogService:
                 sources_dir=self.sources_dir,
                 runner=self._git_runner,
             )
-            git_source.prune_snapshots(self.sources_dir, source.id, keep=root)
-            return self._upserts(source, scan_library(root), list(SDKS)), sha
+            return self._upserts(source, scan_library(root), list(SDKS)), sha, root
         root = Path(source.local_path or "")
         if not root.is_dir():
             raise ValueError(f"{root} no longer exists")
-        return self._upserts(source, scan_library(root), list(SDKS)), None
+        return self._upserts(source, scan_library(root), list(SDKS)), None, None
 
     async def _collect_marketplace(self, source: StoredSource) -> list[ItemUpsert]:
         sdks = [_MARKETPLACE_SDK[source.kind]]
@@ -343,15 +345,19 @@ class CatalogService:
         source = await self.get_source(item.source_id)
         if source.kind not in _MARKETPLACE_SDK:
             raise CatalogValidationError("Only marketplace plugins are installed through a vendor CLI")
+        if install and await self._repo.enforce_allowlist() and not source.allowlisted:
+            raise CatalogValidationError(f"Source {source.name!r} is not on the allowlist")
         cli = self._cli(source.kind)
         try:
             result = await (cli.install if install else cli.uninstall)(item.name, source.name)
         except VendorCliError as exc:
             await self._repo.set_installed(item_id, installed=item.installed, log=str(exc), now=_now())
             raise CatalogVendorError(str(exc)) from exc
+        # The rescan runs the vendor CLI again. Write nothing before it, so the
+        # request does not hold SQLite's write lock while a subprocess runs.
+        await self.sync_source(source.id)
         if not install:
             await self._repo.revoke_approval(item_id)
-        await self.sync_source(source.id)
         if await self._repo.get_item(item_id) is not None:
             await self._repo.set_installed(item_id, installed=install, log=result.output or None, now=_now())
         return await self.item_view(item_id)
@@ -448,10 +454,13 @@ class CatalogService:
         await self._repo.revoke_approval(item_id)
         return await self.item_view(item_id)
 
-    async def decide_hook(self, item_id: str, hook_key: str, *, allow: bool) -> ItemView:
+    async def decide_hook(self, item_id: str, hook_key: str, *, allow: bool, content_sha: str) -> ItemView:
+        """Record a decision on the hook the user reviewed. ``content_sha`` must still match."""
         item = await self._get_item(item_id)
         if not item.content_sha:
             raise CatalogValidationError("Install the plugin before deciding on its hooks")
+        if content_sha != item.content_sha:
+            raise StateConflictError("The content changed since you reviewed it. Review it again.")
         hook = next((h for h in item.capabilities.get("hooks") or [] if h["key"] == hook_key), None)
         if hook is None:
             raise CatalogNotFoundError(f"Hook {hook_key} not found on {item.name}")
@@ -516,10 +525,14 @@ class CatalogService:
         seen: set[str] = set()
         for ref in refs:
             item = await self._find(ref, sources)
+            label = f"{ref.source}/{ref.item}"
+            if ref.ref:
+                pinned = await self._repo.get_approval(item.id)
+                if pinned is None or not pinned.content_sha.startswith(ref.ref):
+                    raise StateConflictError(f"{label} is pinned to {ref.ref} but the approved content is different")
             if item.id in seen:
                 continue
             seen.add(item.id)
-            label = f"{ref.source}/{ref.item}"
             source = sources[ref.source]
             if enforce and not source.allowlisted:
                 raise StateConflictError(f"{label} comes from a source that is not on the allowlist")
@@ -532,8 +545,6 @@ class CatalogService:
                 raise StateConflictError(f"{label} has not been approved")
             if approval.content_sha != item.content_sha:
                 raise StateConflictError(f"{label} changed since it was approved. Review it again.")
-            if ref.ref and not approval.content_sha.startswith(ref.ref):
-                raise StateConflictError(f"{label} is pinned to {ref.ref} but the approved content is different")
             root = Path(item.path) if item.path else None
             if item.kind != "mcp_server":
                 if root is None or not root.exists():
