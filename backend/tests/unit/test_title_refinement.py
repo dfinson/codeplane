@@ -327,7 +327,9 @@ async def test_exchanges_stored_before_a_restart_are_titled_at_the_next_message(
     from backend.services.events.exchange_titles import ExchangeTitler
 
     provider = SimpleNamespace(
-        complete=AsyncMock(return_value=CompletionResult(text='{"title":"Diagnosed the failing build import"}', model="m"))
+        complete=AsyncMock(
+            return_value=CompletionResult(text='{"title":"Diagnosed the failing build import"}', model="m")
+        )
     )
     registry = MagicMock()
     registry.get_completion_provider.return_value = provider
