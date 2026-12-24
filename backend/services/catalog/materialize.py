@@ -16,8 +16,11 @@ import threading
 import uuid
 from typing import TYPE_CHECKING, Any
 
+import yaml
+
 from backend.services.catalog.scanner import (
     MANIFEST_PATHS,
+    component_markdown,
     content_sha,
     find_manifest,
     hash_tree,
@@ -84,6 +87,30 @@ def _write_json(path: Path, data: Any) -> None:
     path.write_text(json.dumps(data, indent=2, sort_keys=True), encoding="utf-8")
 
 
+def _filter_markdown_hooks(path: Path, approved: Collection[str]) -> None:
+    """Drop unapproved hooks a skill or agent declares in its frontmatter."""
+    text = path.read_text(encoding="utf-8-sig")
+    if not text.startswith("---"):
+        return
+    end = text.find("\n---", 3)
+    if end == -1:
+        return
+    try:
+        data = yaml.safe_load(text[3:end])
+    except yaml.YAMLError:
+        return
+    if not isinstance(data, dict) or "hooks" not in data:
+        return
+    declared = data["hooks"]
+    kept = filter_hook_config({"hooks": declared}, approved) if isinstance(declared, dict) else {}
+    if kept:
+        data["hooks"] = kept
+    else:
+        del data["hooks"]
+    head = yaml.safe_dump(data, sort_keys=False, allow_unicode=True) if data else ""
+    path.write_text(f"---\n{head}{text[end + 1 :]}", encoding="utf-8")
+
+
 def _rewrite_plugin(dest: Path, approved: Collection[str]) -> None:
     """Turn a verified plugin copy into the layout a session loads."""
     found = find_manifest(dest)
@@ -92,6 +119,8 @@ def _rewrite_plugin(dest: Path, approved: Collection[str]) -> None:
     _, manifest = found
     configs = plugin_hook_configs(dest, manifest)
     servers = mcp_servers(dest, manifest)
+    for doc in component_markdown(dest, manifest):
+        _filter_markdown_hooks(doc, approved)
 
     clean_manifest = {k: v for k, v in manifest.items() if k not in ("hooks", "mcpServers")}
     for rel in MANIFEST_PATHS:
@@ -159,10 +188,12 @@ def _build(
     if kind == "skill":
         shutil.copytree(root, tmp / "skills" / root.name, ignore=_IGNORE)
         _verify(tmp / "skills" / root.name, sha)
+        _filter_markdown_hooks(tmp / "skills" / root.name / "SKILL.md", approved_hooks)
     elif kind == "agent":
         (tmp / "agents").mkdir()
         shutil.copy2(root, tmp / "agents" / root.name)
         _verify(tmp / "agents" / root.name, sha)
+        _filter_markdown_hooks(tmp / "agents" / root.name, approved_hooks)
     elif kind == "mcp_server":
         spec = capabilities.get("spec")
         if not isinstance(spec, dict):
@@ -174,19 +205,23 @@ def _build(
 
 
 def _publish(tmp: Path, dest: Path) -> Path:
-    """Move a freshly built dir into place and return where it ended up."""
+    """Move a freshly built dir into place and return where it ended up.
+
+    An existing dir is never moved or deleted, because a session that resolved it
+    earlier may still be starting from it. A new build goes beside it instead.
+    """
     with _publish_lock:
         if dest.exists():
-            stale = dest.parent / f".stale-{uuid.uuid4().hex[:8]}"
-            try:
-                dest.rename(stale)
-            except OSError:
-                # A running session still holds the old dir (Windows), so publish beside it.
-                dest = dest.with_name(f"{dest.name}-{uuid.uuid4().hex[:8]}")
-            else:
-                shutil.rmtree(stale, ignore_errors=True)
+            dest = dest.with_name(f"{dest.name}-{uuid.uuid4().hex[:8]}")
         tmp.rename(dest)
         return dest
+
+
+def _still_built(path: Path, digest: str) -> bool:
+    try:
+        return path.is_dir() and content_sha(hash_tree(path)) == digest
+    except OSError:
+        return False
 
 
 def materialize(
@@ -208,8 +243,8 @@ def materialize(
     """
     dest = materialized_dir(home, item_id, sha, approved_hooks)
     for built, digest in list(_built.items()):
-        if built.parent == dest.parent and built.name.startswith(dest.name) and built.is_dir():
-            if content_sha(hash_tree(built)) == digest:
+        if built.parent == dest.parent and built.name.startswith(dest.name):
+            if _still_built(built, digest):
                 return built
             _built.pop(built, None)
     dest.parent.mkdir(parents=True, exist_ok=True)

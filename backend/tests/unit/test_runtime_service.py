@@ -2130,6 +2130,13 @@ class TestRecovery:
         [plugin_dir] = applied.catalog_plugin_dirs
         assert (Path(plugin_dir) / "skills" / "plan" / "SKILL.md").is_file()
 
+        # A later session in the same job (plan review, then implementation) checks approvals again.
+        async with session_factory() as session:
+            await CatalogService(CatalogRepository(session)).revoke(view.item.id)
+            await session.commit()
+        with pytest.raises(StateConflictError, match="approved"):
+            await runtime._refresh_catalog_plugins(job, applied)
+
     async def test_recover_failure_records_an_interruption_reason_instead_of_the_exception(
         self,
         runtime: RuntimeService,

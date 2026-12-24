@@ -290,9 +290,25 @@ def _agent_name(agent_file: Path) -> str:
 
 
 def _hook_caps(hooks: list[HookEntry]) -> list[dict[str, str]]:
-    return [
-        {"key": h.key, "event": h.event, "matcher": h.matcher, "command": h.command, "impact": h.impact} for h in hooks
-    ]
+    seen: set[str] = set()
+    caps: list[dict[str, str]] = []
+    for h in hooks:
+        if h.key in seen:
+            continue
+        seen.add(h.key)
+        caps.append({"key": h.key, "event": h.event, "matcher": h.matcher, "command": h.command, "impact": h.impact})
+    return caps
+
+
+def markdown_hooks(path: Path) -> list[HookEntry]:
+    """Hooks a skill or agent declares in its own frontmatter."""
+    declared = frontmatter(path).get("hooks")
+    return iter_hooks({"hooks": declared}) if isinstance(declared, dict) else []
+
+
+def component_markdown(root: Path, manifest: dict[str, Any] | None) -> list[Path]:
+    """Every SKILL.md and agent file whose frontmatter a session reads."""
+    return [d / "SKILL.md" for d in skill_dirs(root, manifest)] + agent_files(root, manifest)
 
 
 # -- items -------------------------------------------------------------------
@@ -304,6 +320,7 @@ def scan_plugin(root: Path) -> ScannedItem | None:
         return None
     _, manifest = found
     hooks = [h for cfg in plugin_hook_configs(root, manifest) for h in iter_hooks(cfg)]
+    hooks += [h for path in component_markdown(root, manifest) for h in markdown_hooks(path)]
     servers = mcp_servers(root, manifest)
     files = hash_tree(root)
     version = manifest.get("version")
@@ -335,7 +352,12 @@ def scan_skill(skill_dir: Path) -> ScannedItem:
         description=str(meta.get("description") or ""),
         files=files,
         content_sha=content_sha(files),
-        capabilities={"skills": [name], "agents": [], "mcp_servers": {}, "hooks": []},
+        capabilities={
+            "skills": [name],
+            "agents": [],
+            "mcp_servers": {},
+            "hooks": _hook_caps(markdown_hooks(skill_dir / "SKILL.md")),
+        },
     )
 
 
@@ -350,7 +372,12 @@ def scan_agent(agent_file: Path) -> ScannedItem:
         description=str(meta.get("description") or ""),
         files=files,
         content_sha=content_sha(files),
-        capabilities={"skills": [], "agents": [name], "mcp_servers": {}, "hooks": []},
+        capabilities={
+            "skills": [],
+            "agents": [name],
+            "mcp_servers": {},
+            "hooks": _hook_caps(markdown_hooks(agent_file)),
+        },
     )
 
 

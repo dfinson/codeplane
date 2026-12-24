@@ -325,6 +325,9 @@ function ItemDetail({ item }: { item: CatalogItem }) {
   const mcpNames = Object.keys(mcpServers);
   const detail = useCatalogItem(item.id, item.trust === "changed");
   const diff = detail.data?.diff ?? item.diff;
+  // A changed item is approved only against the content its loaded diff describes.
+  const reviewedSha = item.trust === "changed" ? detail.data?.contentSha ?? null : item.contentSha ?? null;
+  const reviewReady = item.trust !== "changed" || (detail.isSuccess && reviewedSha === item.contentSha);
 
   const run = async (action: Promise<unknown>, success: string, failure: string) => {
     try {
@@ -372,8 +375,8 @@ function ItemDetail({ item }: { item: CatalogItem }) {
           </Button>
         )}
         {item.contentSha && item.trust !== "approved" && (
-          <Button size="sm" loading={approve.isPending}
-            onClick={() => void run(approve.mutateAsync({ id: item.id, contentSha: item.contentSha ?? null }), `Approved ${item.name}`, "Approval failed")}>
+          <Button size="sm" loading={approve.isPending} disabled={!reviewReady || !reviewedSha}
+            onClick={() => void run(approve.mutateAsync({ id: item.id, contentSha: reviewedSha }), `Approved ${item.name}`, "Approval failed")}>
             <ShieldCheck size={14} />Approve this version
           </Button>
         )}

@@ -2825,6 +2825,16 @@ class RuntimeService:
             ),
         )
 
+    async def _refresh_catalog_plugins(self, job: Job, session_config: SessionConfig) -> SessionConfig:
+        """Check catalog approvals again before a later session in the same job starts.
+
+        Approvals, hook decisions and project enablement can change while a job
+        waits on plan review, so the directories resolved at job start are not reused.
+        """
+        if job.profile_revision_id is None:
+            return session_config
+        return await self._apply_pinned_profile(job, session_config)
+
     async def _prepare_execution_contract_for_start(
         self, job_id: str, *, required_policy: str | None = None
     ) -> StartIntent | None:
@@ -4673,7 +4683,9 @@ class RuntimeService:
                 feedback = operator_notes or "The operator rejected the plan without specific feedback."
                 replan_prompt = build_replan_prompt(job, plan_text, feedback)
 
-                replan_config = dataclass_replace(config, prompt=replan_prompt)
+                replan_config = await self._refresh_catalog_plugins(
+                    job, dataclass_replace(config, prompt=replan_prompt)
+                )
                 new_agent_session = await self._register_replacement_session(job_id)
                 result = await self._execute_session_attempt(
                     job_id,
@@ -4761,6 +4773,10 @@ class RuntimeService:
                     # A cancel landed while the plan was being rejected; the job is already settled.
                     log.info("plan_mode.replan_superseded", job_id=job_id, state=exc.from_state)
                     return exc.from_state
+                if isinstance(exc, StateConflictError):
+                    await self._finalize_diff_safe(job_id, worktree_path, base_ref)
+                    await self._fail_job(job_id, str(exc))
+                    return JobState.failed
                 log.error("plan_mode.replan_failed", job_id=job_id, exc_info=True)
                 await self._finalize_diff_safe(job_id, worktree_path, base_ref)
                 await self._fail_job(job_id, "Re-planning failed unexpectedly")
@@ -4814,6 +4830,12 @@ class RuntimeService:
             resume_sdk_session_id=None,  # fresh session, no reuse
             memory_context=curated_context or None,
         )
+        try:
+            impl_config = await self._refresh_catalog_plugins(job, impl_config)
+        except StateConflictError as exc:
+            await self._finalize_diff_safe(job_id, worktree_path, base_ref)
+            await self._fail_job(job_id, str(exc))
+            return JobState.failed
 
         new_agent_session = await self._register_replacement_session(job_id)
         result = await self._execute_session_attempt(

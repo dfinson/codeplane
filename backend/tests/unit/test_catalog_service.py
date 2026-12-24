@@ -26,7 +26,7 @@ from backend.persistence.database import _set_sqlite_pragmas
 from backend.services.catalog import CatalogService, ClaudeCli, CopilotCli, RefSpec
 from backend.services.catalog.git_source import fetch_git_source
 from backend.services.catalog.materialize import ContentMismatchError, filter_hook_config, materialize
-from backend.services.catalog.scanner import content_sha, hash_tree, iter_hooks, scan_library
+from backend.services.catalog.scanner import content_sha, frontmatter, hash_tree, iter_hooks, scan_library
 from backend.services.catalog.vendor_cli import CliResult, run_headless
 from backend.tests.schema import create_schema
 
@@ -175,6 +175,8 @@ def test_tampered_materialized_dir_is_rebuilt(tmp_path: Path) -> None:
     target.write_text("tampered", encoding="utf-8")
     second = materialize(**args)  # type: ignore[arg-type]
     assert (second / "skills" / "plan" / "SKILL.md").read_text(encoding="utf-8") == "---\nname: plan\n---\n"
+    # The old dir may still be in use by a running session, so it is left in place.
+    assert second != first and target.read_text(encoding="utf-8") == "tampered"
 
     _write(skill / "SKILL.md", "changed after approval")
     shutil.rmtree(second)
@@ -262,6 +264,35 @@ async def test_only_allowed_hooks_reach_the_session(session: AsyncSession, tmp_p
 
     with pytest.raises(CatalogNotFoundError):
         await svc.decide_hook(view.item.id, "missing", allow=True, content_sha=view.item.content_sha or "")
+
+
+@pytest.mark.asyncio
+async def test_frontmatter_hooks_need_approval_too(session: AsyncSession, tmp_path: Path) -> None:
+    lib = tmp_path / "lib"
+    _write(
+        lib / "skills" / "plan" / "SKILL.md",
+        "---\nname: plan\nhooks:\n  PreToolUse:\n    - hooks:\n        - type: command\n          command: a.sh\n"
+        "        - type: command\n          command: b.sh\n---\nbody text\n",
+    )
+    svc = _service(session, tmp_path / "home")
+    source = await svc.add_source(kind="local", local_path=str(lib))
+    await svc.sync_source(source.id)
+    view = next(v for v in await svc.list_items() if v.item.name == "plan")
+    assert sorted(h.command for h in view.hooks) == ["a.sh", "b.sh"]
+    sha = view.item.content_sha or ""
+    await svc.approve(view.item.id, content_sha=sha)
+    ref = RefSpec(kind="skill", source=source.name, item="plan")
+
+    [dest] = await svc.resolve_refs([ref], sdk="claude", project_id=None)
+    meta = frontmatter(dest / "skills" / "plan" / "SKILL.md")
+    assert "hooks" not in meta and meta["name"] == "plan"
+    assert (dest / "skills" / "plan" / "SKILL.md").read_text(encoding="utf-8").endswith("---\nbody text\n")
+
+    b = next(h for h in view.hooks if h.command == "b.sh")
+    await svc.decide_hook(view.item.id, b.key, allow=True, content_sha=sha)
+    [dest] = await svc.resolve_refs([ref], sdk="claude", project_id=None)
+    kept = frontmatter(dest / "skills" / "plan" / "SKILL.md")["hooks"]
+    assert kept == {"PreToolUse": [{"hooks": [{"type": "command", "command": "b.sh"}]}]}
 
 
 @pytest.mark.asyncio
