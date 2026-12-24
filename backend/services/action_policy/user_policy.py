@@ -21,14 +21,16 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 import cedarpy
 import structlog
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping, Sequence
 
 log = structlog.get_logger()
 
@@ -321,7 +323,9 @@ class UserPolicyLayer:
 
         Raises when Cedar cannot evaluate a request, so the caller fails closed.
         """
-        active = [policy for policy in policies if policy.get("enabled", True) and str(policy.get("cedar") or "").strip()]
+        active = [
+            policy for policy in policies if policy.get("enabled", True) and str(policy.get("cedar") or "").strip()
+        ]
         if not active:
             return None
         request = {
@@ -344,10 +348,10 @@ class UserPolicyLayer:
             policy, annotations = max(matched, key=lambda item: ACTION_RANK.get(str(item[1].get("action")), 3))
             action = str(annotations.get("action"))
             return UserPolicyMatch(
-                action=action if action in USER_ACTIONS else "deny",  # type: ignore[arg-type]
+                action=action if action in USER_ACTIONS else "deny",
                 policy_id=str(policy["id"]),
                 policy_title=str(policy.get("title") or ""),
-                scope=scope,  # type: ignore[arg-type]
+                scope=scope,
                 rule=str(annotations.get("id") or ""),
                 description=str(annotations.get("description") or ""),
             )

@@ -157,7 +157,7 @@ def facts_context(request: PolicyInput, extra: Mapping[str, object] | None = Non
             sub = identifier(next((arg for arg in command.arguments if arg and not arg.startswith("-")), None))
             if sub:
                 commands[f"{name}_{sub}"] = True
-            flags |= command_flags(command.arguments, command.name)
+            flags |= command_flags([arg for arg in command.arguments if arg], command.name)
     commands["name"] = first
     context: dict[str, object] = {
         "action": {

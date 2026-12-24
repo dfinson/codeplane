@@ -15,8 +15,8 @@ from backend.api.policy_settings import _notify_policy_changed
 from backend.models.schemas.base import CamelModel
 from backend.persistence.user_policy_repo import UserPolicyRecord
 from backend.services.action_policy.user_policy_service import UserPolicyService
-from backend.services.events.event_bus import EventBus
 from backend.services.adapters.agent_adapter import UtilityCompletionError
+from backend.services.events.event_bus import EventBus
 
 log = structlog.get_logger()
 
@@ -85,7 +85,7 @@ class UpdateUserPolicyRequest(CamelModel):
 def _response(record: UserPolicyRecord) -> UserPolicyResponse:
     return UserPolicyResponse(
         id=record.id,
-        scope=record.scope,  # type: ignore[arg-type]
+        scope=record.scope,
         scope_id=record.scope_id,
         title=record.title,
         description=record.description,
