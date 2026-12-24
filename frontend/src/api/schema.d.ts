@@ -6485,6 +6485,13 @@ export interface components {
              * @default []
              */
             orchestrationEvents: components["schemas"]["OrchestrationEventEntry"][];
+            /**
+             * Conversationtitles
+             * @default {}
+             */
+            conversationTitles: {
+                [key: string]: string;
+            };
         };
         /**
          * JobState

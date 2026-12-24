@@ -249,3 +249,67 @@ async def test_plan_labelled_activity_is_not_retitled(session_factory):
     finally:
         await titles.close()
         await assessments.shutdown()
+
+
+async def test_exchange_is_titled_once_when_the_agent_goes_idle(session_factory):
+    from backend.services.events.exchange_titles import WORKER_TITLE_PROMPT, ExchangeTitler, _Exchange
+
+    events = EventBus()
+    provider = SimpleNamespace(
+        complete=AsyncMock(return_value=CompletionResult(text='{"title":"Switch retries to backoff"}', model="m"))
+    )
+    registry = MagicMock()
+    registry.get_completion_provider.return_value = provider
+    pin = ExecutionContractPin(job_id="job-1", admission_id="run", budget_id="job-1", contract=_contract("test"))
+    host = SimpleNamespace(
+        _event_bus=events,
+        _session_factory=session_factory,
+        _adapter_registry=registry,
+        _config=CPLConfig(),
+        _recipe_contract_pins={},
+        _job_contract_pins={"job-1": pin},
+        execution_epoch="epoch",
+    )
+    assessments = AssessmentService()
+    titler = ExchangeTitler(host, assessments)
+    titler.start()
+    published = []
+
+    async def capture(event):
+        if event.kind == EventKind.conversation_title:
+            published.append(event)
+
+    events.subscribe(capture)
+    metadata = EventMetadata(execution_epoch="epoch")
+    message = new_event("job-1", EventKind.message_user, {"content": "Use exponential backoff"}, metadata=metadata)
+    try:
+        await events.publish(message)
+        await events.publish(
+            new_event("job-1", EventKind.message_assistant, {"content": "Retries now back off."}, metadata=metadata)
+        )
+        # Nothing is titled while the reply may still grow.
+        assert titler._queue.empty()
+        provider.complete.assert_not_awaited()
+        idle = new_event("job-1", EventKind.job_review, {}, metadata=metadata)
+        await events.publish(idle)
+        await asyncio.wait_for(titler._queue.join(), 2)
+        provider.complete.assert_awaited_once()
+        call = provider.complete.call_args
+        assert json.loads(call.args[0]) == {
+            "job_goal": "test",
+            "message": "Use exponential backoff",
+            "reply": "Retries now back off.",
+        }
+        assert call.kwargs["system_message"] == WORKER_TITLE_PROMPT
+        assert [event.payload for event in published] == [
+            {"message_event_id": message.id, "title": "Switch retries to backoff", "title_version": titler.version}
+        ]
+        # A replayed exchange after restart reuses the durable claim and is not titled again.
+        await titler.close()
+        restarted = ExchangeTitler(host, assessments)
+        restarted._open["job-1"] = _Exchange(message, "Use exponential backoff", ["Retries now back off."])
+        await restarted._finish("job-1")
+        assert restarted._queue.empty()
+    finally:
+        await titler.close()
+        await assessments.shutdown()

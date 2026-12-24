@@ -67,6 +67,7 @@ export {
   selectSecondarySessions,
   selectContextHandoffs,
   selectOrchestrationEvents,
+  selectConversationTitles,
   selectGraphVersion,
   selectTaskLinkVersion,
 } from "./selectors";
@@ -306,7 +307,7 @@ function touchJob(jobId: string): string[] {
 
 /** Evict per-job data for stale jobs from a state snapshot. */
 function evictStaleJobs(
-  state: Pick<AppState, "logs" | "transcript" | "diffs" | "stories" | "plans" | "timelines" | "activityTimelines" | "secondarySessions" | "streamingMessages" | "streamingToolOutput" | "contextHandoffs" | "orchestrationEvents" | "graphVersions">,
+  state: Pick<AppState, "logs" | "transcript" | "diffs" | "stories" | "plans" | "timelines" | "activityTimelines" | "secondarySessions" | "streamingMessages" | "streamingToolOutput" | "contextHandoffs" | "orchestrationEvents" | "conversationTitles" | "graphVersions">,
   evictIds: string[],
 ): Partial<AppState> | null {
   if (evictIds.length === 0) return null;
@@ -320,6 +321,7 @@ function evictStaleJobs(
   const secondarySessions = { ...state.secondarySessions };
   const contextHandoffs = { ...state.contextHandoffs };
   const orchestrationEvents = { ...state.orchestrationEvents };
+  const conversationTitles = { ...state.conversationTitles };
   const graphVersions = { ...state.graphVersions };
   let streamingMessages = state.streamingMessages;
   let streamingToolOutput = state.streamingToolOutput;
@@ -336,6 +338,7 @@ function evictStaleJobs(
     delete secondarySessions[id];
     delete contextHandoffs[id];
     delete orchestrationEvents[id];
+    delete conversationTitles[id];
     delete graphVersions[id];
     // Clean streaming messages for evicted jobs
     for (const key of Object.keys(streamingMessages)) {
@@ -351,7 +354,7 @@ function evictStaleJobs(
       }
     }
   }
-  return { logs, transcript, diffs, stories, plans, timelines, activityTimelines, secondarySessions, streamingMessages, streamingToolOutput, contextHandoffs, orchestrationEvents, graphVersions };
+  return { logs, transcript, diffs, stories, plans, timelines, activityTimelines, secondarySessions, streamingMessages, streamingToolOutput,   contextHandoffs, orchestrationEvents, conversationTitles, graphVersions };
 }
 
 /** Rebuild activity timeline state from a flat list of turn summary payloads (hydration). */
@@ -430,6 +433,7 @@ export const useStore = create<AppState>((set, get) => ({
   artifactVersions: {},
   contextHandoffs: {},
   orchestrationEvents: {},
+  conversationTitles: {},
   graphVersions: {},
   taskLinkVersions: {},
   connectionStatus: "reconnecting",
@@ -624,6 +628,8 @@ export const useStore = create<AppState>((set, get) => ({
         orchestrationFromSnapshot(jobId, snapshot.orchestrationEvents),
         base.orchestrationEvents[jobId] ?? [],
       );
+      // Titles are keyed by message event, so live titles merge over the snapshot in either branch.
+      const titles = { ...(snapshot.conversationTitles ?? {}), ...(base.conversationTitles[jobId] ?? {}) };
 
       // A decision marked resolved (e.g. omitted by a reconnect snapshot) rejects only a
       // still-pending REST row; a row carrying its resolution is answered history and is kept.
@@ -657,6 +663,7 @@ export const useStore = create<AppState>((set, get) => ({
           secondarySessions: { ...base.secondarySessions, [jobId]: base.secondarySessions[jobId] ?? sessions() },
           contextHandoffs: { ...base.contextHandoffs, [jobId]: base.contextHandoffs[jobId] ?? handoffs() },
           orchestrationEvents: { ...base.orchestrationEvents, [jobId]: orchestration },
+          conversationTitles: { ...base.conversationTitles, [jobId]: titles },
           streamingMessages: base.streamingMessages,
           streamingToolOutput: base.streamingToolOutput,
         };
@@ -688,6 +695,7 @@ export const useStore = create<AppState>((set, get) => ({
         secondarySessions: { ...base.secondarySessions, [jobId]: sessions() },
         contextHandoffs: { ...base.contextHandoffs, [jobId]: handoffs() },
         orchestrationEvents: { ...base.orchestrationEvents, [jobId]: orchestration },
+        conversationTitles: { ...base.conversationTitles, [jobId]: titles },
       };
     });
   },

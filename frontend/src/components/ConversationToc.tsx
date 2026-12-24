@@ -1,12 +1,14 @@
 import { useMemo, useState } from "react";
 import { Search, X } from "lucide-react";
-import { useStore, selectJobTranscript } from "../store";
+import { useStore, selectJobTranscript, selectConversationTitles } from "../store";
 import { formatDateTime, timeAgo } from "../lib/time";
 import { cn } from "../lib/utils";
 import { transcriptAnchor } from "../lib/transcriptIdentity";
 
 export interface ConversationTurn {
   anchor: string;
+  /** Sidecar-written title for this exchange, once the reply finished. */
+  title: string | null;
   question: string;
   answer: string;
   timestamp: string;
@@ -15,18 +17,19 @@ export interface ConversationTurn {
 /** One entry per message you sent, paired with the reply that followed it. */
 export function useConversationTurns(jobId: string): ConversationTurn[] {
   const transcript = useStore(selectJobTranscript(jobId));
+  const titles = useStore(selectConversationTitles(jobId));
   return useMemo(() => {
     const turns: ConversationTurn[] = [];
     for (const entry of transcript) {
       if (entry.kind === "message.user" && entry.content.trim()) {
-        turns.push({ anchor: transcriptAnchor(entry), question: entry.content.trim(), answer: "", timestamp: entry.timestamp });
+        turns.push({ anchor: transcriptAnchor(entry), title: (entry.eventId && titles[entry.eventId]) || null, question: entry.content.trim(), answer: "", timestamp: entry.timestamp });
       } else if (entry.kind === "message.assistant" && turns.length > 0) {
         const last = turns[turns.length - 1]!;
         last.answer = last.answer ? `${last.answer}\n${entry.content}` : entry.content;
       }
     }
     return turns;
-  }, [transcript]);
+  }, [transcript, titles]);
 }
 
 function firstLine(text: string): string {
@@ -53,7 +56,7 @@ export function ConversationToc({
   const needle = query.trim().toLowerCase();
   const shown = useMemo(
     () => needle
-      ? turns.filter((t) => t.question.toLowerCase().includes(needle) || t.answer.toLowerCase().includes(needle))
+      ? turns.filter((t) => [t.title ?? "", t.question, t.answer].some((text) => text.toLowerCase().includes(needle)))
       : turns,
     [turns, needle],
   );
@@ -92,7 +95,13 @@ export function ConversationToc({
                 activeAnchor === turn.anchor ? "bg-accent" : "hover:bg-accent/50",
               )}
             >
-              <span className="line-clamp-2 text-sm text-foreground">{firstLine(turn.question)}</span>
+              {turn.title ? (
+                <span className="line-clamp-2 text-sm text-foreground">{turn.title}</span>
+              ) : (
+                <span className="line-clamp-2 text-sm italic text-muted-foreground" title="Title appears once the reply finishes">
+                  {firstLine(turn.question)}
+                </span>
+              )}
               {turn.timestamp && (
                 <time dateTime={turn.timestamp} title={formatDateTime(turn.timestamp)} className="text-xs text-muted-foreground">
                   {timeAgo(turn.timestamp)}

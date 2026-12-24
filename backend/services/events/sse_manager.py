@@ -73,6 +73,7 @@ _BROADCAST_KINDS: frozenset[str] = frozenset(
         EventKind.secondary_session_entry,
         EventKind.secondary_session_completed,
         EventKind.context_handoff,
+        EventKind.conversation_title,
         EventKind.job_child_created,
         EventKind.agent_spawned,
         EventKind.agent_completed,
