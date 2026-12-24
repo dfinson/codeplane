@@ -464,6 +464,27 @@ async def test_git_source_snapshot_is_commit_addressed(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
+async def test_sync_commits_the_new_source_before_collecting(
+    session: AsyncSession, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    svc = _service(session, tmp_path / "home")
+    source = await svc.add_source(kind="local", local_path=str(_library(tmp_path / "lib")))
+    assert session.in_transaction()
+    real_collect = svc._collect
+    seen: list[bool] = []
+
+    async def collect(src: object) -> object:
+        # Holding a write transaction here would block every other SQLite
+        # writer for as long as the git or vendor CLI runs.
+        seen.append(session.in_transaction())
+        return await real_collect(src)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(svc, "_collect", collect)
+    await svc.sync_source(source.id)
+    assert seen == [False]
+
+
+@pytest.mark.asyncio
 async def test_old_snapshot_survives_until_a_sync_succeeds(
     session: AsyncSession, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -267,6 +267,10 @@ class CatalogService:
 
     async def _sync_source(self, source_id: str) -> StoredSource:
         source = await self.get_source(source_id)
+        # Collecting runs git and vendor CLIs for minutes at a time. Commit any
+        # pending write first (such as the row add_source just flushed) so the
+        # request does not hold SQLite's only writer lock while they run.
+        await self._repo.commit()
         try:
             items, resolved, snapshot = await self._collect(source)
         except (VendorCliError, OSError, ValueError) as exc:
