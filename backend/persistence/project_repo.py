@@ -4,14 +4,12 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, NamedTuple
 
-from sqlalchemy import delete, exists, func, select
+from sqlalchemy import delete, exists, func, select, text
 
 from backend.models.db import (
     DecisionRow,
-    IntegrationBindingRow,
-    IntegrationIdentityRow,
     JobRow,
     ProjectRow,
     TaskLinkRow,
@@ -27,6 +25,16 @@ from backend.services.project.repo_membership import (
 
 if TYPE_CHECKING:
     import builtins
+
+ACTIVE_JOB_STATES = ("preparing", "queued", "running", "waiting_for_approval", "review")
+
+
+class _ForeignKey(NamedTuple):
+    child: str
+    column: str
+    parent_column: str
+    on_delete: str
+    nullable: bool
 
 
 class ProjectJobCounts:
@@ -155,27 +163,100 @@ class ProjectRepository(BaseRepository):
         await self._session.flush()
         return self._to_domain(row)
 
-    async def delete_blockers(self, project_id: str) -> dict[str, int]:
-        """Count rows that still reference the Project without a cascading foreign key."""
-        counts: dict[str, int] = {}
-        for label, model in (
-            ("jobs", JobRow),
-            ("planned tasks", TaskLinkRow),
-            ("integration bindings", IntegrationBindingRow),
-            ("integration identities", IntegrationIdentityRow),
-        ):
-            count = await self._session.scalar(
-                select(func.count()).select_from(model).where(model.project_id == project_id)
-            )
-            if count:
-                counts[label] = int(count)
-        return counts
+    async def active_job_count(self, project_id: str) -> int:
+        """Count jobs in the Project that are still running or waiting on someone."""
+        count = await self._session.scalar(
+            select(func.count())
+            .select_from(JobRow)
+            .where(JobRow.project_id == project_id, JobRow.state.in_(ACTIVE_JOB_STATES))
+        )
+        return int(count or 0)
 
     async def delete(self, project_id: str) -> bool:
-        """Delete a Project row. Tracker links and catalog enablement cascade in the database."""
+        """Delete a Project and every row that depends on it, in the current transaction.
+
+        Walks the live SQLite foreign-key graph instead of a hand-kept table list, so a
+        table added later cannot make Project deletion fail. Nullable references are
+        cleared; required references are deleted together with their own dependents.
+        """
+        await self._session.flush()
+        graph = await self._foreign_key_graph()
+        await self._purge(graph, "projects", "id", [project_id])
         result = await self._session.execute(delete(ProjectRow).where(ProjectRow.id == project_id))
         await self._session.flush()
         return bool(getattr(result, "rowcount", 0))
+
+    async def _foreign_key_graph(self) -> dict[str, builtins.list[_ForeignKey]]:
+        """Map each parent table to the single-column foreign keys that reference it."""
+        tables = (
+            (
+                await self._session.execute(
+                    text("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")
+                )
+            )
+            .scalars()
+            .all()
+        )
+        graph: dict[str, list[_ForeignKey]] = {}
+        for child in tables:
+            fks = (await self._session.execute(text(f'PRAGMA foreign_key_list("{child}")'))).mappings().all()
+            if not fks:
+                continue
+            groups: dict[int, list[Any]] = {}
+            for fk in fks:
+                groups.setdefault(int(fk["id"]), []).append(fk)
+            nullable = {
+                str(col["name"]): not col["notnull"] and not col["pk"]
+                for col in (await self._session.execute(text(f'PRAGMA table_info("{child}")'))).mappings()
+            }
+            for group in groups.values():
+                if len(group) != 1:
+                    continue
+                fk = group[0]
+                graph.setdefault(str(fk["table"]), []).append(
+                    _ForeignKey(
+                        child=str(child),
+                        column=str(fk["from"]),
+                        parent_column=str(fk["to"] or "id"),
+                        on_delete=str(fk["on_delete"]).upper(),
+                        nullable=nullable.get(str(fk["from"]), False),
+                    )
+                )
+        return graph
+
+    async def _purge(
+        self,
+        graph: dict[str, builtins.list[_ForeignKey]],
+        table: str,
+        column: str,
+        values: builtins.list[Any],
+        depth: int = 0,
+    ) -> None:
+        """Clear or delete rows referencing ``table.column`` IN ``values``, dependents first."""
+        if not values or depth > 16:
+            return
+        params = {f"v{i}": value for i, value in enumerate(values)}
+        placeholders = ", ".join(f":v{i}" for i in range(len(values)))
+        for fk in graph.get(table, []):
+            if fk.parent_column != column or fk.on_delete == "SET NULL":
+                continue
+            where = f'"{fk.column}" IN ({placeholders})'
+            if fk.on_delete != "CASCADE" and fk.nullable:
+                await self._session.execute(text(f'UPDATE "{fk.child}" SET "{fk.column}" = NULL WHERE {where}'), params)
+                continue
+            for referenced in sorted({ref.parent_column for ref in graph.get(fk.child, [])}):
+                child_values = (
+                    (
+                        await self._session.execute(
+                            text(f'SELECT DISTINCT "{referenced}" FROM "{fk.child}" WHERE {where}'), params
+                        )
+                    )
+                    .scalars()
+                    .all()
+                )
+                await self._purge(graph, fk.child, referenced, [v for v in child_values if v is not None], depth + 1)
+            if fk.on_delete != "CASCADE":
+                await self._session.execute(text(f'DELETE FROM "{fk.child}" WHERE {where}'), params)
 
     async def membership_impact(
         self,
@@ -186,11 +267,10 @@ class ProjectRepository(BaseRepository):
         if not removed_repo_paths:
             return ProjectMembershipImpact()
 
-        active_states = ("preparing", "queued", "running", "waiting_for_approval", "review")
         active_jobs = await self._session.scalar(
             select(func.count())
             .select_from(JobRow)
-            .where(JobRow.repo.in_(removed_repo_paths), JobRow.state.in_(active_states))
+            .where(JobRow.repo.in_(removed_repo_paths), JobRow.state.in_(ACTIVE_JOB_STATES))
         )
         all_jobs = await self._session.scalar(
             select(func.count()).select_from(JobRow).where(JobRow.repo.in_(removed_repo_paths))

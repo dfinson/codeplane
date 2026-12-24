@@ -2798,7 +2798,9 @@ export interface paths {
         post?: never;
         /**
          * Delete Project
-         * @description Delete a Project. Refused with 409 while jobs or planned tasks still reference it.
+         * @description Delete a Project with its finished jobs, planned tasks and integrations.
+         *
+         *     Refused with 409 while a job is still active.
          */
         delete: operations["delete_project_api_settings_projects__project_id__delete"];
         options?: never;

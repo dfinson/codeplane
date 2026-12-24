@@ -516,7 +516,7 @@ export function RepoSettings() {
             <h3 className="text-sm font-semibold">Delete project</h3>
             <p className="text-sm text-muted-foreground">
               Removes this Project from CodePlane. Repository folders on disk are not touched.
-              Projects with job history cannot be deleted.
+              Its finished and archived jobs are deleted with it. Blocked only while a job is still running.
             </p>
             <Button type="button" variant="destructive" onClick={() => setDeleteConfirmOpen(true)}>
               <Trash2 size={14} />
@@ -539,7 +539,7 @@ export function RepoSettings() {
             onClose={() => setDeleteConfirmOpen(false)}
             onConfirm={confirmDeleteProject}
             title={`Delete ${project.name}?`}
-            description="Board links and catalog settings for this Project are removed. Repository folders on disk are not touched."
+            description="Its finished and archived jobs, planned tasks, board links and catalog settings are deleted. Repository folders on disk are not touched."
             confirmLabel="Delete project"
           />
           <ConfirmDialog
