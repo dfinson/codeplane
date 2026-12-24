@@ -89,8 +89,10 @@ export function handleApprovalResolved(state: AppState, payload: Record<string, 
 export function handleApprovalSummarized(state: AppState, payload: Record<string, unknown>): Partial<AppState> | null {
   const existing = state.approvals[payload.approvalId as string];
   const summary = payload.summary;
-  if (!existing || typeof summary !== "string" || !summary || existing.summary === summary) return null;
-  return { approvals: { ...state.approvals, [existing.id]: { ...existing, summary } } };
+  if (!existing || typeof summary !== "string" || !summary) return null;
+  const stopReason = typeof payload.stopReason === "string" && payload.stopReason ? payload.stopReason : null;
+  if (existing.summary === summary && (existing.stopReason ?? null) === stopReason) return null;
+  return { approvals: { ...state.approvals, [existing.id]: { ...existing, summary, stopReason } } };
 }
 
 export function handleBatchApprovalRequested(state: AppState, payload: Record<string, unknown>): Partial<AppState> | null {

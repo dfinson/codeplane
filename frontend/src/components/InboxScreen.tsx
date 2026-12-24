@@ -136,6 +136,7 @@ export function InboxRow({ item, showProject }: { item: InboxItem; showProject: 
           links: item.links ?? [],
           specNote: item.specNote ?? null,
           summary: item.summary ?? null,
+          stopReason: item.stopReason ?? null,
         }
       : undefined),
     [workflowGate, stored, item],
@@ -187,7 +188,7 @@ export function InboxRow({ item, showProject }: { item: InboxItem; showProject: 
           {workflowGate
             ? gateAction && <p className="text-xs text-muted-foreground/90">{hideAbsolutePaths(gateAction, worktreeRoot)}</p>
             : item.detail && !approval && (item.kind === "decision"
-            ? <div className="mt-1"><ProposedAction text={item.detail} jobId={item.jobId} worktreeRoot={worktreeRoot} /></div>
+            ? <div className="mt-1"><ProposedAction text={item.detail} jobId={item.jobId} worktreeRoot={worktreeRoot} stopReason={item.stopReason} /></div>
             : <p className="text-xs text-muted-foreground/90">{hideAbsolutePaths(item.detail, worktreeRoot)}</p>)}
           {item.why && <p className="text-xs"><span className="text-muted-foreground">Why: </span>{hideAbsolutePaths(item.why, worktreeRoot)}</p>}
           {item.recommendation && <p className="text-xs"><span className="text-muted-foreground">Recommended: </span>{hideAbsolutePaths(item.recommendation, worktreeRoot)}</p>}
