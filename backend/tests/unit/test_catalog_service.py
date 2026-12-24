@@ -126,8 +126,17 @@ async def test_workflows_without_executable_items_refresh_independently(session:
     assert [w.key for w in second.workflows] == ["bug"]
 
 
-async def test_semantic_discovery_is_allowlisted_tool_free_and_cached(session: AsyncSession, tmp_path: Path) -> None:
+@pytest.mark.parametrize("mixed", [False, True])
+async def test_semantic_discovery_is_allowlisted_tool_free_and_cached(
+    session: AsyncSession, tmp_path: Path, mixed: bool
+) -> None:
     _write(tmp_path / "agents/ship.agent.md", "Ship workflow: design, check. Invoke inspect for check.")
+    _write(tmp_path / "agents/other.md", "Unrelated agent instructions.")
+    _write(tmp_path / ".github/workflows/ignored.md", "Ignored workflow: a, b.")
+    _write(tmp_path / "workflows/broken.yml", "workflow: [broken")
+    if mixed:
+        _write(tmp_path / "workflow.yml", "workflow: {id: fix}\nsteps: [{id: diagnose}, {id: repair}]")
+        _write(tmp_path / "agents/native.agent.md", "Native workflow\n- `stage`: `start`, `finish`;")
     flow = dict(key="Ship", name="Ship", phases=["design", "check"], signals={"check": ["inspect"]}, agent="ship")
     model = AsyncMock(
         return_value=SimpleNamespace(
@@ -146,14 +155,17 @@ async def test_semantic_discovery_is_allowlisted_tool_free_and_cached(session: A
     service = _service(session, tmp_path, runtime=runtime)
     source = await service.add_source(kind="local", local_path=str(tmp_path))
     await service.set_enforce_allowlist(True)
-    assert not (await service.sync_source(source.id)).factory
+    direct = {"fix", "native"} if mixed else set()
+    blocked = (await service.sync_source(source.id)).factory
+    assert ({w.key for w in blocked.workflows} if blocked else set()) == direct
     model.assert_not_called()
     await service.update_source(source.id, allowlisted=True)
     first = (await service.sync_source(source.id)).factory
-    assert first and [w.key for w in first.workflows] == ["Ship"]
+    assert first and {w.key for w in first.workflows} == direct | {"Ship"}
     assert (await service.sync_source(source.id)).factory == first
     model.assert_awaited_once()
     assert model.await_args.kwargs["excluded_tools"] == ["*"]
+    assert model.await_args.args[0] == "agents/ship.agent.md\nShip workflow: design, check. Invoke inspect for check."
 
 
 def test_scan_library_finds_plugins_and_standalone_items(tmp_path: Path) -> None:

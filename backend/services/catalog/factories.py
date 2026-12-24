@@ -17,6 +17,7 @@ from backend.services.action_policy.credential_filter import filter_credentials
 from backend.services.adapters.completion_context import CompletionContext, completion_context
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
     from pathlib import Path
 
     from backend.services.runtime.service import RuntimeService
@@ -24,6 +25,7 @@ if TYPE_CHECKING:
 log = structlog.get_logger()
 _RUN_RECORD = "~/.cohortex/factory/runs/<owner>/<repo>/<branch>.json"
 _TICKS = re.compile(r"`([^`\n]+)`")
+_REPORTS = re.compile(r"kind `phase` when each stage starts: ([^.\n]+)")
 
 
 def _inputs(root: Path) -> dict[str, str]:
@@ -65,6 +67,44 @@ def _inputs(root: Path) -> dict[str, str]:
     return documents
 
 
+def _ordered_nodes(items: list[Any]) -> Iterator[tuple[str, dict[str, Any]]]:
+    """Order siblings before expanding loop groups, which are dependencies in their own right."""
+    if not 1 <= len(items) <= 100:
+        raise ValueError("Invalid workflow size")
+    pending: dict[str, tuple[dict[str, Any], set[str]]] = {}
+    for item in items:
+        if not isinstance(item, dict):
+            raise ValueError("Invalid workflow node")
+        key = item.get("id", item.get("name"))
+        if not isinstance(key, str) or not key.strip() or key in pending:
+            raise ValueError("Missing or duplicate workflow node")
+        dependencies: set[str] = set()
+        for field in ("depends_on", "requires"):
+            refs = item.get(field, [])
+            if isinstance(refs, str):
+                refs = [refs]
+            if not isinstance(refs, list) or not all(isinstance(ref, str) for ref in refs):
+                raise ValueError("Invalid workflow dependencies")
+            dependencies.update(refs)
+        pending[key] = item, dependencies
+
+    # Pick the first declared ready node each time, including newly unblocked nodes.
+    done: set[str] = set()
+    while pending:
+        ready = next((key for key, (_, deps) in pending.items() if deps <= done), None)
+        if ready is None:
+            raise ValueError("Missing or cyclic workflow dependency")
+        node, _ = pending.pop(ready)
+        if "loop_group" in node:
+            loop = node["loop_group"]
+            if not isinstance(loop, dict) or not isinstance(loop.get("nodes"), list):
+                raise ValueError("Invalid workflow loop")
+            yield from _ordered_nodes(loop["nodes"])
+        else:
+            yield ready, node
+        done.add(ready)
+
+
 def _graph(text: str, fallback: str) -> FactoryWorkflow | None:
     # Reject aliases before constructing anything (recursive graphs and merge expansion).
     if any(isinstance(token, yaml.tokens.AliasToken) for token in yaml.scan(text)):
@@ -76,42 +116,31 @@ def _graph(text: str, fallback: str) -> FactoryWorkflow | None:
     if not isinstance(meta, dict):
         return None
     key = meta.get("id") or meta.get("name") or fallback
-    nodes = doc.get("nodes") or doc.get("steps") or doc.get("artifacts") or meta.get("steps")
+    nodes = doc.get("nodes", doc.get("steps", doc.get("artifacts", meta.get("steps"))))
     if not isinstance(nodes, list):
         return None
     phases: list[str] = []
     signals: dict[str, list[str]] = {}
 
-    def visit(items: list[Any]) -> None:
-        for item in items:
-            if not isinstance(item, dict):
-                continue
-            loop = item.get("loop_group")
-            if isinstance(loop, dict) and isinstance(loop.get("nodes"), list):
-                visit(loop["nodes"])
-                continue
-            phase = item.get("id") or item.get("name")
-            if not isinstance(phase, str):
-                continue
-            phases.append(phase)
-            signals[phase] = [
-                item[k]
-                for k in ("command", "skill", "generates")
-                if isinstance(item.get(k), str) and 0 < len(item[k]) <= 120 and "\n" not in item[k]
-            ]
-
-    visit(nodes)
+    for phase, item in _ordered_nodes(nodes):
+        phases.append(phase)
+        signals[phase] = [
+            item[k]
+            for k in ("command", "skill", "generates")
+            if isinstance(item.get(k), str) and 0 < len(item[k]) <= 120 and "\n" not in item[k]
+        ]
     return FactoryWorkflow(key=key, name=meta.get("name") or key, phases=phases, signals=signals)
 
 
-def _extract(documents: dict[str, str]) -> list[FactoryWorkflow]:
+def _extract(documents: dict[str, str]) -> tuple[list[FactoryWorkflow], str]:
     workflows: list[FactoryWorkflow] = []
+    prose: list[str] = []
     skills = {key.split("/")[-2] for key in documents if key.endswith("/SKILL.md")}
     reports = next(
         (
             _TICKS.findall(m[1])
-            for text in documents.values()
-            if (m := re.search(r"kind `phase` when each stage starts: ([^.\n]+)", text))
+            for key, text in documents.items()
+            if key.endswith(".md") and (m := _REPORTS.search(text))
         ),
         [],
     )
@@ -120,7 +149,9 @@ def _extract(documents: dict[str, str]) -> list[FactoryWorkflow]:
             if key.endswith((".yml", ".yaml")):
                 if graph := _graph(text, key):
                     workflows.append(graph)
-            elif match := re.search(r"(?m)^-\s+`stage`:\s*([^\n;]+)", text):
+                continue
+            before = len(workflows)
+            if match := re.search(r"(?m)^-\s+`stage`:\s*([^\n;]+)", text):
                 phases = _TICKS.findall(match[1])
                 agent = key.rsplit("/", 1)[-1].split(".")[0]
                 record = _RUN_RECORD in text
@@ -156,9 +187,13 @@ def _extract(documents: dict[str, str]) -> list[FactoryWorkflow]:
                                 signals=signals,
                             )
                         )
+            if len(workflows) != before or _REPORTS.search(text):
+                continue
+            if re.search(r"(?i)\b(workflow|phases|stages|methodology)\b", text[:4000]):
+                prose.append(f"{key}\n{text[:4000]}")
         except (ValueError, yaml.YAMLError, RecursionError, OverflowError):
             continue
-    return workflows
+    return workflows, "\n".join(prose)[:16000]
 
 
 class _Reading(BaseModel):
@@ -166,13 +201,14 @@ class _Reading(BaseModel):
 
 
 async def _interpret(runtime: RuntimeService, evidence: str) -> list[FactoryWorkflow]:
+    evidence = filter_credentials(evidence).text
     config = runtime._config.runtime
     provider = runtime._adapter_registry.get_completion_provider(config.utility_sdk or config.default_sdk)
     limit = 8192
     with completion_context(CompletionContext(max_output_bytes=limit, response_schema=_Reading.model_json_schema())):
         async with asyncio.timeout(30):
             result = await provider.complete(
-                filter_credentials(evidence).text,
+                evidence,
                 model=config.utility_model,
                 excluded_tools=["*"],
                 system_message=(
@@ -201,19 +237,22 @@ async def discover(
     docs = await asyncio.to_thread(_inputs, root.resolve())
     if not docs:
         return None
-    revision = hashlib.sha256(json.dumps(docs, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+    # A structured-only sync must not mask prose when the source is later allowlisted.
+    content = json.dumps(docs, sort_keys=True, ensure_ascii=False).encode()
+    direct_revision = hashlib.sha256(b"direct:" + content).hexdigest()
+    revision = direct_revision
+    if runtime and any(key.endswith(".md") for key in docs):
+        revision = hashlib.sha256(b"semantic:" + content).hexdigest()
     if cached and cached.revision == revision:
         return cached
-    flows = await asyncio.to_thread(_extract, docs)
-    if not flows and runtime:
-        evidence = "\n".join(
-            f"{k}\n{v[:4000]}" for k, v in docs.items() if re.search(r"(?i)\b(workflow|phases|stages|methodology)\b", v)
-        )[:16000]
-        if evidence:
-            try:
-                flows = await _interpret(runtime, evidence)
-            except Exception as exc:
-                log.warning("factory_discovery_unavailable", error=type(exc).__name__)
+    flows, evidence = await asyncio.to_thread(_extract, docs)
+    if runtime and evidence:
+        direct = {flow.key for flow in flows}
+        try:
+            flows.extend(flow for flow in await _interpret(runtime, evidence) if flow.key not in direct)
+        except Exception as exc:
+            log.warning("factory_discovery_unavailable", error=type(exc).__name__)
+            revision = direct_revision
     if not flows:
         return None
     unique: dict[str, FactoryWorkflow] = {}

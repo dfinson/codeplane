@@ -11,15 +11,14 @@ from typing import TYPE_CHECKING
 
 import structlog
 from pydantic import BaseModel
-from sqlalchemy import select
 
-from backend.models.db import CatalogSourceRow, EventRow, ExecutionProfileRevisionRow, JobRow
 from backend.models.events import EventKind, EventMetadata, SessionEvent, new_event
 from backend.models.schemas.catalog import FactoryPosition, FactoryWorkflow
 from backend.models.schemas.profiles import ExecutionProfileSpec
 from backend.persistence.catalog_repo import CatalogRepository
 from backend.persistence.database import serialized_write
 from backend.persistence.event_repo import EventRepository
+from backend.persistence.execution_profile_repo import ExecutionProfileRepository
 from backend.persistence.job_repo import JobRepository
 from backend.persistence.recipe_run_repo import RecipeRunRepository
 from backend.services.action_policy.credential_filter import filter_credentials
@@ -186,28 +185,9 @@ class FactoryObserver:
 
     async def refresh(self) -> None:
         async with self.host._session_factory() as session:
-            if not await session.scalar(
-                select(CatalogSourceRow.id)
-                .where(
-                    CatalogSourceRow.factory_json.is_not(None),
-                    CatalogSourceRow.status == "ready",
-                )
-                .limit(1)
-            ):
+            if not await CatalogRepository(session).has_ready_factory():
                 return
-            tracked = select(EventRow.job_id).where(EventRow.kind == EventKind.factory_phase)
-            ids = await session.scalars(
-                select(JobRow.id).where(
-                    JobRow.archived_at.is_(None),
-                    JobRow.state.in_(["preparing", "queued", "running", "waiting_for_approval", "review", "failed"])
-                    | (
-                        (JobRow.state == "completed")
-                        & (JobRow.resolution.is_(None) | (JobRow.resolution == "unresolved"))
-                    ),
-                    JobRow.agent.is_not(None) | JobRow.profile_revision_id.is_not(None) | JobRow.id.in_(tracked),
-                )
-            )
-            for job_id in ids:
+            for job_id in await JobRepository(session).list_factory_refresh_candidates():
                 self.queue.put_nowait(new_event(job_id, "factory.refresh", {}))
 
     async def _run(self) -> None:
@@ -303,9 +283,9 @@ class FactoryObserver:
         agents: set[tuple[str, str]] = set()
         agent = job.agent
         if job.profile_revision_id:
-            revision = await session.get(ExecutionProfileRevisionRow, job.profile_revision_id)
+            revision = await ExecutionProfileRepository(session).get_revision(job.profile_revision_id)
             if revision:
-                spec = ExecutionProfileSpec.model_validate_json(revision.spec_json)
+                spec = ExecutionProfileSpec.model_validate_json(revision[1])
                 agent = spec.agent or agent
                 skills = {(ref.source, ref.item) for ref in spec.skills}
                 agents = {(ref.source, ref.item) for ref in spec.agents}
@@ -418,7 +398,7 @@ class FactoryObserver:
             latest = (await repo.factory_positions([job.id])).get(job.id)
             if (latest and (latest.id, latest.sequence)) != (last and (last.id, last.sequence)):
                 return None
-            if await session.scalar(select(JobRow.session_count).where(JobRow.id == job.id)) != job.session_count:
+            if await JobRepository(session).get_session_count(job.id) != job.session_count:
                 return None
             if unchanged and last:
                 # Repeated observations advance stream order without emitting duplicate card moves.

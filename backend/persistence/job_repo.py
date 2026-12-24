@@ -12,6 +12,7 @@ from sqlalchemy.orm import aliased
 
 from backend.models.db import (
     DiffSnapshotRow,
+    EventRow,
     JobRow,
     PeerMessageRow,
     RecipeRunRow,
@@ -33,6 +34,7 @@ from backend.models.domain import (
     Resolution,
     StateConflictError,
 )
+from backend.models.events import EventKind
 from backend.persistence.repository import BaseRepository
 
 if TYPE_CHECKING:
@@ -127,6 +129,24 @@ class JobRepository(BaseRepository):
     async def list_ids(self) -> set[str]:
         result = await self._session.execute(select(JobRow.id))
         return set(result.scalars().all())
+
+    async def list_factory_refresh_candidates(self) -> list[str]:
+        """Include previously observed jobs even when no agent or profile was pinned."""
+        tracked = select(EventRow.job_id).where(EventRow.kind == EventKind.factory_phase)
+        stmt = select(JobRow.id).where(
+            JobRow.archived_at.is_(None),
+            JobRow.state.in_(["preparing", "queued", "running", "waiting_for_approval", "review", "failed"])
+            | (
+                (JobRow.state == JobState.completed)
+                & (JobRow.resolution.is_(None) | (JobRow.resolution == Resolution.unresolved))
+            ),
+            JobRow.agent.is_not(None) | JobRow.profile_revision_id.is_not(None) | JobRow.id.in_(tracked),
+        )
+        return list(await self._session.scalars(stmt))
+
+    async def get_session_count(self, job_id: str) -> int | None:
+        result = await self._session.execute(select(JobRow.session_count).where(JobRow.id == job_id))
+        return result.scalar_one_or_none()
 
     async def get_ingest_checkpoint(self, job_id: str) -> dict[str, Any] | None:
         import json

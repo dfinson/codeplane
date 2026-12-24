@@ -127,6 +127,12 @@ class CatalogRepository(BaseRepository):
         rows = await self._session.execute(select(CatalogSourceRow).order_by(CatalogSourceRow.name))
         return [self._source(r) for r in rows.scalars().all()]
 
+    async def has_ready_factory(self) -> bool:
+        stmt = select(CatalogSourceRow.id).where(
+            CatalogSourceRow.factory_json.is_not(None), CatalogSourceRow.status == "ready"
+        )
+        return await self._session.scalar(stmt.limit(1)) is not None
+
     async def get_source(self, source_id: str) -> StoredSource | None:
         row = await self._session.get(CatalogSourceRow, source_id)
         return self._source(row) if row else None

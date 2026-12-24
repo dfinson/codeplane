@@ -7,10 +7,11 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING
 from unittest.mock import AsyncMock, patch
 
+import pytest
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from backend.models.db import JobRow, ProjectRow
-from backend.models.domain import JobState
+from backend.models.domain import JobState, Resolution
 from backend.models.events import EventKind, EventMetadata, new_event
 from backend.persistence.catalog_repo import CatalogRepository
 from backend.persistence.event_repo import EventRepository
@@ -28,6 +29,50 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 
+async def test_graph_orders_dependencies_before_flattening_loops(tmp_path: Path) -> None:
+    (tmp_path / "workflow.yaml").write_text(
+        "name: ship\nnodes:\n"
+        "- {id: report, depends_on: [rounds, audit]}\n"
+        "- id: rounds\n  depends_on: [plan]\n  loop_group:\n    nodes:\n"
+        "    - {id: review, depends_on: [build], command: inspect}\n"
+        "    - {id: build}\n"
+        "- {id: plan}\n- {id: audit}\n"
+    )
+    (tmp_path / "schema.yml").write_text(
+        "name: docs\nartifacts:\n"
+        "- {id: tasks, requires: [design, specs]}\n"
+        "- {id: specs, requires: proposal}\n"
+        "- {id: design, requires: [proposal]}\n"
+        "- {id: proposal, requires: []}\n"
+    )
+    definition = await discover(tmp_path)
+    assert definition
+    flows = {w.key: w for w in definition.workflows}
+    assert flows["ship"].phases == ["plan", "build", "review", "audit", "report"]
+    assert flows["ship"].signals["review"] == ["inspect"]
+    assert flows["docs"].phases == ["proposal", "specs", "design", "tasks"]
+
+
+@pytest.mark.parametrize(
+    "nodes",
+    [
+        "[{id: a}, {id: b, requires: [missing]}]",
+        "[{id: a, depends_on: b}, {id: b, depends_on: a}]",
+        "[{id: a}, {id: b, depends_on: [1]}]",
+        "[{id: a}, {id: b, requires: {a: true}}]",
+        "[{id: a}, {id: b}, {}]",
+        "[{id: a}, {id: b}, {id: loop, loop_group: {nodes: [{id: c, depends_on: c}]}}]",
+        "[{id: a}, {id: b}, {id: a}]",
+        "[",
+    ],
+)
+async def test_invalid_graph_is_not_a_prose_workflow(tmp_path: Path, nodes: str) -> None:
+    (tmp_path / "workflow.yaml").write_text(f"workflow: {{id: ship}}\nnodes: {nodes}")
+    with patch("backend.services.catalog.factories._interpret", return_value=[]) as interpret:
+        assert await discover(tmp_path, runtime=AsyncMock()) is None
+        interpret.assert_not_called()
+
+
 async def test_native_record_and_phase_reports_are_bound_to_the_workspace(tmp_path: Path) -> None:
     agents = tmp_path / "agents"
     agents.mkdir()
@@ -38,10 +83,12 @@ async def test_native_record_and_phase_reports_are_bound_to_the_workspace(tmp_pa
     skill = tmp_path / "skills/lanes"
     skill.mkdir(parents=True)
     (skill / "SKILL.md").write_text(
-        "Call `report` with kind `phase` when each stage starts: "
+        "Phases: Call `report` with kind `phase` when each stage starts: "
         "`Specify`, `Review spec`, `Implement`, `Spar`, `PR open` and `Done`."
     )
-    definition = await discover(tmp_path)
+    with patch("backend.services.catalog.factories._interpret", return_value=[]) as interpret:
+        definition = await discover(tmp_path, runtime=AsyncMock())
+        interpret.assert_not_called()
     assert definition
     (flow,) = definition.workflows
     assert flow.phases == ["specify", "approve", "build", "review", "hold", "done"]
@@ -106,6 +153,45 @@ async def test_skill_workflow_requires_an_invocation_not_a_mention(tmp_path: Pat
     orphan = pairing.process(start.model_copy(update={"kind": "tool.call.completed"}))
     assert orphan and not isinstance(orphan, list)
     assert observe_signal(flow, orphan, bound=False) is None
+
+
+async def test_refresh_only_queues_participating_jobs_with_a_ready_factory(tmp_path: Path) -> None:
+    engine = create_async_engine("sqlite+aiosqlite://")
+    async with engine.begin() as conn:
+        await create_schema(conn)
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    now = datetime.now(UTC)
+    async with sessions.begin() as session:
+        session.add(ProjectRow(id="proj-1", name="p", created_at=now, updated_at=now))
+        await session.flush()
+        jobs = JobRepository(session)
+        for job in (
+            make_job(id="ordinary"),
+            make_job(id="tracked", state=JobState.waiting_for_approval),
+            make_job(id="active", agent="ship"),
+            make_job(id="unresolved", agent="ship", state=JobState.completed, resolution=Resolution.unresolved),
+            make_job(id="merged", agent="ship", state=JobState.completed, resolution=Resolution.merged),
+            make_job(id="archived", agent="ship", archived_at=now),
+            make_job(id="canceled", agent="ship", state=JobState.canceled),
+        ):
+            await jobs.create(job)
+        await EventRepository(session).append(new_event("tracked", EventKind.factory_phase, {}))
+    observer = FactoryObserver(SimpleNamespace(_session_factory=sessions), None)
+    await observer.refresh()
+    assert observer.queue.empty()
+    (tmp_path / "workflow.yml").write_text("workflow: {id: ship}\nsteps: [{id: plan}, {id: build}]")
+    async with sessions() as session:
+        catalog = CatalogService(CatalogRepository(session))
+        source = await catalog.add_source(kind="local", local_path=str(tmp_path))
+        await catalog.sync_source(source.id)
+        await session.commit()
+    await observer.refresh()
+    assert sorted(observer.queue.get_nowait().session_id for _ in range(observer.queue.qsize())) == [
+        "active",
+        "tracked",
+        "unresolved",
+    ]
+    await engine.dispose()
 
 
 async def test_phase_replay_repair_and_unknown_do_not_resolve_approval(tmp_path: Path) -> None:
@@ -204,7 +290,8 @@ async def test_phase_replay_repair_and_unknown_do_not_resolve_approval(tmp_path:
     await engine.dispose()
 
 
-async def test_profile_item_binding_and_first_activity_estimate(tmp_path: Path) -> None:
+@pytest.mark.parametrize("resumed", [False, True])
+async def test_profile_item_binding_and_first_activity_estimate(tmp_path: Path, resumed: bool) -> None:
     (tmp_path / "workflow.yml").write_text("workflow: {id: ship}\nsteps: [{id: plan}, {id: build, skill: code}]")
     engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'profiles.db'}")
     async with engine.begin() as conn:
@@ -235,6 +322,8 @@ async def test_profile_item_binding_and_first_activity_estimate(tmp_path: Path) 
         _session_factory=sessions, _event_bus=EventBus(), _agent_sessions={}, _job_contract_pins={"code": object()}
     )
     observer = FactoryObserver(host, AsyncMock())
+    await observer.refresh()
+    assert {observer.queue.get_nowait().session_id for _ in range(observer.queue.qsize())} == {"code", "unrelated"}
     ready = asyncio.Event()
 
     async def infer(*args, **kwargs):
@@ -255,11 +344,19 @@ async def test_profile_item_binding_and_first_activity_estimate(tmp_path: Path) 
             )
         )
         await observer.process(new_event("code", EventKind.message_assistant, {"content": "I am building now"}))
+        if resumed:
+            async with sessions.begin() as session:
+                row = await session.get(JobRow, "code")
+                assert row
+                row.session_count += 1
         ready.set()
         await asyncio.gather(*observer.estimates.values())
     async with sessions() as session:
         positions = await EventRepository(session).factory_positions(["code", "unrelated"])
         assert "unrelated" not in positions
         factory = positions["code"].payload["factory"]
-        assert factory["phase"] == "build" and factory["inferred"]
+        if resumed:
+            assert factory["phase"] is None and not factory["inferred"]
+        else:
+            assert factory["phase"] == "build" and factory["inferred"]
     await engine.dispose()
