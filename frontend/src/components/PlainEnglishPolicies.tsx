@@ -275,7 +275,7 @@ function PolicyCard({
           </p>
           <p className="text-xs text-muted-foreground">{policy.readback}</p>
         </div>
-        <Switch checked={policy.enabled} onCheckedChange={toggle} />
+        <Switch checked={policy.enabled} onCheckedChange={toggle} aria-label={`Enforce ${policy.title}`} />
       </div>
       {open && (
         <div className="space-y-3 border-t border-border px-3 py-3">
