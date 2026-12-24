@@ -83,6 +83,7 @@ const STORE_EVENT_TYPES = [
   // Approvals / permissions
   "permission.requested",
   "permission.resolved",
+  "permission.summarized",
   "permission.batch.requested",
   "permission.batch.resolved",
   // Session

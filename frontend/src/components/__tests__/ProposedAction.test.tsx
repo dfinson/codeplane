@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { ProposedAction } from "../ProposedAction";
 import { approvalQuestion, approvalTitle, parsePolicyAction } from "../../lib/policyAction";
 
@@ -194,14 +194,33 @@ describe("ProposedAction", () => {
     expect(screen.queryByText("tool_search_tool")).not.toBeInTheDocument();
   });
 
-  it("lists arguments of tools without a renderer, with objects pretty-printed", () => {
+  it("lists arguments of tools without a renderer as a table, nesting objects instead of printing JSON", () => {
     const mcp = policy({
       context: "Native tool: github; permission kind: mcp",
       arguments: JSON.stringify({ owner: "o", filter: { state: "open" } }),
     });
     const { container } = render(<ProposedAction text={mcp} />);
-    expect(screen.getByText("owner")).toBeInTheDocument();
-    expect(container.querySelector("dd pre")?.textContent).toBe(JSON.stringify({ state: "open" }, null, 2));
+    expect(screen.getByRole("rowheader", { name: "owner" })).toBeInTheDocument();
+    expect(screen.getByRole("rowheader", { name: "state" })).toBeInTheDocument();
+    expect(screen.getByText("open")).toBeInTheDocument();
+    expect(container.textContent).not.toMatch(/[{}"]/);
+  });
+
+  it("builds the technical details table only when opened, without raw JSON or absolute paths", () => {
+    const withPaths = policy({
+      command: "x",
+      context: "Native tool: powershell; permission kind: shell",
+      arguments: JSON.stringify({ command: "x", cwd: "/home/me/repo" }),
+    });
+    const { container } = render(<ProposedAction text={withPaths} jobId="j" worktreeRoot="/home/me/repo" />);
+    const details = container.querySelector("details")!;
+    expect(details.querySelector("table")).toBeNull();
+    details.open = true;
+    fireEvent(details, new Event("toggle"));
+    const table = details.querySelector("table")!;
+    expect(table).not.toBeNull();
+    expect(within(details).getByRole("rowheader", { name: "reason code" })).toBeInTheDocument();
+    expect(table.textContent).not.toMatch(/[{}]|\/home\//);
   });
 
   it("shortens paths everywhere on screen and keeps the exact request in tooltips", () => {
@@ -212,16 +231,17 @@ describe("ProposedAction", () => {
     });
     const { container } = render(<ProposedAction text={withPaths} />);
     const details = container.querySelector("details")!;
-    const preview = container.firstElementChild!.cloneNode(true) as HTMLElement;
-    preview.querySelector("details")?.remove();
-    expect(preview.textContent).not.toMatch(/C:\\|\/home\//);
-    const shortened = screen.getByText("Remove-Item build -Recurse");
+    details.open = true;
+    fireEvent(details, new Event("toggle"));
+    expect(container.textContent).not.toMatch(/C:\\|\/home\//);
+    const matches = screen.getAllByText("Remove-Item build -Recurse");
+    expect(matches).toHaveLength(2);
+    const [shortened, inTable] = matches as [HTMLElement, HTMLElement];
     expect(shortened.closest("[title]")).toHaveAttribute("title", String.raw`Remove-Item C:\Users\me\repo\build -Recurse`);
-    const raw = details.querySelector("pre")!;
-    expect(raw.textContent).not.toMatch(/C:\\|\/home\//);
-    expect(raw.getAttribute("title")).toContain(JSON.stringify(String.raw`Remove-Item C:\Users\me\repo\build -Recurse`));
-    expect(raw.getAttribute("title")).toContain("/home/me/repo");
-    expect(screen.getByText("Delete build")).toHaveAttribute("title", String.raw`Delete C:\Users\me\repo\build`);
+    expect(details).toContainElement(inTable);
+    expect(inTable).toHaveAttribute("title", String.raw`Remove-Item C:\Users\me\repo\build -Recurse`);
+    expect(within(details).getByText("repo")).toHaveAttribute("title", "/home/me/repo");
+    expect(screen.getAllByText("Delete build")[0]).toHaveAttribute("title", String.raw`Delete C:\Users\me\repo\build`);
   });
 
   it("shows a deletion edit whose replacement text is empty", () => {

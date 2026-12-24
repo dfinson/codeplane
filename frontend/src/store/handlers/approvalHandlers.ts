@@ -86,6 +86,13 @@ export function handleApprovalResolved(state: AppState, payload: Record<string, 
   return { ...counted, decisionMarks };
 }
 
+export function handleApprovalSummarized(state: AppState, payload: Record<string, unknown>): Partial<AppState> | null {
+  const existing = state.approvals[payload.approvalId as string];
+  const summary = payload.summary;
+  if (!existing || typeof summary !== "string" || !summary || existing.summary === summary) return null;
+  return { approvals: { ...state.approvals, [existing.id]: { ...existing, summary } } };
+}
+
 export function handleBatchApprovalRequested(state: AppState, payload: Record<string, unknown>): Partial<AppState> | null {
   const actions = (payload.actions as Array<Record<string, unknown>>) ?? [];
   const batch: BatchApproval = {
@@ -134,6 +141,7 @@ export function handleBatchApprovalResolved(state: AppState, payload: Record<str
 export const approvalHandlers: Record<string, SSEHandler> = {
   "permission.requested": handleApprovalRequested,
   "permission.resolved": handleApprovalResolved,
+  "permission.summarized": handleApprovalSummarized,
   "permission.batch.requested": handleBatchApprovalRequested,
   "permission.batch.resolved": handleBatchApprovalResolved,
 };

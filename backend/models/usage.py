@@ -25,7 +25,7 @@ class UsageAmount(BaseModel):
     model: str | None
     job_id: str | None
     execution_epoch: str | None
-    role: Literal["primary", "scout", "monitor", "assessment", "title", "utility"]
+    role: Literal["primary", "scout", "monitor", "assessment", "title", "summary", "utility"]
     source: str
     verified: bool = False
     currency: Literal["USD"] | None = None

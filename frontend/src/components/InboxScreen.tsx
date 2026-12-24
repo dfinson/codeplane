@@ -135,6 +135,7 @@ export function InboxRow({ item, showProject }: { item: InboxItem; showProject: 
           alternatives: item.alternatives ?? [],
           links: item.links ?? [],
           specNote: item.specNote ?? null,
+          summary: item.summary ?? null,
         }
       : undefined),
     [workflowGate, stored, item],

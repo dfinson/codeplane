@@ -169,6 +169,8 @@ export interface ApprovalRequest {
   links?: DecisionLink[];
   /** Markdown the agent attached, such as the relevant specification excerpt. */
   specNote?: string | null;
+  /** One plain sentence written by the summary sidecar; absent until it succeeds. */
+  summary?: string | null;
 }
 
 // --- Action Policy batch types ---

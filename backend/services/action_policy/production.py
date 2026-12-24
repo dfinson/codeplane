@@ -22,6 +22,7 @@ from backend.services.action_policy.assessment import AssessmentService
 from backend.services.action_policy.audit import AuditIntegrityError, GovernanceAudit
 from backend.services.action_policy.authority import PolicyAuthority
 from backend.services.action_policy.standalone_router import StandalonePolicyRouter
+from backend.services.events.decision_summaries import DecisionSummarizer
 from backend.services.events.exchange_titles import ExchangeTitler
 from backend.services.events.title_refinement import TitleRefinement
 from backend.services.runtime.contract_catalog import standalone_contract
@@ -46,6 +47,7 @@ class StandaloneGovernance:
         self._assessments = AssessmentService()
         self._titles = TitleRefinement(host, self._assessments)
         self._exchange_titles = ExchangeTitler(host, self._assessments)
+        self._decision_summaries = DecisionSummarizer(host, self._assessments)
         self._policy = AgtPolicy()
         self._delivery: asyncio.Task[None] | None = None
         self._closing: asyncio.Task[None] | None = None
@@ -105,6 +107,7 @@ class StandaloneGovernance:
         self._host._event_bus.subscribe(self.observe)
         self._titles.start()
         self._exchange_titles.start()
+        self._decision_summaries.start()
         self._delivery = asyncio.create_task(self._deliver(), name="governance-audit-delivery")
 
     async def require_admission(self) -> None:
@@ -473,7 +476,10 @@ class StandaloneGovernance:
             try:
                 await self._exchange_titles.close()
             finally:
-                await self._titles.close()
+                try:
+                    await self._decision_summaries.close()
+                finally:
+                    await self._titles.close()
         finally:
             try:
                 await self._assessments.shutdown()
