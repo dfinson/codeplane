@@ -95,16 +95,47 @@ def _bounded_prompt(goal: str | None, question: str, answer: str) -> str:
     return prompt[:_PROMPT_BYTES]
 
 
+def _exchanges(events: list[SessionEvent], open_message_id: str | None) -> list[_Exchange]:
+    """Rebuild closed exchanges from the stored conversation, oldest first.
+
+    Replies before the first operator message answer the job prompt, which has no
+    table-of-contents entry. The exchange opened by ``open_message_id`` is still
+    being answered and is left out.
+    """
+    exchanges: list[_Exchange] = []
+    for event in events:
+        if event.metadata.integration_binding_id is not None or is_admission_receipt(event):
+            continue
+        content = event.payload.get("content")
+        if not isinstance(content, str) or not content.strip():
+            continue
+        if event.kind == EventKind.message_user:
+            exchanges.append(_Exchange(event, filter_credentials(content[:4096]).text))
+        elif exchanges:
+            exchange = exchanges[-1]
+            exchange.answer.append(filter_credentials(content[-_ANSWER_KEEP_CHARS:]).text)
+            # Long replies keep only their recent end, which holds the outcome.
+            joined = "\n".join(exchange.answer)
+            if len(joined) > _ANSWER_KEEP_CHARS:
+                exchange.answer = [joined[-_ANSWER_KEEP_CHARS:]]
+    return [e for e in exchanges if e.answer and e.message.id != open_message_id]
+
+
 class ExchangeTitler:
-    """Titles each closed exchange once, durably, and publishes ``conversation.title``."""
+    """Titles each closed exchange once, durably, and publishes ``conversation.title``.
+
+    Exchanges are rebuilt from the stored event log whenever the agent goes idle or the
+    operator sends a new message, so an exchange still untitled after a restart, or one
+    that predates the titler, is titled at the job's next such point.
+    """
 
     version = "cp-exchange-title-v1"
 
     def __init__(self, host: RuntimeService, assessments: AssessmentService) -> None:
         self._host = host
         self._assessments = assessments
-        self._open: dict[str, _Exchange] = {}
         self._queue: asyncio.Queue[_Request] = asyncio.Queue(maxsize=64)
+        self._queued: set[str] = set()
         self._task: asyncio.Task[None] | None = None
         self._closed = False
 
@@ -115,59 +146,63 @@ class ExchangeTitler:
     async def observe(self, event: SessionEvent) -> None:
         if self._closed or event.metadata.integration_binding_id is not None or is_admission_receipt(event):
             return
-        job_id = event.session_id
         if event.kind == EventKind.message_user:
-            content = event.payload.get("content")
-            if not isinstance(content, str) or not content.strip():
-                return
-            await self._finish(job_id)
-            self._open[job_id] = _Exchange(event, filter_credentials(content[:4096]).text)
-        elif event.kind == EventKind.message_assistant:
-            exchange = self._open.get(job_id)
-            content = event.payload.get("content")
-            if exchange is not None and isinstance(content, str) and content.strip():
-                exchange.answer.append(filter_credentials(content[-_ANSWER_KEEP_CHARS:]).text)
-                # Long sessions keep only the recent end of the reply, which holds the outcome.
-                joined = "\n".join(exchange.answer)
-                if len(joined) > _ANSWER_KEEP_CHARS:
-                    exchange.answer = [joined[-_ANSWER_KEEP_CHARS:]]
+            # Every earlier exchange is complete. This message's own exchange is not.
+            await self._sweep(event.session_id, open_message_id=event.id)
         elif event.kind == EventKind.job_review or (
             event.kind == EventKind.execution_phase_changed and event.payload.get("phase") == "finalization"
         ):
-            # The agent went idle: its reply to the open message is complete.
-            await self._finish(job_id)
+            # The agent went idle: every exchange so far is complete.
+            await self._sweep(event.session_id, open_message_id=None)
 
-    async def _finish(self, job_id: str) -> None:
-        exchange = self._open.pop(job_id, None)
-        if exchange is None or not exchange.answer:
-            return
+    def _claim_id(self, job_id: str, message_id: str) -> str:
+        return str(uuid.uuid5(uuid.NAMESPACE_URL, f"{self.version}:{job_id}:{message_id}"))
+
+    async def _sweep(self, job_id: str, *, open_message_id: str | None) -> None:
         # The pin is released when the run's state is cleaned up, so capture it now.
         pin = self._host._recipe_contract_pins.get(job_id) or self._host._job_contract_pins.get(job_id)
         if pin is None:
             log.info("exchange_title_skipped", job_id=job_id, reason="no_execution_contract")
             return
-        claim_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"{self.version}:{job_id}:{exchange.message.id}"))
         try:
-            async with serialized_write(self._host._session_factory) as session:
+            async with self._host._session_factory() as session:
                 repository = EventRepository(session)
-                if await repository.get(claim_id) is not None:
-                    return
-                status = "queue_full" if self._queue.full() else "claimed"
-                await repository.append(
-                    new_event(
-                        job_id,
-                        "conversation.title.claimed",
-                        {"message_event_id": exchange.message.id, "status": status, "title_version": self.version},
-                        event_id=claim_id,
-                        metadata=exchange.message.metadata,
-                    )
-                )
-            if status == "queue_full":
+                stored = await repository.list_all_by_job(job_id, [EventKind.message_user, EventKind.message_assistant])
+                pending = []
+                # Newest first, so a long backlog never delays the exchange that just closed.
+                for exchange in reversed(_exchanges(stored, open_message_id)):
+                    message_id = exchange.message.id
+                    if message_id in self._queued or await repository.get(self._claim_id(job_id, message_id)):
+                        continue
+                    pending.append(exchange)
+        except (SQLAlchemyError, OSError):
+            log.error("exchange_title_sweep_failed", job_id=job_id, exc_info=True)
+            return
+        for exchange in pending:
+            if self._queue.full():
+                # Left unclaimed, so the job's next sweep picks it up.
                 log.warning("exchange_title_queue_full", job_id=job_id)
                 return
+            self._queued.add(exchange.message.id)
             self._queue.put_nowait(_Request(exchange.message, pin, exchange.question, "\n".join(exchange.answer)))
-        except (SQLAlchemyError, OSError):
-            log.error("exchange_title_claim_failed", job_id=job_id, exc_info=True)
+
+    async def _claim(self, message: SessionEvent) -> bool:
+        """Record the single attempt at titling this exchange. False when one was already made."""
+        claim_id = self._claim_id(message.session_id, message.id)
+        async with serialized_write(self._host._session_factory) as session:
+            repository = EventRepository(session)
+            if await repository.get(claim_id) is not None:
+                return False
+            await repository.append(
+                new_event(
+                    message.session_id,
+                    "conversation.title.claimed",
+                    {"message_event_id": message.id, "status": "claimed", "title_version": self.version},
+                    event_id=claim_id,
+                    metadata=message.metadata,
+                )
+            )
+        return True
 
     async def _run(self) -> None:
         while True:
@@ -175,12 +210,15 @@ class ExchangeTitler:
             try:
                 await self._title(request)
             finally:
+                self._queued.discard(request.message.id)
                 self._queue.task_done()
 
     async def _title(self, request: _Request) -> None:
         message = request.message
         job_id = message.session_id
         try:
+            if not await self._claim(message):
+                return
             async with self._host._session_factory() as session:
                 job = await JobRepository(session).get(job_id)
             coordinator = job is not None and job.role == "coordinator"
@@ -214,7 +252,6 @@ class ExchangeTitler:
     async def close(self) -> None:
         self._closed = True
         self._host._event_bus.unsubscribe(self.observe)
-        self._open.clear()
         if self._task is not None:
             self._task.cancel()
             done, _ = await asyncio.wait({self._task}, timeout=2)

@@ -252,9 +252,17 @@ async def test_plan_labelled_activity_is_not_retitled(session_factory):
 
 
 async def test_exchange_is_titled_once_when_the_agent_goes_idle(session_factory):
-    from backend.services.events.exchange_titles import WORKER_TITLE_PROMPT, ExchangeTitler, _Exchange
+    from backend.services.events.exchange_titles import WORKER_TITLE_PROMPT, ExchangeTitler
 
     events = EventBus()
+
+    async def persist(event):
+        async with session_factory() as session:
+            await EventRepository(session).append(event)
+            await session.commit()
+
+    # Production persists every event before any ordinary subscriber sees it.
+    events.subscribe(persist, required=True)
     provider = SimpleNamespace(
         complete=AsyncMock(return_value=CompletionResult(text='{"title":"Switch retries to backoff"}', model="m"))
     )
@@ -304,12 +312,62 @@ async def test_exchange_is_titled_once_when_the_agent_goes_idle(session_factory)
         assert [event.payload for event in published] == [
             {"message_event_id": message.id, "title": "Switch retries to backoff", "title_version": titler.version}
         ]
-        # A replayed exchange after restart reuses the durable claim and is not titled again.
+        # After a restart the stored exchange is swept again but its durable claim stops a second title.
         await titler.close()
         restarted = ExchangeTitler(host, assessments)
-        restarted._open["job-1"] = _Exchange(message, "Use exponential backoff", ["Retries now back off."])
-        await restarted._finish("job-1")
+        await restarted.observe(idle)
         assert restarted._queue.empty()
+        provider.complete.assert_awaited_once()
+    finally:
+        await titler.close()
+        await assessments.shutdown()
+
+
+async def test_exchanges_stored_before_a_restart_are_titled_at_the_next_message(session_factory):
+    from backend.services.events.exchange_titles import ExchangeTitler
+
+    provider = SimpleNamespace(
+        complete=AsyncMock(return_value=CompletionResult(text='{"title":"Diagnosed the failing build import"}', model="m"))
+    )
+    registry = MagicMock()
+    registry.get_completion_provider.return_value = provider
+    pin = ExecutionContractPin(job_id="job-1", admission_id="run", budget_id="job-1", contract=_contract("test"))
+    host = SimpleNamespace(
+        _event_bus=EventBus(),
+        _session_factory=session_factory,
+        _adapter_registry=registry,
+        _config=CPLConfig(),
+        _recipe_contract_pins={},
+        _job_contract_pins={"job-1": pin},
+        execution_epoch="epoch",
+    )
+    metadata = EventMetadata(execution_epoch="epoch")
+    first = new_event("job-1", EventKind.message_user, {"content": "Why does the build fail?"}, metadata=metadata)
+    second = new_event("job-1", EventKind.message_user, {"content": "Fix it then"}, metadata=metadata)
+    stored = [
+        new_event("job-1", EventKind.message_assistant, {"content": "Reply to the job prompt"}, metadata=metadata),
+        first,
+        new_event("job-1", EventKind.message_assistant, {"content": "A missing import."}, metadata=metadata),
+        second,
+    ]
+    async with session_factory() as session:
+        for event in stored:
+            await EventRepository(session).append(event)
+        await session.commit()
+    assessments = AssessmentService()
+    titler = ExchangeTitler(host, assessments)
+    titler.start()
+    try:
+        # The new message closes the earlier exchange, which no live titler observed. Its own stays open.
+        await titler.observe(second)
+        await asyncio.wait_for(titler._queue.join(), 2)
+        provider.complete.assert_awaited_once()
+        assert json.loads(provider.complete.call_args.args[0])["message"] == "Why does the build fail?"
+        async with session_factory() as session:
+            titles = await EventRepository(session).list_all_by_job("job-1", [EventKind.conversation_title])
+        assert [(t.payload["message_event_id"], t.payload["title"]) for t in titles] == [
+            (first.id, "Diagnosed the failing build import")
+        ]
     finally:
         await titler.close()
         await assessments.shutdown()
