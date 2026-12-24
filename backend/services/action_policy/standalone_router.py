@@ -16,7 +16,11 @@ from backend.models.events import EventKind, new_event
 from backend.services.action_policy.agt_policy import PolicyInput
 from backend.services.action_policy.assessment import DECISION_SECONDS, MAX_INPUT_BYTES
 from backend.services.action_policy.classifier import Action, ActionKind
-from backend.services.adapters.capability_guard import has_explicit_file_target, invocation_permission_request
+from backend.services.adapters.capability_guard import (
+    has_explicit_file_target,
+    invocation_permission_request,
+    is_tool_discovery,
+)
 from backend.services.adapters.contracts import CapabilityDeniedError, ExecutionIdentity
 from backend.services.auth.permission_policy import is_hard_gated_command
 from backend.services.auth.workspace_paths import workspace_glob_root, workspace_target
@@ -166,12 +170,16 @@ class StandalonePolicyRouter:
                 for pattern in invocation.protected_paths
             )
         command = request.full_command_text or ""
+        # Tool discovery only returns tool definitions, so it has no paths to contain.
+        # Each discovered tool is still authorized when it is invoked.
         trusted_read = (
             request.kind == "read"
             and invocation.provider in {"copilot", "claude"}
-            and invocation.tool_name.lower() in _NATIVE_READS
-            and contained
             and not command
+            and (
+                (invocation.tool_name.lower() in _NATIVE_READS and contained)
+                or (is_tool_discovery(invocation.tool_name) and not paths)
+            )
         )
         known_write = (
             request.kind == "write"
