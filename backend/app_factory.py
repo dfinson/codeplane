@@ -43,6 +43,7 @@ from backend.api import (
     jobs,
     metrics,
     notifications,
+    orchestrator,
     policy_settings,
     preview,
     projects,
@@ -262,6 +263,7 @@ def _register_routes(app: FastAPI) -> None:
     app.include_router(metrics.router, prefix="/api")
     app.include_router(sidecar_templates.router, prefix="/api")
     app.include_router(projects.router, prefix="/api")
+    app.include_router(orchestrator.router, prefix="/api")
     app.include_router(tracker_links.router, prefix="/api")
     app.include_router(inbox.router, prefix="/api")
     app.include_router(execution_profiles.router, prefix="/api")

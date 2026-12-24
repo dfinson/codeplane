@@ -11,7 +11,7 @@ import { useInbox } from "../hooks/useInbox";
 import { useOpenJob } from "../hooks/useOpenJob";
 import { scopedPath } from "../hooks/useScope";
 import { useProjects } from "../hooks/useProjects";
-import { coordinatorPresence, isCoordinator } from "../lib/jobRole";
+import { GLOBAL_PROJECT_ID, coordinatorPresence, isCoordinator } from "../lib/jobRole";
 import { LIVE_STATES } from "../lib/jobStates";
 import { timeAgo, formatDateTime } from "../lib/time";
 import { cn } from "../lib/utils";
@@ -34,9 +34,11 @@ export function OrchestratorView({ jobId }: { jobId: string }) {
   const [pane, setPane] = useState<"chat" | "context">("chat");
   const [mobileProgressOpen, setMobileProgressOpen] = useState(false);
   const [busy, setBusy] = useState(false);
-  const projectId = job?.projectId ?? null;
+  const isGlobal = job?.projectId === GLOBAL_PROJECT_ID;
+  // The app-level orchestrator spans every project, so its rail does too.
+  const projectId = isGlobal ? null : job?.projectId ?? null;
   const { data: projects } = useProjects();
-  const projectName = projects?.find((p) => p.id === projectId)?.name;
+  const projectName = isGlobal ? "CodePlane" : projects?.find((p) => p.id === projectId)?.name;
 
   const { data: inbox } = useInbox(projectId);
   // The orchestrator's own decisions are already inline in its conversation.
@@ -46,7 +48,7 @@ export function OrchestratorView({ jobId }: { jobId: string }) {
   );
   const sessions = useStore(useShallow((s) =>
     Object.values(s.jobs).filter((j) =>
-      !!projectId && j.projectId === projectId && !isCoordinator(j) && !j.archivedAt && !j.parentJobId && !j.observationOnly,
+      (isGlobal || (!!projectId && j.projectId === projectId)) && !isCoordinator(j) && !j.archivedAt && !j.parentJobId && !j.observationOnly,
     ),
   ));
   const sortedSessions = useMemo(
@@ -106,7 +108,7 @@ export function OrchestratorView({ jobId }: { jobId: string }) {
 
       {/* Below 2xl the rail would squeeze the chat and its Progress TOC, so the panes switch; the switch carries the attention count. */}
       <div role="tablist" aria-label="Orchestrator view" className="flex shrink-0 border-b border-border 2xl:hidden">
-        {([["chat", "Conversation", MessageCircle], ["context", "Project", ListChecks]] as const).map(([key, label, Icon]) => (
+        {([["chat", "Conversation", MessageCircle], ["context", isGlobal ? "All projects" : "Project", ListChecks]] as const).map(([key, label, Icon]) => (
           <button
             key={key}
             type="button"
@@ -143,7 +145,7 @@ export function OrchestratorView({ jobId }: { jobId: string }) {
           />
         </div>
         <aside
-          aria-label="Project context"
+          aria-label={isGlobal ? "All projects context" : "Project context"}
           className={cn("min-h-0 space-y-5 overflow-y-auto border-border p-3 2xl:border-l", pane === "context" ? "block" : "hidden 2xl:block")}
         >
           <section aria-label="Needs you" className="space-y-2">
@@ -152,16 +154,16 @@ export function OrchestratorView({ jobId }: { jobId: string }) {
               {contextCount > 0 && <span className="font-normal normal-case tracking-normal text-muted-foreground/90">{contextCount}</span>}
             </h3>
             {needsYou.length === 0
-              ? <p className="text-xs text-muted-foreground">Nothing in this project needs you right now.</p>
+              ? <p className="text-xs text-muted-foreground">{isGlobal ? "Nothing needs you right now." : "Nothing in this project needs you right now."}</p>
               : needsYou.map((item) => <InboxRow key={item.id} item={item} showProject={false} />)}
             {projectId && needsYou.length > 0 && (
               <Link to={scopedPath(projectId, "inbox")} className="block text-xs text-muted-foreground hover:text-foreground">Open project inbox</Link>
             )}
           </section>
-          <section aria-label="Project sessions" className="space-y-1">
-            <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Project sessions</h3>
+          <section aria-label={isGlobal ? "Sessions" : "Project sessions"} className="space-y-1">
+            <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{isGlobal ? "Sessions" : "Project sessions"}</h3>
             {sortedSessions.length === 0
-              ? <p className="text-xs text-muted-foreground">No sessions in this project yet. Ask the orchestrator to start one.</p>
+              ? <p className="text-xs text-muted-foreground">{isGlobal ? "No sessions yet. Ask the orchestrator to start one in a project." : "No sessions in this project yet. Ask the orchestrator to start one."}</p>
               : sortedSessions.map((session) => <SessionRow key={session.id} job={session} />)}
           </section>
         </aside>

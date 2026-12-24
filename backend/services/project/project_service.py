@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from backend.models.domain import (
+    GLOBAL_PROJECT_ID,
     Project,
     ProjectNotFoundError,
     ProjectSummary,
@@ -68,8 +69,35 @@ class ProjectService:
         project_id = str(uuid.uuid4())
         return await self._project_repo.create(project_id, name, resolved)
 
+    async def ensure_global_project(self) -> Project:
+        """Return the reserved Project that owns the app-level orchestrator.
+
+        Its only repository is a scratch Git repository under CODEPLANE_HOME, so the
+        orchestrator gets a working directory without touching any user repository.
+        """
+        from backend.config import get_codeplane_dir
+
+        workdir = get_codeplane_dir() / "orchestrator"
+        if self._git_service is not None and not await self._git_service.validate_repo(str(workdir)):
+            workdir.mkdir(parents=True, exist_ok=True)
+            await self._git_service.run_git("init", cwd=workdir)
+            await self._git_service.run_git(
+                "-c",
+                "user.name=CodePlane",
+                "-c",
+                "user.email=codeplane@localhost",
+                "commit",
+                "--allow-empty",
+                "-m",
+                "CodePlane orchestrator workspace",
+                cwd=workdir,
+            )
+        else:
+            workdir.mkdir(parents=True, exist_ok=True)
+        return await self._project_repo.ensure_global(self._resolve(str(workdir)))
+
     async def get(self, project_id: str) -> Project:
-        project = await self._project_repo.get(project_id)
+        project = None if project_id == GLOBAL_PROJECT_ID else await self._project_repo.get(project_id)
         if project is None:
             raise ProjectNotFoundError(f"Project '{project_id}' does not exist.")
         return project

@@ -280,6 +280,12 @@ class StartCoordinatorResponse(CamelModel):
     existing: bool
 
 
+class GlobalOrchestratorResponse(CamelModel):
+    # The running app-level orchestrator job, or None when none is running.
+    job_id: str | None = None
+    project_id: str
+
+
 class JobResponse(CamelModel):
     id: str
     repo: str | None

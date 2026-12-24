@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { fireEvent, screen } from "@testing-library/react";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { useStore } from "../../store";
 import { makeJob } from "../../test/factories";
 import { renderWithQuery } from "../../test/renderWithQuery";
@@ -13,9 +13,9 @@ vi.mock("../../api/client", () => ({
 vi.mock("../JobDetailScreen", () => ({
   JobDetailScreen: ({ embeddedJobId }: { embeddedJobId?: string }) => <p>embedded view of {embeddedJobId}</p>,
 }));
-vi.mock("../OrchestratorView", () => ({
-  OrchestratorView: ({ jobId }: { jobId: string }) => <p>conversation with {jobId}</p>,
-}));
+function ChatProbe() {
+  return <p>chat at {useLocation().pathname}</p>;
+}
 
 import { fetchJobs } from "../../api/client";
 import { AgentsScreen } from "../AgentsScreen";
@@ -26,6 +26,7 @@ function renderAt(path: string) {
       <Routes>
         <Route path="/agents/:jobId?" element={<AgentsScreen />} />
         <Route path="/projects/id/:projectId/agents/:jobId?" element={<AgentsScreen />} />
+        <Route path="*" element={<ChatProbe />} />
       </Routes>
     </MemoryRouter>,
   );
@@ -37,7 +38,7 @@ beforeEach(() => {
 });
 
 describe("AgentsScreen", () => {
-  it("lists in-scope sessions with the coordinator first and live sessions before finished ones", async () => {
+  it("lists in-scope work sessions, live before finished, and keeps orchestrators out of the list", async () => {
     vi.mocked(fetchJobs).mockResolvedValue({
       items: [
         makeJob({ id: "done", title: "Finished", state: "completed", updatedAt: "2025-03-01T00:00:00Z" }),
@@ -54,7 +55,8 @@ describe("AgentsScreen", () => {
     const list = await screen.findByRole("complementary", { name: "Agent sessions" });
     await screen.findByText("Finished");
     const titles = [...list.querySelectorAll("a")].map((a) => a.textContent ?? "");
-    expect(titles.map((t) => t.match(/^(Foreman|Working|Finished)/)?.[0])).toEqual(["Foreman", "Working", "Finished"]);
+    expect(titles.map((t) => t.match(/^(Foreman|Working|Finished)/)?.[0])).toEqual(["Working", "Finished"]);
+    expect(list).not.toHaveTextContent("Foreman");
     expect(screen.queryByText("Child")).not.toBeInTheDocument();
     expect(screen.queryByText("Elsewhere")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Orchestrator (running)" })).toBeInTheDocument();
@@ -79,7 +81,7 @@ describe("AgentsScreen", () => {
     expect(screen.getByRole("link", { name: /Open full page/ })).toHaveAttribute("href", "/jobs/job-1");
   });
 
-  it("shows a parked orchestrator as ready to talk and opens it as a conversation", async () => {
+  it("redirects an old Agents link for an orchestrator to its Chat thread", async () => {
     vi.mocked(fetchJobs).mockResolvedValue({
       items: [makeJob({ id: "boss", title: "One orchestrator", role: "coordinator", state: "review", projectId: "p1" })],
       cursor: null,
@@ -87,10 +89,6 @@ describe("AgentsScreen", () => {
     } as never);
     renderAt("/projects/id/p1/agents/boss");
 
-    expect(await screen.findByText("conversation with boss")).toBeInTheDocument();
-    const list = screen.getByRole("complementary", { name: "Agent sessions" });
-    expect(list).toHaveTextContent("Ready");
-    expect(list).not.toHaveTextContent("In Review");
-    expect(screen.queryByRole("link", { name: /Open full page/ })).not.toBeInTheDocument();
+    expect(await screen.findByText("chat at /projects/id/p1/chat/boss")).toBeInTheDocument();
   });
 });

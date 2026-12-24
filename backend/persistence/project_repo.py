@@ -17,7 +17,7 @@ from backend.models.db import (
     TaskLinkRow,
     TrackerLinkRow,
 )
-from backend.models.domain import Project, ProjectMembershipImpact
+from backend.models.domain import GLOBAL_PROJECT_ID, GLOBAL_PROJECT_NAME, Project, ProjectMembershipImpact
 from backend.persistence.repository import BaseRepository
 from backend.services.project.repo_membership import (
     normalize_repo_path,
@@ -82,7 +82,7 @@ class ProjectRepository(BaseRepository):
 
     async def list(self) -> builtins.list[Project]:
         """List all Projects, ordered by creation time."""
-        stmt = select(ProjectRow).order_by(ProjectRow.created_at)
+        stmt = select(ProjectRow).where(ProjectRow.id != GLOBAL_PROJECT_ID).order_by(ProjectRow.created_at)
         result = await self._session.execute(stmt)
         return [self._to_domain(row) for row in result.scalars().all()]
 
@@ -103,7 +103,9 @@ class ProjectRepository(BaseRepository):
 
     async def resolve_project_id_for_repo_path(self, repo_path: str) -> str | None:
         """Return the sole owning Project ID for ``repo_path``, if unambiguous."""
-        result = await self._session.execute(select(ProjectRow.id, ProjectRow.repo_paths))
+        result = await self._session.execute(
+            select(ProjectRow.id, ProjectRow.repo_paths).where(ProjectRow.id != GLOBAL_PROJECT_ID)
+        )
         return resolve_matching_project_id(repo_path, result.all())
 
     async def list_all_repo_paths(self, exclude_project_id: str | None = None) -> dict[str, str]:
@@ -114,7 +116,7 @@ class ProjectRepository(BaseRepository):
         own rows, so updating a Project's own repo membership doesn't
         conflict with itself.
         """
-        stmt = select(ProjectRow)
+        stmt = select(ProjectRow).where(ProjectRow.id != GLOBAL_PROJECT_ID)
         if exclude_project_id is not None:
             stmt = stmt.where(ProjectRow.id != exclude_project_id)
         result = await self._session.execute(stmt)
@@ -123,6 +125,15 @@ class ProjectRepository(BaseRepository):
             for path in parse_project_repo_paths(row.repo_paths):
                 mapping[path] = row.id
         return mapping
+
+    async def ensure_global(self, repo_path: str) -> Project:
+        """Return the reserved global Project, creating it on first use with ``repo_path``."""
+        existing = await self.get(GLOBAL_PROJECT_ID)
+        if existing is not None:
+            if existing.repo_paths != [repo_path]:
+                return await self.update(GLOBAL_PROJECT_ID, repo_paths=[repo_path]) or existing
+            return existing
+        return await self.create(GLOBAL_PROJECT_ID, GLOBAL_PROJECT_NAME, [repo_path])
 
     async def update(
         self,

@@ -38,7 +38,7 @@ if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
     from backend.config import CPLConfig
-    from backend.models.domain import Project
+    from backend.models.domain import Project, ProjectSummary
     from backend.models.events import EventKind, SessionEvent
     from backend.persistence.credential_repo import CredentialRepository
     from backend.persistence.decision_repo import DecisionRepository
@@ -57,6 +57,28 @@ log = structlog.get_logger()
 
 _MAX_COUNT_LIMIT = 10_000  # upper bound for count queries that scan all jobs
 _CANCEL_ATTEMPTS = 3
+
+
+def _global_orchestrator_prompt(summaries: list[ProjectSummary]) -> str:
+    """Opening brief for the app-level orchestrator: every Project and its live job counts."""
+    lines = [
+        "You are CodePlane's global orchestrator. You can read every Project and CodePlane's settings "
+        "through the codeplane MCP tools, and you delegate work into Projects by starting jobs there. "
+        "Never edit repositories yourself. Propose settings changes through CodePlane's approval inbox.",
+        "",
+        "Current Projects:",
+    ]
+    if not summaries:
+        lines.append("- (none yet)")
+    for summary in summaries:
+        last = summary.last_activity_at.isoformat() if summary.last_activity_at else "never"
+        lines.append(
+            f"- {summary.name} (id {summary.id}): repos {', '.join(summary.repo_paths)}; "
+            f"{summary.active_job_count} active, {summary.awaiting_input_count} awaiting input, "
+            f"{summary.failed_count} failed; last activity {last}"
+        )
+    lines += ["", "Report this state briefly and surface anything that needs me."]
+    return "\n".join(lines)
 
 
 @dataclass(frozen=True)
@@ -366,6 +388,36 @@ class JobService:
             # Named for its role, not its profile: the profile is the methodology agent running it.
             title=f"{project.name} orchestrator",
             worktree_name=f"{pin.profile_id}-{project.id[:8]}",
+        )
+        return await self.create_job(apply_profile(spec, pin, explicit=())), False
+
+    async def get_active_coordinator(self, project_id: str) -> Job | None:
+        """Return the running coordinator for ``project_id``, if any."""
+        return await self._job_repo.get_active_coordinator(project_id)
+
+    async def start_global_coordinator(
+        self,
+        project: Project,
+        pin: ResolvedProfile,
+        prompt: str | None,
+        summaries: list[ProjectSummary],
+    ) -> tuple[Job, bool]:
+        """Return the app-level orchestrator, or create it in the reserved global Project.
+
+        ``project`` is the reserved global Project; ``summaries`` is the state of every
+        user Project, written into the opening prompt.
+        """
+        if pin.spec.role != "coordinator":
+            raise StateConflictError(f"Profile {pin.name!r} is not a coordinator profile")
+        existing = await self._job_repo.get_active_coordinator(project.id)
+        if existing is not None:
+            return existing, True
+        spec = JobSpec(
+            repo=project.repo_paths[0],
+            prompt=prompt or _global_orchestrator_prompt(summaries),
+            project_id=project.id,
+            title="CodePlane orchestrator",
+            worktree_name=f"{pin.profile_id}-global",
         )
         return await self.create_job(apply_profile(spec, pin, explicit=())), False
 

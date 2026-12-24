@@ -81,6 +81,7 @@ export type CreateExecutionProfileRequest = components["schemas"]["CreateExecuti
 export type UpdateExecutionProfileRequest = components["schemas"]["UpdateExecutionProfileRequest"];
 export type StartCoordinatorRequest = components["schemas"]["StartCoordinatorRequest"];
 export type StartCoordinatorResponse = components["schemas"]["StartCoordinatorResponse"];
+export type GlobalOrchestratorResponse = components["schemas"]["GlobalOrchestratorResponse"];
 export type TaskLinkListResponse = components["schemas"]["TaskLinkListResponse"];
 export type CreateManualTaskLinkRequest = components["schemas"]["CreateManualTaskLinkRequest"];
 export type TrackerTicketResponse = components["schemas"]["TrackerTicketResponse"];

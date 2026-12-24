@@ -4,7 +4,7 @@ import type { ProjectResponse } from "../api/types";
 import { useProjects } from "./useProjects";
 
 /** Views that exist in both the global scope and every Project scope. */
-export const SCOPED_VIEWS = ["board", "inbox", "agents", "history", "analytics"] as const;
+export const SCOPED_VIEWS = ["chat", "board", "inbox", "agents", "history", "analytics"] as const;
 export type ScopedView = (typeof SCOPED_VIEWS)[number];
 
 const PROJECT_PATH = /^\/projects\/id\/([^/]+)(?:\/([^/]+))?/;

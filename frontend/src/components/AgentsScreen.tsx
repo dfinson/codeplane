@@ -1,13 +1,13 @@
 import { Suspense, useMemo } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
-import { AlertTriangle, ArrowLeft, Bot, Crown, Maximize2, Plus } from "lucide-react";
+import { Link, Navigate, useNavigate, useParams } from "react-router-dom";
+import { AlertTriangle, ArrowLeft, Bot, Maximize2, Plus } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
 import { useStore } from "../store";
 import type { JobSummary } from "../store";
 import { useScope, inScope, newJobPath, scopedPath } from "../hooks/useScope";
 import { useBoardJobs } from "../hooks/useBoardJobs";
 import { useProjects } from "../hooks/useProjects";
-import { PresenceBadge, StateBadge } from "./StateBadge";
+import { StateBadge } from "./StateBadge";
 import { Button } from "./ui/button";
 import { Spinner } from "./ui/spinner";
 import { Tooltip } from "./ui/tooltip";
@@ -17,25 +17,21 @@ import { timeAgo, formatDateTime } from "../lib/time";
 import { pathBasename } from "../lib/paths";
 import { lazyRetry } from "../lib/lazyRetry";
 import { LIVE_STATES } from "../lib/jobStates";
-import { isCoordinator } from "../lib/jobRole";
+import { isCoordinator, orchestratorPath } from "../lib/jobRole";
 
 const JobDetailScreen = lazyRetry(() =>
   import("./JobDetailScreen").then((module) => ({ default: module.JobDetailScreen })),
 );
-const OrchestratorView = lazyRetry(() =>
-  import("./OrchestratorView").then((module) => ({ default: module.OrchestratorView })),
-);
-
-/** Coordinators first, then sessions that are live, then the rest by recency. */
+/** Live sessions first, then the rest by recency. */
 function rank(job: JobSummary): number {
-  if (isCoordinator(job)) return 0;
-  return LIVE_STATES.has(job.state) ? 1 : 2;
+  return LIVE_STATES.has(job.state) ? 0 : 1;
 }
 
 /**
  * Agents: every session in scope, each opening its real job view (live chat,
  * TOC, diffs) in the right pane. This replaces Chats: a conversation is the
  * session itself, so nothing is handed off between a chat and a job.
+ * Orchestrators are conversations and live in Chat, not here.
  */
 export function AgentsScreen() {
   const scope = useScope();
@@ -46,7 +42,7 @@ export function AgentsScreen() {
 
   const jobs = useStore(useShallow((state) =>
     Object.values(state.jobs).filter((job) =>
-      !job.archivedAt && !job.parentJobId && !job.observationOnly && inScope(job, scope),
+      !job.archivedAt && !job.parentJobId && !job.observationOnly && !isCoordinator(job) && inScope(job, scope),
     ),
   ));
   const sessions = useMemo(
@@ -55,10 +51,16 @@ export function AgentsScreen() {
   );
   const projectNames = useMemo(() => new Map((projects ?? []).map((p) => [p.id, p.name])), [projects]);
   const base = scopedPath(scope.projectId, "agents");
-  const selectedIsOrchestrator = useStore((state) => (jobId ? state.jobs[jobId]?.role === "coordinator" : false));
+  const selectedOrchestrator = useStore((state) => {
+    const selected = jobId ? state.jobs[jobId] : undefined;
+    return selected && isCoordinator(selected) ? orchestratorPath(selected) : null;
+  });
   const sessionUrl = (id: string) => `${base}/${encodeURIComponent(id)}`;
 
   const title = scope.projectId ? `${scope.project?.name ?? "Project"} agents` : "Agents";
+
+  // Old links to an orchestrator under Agents land in its Chat thread.
+  if (selectedOrchestrator) return <Navigate to={selectedOrchestrator} replace />;
 
   return (
     // The floor keeps the session pane usable on short screens; the page
@@ -103,11 +105,9 @@ export function AgentsScreen() {
                 )}
               >
                 <span className="flex items-center gap-1.5">
-                  {isCoordinator(job)
-                    ? <Tooltip content="Orchestrator for this project"><span className="inline-flex shrink-0"><Crown size={13} className="text-amber-400" aria-label="Orchestrator" /></span></Tooltip>
-                    : <Bot size={13} className="shrink-0 text-muted-foreground" aria-hidden="true" />}
+                  <Bot size={13} className="shrink-0 text-muted-foreground" aria-hidden="true" />
                   <span className="min-w-0 flex-1 truncate font-medium" title={job.title || job.id}>{job.title || job.id}</span>
-                  {isCoordinator(job) ? <PresenceBadge state={job.state} /> : <StateBadge state={job.state} />}
+                  <StateBadge state={job.state} />
                 </span>
                 <span className="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
                   {!scope.projectId && job.projectId && (
@@ -132,26 +132,21 @@ export function AgentsScreen() {
         >
           {jobId ? (
             <>
-              <header className={cn("flex shrink-0 items-center gap-3 border-b border-border px-4 py-2 text-sm", selectedIsOrchestrator && "md:hidden")}>
+              <header className="flex shrink-0 items-center gap-3 border-b border-border px-4 py-2 text-sm">
                 <Link to={base} className="inline-flex items-center gap-1 text-muted-foreground no-underline hover:text-foreground md:hidden">
                   <ArrowLeft size={14} /> All sessions
                 </Link>
                 <span className="flex-1" />
-                {/* The orchestrator is a conversation; it has no job page to expand into. */}
-                {!selectedIsOrchestrator && (
-                  <Link
-                    to={`/jobs/${encodeURIComponent(jobId)}`}
-                    className="inline-flex items-center gap-1.5 text-xs text-muted-foreground no-underline hover:text-foreground"
-                  >
-                    <Maximize2 size={12} /> Open full page
-                  </Link>
-                )}
+                <Link
+                  to={`/jobs/${encodeURIComponent(jobId)}`}
+                  className="inline-flex items-center gap-1.5 text-xs text-muted-foreground no-underline hover:text-foreground"
+                >
+                  <Maximize2 size={12} /> Open full page
+                </Link>
               </header>
               <div className="min-h-0 flex-1 overflow-y-auto md:flex md:flex-col md:overflow-hidden">
                 <Suspense fallback={<div className="flex justify-center py-20"><Spinner size="lg" /></div>}>
-                  {selectedIsOrchestrator
-                    ? <OrchestratorView key={jobId} jobId={jobId} />
-                    : <JobDetailScreen key={jobId} embeddedJobId={jobId} />}
+                  <JobDetailScreen key={jobId} embeddedJobId={jobId} />
                 </Suspense>
               </div>
             </>

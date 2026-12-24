@@ -85,6 +85,7 @@ import type {
   UpdateExecutionProfileRequest,
   StartCoordinatorRequest,
   StartCoordinatorResponse,
+  GlobalOrchestratorResponse,
   AvailableMarketplaceListResponse,
   CatalogItem,
   CatalogItemListResponse,
@@ -218,6 +219,14 @@ export function startProjectCoordinator(projectId: string, body: Partial<StartCo
     method: "POST",
     body: JSON.stringify(body),
   });
+}
+
+export function getGlobalOrchestrator(): Promise<GlobalOrchestratorResponse> {
+  return request("/settings/orchestrator");
+}
+
+export function startGlobalOrchestrator(body: Partial<StartCoordinatorRequest> = {}): Promise<StartCoordinatorResponse> {
+  return request("/settings/orchestrator", { method: "POST", body: JSON.stringify(body) });
 }
 
 function recipeRunPath(jobId: string, runId: string): string {
