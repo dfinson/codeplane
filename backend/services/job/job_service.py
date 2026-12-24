@@ -161,23 +161,21 @@ class JobService:
         """
         return str(Path(repo).expanduser().resolve())
 
-    async def resolve_launch_target(self, project_id: str | None, repo: str | None) -> tuple[str, str | None]:
-        """Resolve the repository a new Job targets, Project first.
+    async def resolve_launch_target(self, project_id: str, repo: str | None) -> tuple[str, str]:
+        """Resolve the repository a new Job targets within its Project.
 
-        A Job belongs to a Project. When the caller names only the Project,
-        its single repository is the target; a multi-repository Project
-        requires the caller to choose one. Repository-only callers keep
-        working and the owning Project is inferred later.
+        A Job is launched into a Project. A single-repository Project
+        targets that repository; a multi-repository Project requires the
+        caller to choose one. ``create_job`` validates that a chosen
+        repository is a member of the Project.
         """
-        if repo:
-            return repo, project_id
-        if project_id is None:
-            raise RepoNotAllowedError("Choose a Project (and a repository when the Project has several).")
         if self._project_repo is None:
             raise ServiceInitError("ProjectRepository required to validate project-scoped jobs")
         project = await self._project_repo.get(project_id)
         if project is None:
             raise ProjectNotFoundError(f"Project '{project_id}' does not exist.")
+        if repo:
+            return repo, project_id
         if len(project.repo_paths) == 1:
             return project.repo_paths[0], project_id
         if not project.repo_paths:

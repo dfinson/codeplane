@@ -8,6 +8,7 @@ import { Tooltip } from "./ui/tooltip";
 import { jobCostWithTokens } from "../lib/jobCost";
 import { pathBasename } from "../lib/paths";
 import { approvalQuestion, type ApprovalQuestion } from "../lib/policyAction";
+import type { JobIdentity } from "../lib/jobIdentity";
 
 function elapsed(createdAt: string): string {
   const ms = Date.now() - new Date(createdAt).getTime();
@@ -82,8 +83,8 @@ function PrBadge({ job }: { job: JobSummary }) {
 export interface JobCardProps {
   job: JobSummary;
   onOpen: (jobId: string) => void;
-  /** Owning project's name, shown only outside a project scope. */
-  projectName?: string;
+  /** Owning Project, with the repository named only when the Project has several. */
+  identity?: JobIdentity;
   /** The job's first pending decision from the inbox, used until the session's own events arrive. */
   decision?: ApprovalQuestion;
 }
@@ -95,7 +96,7 @@ function DecisionQuestion({ question }: { question: ApprovalQuestion }) {
   return <>{question.verb} {target}?</>;
 }
 
-export const JobCard = memo(function JobCard({ job, onOpen, projectName, decision }: JobCardProps) {
+export const JobCard = memo(function JobCard({ job, onOpen, identity, decision }: JobCardProps) {
   const approval = useStore(selectPendingDecision(job.id));
   const pendingDecision = approval
     ? approvalQuestion(approval.description, approval.proposedAction, job.worktreePath)
@@ -103,7 +104,7 @@ export const JobCard = memo(function JobCard({ job, onOpen, projectName, decisio
   const decisionCount = Math.max(job.openDecisionCount ?? 0, pendingDecision ? 1 : 0);
   const moreDecisions = decisionCount - 1;
   const repoPath = job.repo ?? "";
-  const repoName = pathBasename(repoPath) || repoPath;
+  const { project: projectName, repo: repoName } = identity ?? { project: null, repo: pathBasename(repoPath) || repoPath || null };
   // A progress headline names the current step. Once the session stops it is
   // only the last step reached, so it would misdescribe a finished job.
   const isLive = job.state === "running" || job.state === "waiting_for_approval";
@@ -133,11 +134,12 @@ export const JobCard = memo(function JobCard({ job, onOpen, projectName, decisio
       <div className="flex items-center gap-1 mb-1 min-w-0">
         <FolderGit2 size={11} className="text-muted-foreground/85 shrink-0" />
         {projectName && (
-          <Tooltip content={`Project: ${projectName}`}>
-            <span className="shrink-0 rounded border border-border bg-muted/50 px-1 text-[0.75rem] text-foreground/80">{projectName}</span>
-          </Tooltip>
+          <span className="shrink-0 max-w-[60%] truncate text-xs font-medium text-foreground/90" title={`Project: ${projectName}`}>{projectName}</span>
         )}
-        <span className="text-xs text-muted-foreground/90 font-mono truncate" title={repoName ? `Repository: ${repoName}` : undefined}>{repoName}</span>
+        {projectName && repoName && <span className="text-xs text-muted-foreground/70" aria-hidden="true">/</span>}
+        {repoName && (
+          <span className="text-xs text-muted-foreground/90 font-mono truncate" title={`Repository: ${repoName}`}>{repoName}</span>
+        )}
       </div>
 
       <div className="flex items-center gap-2 mb-1">

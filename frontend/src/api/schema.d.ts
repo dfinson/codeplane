@@ -4804,7 +4804,7 @@ export interface components {
         /** CreateJobRequest */
         CreateJobRequest: {
             /** Projectid */
-            projectId?: string | null;
+            projectId: string;
             /** Repo */
             repo?: string | null;
             /** Prompt */
@@ -11464,7 +11464,7 @@ export interface components {
              * Role
              * @enum {string}
              */
-            role: "primary" | "scout" | "monitor" | "assessment" | "title" | "utility";
+            role: "primary" | "scout" | "monitor" | "assessment" | "title" | "summary" | "utility";
             /** Source */
             source: string;
             /**

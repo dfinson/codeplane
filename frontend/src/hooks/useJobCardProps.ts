@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import type { JobSummary } from "../store";
 import { approvalQuestion, type ApprovalQuestion } from "../lib/policyAction";
+import { jobIdentityResolver } from "../lib/jobIdentity";
 import { useInbox } from "./useInbox";
 import { useOpenJob } from "./useOpenJob";
 import { useProjects } from "./useProjects";
@@ -9,17 +10,13 @@ import { useProjects } from "./useProjects";
  * Card dependencies resolved once per list rather than once per card, so a
  * board of memoized cards does not re-subscribe to routing and projects per card.
  */
-export function useJobCardProps(scopeProjectId: string | null) {
+export function useJobCardProps() {
   const onOpen = useOpenJob();
   const { data: projects } = useProjects();
   // Shares the shell's inbox query, so cards can name a pending decision
   // even when the session that raised it has not been opened.
   const { data: inbox } = useInbox(null);
-  const projectNameOf = useMemo(() => {
-    const names = new Map(projects?.map((p) => [p.id, p.name]));
-    return (job: JobSummary): string | undefined =>
-      !scopeProjectId && job.projectId ? names.get(job.projectId) : undefined;
-  }, [projects, scopeProjectId]);
+  const identityOf = useMemo(() => jobIdentityResolver(projects), [projects]);
   const decisionOf = useMemo(() => {
     const decisions = new Map<string, { title: string; detail: string | null | undefined }>();
     for (const item of inbox ?? []) {
@@ -38,5 +35,5 @@ export function useJobCardProps(scopeProjectId: string | null) {
       return question;
     };
   }, [inbox]);
-  return { onOpen, projectNameOf, decisionOf };
+  return { onOpen, identityOf, decisionOf };
 }

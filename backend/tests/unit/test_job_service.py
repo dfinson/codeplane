@@ -319,15 +319,15 @@ class TestJobService:
         assert await job_service.resolve_launch_target("proj-1", "/repos/b") == ("/repos/b", "proj-1")
 
     @pytest.mark.asyncio
-    async def test_resolve_launch_target_rejects_unknown_project_and_missing_target(
+    async def test_resolve_launch_target_requires_an_existing_project_even_with_repo(
         self, job_service: JobService
     ) -> None:
         from backend.models.domain import ProjectNotFoundError
 
         with pytest.raises(ProjectNotFoundError):
             await job_service.resolve_launch_target("nope", None)
-        with pytest.raises(RepoNotAllowedError):
-            await job_service.resolve_launch_target(None, None)
+        with pytest.raises(ProjectNotFoundError):
+            await job_service.resolve_launch_target("nope", "/repos/test")
 
     @pytest.mark.asyncio
     async def test_create_job_rejects_explicit_project_id_for_non_member_repo(

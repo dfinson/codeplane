@@ -10,7 +10,7 @@ vi.mock("../../api/client", () => ({
   fetchProjects: vi.fn().mockResolvedValue({ items: [] }),
 }));
 vi.mock("../../hooks/useJobCardProps", () => ({
-  useJobCardProps: () => ({ onOpen: () => {}, projectNameOf: () => undefined, decisionOf: () => undefined }),
+  useJobCardProps: () => ({ onOpen: () => {}, identityOf: () => ({ project: null, repo: null }), decisionOf: () => undefined }),
 }));
 vi.mock("../JobCard", () => ({
   JobCard: ({ job }: { job: JobSummary }) => <article>{job.title}</article>,

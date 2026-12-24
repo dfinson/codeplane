@@ -247,7 +247,7 @@ def _register_job_tool(mcp: FastMCP, mcp_state: MCPState) -> None:
         description=(
             "Manage coding jobs. Actions: create, list, get, cancel, rerun, message."
             "\n\n"
-            "- create: project_id (or repo), prompt (required), repo (only for multi-repo projects),"
+            "- create: project_id (required), prompt (required), repo (only for multi-repo projects),"
             " base_ref, branch, model, sdk, profile_id"
             " (execution profile such as direct, factory, review or investigation; default profile when omitted)"
             "\n- list: state (filter), limit (default 50), cursor"
@@ -277,8 +277,8 @@ def _register_job_tool(mcp: FastMCP, mcp_state: MCPState) -> None:
         config = load_config()
 
         if action == "create":
-            if not prompt or not (project_id or repo):
-                return {"error": "prompt and project_id (or repo) are required for create"}
+            if not prompt or not project_id:
+                return {"error": "prompt and project_id are required for create"}
 
             from backend.persistence.database import serialized_write
 

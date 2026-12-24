@@ -38,7 +38,7 @@ export function MobileJobList({ inProgressPrepend, inProgressPrependCount = 0 }:
   const [chosenTab, setTab] = useState<KanbanColumn | null>(null);
   const filters = useBoardFilters();
   const { query, process, inScopeOnly, scope, repo } = filters;
-  const { onOpen, projectNameOf, decisionOf } = useJobCardProps(scope.projectId);
+  const { onOpen, identityOf, decisionOf } = useJobCardProps();
   const jobs = useStore(selectJobs);
   const counts = useMemo(
     () => new Map(TABS.map((t) => [t, inScopeOnly(filterForTab({ jobs } as AppState, t)).length])),
@@ -150,7 +150,7 @@ export function MobileJobList({ inProgressPrepend, inProgressPrependCount = 0 }:
             return null;
           })()
         ) : (
-          filtered.map((job) => <JobCard key={job.id} job={job} onOpen={onOpen} projectName={projectNameOf(job)} decision={decisionOf(job)} />)
+          filtered.map((job) => <JobCard key={job.id} job={job} onOpen={onOpen} identity={identityOf(job)} decision={decisionOf(job)} />)
         )}
       </div>
     </div>

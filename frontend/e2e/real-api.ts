@@ -114,7 +114,7 @@ export async function createRepoProject(
   return { projectId, repo, suffix };
 }
 
-export async function createJob(repo: string, prompt: string, projectId?: string): Promise<RealJob> {
+export async function createJob(repo: string, prompt: string, projectId: string): Promise<RealJob> {
   return api<RealJob>("POST", "/jobs", { repo, prompt, projectId }, 201);
 }
 

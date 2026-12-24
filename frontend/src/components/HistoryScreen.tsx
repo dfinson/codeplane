@@ -12,7 +12,8 @@ import { Tooltip } from "./ui/tooltip";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { Spinner } from "./ui/spinner";
-import { pathBasename } from "../lib/paths";
+import { jobIdentityResolver, type JobIdentity } from "../lib/jobIdentity";
+import { useProjects } from "../hooks/useProjects";
 import { JobLineage } from "./JobLineage";
 import { useBoardFilters } from "../hooks/useBoardFilters";
 import { scopedPath } from "../hooks/useScope";
@@ -45,6 +46,8 @@ export function HistoryScreen() {
   const [filter, setFilter] = useState("all");
   const [cursor, setCursor] = useState<string | null>(null);
   const [hasMore, setHasMore] = useState(false);
+  const { data: projects } = useProjects();
+  const identityOf = useMemo(() => jobIdentityResolver(projects), [projects]);
 
   // The server narrows pages to the scope so a busy fleet cannot crowd a project
   // out of the first page; the client filter above stays as the source of truth.
@@ -106,7 +109,8 @@ export function HistoryScreen() {
           (j.title ?? "").toLowerCase().includes(q) ||
           j.prompt.toLowerCase().includes(q) ||
           j.id.toLowerCase().includes(q) ||
-          (j.repo ?? "").toLowerCase().includes(q),
+          (j.repo ?? "").toLowerCase().includes(q) ||
+          (identityOf(j).project ?? "").toLowerCase().includes(q),
       );
     }
     if (filter !== "all") {
@@ -117,7 +121,7 @@ export function HistoryScreen() {
       });
     }
     return jobs;
-  }, [archivedJobs, search, filter]);
+  }, [archivedJobs, search, filter, identityOf]);
 
   return (
     <div className="max-w-4xl mx-auto">
@@ -133,7 +137,7 @@ export function HistoryScreen() {
         <div className="relative flex-1 min-w-[200px]">
           <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
           <Input
-            placeholder="Search by title, prompt, repo..."
+            placeholder="Search by title, prompt, project..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             className="pl-8 h-8 sm:h-8 min-h-[44px] sm:min-h-0 text-sm"
@@ -169,7 +173,7 @@ export function HistoryScreen() {
         </p>
       ) : (
         <div>
-          <HistoryList jobs={filtered} onNavigate={(jobId) => navigate(`/jobs/${jobId}`)} />
+          <HistoryList jobs={filtered} identityOf={identityOf} onNavigate={(jobId) => navigate(`/jobs/${jobId}`)} />
           {hasMore && (
             <Button variant="ghost" className="w-full mt-2" onClick={loadMore} disabled={loadingMore}>
               {loadingMore ? "Loading..." : "Load more"}
@@ -185,7 +189,7 @@ const ROW_GAP_PX = 8;
 
 // The app shell's <main> is the scroll container, so rows are virtualized
 // against it with the list's offset inside it as the scroll margin.
-function HistoryList({ jobs, onNavigate }: { jobs: JobSummary[]; onNavigate: (jobId: string) => void }) {
+function HistoryList({ jobs, identityOf, onNavigate }: { jobs: JobSummary[]; identityOf: (job: JobSummary) => JobIdentity; onNavigate: (jobId: string) => void }) {
   const listRef = useRef<HTMLDivElement>(null);
   const [scrollElement, setScrollElement] = useState<HTMLElement | null>(null);
   const [scrollMargin, setScrollMargin] = useState(0);
@@ -217,7 +221,7 @@ function HistoryList({ jobs, onNavigate }: { jobs: JobSummary[]; onNavigate: (jo
     return (
       <div ref={listRef} className="space-y-2">
         {jobs.map((job) => (
-          <HistoryRow key={job.id} job={job} onNavigate={() => onNavigate(job.id)} />
+          <HistoryRow key={job.id} job={job} identity={identityOf(job)} onNavigate={() => onNavigate(job.id)} />
         ))}
       </div>
     );
@@ -235,7 +239,7 @@ function HistoryList({ jobs, onNavigate }: { jobs: JobSummary[]; onNavigate: (jo
             ref={virtualizer.measureElement}
             style={{ position: "absolute", top: 0, left: 0, width: "100%", transform: `translateY(${item.start - scrollMargin}px)` }}
           >
-            <HistoryRow job={job} onNavigate={() => onNavigate(job.id)} />
+            <HistoryRow job={job} identity={identityOf(job)} onNavigate={() => onNavigate(job.id)} />
           </div>
         );
       })}
@@ -243,8 +247,7 @@ function HistoryList({ jobs, onNavigate }: { jobs: JobSummary[]; onNavigate: (jo
   );
 }
 
-function HistoryRow({ job, onNavigate }: { job: JobSummary; onNavigate: () => void }) {
-  const repoName = pathBasename(job.repo) || job.repo;
+function HistoryRow({ job, identity, onNavigate }: { job: JobSummary; identity: JobIdentity; onNavigate: () => void }) {
   const resolutionColor: Record<string, string> = {
     merged: "text-green-500",
     pr_created: "text-blue-500",
@@ -269,7 +272,13 @@ function HistoryRow({ job, onNavigate }: { job: JobSummary; onNavigate: () => vo
           )}
         </div>
         <div className="flex items-center gap-3 text-xs text-muted-foreground">
-          <span title={repoName ? `Repository: ${repoName}` : undefined}>{repoName}</span>
+          {(identity.project || identity.repo) && (
+            <span className="min-w-0 truncate">
+              {identity.project && <span className="font-medium text-foreground/90" title={`Project: ${identity.project}`}>{identity.project}</span>}
+              {identity.project && identity.repo && <span aria-hidden="true"> / </span>}
+              {identity.repo && <span className="font-mono" title={`Repository: ${identity.repo}`}>{identity.repo}</span>}
+            </span>
+          )}
           <Tooltip content="Job ID">
             <span className="font-mono">{job.id}</span>
           </Tooltip>
