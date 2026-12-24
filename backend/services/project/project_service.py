@@ -119,6 +119,18 @@ class ProjectService:
             raise ProjectNotFoundError(f"Project '{project_id}' does not exist.")
         return updated
 
+    async def delete(self, project_id: str) -> None:
+        """Delete a Project that no job, planned task or integration still references."""
+        await self.get(project_id)
+        blockers = await self._project_repo.delete_blockers(project_id)
+        if blockers:
+            detail = ", ".join(f"{count} {label}" for label, count in blockers.items())
+            raise StateConflictError(
+                f"This Project still has {detail}. Archive or remove them first, "
+                "or remove repositories instead of deleting the Project."
+            )
+        await self._project_repo.delete(project_id)
+
     async def summary_all(self) -> builtins.list[ProjectSummary]:
         """Batch Overview summary for every Project (Story 2.2 / CAP-2).
 

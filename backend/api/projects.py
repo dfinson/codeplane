@@ -151,6 +151,17 @@ async def update_project(
     return _to_response(project)
 
 
+@router.delete("/settings/projects/{project_id}", status_code=204)
+async def delete_project(
+    project_id: str,
+    project_service: FromDishka[ProjectService],
+    session: FromDishka[AsyncSession],
+) -> None:
+    """Delete a Project. Refused with 409 while jobs or planned tasks still reference it."""
+    await project_service.delete(project_id)
+    await session.commit()
+
+
 @router.get("/task-links", response_model=TaskLinkListResponse)
 async def list_open_task_links(
     execution_service: FromDishka[TaskExecutionService],

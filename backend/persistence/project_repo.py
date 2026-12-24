@@ -6,9 +6,17 @@ import json
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import exists, func, select
+from sqlalchemy import delete, exists, func, select
 
-from backend.models.db import DecisionRow, JobRow, ProjectRow, TaskLinkRow, TrackerLinkRow
+from backend.models.db import (
+    DecisionRow,
+    IntegrationBindingRow,
+    IntegrationIdentityRow,
+    JobRow,
+    ProjectRow,
+    TaskLinkRow,
+    TrackerLinkRow,
+)
 from backend.models.domain import Project, ProjectMembershipImpact
 from backend.persistence.repository import BaseRepository
 from backend.services.project.repo_membership import (
@@ -135,6 +143,28 @@ class ProjectRepository(BaseRepository):
         row.updated_at = datetime.now(UTC)
         await self._session.flush()
         return self._to_domain(row)
+
+    async def delete_blockers(self, project_id: str) -> dict[str, int]:
+        """Count rows that still reference the Project without a cascading foreign key."""
+        counts: dict[str, int] = {}
+        for label, model in (
+            ("jobs", JobRow),
+            ("planned tasks", TaskLinkRow),
+            ("integration bindings", IntegrationBindingRow),
+            ("integration identities", IntegrationIdentityRow),
+        ):
+            count = await self._session.scalar(
+                select(func.count()).select_from(model).where(model.project_id == project_id)
+            )
+            if count:
+                counts[label] = int(count)
+        return counts
+
+    async def delete(self, project_id: str) -> bool:
+        """Delete a Project row. Tracker links and catalog enablement cascade in the database."""
+        result = await self._session.execute(delete(ProjectRow).where(ProjectRow.id == project_id))
+        await self._session.flush()
+        return bool(getattr(result, "rowcount", 0))
 
     async def membership_impact(
         self,
