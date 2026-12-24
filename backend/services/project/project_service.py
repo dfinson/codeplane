@@ -148,14 +148,17 @@ class ProjectService:
         return updated
 
     async def delete(self, project_id: str) -> None:
-        """Delete a Project that no job, planned task or integration still references."""
+        """Delete a Project with its finished jobs, planned tasks and integrations.
+
+        Refused only while a job in the Project is still active, because deleting it
+        would pull the workspace out from under a running agent.
+        """
         await self.get(project_id)
-        blockers = await self._project_repo.delete_blockers(project_id)
-        if blockers:
-            detail = ", ".join(f"{count} {label}" for label, count in blockers.items())
+        active = await self._project_repo.active_job_count(project_id)
+        if active:
+            noun = "job is" if active == 1 else "jobs are"
             raise StateConflictError(
-                f"This Project still has {detail}. Archive or remove them first, "
-                "or remove repositories instead of deleting the Project."
+                f"{active} {noun} still running in this Project. Cancel or finish them, then delete the Project."
             )
         await self._project_repo.delete(project_id)
 

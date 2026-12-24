@@ -426,7 +426,7 @@ class TestDeleteProject:
         assert again.status_code == 201
 
     @pytest.mark.asyncio
-    async def test_delete_refused_while_jobs_reference_project(
+    async def test_delete_removes_finished_jobs_and_their_children(
         self, client: AsyncClient, session_factory: async_sessionmaker[AsyncSession]
     ) -> None:
         created = await client.post(
@@ -434,14 +434,61 @@ class TestDeleteProject:
             json={"name": "Has history", "repoPaths": ["/test/has-history"]},
         )
         project_id = created.json()["id"]
+        other = await client.post(
+            "/api/settings/projects",
+            json={"name": "Other", "repoPaths": ["/test/other"]},
+        )
+        other_id = other.json()["id"]
+        now = datetime.now(UTC)
+
+        def job(job_id: str, state: str, parent: str | None = None, project: str = project_id) -> JobRow:
+            return JobRow(
+                id=job_id,
+                repo=_resolved("/test/has-history"),
+                project_id=project,
+                prompt="p",
+                state=state,
+                base_ref="main",
+                parent_job_id=parent,
+                archived_at=now if state == "canceled" else None,
+                created_at=now,
+                updated_at=now,
+            )
+
+        async with session_factory() as session:
+            session.add(job("job-parent", "canceled"))
+            await session.flush()
+            session.add(job("job-child", "completed", parent="job-parent"))
+            session.add(job("job-elsewhere", "failed", parent="job-parent", project=other_id))
+            await session.commit()
+
+        resp = await client.delete(f"/api/settings/projects/{project_id}")
+        assert resp.status_code == 204, resp.text
+        assert (await client.get(f"/api/settings/projects/{project_id}")).status_code == 404
+        async with session_factory() as session:
+            assert await session.get(JobRow, "job-parent") is None
+            assert await session.get(JobRow, "job-child") is None
+            elsewhere = await session.get(JobRow, "job-elsewhere")
+            assert elsewhere is not None
+            assert elsewhere.parent_job_id is None
+
+    @pytest.mark.asyncio
+    async def test_delete_refused_while_a_job_is_active(
+        self, client: AsyncClient, session_factory: async_sessionmaker[AsyncSession]
+    ) -> None:
+        created = await client.post(
+            "/api/settings/projects",
+            json={"name": "Busy", "repoPaths": ["/test/busy"]},
+        )
+        project_id = created.json()["id"]
         async with session_factory() as session:
             session.add(
                 JobRow(
-                    id="job-history",
-                    repo=_resolved("/test/has-history"),
+                    id="job-running",
+                    repo=_resolved("/test/busy"),
                     project_id=project_id,
                     prompt="p",
-                    state="completed",
+                    state="running",
                     base_ref="main",
                     created_at=datetime.now(UTC),
                     updated_at=datetime.now(UTC),
@@ -451,7 +498,7 @@ class TestDeleteProject:
 
         resp = await client.delete(f"/api/settings/projects/{project_id}")
         assert resp.status_code == 409
-        assert "1 jobs" in resp.text
+        assert "1 job is still running" in resp.text
         assert (await client.get(f"/api/settings/projects/{project_id}")).status_code == 200
 
     @pytest.mark.asyncio

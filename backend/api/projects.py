@@ -157,7 +157,10 @@ async def delete_project(
     project_service: FromDishka[ProjectService],
     session: FromDishka[AsyncSession],
 ) -> None:
-    """Delete a Project. Refused with 409 while jobs or planned tasks still reference it."""
+    """Delete a Project with its finished jobs, planned tasks and integrations.
+
+    Refused with 409 while a job is still active.
+    """
     await project_service.delete(project_id)
     await session.commit()
 
