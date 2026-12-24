@@ -68,6 +68,7 @@ class DecisionRepository(BaseRepository):
             binding=json.loads(row.binding) if row.binding else None,
             links=_stored_links(row.links),
             spec_note=row.spec_note,
+            summary=row.summary,
             requested_by=row.requested_by,
             resolved_by=row.resolved_by,
             resolution_channel=row.resolution_channel,
@@ -101,6 +102,7 @@ class DecisionRepository(BaseRepository):
             binding=json.dumps(approval.binding, sort_keys=True) if approval.binding is not None else None,
             links=json.dumps(approval.links),
             spec_note=approval.spec_note,
+            summary=approval.summary,
             requested_by=approval.requested_by,
             resolved_by=approval.resolved_by,
             resolution_channel=approval.resolution_channel,
@@ -116,6 +118,27 @@ class DecisionRepository(BaseRepository):
         result = await self._session.execute(stmt)
         row = result.scalar_one_or_none()
         return self._to_domain(row) if row else None
+
+    async def set_summary(self, decision_id: str, summary: str) -> bool:
+        """Store the sidecar summary once; a written summary is never replaced."""
+        result = await self._session.execute(
+            update(DecisionRow)
+            .where(DecisionRow.id == decision_id, DecisionRow.summary.is_(None))
+            .values(summary=summary)
+        )
+        await self._session.flush()
+        return bool(getattr(result, "rowcount", 0))
+
+    async def list_unsummarized_pending(self, limit: int = 200) -> list[Decision]:
+        """Unresolved decisions still waiting for a summary, newest first."""
+        stmt = (
+            select(DecisionRow)
+            .where(DecisionRow.resolution.is_(None), DecisionRow.summary.is_(None))
+            .order_by(DecisionRow.requested_at.desc())
+            .limit(limit)
+        )
+        result = await self._session.execute(stmt)
+        return [self._to_domain(row) for row in result.scalars().all()]
 
     async def list_for_job(self, job_id: str) -> list[Decision]:
         """List all approvals for a given job, ordered by requested_at."""

@@ -1,6 +1,8 @@
+import { useState } from "react";
 import { FileText, Folder, Pencil, FilePlus, Terminal, Globe, Bot, Search } from "lucide-react";
 import { actionCommand, actionKind, isFolder, parsePolicyAction, toolWords, type ActionKind } from "../lib/policyAction";
-import { hideAbsolutePaths, hideAbsolutePathsDeep } from "../lib/pathDisplay";
+import { hideAbsolutePaths } from "../lib/pathDisplay";
+import { DataTable, expandJson } from "./DataTable";
 import { detectLanguage } from "../lib/detectLanguage";
 import { cn } from "../lib/utils";
 import { useStore } from "../store";
@@ -27,14 +29,6 @@ function str(value: unknown): string | undefined {
 /** Like {@link str} but keeps empty strings, which are meaningful edit operands (a deletion has an empty replacement). */
 function operand(...values: unknown[]): string | undefined {
   return values.find((value): value is string => typeof value === "string");
-}
-
-function verbatim(value: unknown): string {
-  return typeof value === "string" ? value : JSON.stringify(value, null, 2);
-}
-
-function display(value: unknown, root: string | null): string {
-  return hideAbsolutePaths(verbatim(value), root);
 }
 
 function splitUrl(raw: string): { host: string; rest: string } | null {
@@ -131,23 +125,12 @@ function ActionBody({ kind, args, command, root }: { kind: ActionKind; args: Rec
       );
     }
     default: {
-      const entries = Object.entries(args).filter(([key]) => key !== "description");
-      if (entries.length === 0) return null;
+      const shown = Object.fromEntries(Object.entries(args).filter(([key]) => key !== "description"));
+      if (Object.keys(shown).length === 0) return null;
       return (
-        <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 px-3 py-1.5">
-          {entries.map(([key, value]) => (
-            <div key={key} className="contents">
-              <dt className="text-muted-foreground">{key}</dt>
-              <dd className="min-w-0 font-mono text-foreground/85" title={verbatim(value)}>
-                {value !== null && typeof value === "object" ? (
-                  <pre className="max-h-32 overflow-auto whitespace-pre-wrap break-all">{display(value, root)}</pre>
-                ) : (
-                  <span className="line-clamp-3 break-all">{display(value, root)}</span>
-                )}
-              </dd>
-            </div>
-          ))}
-        </dl>
+        <div className="max-h-72 overflow-auto py-1">
+          <DataTable data={expandJson(shown) as Record<string, unknown>} root={root} />
+        </div>
       );
     }
   }
@@ -182,6 +165,16 @@ export function ProposedAction({
   const root = storedRoot ?? worktreeRoot ?? null;
   const action = parsePolicyAction(text);
   if (!action) {
+    const structured = expandJson(text);
+    if (structured !== null && typeof structured === "object") {
+      return (
+        <div className="max-h-72 overflow-auto rounded-md border border-border/50 bg-muted/10 py-1 text-xs">
+          {Array.isArray(structured)
+            ? <DataTable data={{ items: structured }} root={root} />
+            : <DataTable data={structured as Record<string, unknown>} root={root} />}
+        </div>
+      );
+    }
     // Paths are shortened on screen; the exact request, with its real target, is in the tooltip.
     return (
       <div className="space-y-1 text-xs">
@@ -225,15 +218,24 @@ export function ProposedAction({
         <span className="text-muted-foreground/85">{resolution ? "Why it asked: " : "Why it stopped: "}</span>
         <span>{hideAbsolutePaths(action.reasonText, root)}</span>
       </p>
-      <details className="group">
-        <summary className="cursor-pointer select-none py-1 text-muted-foreground/90 hover:text-foreground">Technical details</summary>
-        <pre
-          className="mt-1 max-h-60 overflow-auto whitespace-pre-wrap break-all rounded bg-black/20 px-2 py-1.5 font-mono text-[0.75rem] text-muted-foreground"
-          title={JSON.stringify(action.raw, null, 2)}
-        >
-          {JSON.stringify(hideAbsolutePathsDeep(action.raw, root), null, 2)}
-        </pre>
-      </details>
+      <TechnicalDetails raw={action.raw} root={root} />
     </div>
+  );
+}
+
+/** The full policy record, built only once the reader opens it. */
+function TechnicalDetails({ raw, root }: { raw: unknown; root: string | null }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <details className="group" onToggle={(e) => setOpen(e.currentTarget.open)}>
+      <summary className="cursor-pointer select-none py-1 text-muted-foreground/90 hover:text-foreground">Technical details</summary>
+      {open && (
+        <div className="mt-1 max-h-72 overflow-auto rounded bg-black/20 py-1 text-[0.75rem]">
+          {raw !== null && typeof raw === "object" && !Array.isArray(raw)
+            ? <DataTable data={expandJson(raw) as Record<string, unknown>} root={root} />
+            : <span className="px-2 font-mono text-muted-foreground">{hideAbsolutePaths(String(raw), root)}</span>}
+        </div>
+      )}
+    </details>
   );
 }

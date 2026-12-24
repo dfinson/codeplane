@@ -5165,6 +5165,8 @@ export interface components {
             links?: components["schemas"]["DecisionLink"][];
             /** Specnote */
             specNote?: string | null;
+            /** Summary */
+            summary?: string | null;
             /**
              * Requestedby
              * @default runtime
@@ -5960,6 +5962,8 @@ export interface components {
             links: components["schemas"]["DecisionLink"][];
             /** Specnote */
             specNote?: string | null;
+            /** Summary */
+            summary?: string | null;
             /** Prurl */
             prUrl?: string | null;
             /**

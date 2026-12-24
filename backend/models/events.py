@@ -85,6 +85,8 @@ class EventKind(StrEnum):
     # --- Approvals (permissions) ---
     approval_requested = "permission.requested"
     approval_resolved = "permission.resolved"
+    # Sidecar plain-language summary of a pending approval request.
+    approval_summarized = "permission.summarized"
     batch_approval_requested = "permission.batch.requested"
     batch_approval_resolved = "permission.batch.resolved"
     # --- Job state / outcomes ---

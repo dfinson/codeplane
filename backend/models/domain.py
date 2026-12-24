@@ -1065,6 +1065,8 @@ class Decision:
     # Evidence the requester attaches: [{"label": ..., "url": ...}].
     links: list[dict[str, str]] = field(default_factory=list)
     spec_note: str | None = None
+    # Plain-language summary the utility model writes after the request; None until written.
+    summary: str | None = None
     requested_by: str = "runtime"
     resolved_by: str | None = None
     resolution_channel: str | None = None

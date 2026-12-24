@@ -337,6 +337,7 @@ export function InlineApprovalCard({ approval, onOpenSession, showTitle = true }
           {showTitle && (isQuestion
             ? <p className="text-sm text-foreground/80">{hideAbsolutePaths(approval.question || approval.description, worktreeRoot)}</p>
             : <p className="text-sm text-foreground/80" title={parsePolicyAction(approval.proposedAction ?? "") ? undefined : approval.description}>{approvalTitle(approval.description, approval.proposedAction, worktreeRoot)}</p>)}
+          {!isQuestion && approval.summary && <p className="text-xs text-foreground/90">{hideAbsolutePaths(approval.summary, worktreeRoot)}</p>}
           {isQuestion && showTitle && approval.why && <p className="text-xs"><span className="text-muted-foreground">Why: </span>{hideAbsolutePaths(approval.why, worktreeRoot)}</p>}
           {isQuestion && showTitle && approval.recommendation && <p className="text-xs"><span className="text-muted-foreground">Recommended: </span>{hideAbsolutePaths(approval.recommendation, worktreeRoot)}</p>}
           {isQuestion && <QuestionDetails alternatives={approval.alternatives} links={approval.links} specNote={approval.specNote} />}

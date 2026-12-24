@@ -19,7 +19,7 @@ if TYPE_CHECKING:
     from backend.models.usage import UsageAmount
 
 _KNOWN_KINDS = frozenset(kind.value for kind in EventKind)
-_ROLES = frozenset({"primary", "scout", "monitor", "assessment", "title", "utility"})
+_ROLES = frozenset({"primary", "scout", "monitor", "assessment", "title", "summary", "utility"})
 _IDENTIFIERS = frozenset(
     {
         "job_id",

@@ -23,7 +23,7 @@ if TYPE_CHECKING:
     from backend.models.domain import TelemetrySummaryRow
 
 _SESSION_KIND_ROLES = {"job": "primary", "preflight": "scout"}
-_USAGE_ROLES = {"primary", "scout", "monitor", "assessment", "title", "utility"}
+_USAGE_ROLES = {"primary", "scout", "monitor", "assessment", "title", "summary", "utility"}
 _JOB_ID_BATCH_SIZE = 500
 
 

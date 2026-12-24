@@ -554,6 +554,7 @@ class DecisionResponse(CamelModel):
     binding: dict[str, Any] | None = None
     links: list[DecisionLink] = Field(default_factory=list)
     spec_note: str | None = None
+    summary: str | None = None
     requested_by: str = "runtime"
     resolved_by: str | None = None
     resolution_channel: str | None = None
@@ -586,6 +587,7 @@ class DecisionResponse(CamelModel):
             binding=decision.binding,
             links=DecisionLink.parse_list(decision.links),
             spec_note=decision.spec_note,
+            summary=decision.summary,
             requested_by=decision.requested_by,
             resolved_by=decision.resolved_by,
             resolution_channel=decision.resolution_channel,

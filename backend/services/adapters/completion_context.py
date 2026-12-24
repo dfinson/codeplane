@@ -17,7 +17,7 @@ if TYPE_CHECKING:
 @dataclass(frozen=True, slots=True)
 class CompletionContext:
     max_output_bytes: int = 64 * 1024
-    role: Literal["primary", "scout", "monitor", "assessment", "title", "utility"] = "utility"
+    role: Literal["primary", "scout", "monitor", "assessment", "title", "summary", "utility"] = "utility"
     job_id: str | None = None
     execution_epoch: str | None = None
     execution_contract: ExecutionContractPin | None = None
@@ -40,7 +40,7 @@ def validate_completion_identity(
 ) -> None:
     from backend.services.adapters.agent_adapter import UtilityCompletionError, normalize_model_name
 
-    if context.role not in {"assessment", "title"}:
+    if context.role not in {"assessment", "title", "summary"}:
         return
     if not actual or not requested:
         raise UtilityCompletionError(

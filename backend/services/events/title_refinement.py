@@ -8,7 +8,7 @@ import json
 import uuid
 from collections import deque
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 import structlog
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
@@ -48,7 +48,7 @@ _ASSESSMENT_WAIT_SECONDS = 30
 _COMPLETION_TIMEOUT_SECONDS = 60
 
 
-async def complete_title(
+async def complete_structured[M: BaseModel](
     host: RuntimeService,
     assessments: AssessmentService,
     *,
@@ -56,9 +56,12 @@ async def complete_title(
     pin: ExecutionContractPin,
     prompt: str,
     system_message: str,
-) -> str:
-    """Ask the utility model for a three-to-eight word title, after safety assessments drain."""
-    # Assessments gate tool calls the user is waiting on, so titles yield to them,
+    schema: type[M],
+    role: Literal["title", "summary"],
+    max_output_bytes: int,
+) -> M:
+    """Ask the utility model for one schema-bound JSON object, after safety assessments drain."""
+    # Assessments gate tool calls the user is waiting on, so sidecar text yields to them,
     # but that wait is not charged against the completion's own time budget.
     async with asyncio.timeout(_ASSESSMENT_WAIT_SECONDS):
         while assessments.active:
@@ -72,12 +75,12 @@ async def complete_title(
         )
         with completion_context(
             CompletionContext(
-                role="title",
+                role=role,
                 job_id=job_id,
                 execution_epoch=host.execution_epoch,
                 execution_contract=pin,
-                max_output_bytes=512,
-                response_schema=_Title.model_json_schema(),
+                max_output_bytes=max_output_bytes,
+                response_schema=schema.model_json_schema(),
             )
         ):
             result = await provider.complete(
@@ -86,12 +89,37 @@ async def complete_title(
                 excluded_tools=["*"],
                 system_message=system_message,
             )
-    if result.text is None or len(result.text.encode("utf-8")) > 512:
-        raise ValueError("Title completion exceeds its bound or is empty")
-    title = _Title.model_validate_json(result.text).title
-    if filter_credentials(title).redactions:
-        raise ValueError("Title contains a credential-shaped value")
-    return title
+    if result.text is None or len(result.text.encode("utf-8")) > max_output_bytes:
+        raise ValueError(f"{role.capitalize()} completion exceeds its bound or is empty")
+    parsed = schema.model_validate_json(result.text)
+    for value in parsed.model_dump().values():
+        if isinstance(value, str) and filter_credentials(value).redactions:
+            raise ValueError(f"{role.capitalize()} contains a credential-shaped value")
+    return parsed
+
+
+async def complete_title(
+    host: RuntimeService,
+    assessments: AssessmentService,
+    *,
+    job_id: str,
+    pin: ExecutionContractPin,
+    prompt: str,
+    system_message: str,
+) -> str:
+    """Ask the utility model for a three-to-eight word title."""
+    parsed = await complete_structured(
+        host,
+        assessments,
+        job_id=job_id,
+        pin=pin,
+        prompt=prompt,
+        system_message=system_message,
+        schema=_Title,
+        role="title",
+        max_output_bytes=512,
+    )
+    return parsed.title
 
 
 @dataclass(frozen=True, slots=True)

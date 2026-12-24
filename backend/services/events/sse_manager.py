@@ -42,6 +42,7 @@ _BROADCAST_KINDS: frozenset[str] = frozenset(
         EventKind.diff_updated,
         EventKind.approval_requested,
         EventKind.approval_resolved,
+        EventKind.approval_summarized,
         EventKind.batch_approval_requested,
         EventKind.batch_approval_resolved,
         EventKind.job_review,

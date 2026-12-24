@@ -86,6 +86,12 @@ describe("InlineApprovalCard", () => {
     expect(screen.queryByRole("button", { name: "Approve" })).not.toBeInTheDocument();
   });
 
+  it("leads with the sidecar's summary of a tool request", () => {
+    const summarized: ApprovalRequest = { ...approval, summary: "Pushes the current branch to origin so the PR can be opened." };
+    render(<MemoryRouter><InlineApprovalCard approval={summarized} /></MemoryRouter>);
+    expect(screen.getByText("Pushes the current branch to origin so the PR can be opened.")).toBeInTheDocument();
+  });
+
   it("keeps the outcome row for a free-text action that has no status badge", () => {
     const resolved: ApprovalRequest = { ...approval, resolvedAt: "2025-01-01T00:01:00Z", resolution: "rejected" };
     render(<MemoryRouter><InlineApprovalCard approval={resolved} /></MemoryRouter>);

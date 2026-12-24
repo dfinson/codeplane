@@ -1239,6 +1239,14 @@ describe("open decision count", () => {
     expect(count()).toBe(0);
   });
 
+  it("attaches the sidecar's summary to the open decision", () => {
+    requested("a-1");
+    useStore.getState().dispatchSSEEvent("permission.summarized", { approvalId: "a-1", summary: "Runs the unit tests." });
+    expect(useStore.getState().approvals["a-1"]?.summary).toBe("Runs the unit tests.");
+    useStore.getState().dispatchSSEEvent("permission.summarized", { approvalId: "missing", summary: "x" });
+    expect(useStore.getState().approvals["missing"]).toBeUndefined();
+  });
+
   it("counts workflow-gate decisions without changing the job state", () => {
     useStore.setState({ jobs: { "job-1": makeJob({ id: "job-1", state: "running" }) } });
     requested("gate-1", { attemptId: "attempt-1" });

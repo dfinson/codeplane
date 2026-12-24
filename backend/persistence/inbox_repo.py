@@ -126,6 +126,7 @@ class InboxRepository(BaseRepository):
                 alternatives=_alternatives(decision.alternatives),
                 links=_links(decision.links),
                 spec_note=decision.spec_note,
+                summary=decision.summary,
                 from_coordinator=job.role == "coordinator",
                 created_at=decision.requested_at,
             )
