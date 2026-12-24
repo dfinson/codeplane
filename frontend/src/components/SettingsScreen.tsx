@@ -10,6 +10,7 @@ import type { Settings } from "../api/types";
 import type { ProjectResponse } from "../api/types";
 import { Link } from "react-router-dom";
 import { PolicySettingsPanel } from "./PolicySettingsPanel";
+import { PlainEnglishPolicies } from "./PlainEnglishPolicies";
 import { IntegrationsSettings } from "./IntegrationsSettings";
 import { TrackerSyncPanel } from "./TrackerSyncPanel";
 import { SidecarLibraryPanel } from "./SidecarLibraryPanel";
@@ -251,6 +252,7 @@ export function SettingsScreen() {
 
       {/* Action Policy */}
       <PolicySettingsPanel />
+      <PlainEnglishPolicies scope="global" className="rounded-lg border border-border bg-card p-5" />
 
       {/* Integrations */}
       <IntegrationsSettings />

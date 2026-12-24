@@ -59,6 +59,7 @@ from backend.api import (
     tracker_links,
     trail,
     ui_session,
+    user_policies,
     utility_sessions,
     voice,
     workspace,
@@ -259,6 +260,7 @@ def _register_routes(app: FastAPI) -> None:
     app.include_router(trail.router, prefix="/api")
     # Action policy settings
     app.include_router(policy_settings.router, prefix="/api")
+    app.include_router(user_policies.router, prefix="/api")
     app.include_router(credentials.router, prefix="/api")
     app.include_router(metrics.router, prefix="/api")
     app.include_router(sidecar_templates.router, prefix="/api")

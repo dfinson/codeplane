@@ -8,6 +8,7 @@ import {
   AlertTriangle,
   ArrowDownCircle,
   GitMerge,
+  ShieldCheck,
 } from "lucide-react";
 import type { JobSummary } from "../store";
 import { StateBadge } from "./StateBadge";
@@ -20,6 +21,8 @@ import { BottomSheet } from "./ui/bottom-sheet";
 import { Tooltip } from "./ui/tooltip";
 import { cn, isActiveSetupStep, setupStepLabel } from "../lib/utils";
 import { SessionIdentityPanel } from "./SessionIdentityPanel";
+import { Sheet } from "./ui/sheet";
+import { PlainEnglishPolicies } from "./PlainEnglishPolicies";
 
 /** States where the card should default to expanded (user needs context/actions). */
 const EXPAND_STATES = new Set(["review", "failed", "canceled", "completed"]);
@@ -60,6 +63,7 @@ export function JobHeaderCard({
   const [expanded, setExpanded] = useState(shouldAutoExpand);
   const [userOverride, setUserOverride] = useState(false);
   const [sheetOpen, setSheetOpen] = useState(false);
+  const [rulesOpen, setRulesOpen] = useState(false);
 
   useEffect(() => {
     if (!userOverride) {
@@ -220,6 +224,15 @@ export function JobHeaderCard({
 
           <SessionIdentityPanel job={job} />
 
+          <button
+            type="button"
+            onClick={() => { setSheetOpen(false); setRulesOpen(true); }}
+            className="flex items-center gap-1.5 rounded px-2 py-1 text-xs text-primary hover:bg-accent"
+          >
+            <ShieldCheck size={13} />
+            Safety rules for this job
+          </button>
+
           <div className="pt-2 border-t border-border">
             <JobActions
               {...actionProps}
@@ -320,8 +333,22 @@ export function JobHeaderCard({
           )}
           {contextLinks}
           <SessionIdentityPanel job={job} inline />
+          <Tooltip content="Plain-English safety rules for this job only">
+            <button
+              type="button"
+              onClick={() => setRulesOpen(true)}
+              className="flex items-center gap-1 rounded px-2 py-1 text-xs text-primary hover:bg-accent"
+            >
+              <ShieldCheck size={12} />
+              Safety rules
+            </button>
+          </Tooltip>
         </div>
       </div>
+
+      <Sheet open={rulesOpen} onClose={() => setRulesOpen(false)} title="Safety rules" className="w-full sm:max-w-xl">
+        <PlainEnglishPolicies scope="job" scopeId={job.id} />
+      </Sheet>
     </>
   );
 }

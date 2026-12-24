@@ -2131,33 +2131,33 @@ export interface paths {
          * Preview Proxy
          * @description Reverse-proxy a request to a local development server.
          */
-        get: operations["preview_proxy_api_preview__port___path__post"];
+        get: operations["preview_proxy_api_preview__port___path__head"];
         /**
          * Preview Proxy
          * @description Reverse-proxy a request to a local development server.
          */
-        put: operations["preview_proxy_api_preview__port___path__post"];
+        put: operations["preview_proxy_api_preview__port___path__head"];
         /**
          * Preview Proxy
          * @description Reverse-proxy a request to a local development server.
          */
-        post: operations["preview_proxy_api_preview__port___path__post"];
+        post: operations["preview_proxy_api_preview__port___path__head"];
         /**
          * Preview Proxy
          * @description Reverse-proxy a request to a local development server.
          */
-        delete: operations["preview_proxy_api_preview__port___path__post"];
+        delete: operations["preview_proxy_api_preview__port___path__head"];
         options?: never;
         /**
          * Preview Proxy
          * @description Reverse-proxy a request to a local development server.
          */
-        head: operations["preview_proxy_api_preview__port___path__post"];
+        head: operations["preview_proxy_api_preview__port___path__head"];
         /**
          * Preview Proxy
          * @description Reverse-proxy a request to a local development server.
          */
-        patch: operations["preview_proxy_api_preview__port___path__post"];
+        patch: operations["preview_proxy_api_preview__port___path__head"];
         trace?: never;
     };
     "/api/jobs/{job_id}/share": {
@@ -2454,6 +2454,62 @@ export interface paths {
         /** Import Policy */
         post: operations["import_policy_api_settings_policy_import_post"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/policies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List User Policies */
+        get: operations["list_user_policies_api_policies_get"];
+        put?: never;
+        /** Create User Policy */
+        post: operations["create_user_policy_api_policies_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/policies/generate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Generate User Policy
+         * @description Compile a plain-English description into a reviewable policy draft.
+         */
+        post: operations["generate_user_policy_api_policies_generate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/policies/{policy_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Update User Policy */
+        put: operations["update_user_policy_api_policies__policy_id__put"];
+        post?: never;
+        /** Delete User Policy */
+        delete: operations["delete_user_policy_api_policies__policy_id__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -4984,6 +5040,32 @@ export interface components {
             /** Externalref */
             externalRef: string;
         };
+        /** CreateUserPolicyRequest */
+        CreateUserPolicyRequest: {
+            /**
+             * Scope
+             * @enum {string}
+             */
+            scope: "global" | "project" | "job";
+            /** Scopeid */
+            scopeId?: string | null;
+            /** Title */
+            title: string;
+            /**
+             * Description
+             * @default
+             */
+            description: string;
+            /** Readback */
+            readback: string;
+            /** Rules */
+            rules: components["schemas"]["UserPolicyRule"][];
+            /**
+             * Enabled
+             * @default true
+             */
+            enabled: boolean;
+        };
         /** CredentialListResponse */
         CredentialListResponse: {
             /** Credentials */
@@ -5855,6 +5937,12 @@ export interface components {
             definition: {
                 [key: string]: unknown;
             };
+        };
+        /** GenerateUserPolicyRequest */
+        GenerateUserPolicyRequest: {
+            /** Description */
+            description: string;
+            current?: components["schemas"]["UserPolicyDraft"] | null;
         };
         /**
          * GitMergeOutcome
@@ -11447,6 +11535,19 @@ export interface components {
                 [key: string]: components["schemas"]["UsdCeilingEntry"];
             };
         };
+        /** UpdateUserPolicyRequest */
+        UpdateUserPolicyRequest: {
+            /** Title */
+            title?: string | null;
+            /** Description */
+            description?: string | null;
+            /** Readback */
+            readback?: string | null;
+            /** Rules */
+            rules?: components["schemas"]["UserPolicyRule"][] | null;
+            /** Enabled */
+            enabled?: boolean | null;
+        };
         /** UsageAmount */
         UsageAmount: {
             /** Amount */
@@ -11498,6 +11599,66 @@ export interface components {
             ceilings?: {
                 [key: string]: components["schemas"]["UsdCeilingEntry"];
             };
+        };
+        /** UserPolicyDraft */
+        UserPolicyDraft: {
+            /** Title */
+            title: string;
+            /** Readback */
+            readback: string;
+            /** Rules */
+            rules: components["schemas"]["UserPolicyRule"][];
+        };
+        /** UserPolicyListResponse */
+        UserPolicyListResponse: {
+            /** Items */
+            items: components["schemas"]["UserPolicyResponse"][];
+        };
+        /** UserPolicyResponse */
+        UserPolicyResponse: {
+            /** Id */
+            id: string;
+            /**
+             * Scope
+             * @enum {string}
+             */
+            scope: "global" | "project" | "job";
+            /** Scopeid */
+            scopeId?: string | null;
+            /** Title */
+            title: string;
+            /** Description */
+            description: string;
+            /** Readback */
+            readback: string;
+            /** Rules */
+            rules: components["schemas"]["UserPolicyRule"][];
+            /** Enabled */
+            enabled: boolean;
+            /**
+             * Createdat
+             * Format: date-time
+             */
+            createdAt: string;
+            /**
+             * Updatedat
+             * Format: date-time
+             */
+            updatedAt: string;
+        };
+        /** UserPolicyRule */
+        UserPolicyRule: {
+            /** Name */
+            name: string;
+            /** Description */
+            description: string;
+            /** Condition */
+            condition: string;
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "allow" | "warn" | "require_approval" | "deny";
         };
         /** ValidationError */
         ValidationError: {
@@ -14904,7 +15065,7 @@ export interface operations {
             };
         };
     };
-    preview_proxy_api_preview__port___path__post: {
+    preview_proxy_api_preview__port___path__head: {
         parameters: {
             query?: never;
             header?: never;
@@ -14934,7 +15095,7 @@ export interface operations {
             };
         };
     };
-    preview_proxy_api_preview__port___path__post: {
+    preview_proxy_api_preview__port___path__head: {
         parameters: {
             query?: never;
             header?: never;
@@ -14964,7 +15125,7 @@ export interface operations {
             };
         };
     };
-    preview_proxy_api_preview__port___path__post: {
+    preview_proxy_api_preview__port___path__head: {
         parameters: {
             query?: never;
             header?: never;
@@ -14994,7 +15155,7 @@ export interface operations {
             };
         };
     };
-    preview_proxy_api_preview__port___path__post: {
+    preview_proxy_api_preview__port___path__head: {
         parameters: {
             query?: never;
             header?: never;
@@ -15024,7 +15185,7 @@ export interface operations {
             };
         };
     };
-    preview_proxy_api_preview__port___path__post: {
+    preview_proxy_api_preview__port___path__head: {
         parameters: {
             query?: never;
             header?: never;
@@ -15054,7 +15215,7 @@ export interface operations {
             };
         };
     };
-    preview_proxy_api_preview__port___path__post: {
+    preview_proxy_api_preview__port___path__head: {
         parameters: {
             query?: never;
             header?: never;
@@ -15646,6 +15807,168 @@ export interface operations {
                         [key: string]: string;
                     };
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_user_policies_api_policies_get: {
+        parameters: {
+            query?: {
+                scope?: "global" | "project" | "job";
+                scopeId?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserPolicyListResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_user_policy_api_policies_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateUserPolicyRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserPolicyResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    generate_user_policy_api_policies_generate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GenerateUserPolicyRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserPolicyDraft"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_user_policy_api_policies__policy_id__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                policy_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateUserPolicyRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserPolicyResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_user_policy_api_policies__policy_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                policy_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

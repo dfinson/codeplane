@@ -86,6 +86,7 @@ REASON_TEXT: Mapping[str, str] = MappingProxyType(
         "git_mutation_locked": "This action changes git state, which the locked profile allows only with approval.",
         "readonly_shell_locked": "The locked profile asks before running any shell command, even a read-only one.",
         "unknown_combination": "No policy rule covers this action.",
+        "user_policy": "One of your own policies covers this action.",
         "hard_gate": "This action matches a dangerous capability.",
         "execution_ineligible": "This session is not allowed to run actions.",
         "policy_unavailable": "The policy engine was unavailable.",
@@ -191,3 +192,7 @@ class RepoPolicy:
     batch_window_seconds: float = 5.0
     mcp_configs: dict[str, dict[str, Any]] = field(default_factory=dict)
     usd_ceilings: dict[str, tuple[float | None, float | None]] = field(default_factory=dict)
+    # Plain-English policies that apply to this job (global, project and job scope), as
+    # ``{id, scope, title, enabled, rules}`` dicts. Part of the policy scope hash, so
+    # editing a policy resets earlier approvals.
+    user_policies: tuple[dict[str, Any], ...] = ()

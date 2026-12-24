@@ -20,6 +20,7 @@ from backend.persistence.job_repo import JobRepository
 from backend.persistence.native_execution_repo import NativeExecutionRepository
 from backend.persistence.policy_repo import PolicyRepository
 from backend.persistence.recipe_run_repo import RecipeRunRepository
+from backend.persistence.user_policy_repo import UserPolicyRepository
 from backend.services.action_policy.agt_policy import POLICY_VERSION
 from backend.services.action_policy.classifier import Preset, RepoPolicy
 from backend.services.action_policy.standalone_router import StandalonePolicyRouter
@@ -244,11 +245,13 @@ class NativeExecutions:
                     repository = PolicyRepository(session)
                     stored_policy = await repository.get_config()
                     usd_ceilings = await repository.get_usd_ceilings()
+                    user_policies = await UserPolicyRepository(session).layer_for_job(job_id)
                 policy = RepoPolicy(
                     preset=Preset(job.preset or "supervised"),
                     batch_window_seconds=stored_policy["batch_window_seconds"],
                     mcp_configs={},
                     usd_ceilings=usd_ceilings,
+                    user_policies=user_policies,
                 )
                 baseline = await host._standalone_governance.prepare_monitor_baseline(pin, job.execution_workspace)
                 host._policy_routers[job_id] = host._standalone_governance.for_job(

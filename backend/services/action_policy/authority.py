@@ -136,7 +136,11 @@ class PolicyAuthority:
         if "budget_pressure" in grants and local.budget_pressure:
             local = replace(local, budget_pressure=False)
             consumed.add("budget_pressure")
-        decision = self._policy.decide(local)
+        decision = self._policy.decide(
+            local,
+            settings.user_policies,
+            {"job.spend_usd": float(totals.verified_usd) if totals.verified_usd_present else None},
+        )
         if decision.individual_human or decision.action in {"reject", "deny"}:
             return decision, frozenset()
         if decision.reason_code in grants & WAIVABLE_REASON_CODES:

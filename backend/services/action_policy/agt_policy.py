@@ -4,13 +4,16 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from importlib.metadata import PackageNotFoundError, version
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 import structlog
 
 from backend.services.action_policy.classifier import Preset
+from backend.services.action_policy.user_policy import CAPABILITIES, STRUCTURES, UserPolicyLayer, identifier
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping, Sequence
+
     from agentmesh.governance.policy import PolicyEngine
 
     from backend.models.action_assessment import ActionAssessment
@@ -68,6 +71,8 @@ class FactDecision:
         }
         if rule is not None:
             trigger["rule_action"], trigger["rule_priority"] = rule
+        elif self.reason_code == "user_policy" and self.conditions:
+            trigger["rule_action"] = self.conditions[0].get("rule_action")
         return trigger
 
 
@@ -97,17 +102,12 @@ _HARD_CAPABILITIES = frozenset(
 )
 
 
-
 def _context(request: PolicyInput) -> dict[str, bool]:
     return {rule: bool(fired) for rule, fired in _conditions(request).items()}
 
 
-def _conditions(request: PolicyInput) -> dict[str, tuple[Condition, ...]]:
-    """Each rule's atomic conditions that hold for this request, with the facts behind them.
-
-    A rule holds when it has at least one condition. The conditions are the structured
-    record of why a rule matched; people read them through the summary sidecar.
-    """
+def _resolved(request: PolicyInput) -> dict[str, str]:
+    """The effect, network, scope and reversibility after merging assessment and local inspection."""
     facts = request.assessment
     effect = facts.effect if facts is not None else "read_only" if request.trusted_file_read else "unknown"
     network = facts.network if facts is not None else "none" if request.trusted_file_read else "unknown"
@@ -127,7 +127,65 @@ def _conditions(request: PolicyInput) -> dict[str, tuple[Condition, ...]]:
         reversibility = request.local_reversibility
     if effect == "mutating" and reversibility == "git" and request.local_reversibility != "git":
         reversibility = "unknown"
-    resolved = {"effect": effect, "network": network, "scope": scope, "reversibility": reversibility}
+    return {"effect": effect, "network": network, "scope": scope, "reversibility": reversibility}
+
+
+def facts_context(request: PolicyInput, extra: Mapping[str, object] | None = None) -> dict[str, object]:
+    """The documented fact vocabulary (see user_policy.FACT_VOCABULARY) as an AGT context."""
+    resolved = _resolved(request)
+    facts = request.assessment
+    capabilities = set(facts.capabilities) if facts is not None else set()
+    structures = set(facts.structure) if facts is not None else set()
+    if request.syntax is not None:
+        structures |= set(request.syntax.structures)
+    commands: dict[str, object] = {}
+    first: str | None = None
+    if request.syntax is not None:
+        for command in request.syntax.commands:
+            name = identifier(command.name)
+            if name is None or name == "name":
+                continue
+            first = first or name
+            commands[name] = True
+            sub = identifier(next((arg for arg in command.arguments if arg and not arg.startswith("-")), None))
+            if sub:
+                commands[f"{name}_{sub}"] = True
+    commands["name"] = first
+    context: dict[str, object] = {
+        "action": {
+            **resolved,
+            "mechanism": facts.mechanism if facts is not None else "file" if request.trusted_file_read else "unknown",
+        },
+        "capability": {name: name in capabilities for name in CAPABILITIES},
+        "structure": {name: name in structures for name in STRUCTURES},
+        "command": commands,
+        "job": {"preset": str(request.preset), "spend_usd": None},
+        "budget": {"pressure": request.budget_pressure},
+        "mcp": {"instruction": request.mcp_instruction, "drift": request.mcp_drift},
+        "path": {"protected": request.protected_write},
+    }
+    for key, value in (extra or {}).items():
+        group, _, name = key.partition(".")
+        target = context.setdefault(group, {})
+        if isinstance(target, dict) and name:
+            target[name] = value
+    return context
+
+
+def _conditions(request: PolicyInput) -> dict[str, tuple[Condition, ...]]:
+    """Each rule's atomic conditions that hold for this request, with the facts behind them.
+
+    A rule holds when it has at least one condition. The conditions are the structured
+    record of why a rule matched; people read them through the summary sidecar.
+    """
+    facts = request.assessment
+    resolved = _resolved(request)
+    effect, network, scope, reversibility = (
+        resolved["effect"],
+        resolved["network"],
+        resolved["scope"],
+        resolved["reversibility"],
+    )
     local = {
         "effect": request.local_effect,
         "network": request.local_network,
@@ -231,8 +289,23 @@ def _conditions(request: PolicyInput) -> dict[str, tuple[Condition, ...]]:
     }
 
 
+# Built-in rules a person's own allow or warn rule may relax. Hard gates, ineligibility,
+# and missing evidence always stay with the built-in decision.
+USER_RELAXABLE = frozenset(
+    {"budget_pressure", "external_mutation", "git_mutation_locked", "git_mutation_supervised", "readonly_shell_locked"}
+)
+_RANK = {"allow": 0, "warn": 1, "escalate": 2, "deny": 3, "reject": 4}
+_USER_ACTIONS: dict[str, Literal["allow", "warn", "escalate", "deny"]] = {
+    "allow": "allow",
+    "warn": "warn",
+    "require_approval": "escalate",
+    "deny": "deny",
+}
+
+
 class AgtPolicy:
     def __init__(self) -> None:
+        self._users = UserPolicyLayer()
         self._engine: PolicyEngine | None = None
         self.unavailable_reason: str | None = None
         try:
@@ -265,7 +338,45 @@ class AgtPolicy:
             self.unavailable_reason = type(exc).__name__
             log.error("governance_policy_unavailable", reason=self.unavailable_reason)
 
-    def decide(self, request: PolicyInput) -> FactDecision:
+    def decide(
+        self,
+        request: PolicyInput,
+        user_policies: Sequence[Mapping[str, Any]] = (),
+        extra_facts: Mapping[str, object] | None = None,
+    ) -> FactDecision:
+        """Built-in rules first, then the person's own policies may tighten or, within limits, relax."""
+        builtin = self._builtin(request)
+        if not user_policies or builtin.action in {"reject", "deny"} or builtin.individual_human:
+            return builtin
+        try:
+            match = self._users.evaluate(request.job_id, user_policies, facts_context(request, extra_facts))
+        except Exception as exc:  # noqa: BLE001 - a broken user policy must not open a gap
+            log.error("user_policy_evaluation_failed", job_id=request.job_id, error=type(exc).__name__)
+            return FactDecision(
+                "escalate",
+                "user_policy",
+                True,
+                conditions=({"condition": "user_policy_evaluation_failed", "reason": type(exc).__name__},),
+            )
+        if match is None:
+            return builtin
+        action = _USER_ACTIONS[match.action]
+        stricter = _RANK[action] > _RANK[builtin.action]
+        relaxing = _RANK[action] < _RANK[builtin.action] and builtin.reason_code in USER_RELAXABLE
+        if not stricter and not relaxing:
+            return builtin
+        condition = match.condition()
+        if relaxing:
+            condition["relaxed_rule"] = builtin.reason_code
+        return FactDecision(
+            action,
+            "user_policy",
+            False,
+            monitor_eligible=action == "escalate" and request.preset != Preset.locked,
+            conditions=(condition,),
+        )
+
+    def _builtin(self, request: PolicyInput) -> FactDecision:
         conditions = _conditions(request)
         flags = {rule: bool(fired) for rule, fired in conditions.items()}
         if flags["execution_ineligible"]:
