@@ -246,6 +246,10 @@ async def test_soft_ceiling_uses_monitor_but_does_not_create_monitor_grants(tmp_
         if verdict == "escalate":
             await asyncio.wait_for(requested.wait(), 2)
             (approval,) = await approvals.list_pending("job-1")
+            trigger = json.loads(approval.proposed_action)["trigger"]
+            assert trigger["rule"] == "cp_usd_ceiling"
+            assert trigger["conditions"][0]["condition"] == "job_spend_at_ceiling"
+            assert trigger["conditions"][0]["preset"] == "supervised"
             await approvals.resolve(approval.id, DecisionResolution.rejected)
         result = await asyncio.wait_for(pending, 2)
         assert result.proceed is (verdict == "approve")

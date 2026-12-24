@@ -350,7 +350,7 @@ export function InlineApprovalCard({ approval, onOpenSession, showTitle = true }
               ))}
             </ol>
           ) : hasAction && approval.proposedAction ? (
-            <ProposedAction text={approval.proposedAction} jobId={approval.jobId} resolution={isResolved ? outcome : null} />
+            <ProposedAction text={approval.proposedAction} jobId={approval.jobId} resolution={isResolved ? outcome : null} stopReason={approval.stopReason} />
           ) : needsPlan ? (
             <p className="text-xs text-muted-foreground/90">
               {planLoad === "failed" ? "The plan could not be loaded. Open the session to review it before approving." : "Loading the plan..."}

@@ -69,6 +69,7 @@ class DecisionRepository(BaseRepository):
             links=_stored_links(row.links),
             spec_note=row.spec_note,
             summary=row.summary,
+            stop_reason=row.stop_reason,
             requested_by=row.requested_by,
             resolved_by=row.resolved_by,
             resolution_channel=row.resolution_channel,
@@ -103,6 +104,7 @@ class DecisionRepository(BaseRepository):
             links=json.dumps(approval.links),
             spec_note=approval.spec_note,
             summary=approval.summary,
+            stop_reason=approval.stop_reason,
             requested_by=approval.requested_by,
             resolved_by=approval.resolved_by,
             resolution_channel=approval.resolution_channel,
@@ -119,12 +121,12 @@ class DecisionRepository(BaseRepository):
         row = result.scalar_one_or_none()
         return self._to_domain(row) if row else None
 
-    async def set_summary(self, decision_id: str, summary: str) -> bool:
-        """Store the sidecar summary once; a written summary is never replaced."""
+    async def set_summary(self, decision_id: str, summary: str, stop_reason: str | None = None) -> bool:
+        """Store the sidecar summary and stop reason once; a written summary is never replaced."""
         result = await self._session.execute(
             update(DecisionRow)
             .where(DecisionRow.id == decision_id, DecisionRow.summary.is_(None))
-            .values(summary=summary)
+            .values(summary=summary, stop_reason=stop_reason)
         )
         await self._session.flush()
         return bool(getattr(result, "rowcount", 0))

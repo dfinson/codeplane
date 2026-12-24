@@ -1,4 +1,3 @@
-import { useState } from "react";
 import { FileText, Folder, Pencil, FilePlus, Terminal, Globe, Bot, Search } from "lucide-react";
 import { actionCommand, actionKind, isFolder, parsePolicyAction, toolWords, type ActionKind } from "../lib/policyAction";
 import { hideAbsolutePaths } from "../lib/pathDisplay";
@@ -140,8 +139,8 @@ function ActionBody({ kind, args, command, root }: { kind: ActionKind; args: Rec
 /**
  * Renders the action a decision is about the way the job feed renders the same
  * tool step: kind icon and label, then the command, file, diff or request itself.
- * Why the policy stopped it follows as a plain line; the signed record stays one
- * click away for audit. Paths are worktree-relative, never absolute.
+ * Why the policy stopped it follows as a plain line written by the decision
+ * sidecar from the conditions that fired. Paths are worktree-relative, never absolute.
  */
 const STATUS: Record<string, { label: string; className: string }> = {
   pending: { label: "awaiting approval", className: "text-amber-400/90" },
@@ -155,12 +154,15 @@ export function ProposedAction({
   jobId,
   resolution,
   worktreeRoot,
+  stopReason,
 }: {
   text: string;
   jobId?: string | null;
   resolution?: string | null;
   /** Used when the job is not loaded in the store, for example on the Inbox. */
   worktreeRoot?: string | null;
+  /** Sidecar-written explanation of the policy condition; the line is omitted until it exists. */
+  stopReason?: string | null;
 }) {
   const storedRoot = useStore((s) => (jobId ? s.jobs[jobId]?.worktreePath ?? null : null));
   const root = storedRoot ?? worktreeRoot ?? null;
@@ -215,28 +217,12 @@ export function ProposedAction({
           <ActionBody kind={kind} args={action.arguments} command={actionCommand(action)} root={root} />
         </div>
       </div>
-      <p className="text-muted-foreground">
-        <span className="text-muted-foreground/85">{resolution ? "Why it asked: " : "Why it stopped: "}</span>
-        <span>{hideAbsolutePaths(action.reasonText, root)}</span>
-      </p>
-      <TechnicalDetails raw={action.raw} root={root} />
-    </div>
-  );
-}
-
-/** The full policy record, built only once the reader opens it. */
-function TechnicalDetails({ raw, root }: { raw: unknown; root: string | null }) {
-  const [open, setOpen] = useState(false);
-  return (
-    <details className="group" onToggle={(e) => setOpen(e.currentTarget.open)}>
-      <summary className="cursor-pointer select-none py-1 text-muted-foreground/90 hover:text-foreground">Technical details</summary>
-      {open && (
-        <div className="mt-1 max-h-72 overflow-auto rounded bg-black/20 py-1 text-[0.75rem]">
-          {raw !== null && typeof raw === "object" && !Array.isArray(raw)
-            ? <DataTable data={expandJson(raw) as Record<string, unknown>} root={root} />
-            : <span className="px-2 font-mono text-muted-foreground">{hideAbsolutePaths(String(raw), root)}</span>}
-        </div>
+      {stopReason && (
+        <p className="text-muted-foreground">
+          <span className="text-muted-foreground/85">{resolution ? "Why it asked: " : "Why it stopped: "}</span>
+          <span>{hideAbsolutePaths(stopReason, root)}</span>
+        </p>
       )}
-    </details>
+    </div>
   );
 }

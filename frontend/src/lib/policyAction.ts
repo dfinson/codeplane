@@ -3,13 +3,10 @@ import { displayPath, hideAbsolutePaths } from "./pathDisplay";
 /** The structured record the action policy files when a tool call needs a human. */
 export interface PolicyAction {
   reasonCode: string;
-  /** Why the policy stopped this action, written by the backend. */
-  reasonText: string;
   toolName: string | null;
   permissionKind: string | null;
   command: string | null;
   arguments: Record<string, unknown>;
-  raw: unknown;
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -39,7 +36,7 @@ export function parsePolicyAction(text: string | null | undefined): PolicyAction
     }
   }
   const command = typeof fields.command === "string" && fields.command ? fields.command : null;
-  return { reasonCode: record.reason_code, reasonText: record.reason_text, toolName, permissionKind, command, arguments: args, raw };
+  return { reasonCode: record.reason_code, toolName, permissionKind, command, arguments: args };
 }
 
 /** What kind of thing the agent wants to do, in the same families the job feed groups tool calls into. */

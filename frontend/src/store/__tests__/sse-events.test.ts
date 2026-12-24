@@ -1243,6 +1243,11 @@ describe("open decision count", () => {
     requested("a-1");
     useStore.getState().dispatchSSEEvent("permission.summarized", { approvalId: "a-1", summary: "Runs the unit tests." });
     expect(useStore.getState().approvals["a-1"]?.summary).toBe("Runs the unit tests.");
+    expect(useStore.getState().approvals["a-1"]?.stopReason).toBeNull();
+    useStore.getState().dispatchSSEEvent("permission.summarized", {
+      approvalId: "a-1", summary: "Runs the unit tests.", stopReason: "The project policy asks before running commands that change files.",
+    });
+    expect(useStore.getState().approvals["a-1"]?.stopReason).toBe("The project policy asks before running commands that change files.");
     useStore.getState().dispatchSSEEvent("permission.summarized", { approvalId: "missing", summary: "x" });
     expect(useStore.getState().approvals["missing"]).toBeUndefined();
   });

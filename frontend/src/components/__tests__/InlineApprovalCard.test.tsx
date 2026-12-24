@@ -84,6 +84,18 @@ describe("InlineApprovalCard", () => {
     expect(screen.getAllByText(/^approved$/i)).toHaveLength(1);
     expect(screen.getByText(/Ship it/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Approve" })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Why it/)).not.toBeInTheDocument();
+  });
+
+  it("shows the sidecar's plain-English reason the policy stopped the action", () => {
+    const proposedAction = JSON.stringify({
+      kind: "policy_action", reason_code: "incomplete_evidence", reason_text: "Stopped.", decision_id: "d1",
+      fields: { command: "git push origin main", context: "Native tool: powershell; permission kind: shell", arguments: JSON.stringify({ command: "git push origin main" }) },
+    });
+    const pending: ApprovalRequest = { ...approval, proposedAction, stopReason: "Pushing to main is on the project's list of actions a person must approve." };
+    render(<MemoryRouter><InlineApprovalCard approval={pending} /></MemoryRouter>);
+    expect(screen.getByText("Why it stopped:")).toBeInTheDocument();
+    expect(screen.getByText("Pushing to main is on the project's list of actions a person must approve.")).toBeInTheDocument();
   });
 
   it("leads with the sidecar's summary of a tool request", () => {
