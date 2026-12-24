@@ -943,6 +943,23 @@ export function browseDirectories(path?: string): Promise<{
   return request(`/settings/browse${qs}`);
 }
 
+/** Opens the OS folder picker on the machine running CodePlane. Rejects with
+ *  a 409 ApiError when the browser is not on that machine. */
+export function pickFolder(initialPath?: string): Promise<{ path?: string | null; isGitRepo: boolean }> {
+  return request("/settings/pick-folder", {
+    method: "POST",
+    body: JSON.stringify({ initialPath: initialPath || undefined }),
+  });
+}
+
+export function deleteProject(projectId: string): Promise<void> {
+  return request(`/settings/projects/${encodeURIComponent(projectId)}`, { method: "DELETE" });
+}
+
+export function openRepoFolder(repoPath: string): Promise<void> {
+  return request(`/settings/repos/${encodeURIComponent(repoPath)}/open-folder`, { method: "POST" });
+}
+
 // --- Settings ---
 
 export function fetchSettings(): Promise<Settings> {

@@ -235,7 +235,7 @@ export function App() {
 
         {isJobDetail && jobTitle ? (
           <div className="hidden md:flex items-center gap-2 flex-1 min-w-0 mx-4">
-            <span className="text-muted-foreground/60">/</span>
+            <span className="text-muted-foreground/85">/</span>
             <span className="text-sm font-medium text-foreground/90 truncate max-w-[20rem]" title={jobTitle}>{jobTitle}</span>
           </div>
         ) : (

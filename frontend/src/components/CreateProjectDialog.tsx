@@ -1,16 +1,17 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
-import { FolderGit2, Plus, Trash2 } from "lucide-react";
+import { FolderGit2, FolderOpen, GitBranch, Link2, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import {
   createProject,
   createRepo,
+  pickFolder,
   registerRepo,
   unregisterRepo,
 } from "../api/client";
 import type { ProjectResponse } from "../api/types";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
-import { DirectoryField } from "./DirectoryField";
+import { DirectoryField, isNativePickerUnavailable } from "./DirectoryField";
 import { pathBasename } from "../lib/paths";
 import {
   Dialog,
@@ -22,7 +23,7 @@ import {
   DialogFooter,
 } from "./ui/dialog";
 
-type AddRepoMode = "existing" | "clone" | "local";
+type AddRepoMode = "none" | "existing" | "clone" | "local";
 
 interface CreateProjectDialogProps {
   open: boolean;
@@ -46,7 +47,8 @@ export function CreateProjectDialog({ open, onClose, onCreated }: CreateProjectD
   const [name, setName] = useState("");
   const [repoPaths, setRepoPaths] = useState<string[]>([]);
   const [stagedRepoPaths, setStagedRepoPaths] = useState<string[]>([]);
-  const [mode, setMode] = useState<AddRepoMode>("existing");
+  const [mode, setMode] = useState<AddRepoMode>("none");
+  const [picking, setPicking] = useState(false);
   const [existingRepoPath, setExistingRepoPath] = useState("");
   const [cloneSource, setCloneSource] = useState("");
   const [cloneDestination, setCloneDestination] = useState("");
@@ -65,7 +67,7 @@ export function CreateProjectDialog({ open, onClose, onCreated }: CreateProjectD
     setName("");
     setRepoPaths([]);
     setStagedRepoPaths([]);
-    setMode("existing");
+    setMode("none");
     setExistingRepoPath("");
     setCloneSource("");
     setCloneDestination("");
@@ -108,6 +110,7 @@ export function CreateProjectDialog({ open, onClose, onCreated }: CreateProjectD
     const trimmed = path.trim();
     if (!trimmed) return;
     setRepoPaths((items) => (items.includes(trimmed) ? items : [...items, trimmed]));
+    setName((current) => current || pathBasename(trimmed));
   }
 
   async function compensateRegistrations(paths: string[]) {
@@ -127,12 +130,33 @@ export function CreateProjectDialog({ open, onClose, onCreated }: CreateProjectD
 
   const handleAddExisting = useCallback(() => {
     if (!existingRepoPath.trim()) {
-      setError("Choose an existing repository path to add.");
+      setError("Choose a folder to add.");
       return;
     }
     setError(null);
     addRepoPath(existingRepoPath);
+    setExistingRepoPath("");
+    setMode("none");
   }, [existingRepoPath]);
+
+  const handlePickExisting = useCallback(async () => {
+    setPicking(true);
+    setError(null);
+    try {
+      const res = await pickFolder();
+      if (!res.path) return;
+      if (!res.isGitRepo) {
+        setError(`${pathBasename(res.path)} is not a git repository. Pick a repository folder, or use "New empty repository".`);
+        return;
+      }
+      addRepoPath(res.path);
+    } catch (err) {
+      if (isNativePickerUnavailable(err)) setMode("existing");
+      else setError(err instanceof Error ? err.message : "Could not open the folder picker");
+    } finally {
+      setPicking(false);
+    }
+  }, []);
 
   const handleAddViaClone = useCallback(async () => {
     if (!cloneSource.trim()) {
@@ -175,6 +199,7 @@ export function CreateProjectDialog({ open, onClose, onCreated }: CreateProjectD
       setCloneSource("");
       setCloneDestination("");
       setCloneFolderName("");
+      setMode("none");
     } catch (err) {
       const reason = err instanceof Error ? err.message : "Failed to clone repository";
       if (currentRepoOperation(operation)) setError(reason);
@@ -208,6 +233,7 @@ export function CreateProjectDialog({ open, onClose, onCreated }: CreateProjectD
       setStagedRepoPaths((items) => (items.includes(res.path) ? items : [...items, res.path]));
       setInitPath("");
       setInitName("");
+      setMode("none");
     } catch (err) {
       const reason = err instanceof Error ? err.message : "Failed to create repository";
       if (currentRepoOperation(operation)) setError(reason);
@@ -228,7 +254,7 @@ export function CreateProjectDialog({ open, onClose, onCreated }: CreateProjectD
       return;
     }
     if (repoPaths.length === 0) {
-      setError("Add at least one member repository before creating the Project.");
+      setError("Add at least one repository before creating the Project.");
       return;
     }
     setCreating(true);
@@ -292,8 +318,7 @@ export function CreateProjectDialog({ open, onClose, onCreated }: CreateProjectD
             New Project
           </DialogTitle>
           <DialogDescription>
-            Group one or more repositories under a single Project so their board, agents, and
-            settings can be managed together.
+            Add the repositories you want to work on together. You can add more later.
           </DialogDescription>
         </DialogHeader>
 
@@ -306,132 +331,106 @@ export function CreateProjectDialog({ open, onClose, onCreated }: CreateProjectD
               id="create-project-name"
               value={name}
               onChange={(event) => setName(event.target.value)}
-              placeholder="e.g. Payments Platform"
-              autoFocus
+              placeholder="Filled in from the first repository"
             />
           </div>
 
           <div className="space-y-2">
             <div className="flex items-center justify-between gap-2">
-              <label className="text-xs text-muted-foreground">Member repositories</label>
-              <span className="text-[0.6875rem] text-muted-foreground">{repoPaths.length} added</span>
+              <span className="text-xs text-muted-foreground">Repositories</span>
+              <span className="text-[0.75rem] text-muted-foreground">{repoPaths.length} added</span>
             </div>
             {repoPaths.length === 0 ? (
-              <p className="text-xs text-muted-foreground">No repositories added yet.</p>
+              <p className="rounded-md border border-dashed border-border px-3 py-4 text-center text-xs text-muted-foreground">
+                No repositories yet. Add a folder from this computer, clone one, or start a new one.
+              </p>
             ) : (
-              <div className="flex flex-wrap gap-1.5">
+              <ul className="divide-y divide-border rounded-md border border-border">
                 {repoPaths.map((path) => (
-                  <div
-                    key={path}
-                    className="flex items-center gap-1 rounded-full bg-muted px-2 py-1 text-[0.6875rem] font-mono"
-                  >
-                    <span className="truncate max-w-[16rem]" title={`Repository: ${pathBasename(path)}`}>{pathBasename(path)}</span>
+                  <li key={path} className="flex items-center gap-3 px-3 py-2">
+                    <GitBranch size={14} className="shrink-0 text-muted-foreground" />
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm font-medium">{pathBasename(path)}</p>
+                      <p className="truncate font-mono text-[0.75rem] text-muted-foreground" title={path}>{path}</p>
+                    </div>
                     <button
                       type="button"
                       aria-label={`Remove ${pathBasename(path)}`}
-                      className="text-muted-foreground hover:text-foreground"
+                      className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
                       onClick={() => removeRepoPath(path)}
                     >
-                      <Trash2 size={10} />
+                      <Trash2 size={14} />
                     </button>
-                  </div>
+                  </li>
                 ))}
-              </div>
+              </ul>
             )}
-          </div>
-
-          <div className="space-y-3 rounded-lg border border-border bg-background p-3">
-            <div className="flex gap-1 rounded-md bg-muted p-0.5 w-fit">
-              <button
-                type="button"
-                className={`px-2.5 py-1 text-xs rounded-sm transition-colors ${mode === "existing" ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"}`}
-                onClick={() => setMode("existing")}
-              >
-                Add existing repository
-              </button>
-              <button
-                type="button"
-                className={`px-2.5 py-1 text-xs rounded-sm transition-colors ${mode === "clone" ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"}`}
-                onClick={() => setMode("clone")}
-              >
-                Clone repository
-              </button>
-              <button
-                type="button"
-                className={`px-2.5 py-1 text-xs rounded-sm transition-colors ${mode === "local" ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"}`}
-                onClick={() => setMode("local")}
-              >
-                Create local repository
-              </button>
+            <div className="flex flex-wrap gap-2">
+              <Button type="button" variant="secondary" onClick={() => void handlePickExisting()} loading={picking}>
+                <FolderOpen size={12} />
+                Add existing folder…
+              </Button>
+              <Button type="button" variant={mode === "clone" ? "secondary" : "outline"} onClick={() => setMode((current) => (current === "clone" ? "none" : "clone"))}>
+                <Link2 size={12} />
+                Clone from URL
+              </Button>
+              <Button type="button" variant={mode === "local" ? "secondary" : "outline"} onClick={() => setMode((current) => (current === "local" ? "none" : "local"))}>
+                <Plus size={12} />
+                New empty repository
+              </Button>
             </div>
-
-            {mode === "existing" && (
-              <div className="space-y-3">
-                <p className="text-xs text-muted-foreground">
-                  Browse to an existing local git repository, then add it to this Project.
-                </p>
-                <DirectoryField label="Repository path" value={existingRepoPath} onChange={setExistingRepoPath} />
-                <Button type="button" variant="secondary" onClick={handleAddExisting}>
-                  <Plus size={12} />
-                  Add repository
-                </Button>
-              </div>
-            )}
-
-            {mode === "clone" && (
-              <div className="space-y-3">
-                <p className="text-xs text-muted-foreground">
-                  Clone a remote repository into a local destination, then add it to this Project.
-                </p>
-                <Input
-                  value={cloneSource}
-                  onChange={(event) => setCloneSource(event.target.value)}
-                  placeholder="Repository URL"
-                  aria-label="Repository URL"
-                />
-                <DirectoryField label="Local destination" value={cloneDestination} onChange={setCloneDestination} />
-                <Input
-                  value={cloneFolderName}
-                  onChange={(event) => setCloneFolderName(event.target.value)}
-                  placeholder="Folder name override (optional)"
-                  aria-label="Folder name override"
-                />
-                <Button
-                  type="button"
-                  variant="secondary"
-                  onClick={handleAddViaClone}
-                  loading={addingRepo}
-                >
-                  <Plus size={12} />
-                  Clone repository
-                </Button>
-              </div>
-            )}
-
-            {mode === "local" && (
-              <div className="space-y-3">
-                <p className="text-xs text-muted-foreground">
-                  Initialize a brand-new git repository in a local directory, then add it to this Project.
-                </p>
-                <DirectoryField label="Parent directory" value={initPath} onChange={setInitPath} />
-                <Input
-                  value={initName}
-                  onChange={(event) => setInitName(event.target.value)}
-                  placeholder="Repository name (optional)"
-                  aria-label="Repository name"
-                />
-                <Button
-                  type="button"
-                  variant="secondary"
-                  onClick={handleAddViaInit}
-                  loading={addingRepo}
-                >
-                  <Plus size={12} />
-                  Create repository
-                </Button>
-              </div>
-            )}
           </div>
+
+          {mode === "existing" && (
+            <div className="space-y-3 rounded-lg border border-border bg-background p-3">
+              <p className="text-xs text-muted-foreground">
+                The system folder picker is only available on the computer running CodePlane. Type a path or browse here instead.
+              </p>
+              <DirectoryField label="Repository folder" value={existingRepoPath} onChange={setExistingRepoPath} />
+              <Button type="button" variant="secondary" onClick={handleAddExisting}>
+                <Plus size={12} />
+                Add repository
+              </Button>
+            </div>
+          )}
+
+          {mode === "clone" && (
+            <div className="space-y-3 rounded-lg border border-border bg-background p-3">
+              <Input
+                value={cloneSource}
+                onChange={(event) => setCloneSource(event.target.value)}
+                placeholder="https://github.com/owner/repo.git"
+                aria-label="Repository URL"
+              />
+              <DirectoryField label="Clone into folder" value={cloneDestination} onChange={setCloneDestination} />
+              <Input
+                value={cloneFolderName}
+                onChange={(event) => setCloneFolderName(event.target.value)}
+                placeholder={cloneSource ? `Folder name (default: ${suggestCloneFolderName(cloneSource)})` : "Folder name (optional)"}
+                aria-label="Folder name override"
+              />
+              <Button type="button" variant="secondary" onClick={handleAddViaClone} loading={addingRepo}>
+                <Plus size={12} />
+                Clone repository
+              </Button>
+            </div>
+          )}
+
+          {mode === "local" && (
+            <div className="space-y-3 rounded-lg border border-border bg-background p-3">
+              <DirectoryField label="Create inside folder" value={initPath} onChange={setInitPath} />
+              <Input
+                value={initName}
+                onChange={(event) => setInitName(event.target.value)}
+                placeholder="Repository name"
+                aria-label="Repository name"
+              />
+              <Button type="button" variant="secondary" onClick={handleAddViaInit} loading={addingRepo}>
+                <Plus size={12} />
+                Create repository
+              </Button>
+            </div>
+          )}
 
           {error && <p className="text-sm text-red-500">{error}</p>}
         </DialogBody>
