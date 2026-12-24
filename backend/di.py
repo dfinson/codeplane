@@ -16,6 +16,7 @@ from dishka import Provider, Scope, from_context, provide
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from backend.config import CPLConfig
+from backend.persistence.catalog_repo import CatalogRepository
 from backend.persistence.cost_attribution_repo import CostAttributionRepository
 from backend.persistence.decision_repo import DecisionRepository
 from backend.persistence.event_repo import EventRepository
@@ -43,6 +44,7 @@ from backend.services.analytics.telemetry_query_service import TelemetryQuerySer
 from backend.services.artifacts.artifact_service import ArtifactService
 from backend.services.artifacts.diff_service import DiffService
 from backend.services.artifacts.review_comment_service import ReviewCommentService
+from backend.services.catalog import CatalogService
 from backend.services.completers.naming_service import NamingService
 from backend.services.completers.narrator_completer import NarratorCompleter
 from backend.services.completers.voice_service import VoiceService
@@ -344,8 +346,18 @@ class RequestProvider(Provider):
         return ExecutionProfileRepository(session)
 
     @provide
-    def execution_profile_service(self, repo: ExecutionProfileRepository, config: CPLConfig) -> ExecutionProfileService:
-        return ExecutionProfileService(repo, config)
+    def execution_profile_service(
+        self, repo: ExecutionProfileRepository, config: CPLConfig, catalog: CatalogService
+    ) -> ExecutionProfileService:
+        return ExecutionProfileService(repo, config, catalog)
+
+    @provide
+    def catalog_repo(self, session: AsyncSession) -> CatalogRepository:
+        return CatalogRepository(session)
+
+    @provide
+    def catalog_service(self, repo: CatalogRepository) -> CatalogService:
+        return CatalogService(repo)
 
     @provide
     def project_service(

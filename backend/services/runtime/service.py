@@ -129,7 +129,6 @@ if TYPE_CHECKING:
     from backend.services.sidecar.dispatcher import SidecarDispatcher
     from backend.services.steps.tracker import StepTracker
     from backend.services.terminal.terminal_service import TerminalService
-    from backend.services.tools.preflight_curator import PreflightCurator, PreflightToolCall
     from backend.services.trail import TrailService
 
 
@@ -374,7 +373,6 @@ class RuntimeService:
         self._recipe_runner_slots = asyncio.Semaphore(config.runtime.max_concurrent_jobs)
         self._runner_slots: set[str] = set()
         self._queued_session_tokens: dict[str, str] = {}
-        self._scout_tasks: dict[str, asyncio.Task[SessionConfig]] = {}
         self._agent_sessions: dict[str, AgentSession] = {}
         self._heartbeat_tasks: dict[str, asyncio.Task[None]] = {}
         self._last_activity: dict[str, float] = {}
@@ -402,7 +400,6 @@ class RuntimeService:
         self._interrupted_jobs: set[str] = set()
         self._pending_starts: dict[str, tuple[str | None, str | None]] = {}
         self._pause_generations: dict[str, int] = {}
-        self._preflight_curator: PreflightCurator | None = None
         self._ingest_service: IngestService | None = None
         # Active sidecar gates per job: job_id → {sidecar_name: reason}
         self._active_gates: dict[str, dict[str, str]] = {}
@@ -455,10 +452,6 @@ class RuntimeService:
     def set_terminal_service(self, svc: TerminalService) -> None:
         """Wire the TerminalService for job terminals."""
         self._terminal_service = svc
-
-    def set_preflight_curator(self, curator: PreflightCurator) -> None:
-        """Wire the PreflightCurator for pre-job context curation."""
-        self._preflight_curator = curator
 
     def set_ingest_service(self, svc: IngestService) -> None:
         """Wire the IngestService for operator message delivery to CLI sessions."""
@@ -935,7 +928,7 @@ class RuntimeService:
                     session_config = dataclass_replace(session_config, session_kind="planning")
 
             # --- Wire action policy router (mandatory) ---
-            # Must run BEFORE any sessions (preflight, sidecar, main) so that
+            # Must run BEFORE any sessions (sidecar, main) so that
             # all tool-permission checks have the approval plumbing present.
             await self._emit_setup_progress(job.id, "configuring_policy")
             await self._setup_action_policy(
@@ -950,28 +943,7 @@ class RuntimeService:
             async with self._recipe_runner_slots:
                 await self._activate_job_sidecars(job)
 
-            # The scout briefs a job's first session. Resumed and continued sessions already carry
-            # their context, and scouting again would delay restart recovery by minutes per job.
-            first_session = job.session_count <= 1 and session_config.resume_sdk_session_id is None
-            if recipe_run is None and self._preflight_curator is not None and first_session:
-                await self._emit_setup_progress(job.id, "exploring_codebase")
-                async with self._session_factory() as session:
-                    before_scout = await JobRepository(session).get(job.id)
-                if before_scout and before_scout.state in TERMINAL_STATES:
-                    raise StartDeclinedError(f"Job {job.id} ended before its session started.")
-
-                async def scoped_scout() -> SessionConfig:
-                    async with self._recipe_runner_slots:
-                        return await self._run_preflight_curator(job, session_config)
-
-                scout_task = asyncio.create_task(scoped_scout())
-                self._scout_tasks[job.id] = scout_task
-                try:
-                    session_config = await scout_task
-                finally:
-                    self._scout_tasks.pop(job.id, None)
-
-            # If the job was canceled during preflight, don't start the main session.
+            # If the job was canceled during setup, don't start the main session.
             async with self._session_factory() as session:
                 _job_check = await JobRepository(session).get(job.id)
             if _job_check and _job_check.state in TERMINAL_STATES:
@@ -1526,8 +1498,6 @@ class RuntimeService:
         router = self._standalone_governance.for_job(pin, policy, monitor_baseline=baseline)
         adapter = self._resolve_adapter(config.sdk)
         adapter.set_policy_router(router, policy, job_id, worktree_path or "")  # type: ignore[attr-defined]
-        if self._preflight_curator is not None and self._preflight_curator.adapter is not adapter:
-            self._preflight_curator.adapter.set_policy_router(router, policy, job_id, worktree_path or "")  # type: ignore[attr-defined]
         self._policy_routers[job_id] = router
         self._repo_policies[job_id] = policy
 
@@ -2828,19 +2798,42 @@ class RuntimeService:
     async def _apply_pinned_profile(self, job: Job, session_config: SessionConfig) -> SessionConfig:
         """Run the session under the profile revision the job pinned at launch."""
         assert job.profile_revision_id is not None
+        from backend.persistence.catalog_repo import CatalogRepository
+        from backend.services.catalog import CatalogService
+        from backend.services.profiles.profile_service import catalog_refs
+
         async with self._session_factory() as session:
             spec = await ExecutionProfileService(ExecutionProfileRepository(session), self._config).pinned(
                 job.profile_revision_id
             )
-        if spec is None:
-            raise StateConflictError(f"Job {job.id} pins a missing execution profile revision")
+            if spec is None:
+                raise StateConflictError(f"Job {job.id} pins a missing execution profile revision")
+            refs = catalog_refs(spec)
+            plugin_dirs = (
+                await CatalogService(CatalogRepository(session)).resolve_refs(
+                    refs, sdk=session_config.sdk, project_id=job.project_id or None
+                )
+                if refs
+                else []
+            )
         return dataclass_replace(
             session_config,
             agent=job.agent,
+            catalog_plugin_dirs=[str(p) for p in plugin_dirs],
             execution_capabilities=(
                 frozenset(spec.capabilities) if spec.capabilities is not None else session_config.execution_capabilities
             ),
         )
+
+    async def _refresh_catalog_plugins(self, job: Job, session_config: SessionConfig) -> SessionConfig:
+        """Check catalog approvals again before a later session in the same job starts.
+
+        Approvals, hook decisions and project enablement can change while a job
+        waits on plan review, so the directories resolved at job start are not reused.
+        """
+        if job.profile_revision_id is None:
+            return session_config
+        return await self._apply_pinned_profile(job, session_config)
 
     async def _prepare_execution_contract_for_start(
         self, job_id: str, *, required_policy: str | None = None
@@ -3440,15 +3433,11 @@ class RuntimeService:
         if task is not None:
             task.cancel()
             log.info("job_cancel_requested", job_id=job_id)
-        scout_task = self._scout_tasks.get(job_id)
-        if scout_task is not None:
-            scout_task.cancel()
         await self._stop_attempt_executions(job_id)
         if starting is not None and starting is not asyncio.current_task():
             return
         if task is None:
-            # No task yet — job may still be in preflight curation.
-            # Abort the agent session so the preflight curator's stream ends.
+            # No task yet: abort any agent session that is still being set up.
             agent_session = self._agent_sessions.get(job_id)
             if agent_session is not None:
                 with contextlib.suppress(Exception):
@@ -4550,9 +4539,6 @@ class RuntimeService:
             if task is not None:
                 task.cancel()
                 log.info("shutdown_task_cancelled", job_id=job_id)
-        for job_id, scout_task in list(self._scout_tasks.items()):
-            scout_task.cancel()
-            log.info("shutdown_scout_cancelled", job_id=job_id)
         for binding in self._attempt_bindings.all():
             self._attempt_bindings.request_cancel(binding.job_id, binding.attempt_id, binding.token)
             try:
@@ -4564,18 +4550,11 @@ class RuntimeService:
         for job_id in {binding.job_id for binding in self._attempt_bindings.all()}:
             await self._stop_attempt_executions(job_id)
         # Wait briefly for tasks to complete
-        tasks = list(
-            set(self._tasks.values())
-            | set(self._starting_tasks.values())
-            | set(self._scout_tasks.values())
-            | self._queue_advance_tasks
-        )
+        tasks = list(set(self._tasks.values()) | set(self._starting_tasks.values()) | self._queue_advance_tasks)
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
         await self.external_gates.close()
         self._queued_session_tokens.clear()
-
-    # -- Preflight context curation ------------------------------------------
 
     # -- Plan mode ------------------------------------------------------------
 
@@ -4704,7 +4683,9 @@ class RuntimeService:
                 feedback = operator_notes or "The operator rejected the plan without specific feedback."
                 replan_prompt = build_replan_prompt(job, plan_text, feedback)
 
-                replan_config = dataclass_replace(config, prompt=replan_prompt)
+                replan_config = await self._refresh_catalog_plugins(
+                    job, dataclass_replace(config, prompt=replan_prompt)
+                )
                 new_agent_session = await self._register_replacement_session(job_id)
                 result = await self._execute_session_attempt(
                     job_id,
@@ -4792,6 +4773,10 @@ class RuntimeService:
                     # A cancel landed while the plan was being rejected; the job is already settled.
                     log.info("plan_mode.replan_superseded", job_id=job_id, state=exc.from_state)
                     return exc.from_state
+                if isinstance(exc, StateConflictError):
+                    await self._finalize_diff_safe(job_id, worktree_path, base_ref)
+                    await self._fail_job(job_id, str(exc))
+                    return JobState.failed
                 log.error("plan_mode.replan_failed", job_id=job_id, exc_info=True)
                 await self._finalize_diff_safe(job_id, worktree_path, base_ref)
                 await self._fail_job(job_id, "Re-planning failed unexpectedly")
@@ -4845,6 +4830,12 @@ class RuntimeService:
             resume_sdk_session_id=None,  # fresh session, no reuse
             memory_context=curated_context or None,
         )
+        try:
+            impl_config = await self._refresh_catalog_plugins(job, impl_config)
+        except StateConflictError as exc:
+            await self._finalize_diff_safe(job_id, worktree_path, base_ref)
+            await self._fail_job(job_id, str(exc))
+            return JobState.failed
 
         new_agent_session = await self._register_replacement_session(job_id)
         result = await self._execute_session_attempt(
@@ -4872,255 +4863,6 @@ class RuntimeService:
             session_number=session_number + 1,
         )
         return final_state
-
-    # -- Preflight context curation -------------------------------------------
-
-    async def _run_preflight_curator(
-        self,
-        job: Job,
-        session_config: SessionConfig,
-        worktree_override: str | None = None,
-    ) -> SessionConfig:
-        """Run the preflight curator agent to produce curated context.
-
-        The utility-model Scout explores the job worktree with read/search
-        tools and produces a brief for the main agent's system prompt.
-        Returns *session_config* with ``memory_context`` populated (or
-        unchanged on failure).
-        """
-        from backend.models.secondary_session import EntryKind, SecondarySessionKind, SecondarySessionStatus
-        from backend.persistence.secondary_session_repo import SecondarySessionRepository
-        from backend.services.tools.preflight_curator import PreflightReport
-
-        worktree_path = worktree_override or job.worktree_path
-
-        if self._preflight_curator is None:
-            log.debug("preflight_curator.not_configured", job_id=job.id)
-            return session_config
-
-        session_id = str(uuid.uuid4())
-        started_at = datetime.now(UTC)
-        repo = SecondarySessionRepository(self._session_factory)
-        seq_counter = 0
-        usage_report = PreflightReport()
-
-        try:
-            # Persist + emit started
-            await repo.create_session(
-                session_id=session_id,
-                job_id=job.id,
-                kind=SecondarySessionKind.preflight.value,
-                name="Preflight Scout",
-                icon="search",
-                started_at=started_at,
-            )
-            await self._event_bus.publish(
-                new_event(
-                    session_id=job.id,
-                    timestamp=started_at,
-                    kind=EventKind.secondary_session_started,
-                    payload={
-                        "session_id": session_id,
-                        "kind": SecondarySessionKind.preflight.value,
-                        "name": "Preflight Scout",
-                        "icon": "search",
-                    },
-                )
-            )
-
-            async def _on_tool_call(tc: PreflightToolCall) -> None:
-                nonlocal seq_counter
-                seq_counter += 1
-                now = datetime.now(UTC)
-
-                # Enrich via the shared pipeline (same as main transcript)
-                from backend.services.events.event_enricher import build_tool_call_payload
-
-                enriched = build_tool_call_payload(
-                    tool_name=tc.tool_name,
-                    tool_args=tc.tool_args,
-                    result_text=tc.result_text,
-                    sdk_success=tc.success,
-                    turn_id=None,
-                    duration_ms=tc.duration_ms,
-                )
-
-                entry_payload = {
-                    "seq": seq_counter,
-                    "kind": EntryKind.tool_call.value,
-                    "content": tc.result_text[:500] if tc.result_text else "",
-                    "tool_name": tc.tool_name,
-                    "tool_args": tc.tool_args,
-                    "duration_ms": tc.duration_ms,
-                    "tool_result": enriched.get("tool_result"),
-                    "tool_display": enriched.get("tool_display"),
-                    "tool_display_full": enriched.get("tool_display_full"),
-                    "tool_success": enriched.get("tool_success"),
-                    "tool_issue": enriched.get("tool_issue"),
-                    "tool_visibility": enriched.get("tool_visibility"),
-                }
-                await repo.add_entry(
-                    session_id=session_id,
-                    seq=seq_counter,
-                    timestamp=now,
-                    kind=EntryKind.tool_call.value,
-                    content=tc.result_text[:500] if tc.result_text else "",
-                    tool_name=tc.tool_name,
-                    tool_args=tc.tool_args,
-                    duration_ms=tc.duration_ms,
-                    tool_result=enriched.get("tool_result"),
-                    tool_display=enriched.get("tool_display"),
-                    tool_display_full=enriched.get("tool_display_full"),
-                    tool_success=enriched.get("tool_success"),
-                    tool_issue=enriched.get("tool_issue"),
-                    tool_visibility=enriched.get("tool_visibility"),
-                )
-                await self._event_bus.publish(
-                    new_event(
-                        session_id=job.id,
-                        timestamp=now,
-                        kind=EventKind.secondary_session_entry,
-                        payload={"session_id": session_id, "entry": entry_payload},
-                    )
-                )
-
-            async def _on_reasoning(text: str) -> None:
-                nonlocal seq_counter
-                seq_counter += 1
-                now = datetime.now(UTC)
-                entry_payload = {
-                    "seq": seq_counter,
-                    "kind": EntryKind.reasoning.value,
-                    "content": text,
-                }
-                await repo.add_entry(
-                    session_id=session_id,
-                    seq=seq_counter,
-                    timestamp=now,
-                    kind=EntryKind.reasoning.value,
-                    content=text,
-                )
-                await self._event_bus.publish(
-                    new_event(
-                        session_id=job.id,
-                        timestamp=now,
-                        kind=EventKind.secondary_session_entry,
-                        payload={"session_id": session_id, "entry": entry_payload},
-                    )
-                )
-
-            async def _on_usage(observed: PreflightReport) -> None:
-                nonlocal usage_report
-                usage_report = observed
-
-            if not worktree_path:
-                raise ValueError("Scout requires a job worktree")
-            report = await self._preflight_curator.curate(
-                task=session_config.prompt,
-                repo=str(job.repo),
-                worktree=worktree_path,
-                job_id=job.id,
-                on_tool_call=_on_tool_call,
-                on_reasoning=_on_reasoning,
-                on_usage=_on_usage,
-            )
-
-            # Emit completed
-            completed_at = datetime.now(UTC)
-            await repo.complete_session(
-                session_id,
-                status=SecondarySessionStatus.completed.value,
-                completed_at=completed_at,
-                output=report.brief or None,
-                input_tokens=report.input_tokens,
-                output_tokens=report.output_tokens,
-                cost_usd=report.cost_usd,
-                metadata={"model": report.model, "requested_model": self._config.runtime.utility_model},
-            )
-            await self._event_bus.publish(
-                new_event(
-                    session_id=job.id,
-                    timestamp=completed_at,
-                    kind=EventKind.secondary_session_completed,
-                    payload={
-                        "session_id": session_id,
-                        "status": SecondarySessionStatus.completed.value,
-                        "output": report.brief or None,
-                        "input_tokens": report.input_tokens,
-                        "output_tokens": report.output_tokens,
-                        "cost_usd": report.cost_usd,
-                    },
-                )
-            )
-
-            if report.brief:
-                log.info(
-                    "preflight_curator.curated",
-                    job_id=job.id,
-                    curated_len=len(report.brief),
-                    tool_call_count=len(report.tool_calls),
-                )
-                # Emit context_handoff so the frontend can show what was passed
-                await self._event_bus.publish(
-                    new_event(
-                        session_id=job.id,
-                        timestamp=completed_at,
-                        kind=EventKind.context_handoff,
-                        payload={
-                            "source": "preflight",
-                            "source_session_id": session_id,
-                            "summary": f"Briefed agent on repository structure ({len(report.tool_calls)} explorations)",
-                            "content": report.brief,
-                        },
-                    )
-                )
-                return dataclass_replace(session_config, memory_context=report.brief)
-            log.debug("preflight_curator.nothing_relevant", job_id=job.id)
-        except (Exception, asyncio.CancelledError) as exc:
-            if isinstance(exc, asyncio.CancelledError):
-                log.info("preflight_curator.curation_cancelled", job_id=job.id)
-            else:
-                log.warning("preflight_curator.curation_failed", job_id=job.id, exc_info=True)
-            failed_report = usage_report
-            # Mark session failed if it was created
-            try:
-                await repo.complete_session(
-                    session_id,
-                    status=(
-                        SecondarySessionStatus.timeout.value
-                        if isinstance(exc, TimeoutError)
-                        else SecondarySessionStatus.failed.value
-                    ),
-                    completed_at=datetime.now(UTC),
-                    input_tokens=failed_report.input_tokens,
-                    output_tokens=failed_report.output_tokens,
-                    cost_usd=failed_report.cost_usd,
-                    metadata={"model": failed_report.model, "requested_model": self._config.runtime.utility_model},
-                )
-                await self._event_bus.publish(
-                    new_event(
-                        session_id=job.id,
-                        timestamp=datetime.now(UTC),
-                        kind=EventKind.secondary_session_completed,
-                        payload={
-                            "session_id": session_id,
-                            "status": (
-                                SecondarySessionStatus.timeout.value
-                                if isinstance(exc, TimeoutError)
-                                else SecondarySessionStatus.failed.value
-                            ),
-                            "input_tokens": failed_report.input_tokens,
-                            "output_tokens": failed_report.output_tokens,
-                            "cost_usd": failed_report.cost_usd,
-                        },
-                    )
-                )
-            except Exception:
-                log.warning("preflight_curator.failure_persist_failed", job_id=job.id, exc_info=True)
-            if isinstance(exc, asyncio.CancelledError):
-                raise
-
-        return session_config
 
     @property
     def is_shutting_down(self) -> bool:

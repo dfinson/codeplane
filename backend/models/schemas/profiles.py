@@ -21,6 +21,24 @@ ProfilePreset = Literal["autonomous", "supervised", "locked"]
 ProfileRecovery = Literal["resume", "manual"]
 
 
+class CatalogRef(CamelModel):
+    """A catalog item a profile delivers to its sessions, named by source and item."""
+
+    source: str = Field(min_length=1, max_length=200)
+    item: str = Field(min_length=1, max_length=200)
+    # Optional content hash prefix. Launch is refused if the approved content differs.
+    ref: str | None = Field(default=None, min_length=7, max_length=64, pattern=r"^[0-9a-f]+$")
+
+
+# Spec fields that carry catalog refs, mapped to the catalog item kind they name.
+CATALOG_REF_FIELDS: dict[str, str] = {
+    "skills": "skill",
+    "plugins": "plugin",
+    "mcp_servers": "mcp_server",
+    "agents": "agent",
+}
+
+
 class ExecutionProfileSpec(CamelModel):
     """The enforceable part of a profile. Stored as one immutable revision."""
 
@@ -39,6 +57,10 @@ class ExecutionProfileSpec(CamelModel):
     max_turns: int | None = Field(default=None, ge=1, le=10)
     outcome: str = Field(default="", max_length=2_000)
     recovery: ProfileRecovery = "resume"
+    skills: list[CatalogRef] = Field(default_factory=list, max_length=50)
+    plugins: list[CatalogRef] = Field(default_factory=list, max_length=50)
+    mcp_servers: list[CatalogRef] = Field(default_factory=list, max_length=50)
+    agents: list[CatalogRef] = Field(default_factory=list, max_length=50)
 
 
 class ExecutionProfileResponse(ExecutionProfileSpec):

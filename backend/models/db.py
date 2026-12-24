@@ -1088,6 +1088,112 @@ class MCPServerConfigRow(Base):
 
 
 # ---------------------------------------------------------------------------
+# Catalog: marketplaces, libraries and the plugins, skills, agents and MCP
+# servers they provide. Installs live in the vendors' own directories; these
+# rows record what CodePlane discovered and what the user approved.
+# ---------------------------------------------------------------------------
+
+
+class CatalogSettingsRow(Base):
+    __tablename__ = "catalog_settings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
+    # When on, only allowlisted sources can be installed from or used by jobs.
+    enforce_allowlist: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="0")
+
+
+class CatalogSourceRow(Base):
+    __tablename__ = "catalog_sources"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    name: Mapped[str] = mapped_column(String, nullable=False, unique=True)
+    kind: Mapped[str] = mapped_column(String, nullable=False)
+    url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    pinned_ref: Mapped[str | None] = mapped_column(String, nullable=True)
+    resolved_ref: Mapped[str | None] = mapped_column(String, nullable=True)
+    local_path: Mapped[str | None] = mapped_column(Text, nullable=True)
+    allowlisted: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="0")
+    status: Mapped[str] = mapped_column(String, nullable=False, default="new", server_default="new")
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    synced_at: Mapped[datetime | None] = mapped_column(TZDateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(TZDateTime, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(TZDateTime, nullable=False)
+
+    __table_args__ = (
+        CheckConstraint(
+            "kind IN ('copilot_marketplace','claude_marketplace','git_library','local')",
+            name="ck_catalog_sources_kind",
+        ),
+    )
+
+
+class CatalogItemRow(Base):
+    __tablename__ = "catalog_items"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    source_id: Mapped[str] = mapped_column(
+        String, ForeignKey("catalog_sources.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    kind: Mapped[str] = mapped_column(String, nullable=False)
+    name: Mapped[str] = mapped_column(String, nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    version: Mapped[str | None] = mapped_column(String, nullable=True)
+    sdks_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]", server_default="[]")
+    path: Mapped[str | None] = mapped_column(Text, nullable=True)
+    content_sha: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    capabilities_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}", server_default="{}")
+    files_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}", server_default="{}")
+    installed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="0")
+    install_log: Mapped[str | None] = mapped_column(Text, nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(TZDateTime, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint("source_id", "kind", "name", name="uq_catalog_item_name"),
+        CheckConstraint("kind IN ('plugin','skill','agent','mcp_server')", name="ck_catalog_items_kind"),
+    )
+
+
+class CatalogApprovalRow(Base):
+    """The user's approval of one exact item content. A new content sha needs a new approval."""
+
+    __tablename__ = "catalog_approvals"
+
+    item_id: Mapped[str] = mapped_column(String, ForeignKey("catalog_items.id", ondelete="CASCADE"), primary_key=True)
+    content_sha: Mapped[str] = mapped_column(String(64), nullable=False)
+    capabilities_json: Mapped[str] = mapped_column(Text, nullable=False)
+    files_json: Mapped[str] = mapped_column(Text, nullable=False)
+    approved_at: Mapped[datetime] = mapped_column(TZDateTime, nullable=False)
+
+
+class CatalogHookApprovalRow(Base):
+    """One decision about one hook command of one item content."""
+
+    __tablename__ = "catalog_hook_approvals"
+
+    item_id: Mapped[str] = mapped_column(String, ForeignKey("catalog_items.id", ondelete="CASCADE"), primary_key=True)
+    hook_key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    event: Mapped[str] = mapped_column(String, nullable=False)
+    matcher: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    command: Mapped[str] = mapped_column(Text, nullable=False)
+    content_sha: Mapped[str] = mapped_column(String(64), nullable=False)
+    decision: Mapped[str] = mapped_column(String, nullable=False)
+    decided_at: Mapped[datetime] = mapped_column(TZDateTime, nullable=False)
+
+    __table_args__ = (CheckConstraint("decision IN ('approved','denied')", name="ck_catalog_hook_decision"),)
+
+
+class ProjectCatalogItemRow(Base):
+    """Per-project enablement. Installed is not enabled: jobs see only enabled, approved items."""
+
+    __tablename__ = "project_catalog_items"
+
+    project_id: Mapped[str] = mapped_column(String, ForeignKey("projects.id", ondelete="CASCADE"), primary_key=True)
+    item_id: Mapped[str] = mapped_column(String, ForeignKey("catalog_items.id", ondelete="CASCADE"), primary_key=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="1")
+    updated_at: Mapped[datetime] = mapped_column(TZDateTime, nullable=False)
+
+
+# ---------------------------------------------------------------------------
 # Tracker integration tables (CAP-6/CAP-7, AD-6)
 # ---------------------------------------------------------------------------
 

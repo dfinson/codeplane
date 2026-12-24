@@ -96,6 +96,22 @@ export type CreateCredentialRequest = components["schemas"]["CreateCredentialReq
 export type CredentialListResponse = components["schemas"]["CredentialListResponse"];
 export type CompletionStrategy = "auto_merge" | "pr_only" | "manual";
 
+// Catalog: marketplaces, libraries and the skills, plugins, agents and MCP servers they offer
+export type CatalogSource = components["schemas"]["CatalogSourceResponse"];
+export type CatalogSourceKind = CatalogSource["kind"];
+export type CatalogSourceListResponse = components["schemas"]["CatalogSourceListResponse"];
+export type CreateCatalogSourceRequest = components["schemas"]["CreateCatalogSourceRequest"];
+export type UpdateCatalogSourceRequest = components["schemas"]["UpdateCatalogSourceRequest"];
+export type AvailableMarketplace = components["schemas"]["AvailableMarketplace"];
+export type AvailableMarketplaceListResponse = components["schemas"]["AvailableMarketplaceListResponse"];
+export type CatalogItem = components["schemas"]["CatalogItemResponse"];
+export type CatalogItemKind = CatalogItem["kind"];
+export type CatalogItemListResponse = components["schemas"]["CatalogItemListResponse"];
+export type CatalogHook = components["schemas"]["CatalogHook"];
+export type CatalogSettings = components["schemas"]["CatalogSettingsResponse"];
+export type ProjectCatalogResponse = components["schemas"]["ProjectCatalogResponse"];
+export type CatalogRef = components["schemas"]["CatalogRef"];
+
 // Sidecar template types
 export type SidecarTemplate = components["schemas"]["SidecarTemplateResponse"];
 export type SidecarTemplateListResponse = components["schemas"]["SidecarTemplateListResponse"];

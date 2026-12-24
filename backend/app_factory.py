@@ -28,6 +28,7 @@ from backend import __version__
 from backend.api import (
     analytics,
     artifacts,
+    catalog,
     credentials,
     decisions,
     events,
@@ -69,6 +70,9 @@ from backend.api._inline_media import (
 )
 from backend.lifespan import lifespan
 from backend.models.domain import (
+    CatalogNotFoundError,
+    CatalogValidationError,
+    CatalogVendorError,
     CodePlaneError,
     DecisionAlreadyResolvedError,
     DecisionNotFoundError,
@@ -261,6 +265,7 @@ def _register_routes(app: FastAPI) -> None:
     app.include_router(tracker_links.router, prefix="/api")
     app.include_router(inbox.router, prefix="/api")
     app.include_router(execution_profiles.router, prefix="/api")
+    app.include_router(catalog.router, prefix="/api")
     app.include_router(recipes.router, prefix="/api")
     app.include_router(integrations.router, prefix="/api")
     app.include_router(external_gate.router, prefix="/api")
@@ -327,6 +332,18 @@ def _register_domain_exception_handlers(app: FastAPI) -> None:
     @app.exception_handler(InvalidShareTokenError)
     async def _invalid_share_token(request: Request, exc: InvalidShareTokenError) -> JSONResponse:
         return JSONResponse(status_code=404, content={"detail": "Invalid or expired share link"})
+
+    @app.exception_handler(CatalogNotFoundError)
+    async def _catalog_not_found(request: Request, exc: CatalogNotFoundError) -> JSONResponse:
+        return JSONResponse(status_code=404, content={"detail": str(exc)})
+
+    @app.exception_handler(CatalogValidationError)
+    async def _catalog_invalid(request: Request, exc: CatalogValidationError) -> JSONResponse:
+        return JSONResponse(status_code=400, content={"detail": str(exc)})
+
+    @app.exception_handler(CatalogVendorError)
+    async def _catalog_vendor(request: Request, exc: CatalogVendorError) -> JSONResponse:
+        return JSONResponse(status_code=502, content={"detail": str(exc)})
 
     # Fallback: catch any unhandled CodePlaneError subclass so new domain
     # errors produce a structured JSON response instead of a bare 500.

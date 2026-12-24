@@ -257,6 +257,18 @@ class TaskLinkNotFoundError(CodePlaneError):
     """Raised when a TaskLink ID does not exist (Story 5.3)."""
 
 
+class CatalogNotFoundError(CodePlaneError):
+    """Raised when a catalog source or item does not exist."""
+
+
+class CatalogValidationError(CodePlaneError):
+    """Raised when a catalog request is malformed or names unusable content."""
+
+
+class CatalogVendorError(CodePlaneError):
+    """Raised when a vendor plugin CLI or git fetch fails."""
+
+
 class TaskLinkState(StrEnum):
     """Lifecycle state for a persisted TaskLink."""
 
@@ -776,6 +788,8 @@ class SessionConfig:
     execution_capabilities: frozenset[str] | None = None
     # Agent definition the pinned execution profile names (for example "factory").
     agent: str | None = None
+    # Approved catalog content the pinned profile delivers, as plugin directories.
+    catalog_plugin_dirs: list[str] = field(default_factory=list)
     recipe_run_id: str | None = None
     recipe_revision: int | None = None
     step_instance_id: str | None = None

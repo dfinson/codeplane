@@ -611,11 +611,6 @@ async def _wire_core_services(
     await sidecar_dispatcher.start()
     event_bus.subscribe(sidecar_dispatcher.handle_event)
 
-    # --- Preflight Scout (read-only worktree context) ---
-    from backend.services.tools.preflight_curator import PreflightCurator
-
-    preflight_curator = PreflightCurator(adapter=utility_adapter, model=config.runtime.utility_model)
-
     # --- Narrator completer (dedicated long-form story generation) ---
     narrator_completer = NarratorCompleter(
         adapter=utility_completion,
@@ -666,9 +661,6 @@ async def _wire_core_services(
         tracker_write_service=tracker_write_service,
         event_bus=event_bus,
     )
-
-    # Wire the preflight curator
-    runtime_service.set_preflight_curator(preflight_curator)
 
     # Wire the sidecar gate handler — pauses agent tools on reject/hold verdicts.
     async def _gate_handler(job_id: str, sidecar_name: str, verdict: str, reason: str) -> None:

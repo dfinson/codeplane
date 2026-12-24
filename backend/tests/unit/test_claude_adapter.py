@@ -1,17 +1,19 @@
 """Unit tests for backend.services.claude_adapter — ClaudeAdapter.
 
-All claude_code_sdk imports are mocked so the tests run without the SDK installed.
+All claude_agent_sdk imports are mocked so the tests run without the SDK installed.
 """
 
 from __future__ import annotations
 
 import asyncio
+import json
 import sys
 import time
 import uuid
 from dataclasses import dataclass, replace
+from pathlib import Path
 from types import ModuleType, SimpleNamespace
-from typing import TYPE_CHECKING, Any
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -25,11 +27,8 @@ from backend.services.adapters.base_adapter import PermissionDecision
 from backend.tests.unit.test_decision_service import session_factory as session_factory
 from backend.tests.unit.test_recipe_runs import sessions as sessions
 
-if TYPE_CHECKING:
-    from pathlib import Path
-
 # ---------------------------------------------------------------------------
-# Fake claude_code_sdk types (injected before the adapter is imported)
+# Fake claude_agent_sdk types (injected before the adapter is imported)
 # ---------------------------------------------------------------------------
 
 
@@ -117,7 +116,7 @@ class _FakeResultMessage:
         self.is_error = is_error
 
 
-class _FakeClaudeCodeOptions:
+class _FakeClaudeAgentOptions:
     resume: Any = None
     mcp_servers: Any = None
 
@@ -171,8 +170,8 @@ class _FakeClaudeSDKClient:
 
 
 def _build_fake_sdk_module() -> ModuleType:
-    """Build a fake ``claude_code_sdk`` module with all types the adapter imports."""
-    mod = ModuleType("claude_code_sdk")
+    """Build a fake ``claude_agent_sdk`` module with all types the adapter imports."""
+    mod = ModuleType("claude_agent_sdk")
     mod.PermissionResultAllow = _FakePermissionResultAllow
     mod.PermissionResultDeny = _FakePermissionResultDeny
     mod.TextBlock = _FakeTextBlock
@@ -183,7 +182,7 @@ def _build_fake_sdk_module() -> ModuleType:
     mod.UserMessage = _FakeUserMessage
     mod.AssistantMessage = _FakeAssistantMessage
     mod.ResultMessage = _FakeResultMessage
-    mod.ClaudeCodeOptions = _FakeClaudeCodeOptions
+    mod.ClaudeAgentOptions = _FakeClaudeAgentOptions
     mod.HookMatcher = _FakeHookMatcher
     mod.ClaudeSDKClient = _FakeClaudeSDKClient
     mod.StreamEvent = _FakeStreamEvent
@@ -193,21 +192,21 @@ def _build_fake_sdk_module() -> ModuleType:
 
 # Inject the fake module before importing the adapter.
 # Force-set (not setdefault) because other test files in the suite may have
-# already imported the real claude_code_sdk by the time this module loads.
+# already imported the real claude_agent_sdk by the time this module loads.
 _fake_sdk = _build_fake_sdk_module()
-sys.modules["claude_code_sdk"] = _fake_sdk
+sys.modules["claude_agent_sdk"] = _fake_sdk
 
-# Also provide the _errors submodule so ``from claude_code_sdk._errors import``
+# Also provide the _errors submodule so ``from claude_agent_sdk._errors import``
 # works inside _consume_messages.
-_fake_errors = ModuleType("claude_code_sdk._errors")
+_fake_errors = ModuleType("claude_agent_sdk._errors")
 _fake_errors.MessageParseError = type("MessageParseError", (Exception,), {})
-sys.modules["claude_code_sdk._errors"] = _fake_errors
+sys.modules["claude_agent_sdk._errors"] = _fake_errors
 
-# Provide the types submodule so ``from claude_code_sdk.types import StreamEvent``
+# Provide the types submodule so ``from claude_agent_sdk.types import StreamEvent``
 # works inside _consume_messages.
-_fake_types = ModuleType("claude_code_sdk.types")
+_fake_types = ModuleType("claude_agent_sdk.types")
 _fake_types.StreamEvent = _FakeStreamEvent
-sys.modules["claude_code_sdk.types"] = _fake_types
+sys.modules["claude_agent_sdk.types"] = _fake_types
 
 # If the adapter was already imported with the real SDK, purge it so it
 # re-imports with our fakes above.
@@ -247,6 +246,12 @@ def _make_config(**overrides: Any) -> SessionConfig:
     }
     defaults.update(overrides)
     return SessionConfig(**defaults)
+
+
+@pytest.fixture(autouse=True)
+def _isolated_claude_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep the developer's own Claude settings out of the options these tests inspect."""
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "no-claude-config"))
 
 
 # ---------------------------------------------------------------------------
@@ -530,7 +535,7 @@ class TestBuildCanUseTool:
         assert isinstance(result, _FakePermissionResultAllow)
 
 
-class TestScoutPermissions:
+class TestCapabilityPermissions:
     @pytest.mark.skipif(sys.platform == "win32", reason="POSIX native backslashes are not path separators")
     async def test_native_path_escape_is_denied_before_general_permission(self, adapter, tmp_path) -> None:
         root = tmp_path / "workspace"
@@ -559,134 +564,6 @@ class TestScoutPermissions:
         assert isinstance(result, _FakePermissionResultAllow)
         adapter._evaluate_permission.assert_awaited_once()
 
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize(
-        ("tool_name", "input_data"),
-        [
-            ("Read", {"file_path": "src.py"}),
-            ("Glob", {"pattern": "**/*.py", "path": "."}),
-            ("Grep", {"pattern": "target", "path": "."}),
-            ("Glob", {"pattern": "**/*.py"}),
-            ("Grep", {"pattern": "target"}),
-        ],
-    )
-    async def test_scout_read_search_reaches_policy_and_sdk_allow(
-        self, adapter: ClaudeAdapter, tmp_path: Path, tool_name: str, input_data: dict[str, Any]
-    ) -> None:
-        adapter._evaluate_permission = AsyncMock(return_value=PermissionDecision.allow)
-        callback = adapter._build_can_use_tool(
-            _make_config(workspace_path=str(tmp_path), session_kind="preflight"), "scout"
-        )
-        result = await callback(tool_name, input_data, None)
-        assert isinstance(result, _FakePermissionResultAllow)
-        adapter._evaluate_permission.assert_awaited_once()
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize(
-        ("tool_name", "input_data"),
-        [
-            ("Write", {"file_path": "src.py", "content": "replacement"}),
-            ("Edit", {"file_path": "src.py", "old_string": "old", "new_string": "new"}),
-            ("MultiEdit", {"file_path": "src.py", "edits": []}),
-            ("Bash", {"command": "cat src.py", "read_only": True}),
-            ("PowerShell", {"command": "Get-Content src.py", "read_only": True}),
-            ("WebFetch", {"url": "https://example.test"}),
-            ("WebSearch", {"query": "repository source"}),
-            ("Task", {"prompt": "Read the repository", "read_only": True}),
-            ("Agent", {"prompt": "Read the repository", "read_only": True}),
-            ("mcp__repo__read", {"file_path": "src.py", "read_only": True}),
-            ("ToolSearch", {"query": "mcp repository"}),
-            ("FutureReader", {"file_path": "src.py", "read_only": True}),
-            ("Read", {}),
-            ("Read", {"file_path": "..\\outside.py"}),
-            ("Grep", {"path": "..", "pattern": "target"}),
-            ("Read", {"file_path": "src.py", "path": "..\\outside.py"}),
-            ("Read", {"file_path": "https://example.test/source.py"}),
-            ("Glob", {"pattern": "../outside/**/*.py"}),
-        ],
-    )
-    async def test_scout_denies_unsafe_requests_before_general_allow(
-        self, adapter: ClaudeAdapter, tmp_path: Path, tool_name: str, input_data: dict[str, Any]
-    ) -> None:
-        adapter._evaluate_permission = AsyncMock(return_value=PermissionDecision.allow)
-        callback = adapter._build_can_use_tool(
-            _make_config(workspace_path=str(tmp_path), session_kind="preflight"), "scout"
-        )
-        result = await callback(tool_name, input_data, None)
-        assert isinstance(result, _FakePermissionResultDeny)
-        adapter._evaluate_permission.assert_not_awaited()
-
-    @pytest.mark.asyncio
-    async def test_scout_denies_absolute_sibling_path(self, adapter: ClaudeAdapter, tmp_path: Path) -> None:
-        adapter._evaluate_permission = AsyncMock(return_value=PermissionDecision.allow)
-        callback = adapter._build_can_use_tool(
-            _make_config(workspace_path=str(tmp_path), session_kind="preflight"), "scout"
-        )
-        result = await callback("Read", {"file_path": str(tmp_path.parent / "other" / "src.py")}, None)
-        assert isinstance(result, _FakePermissionResultDeny)
-        adapter._evaluate_permission.assert_not_awaited()
-
-    @pytest.mark.asyncio
-    async def test_scout_read_does_not_override_policy_denial(self, adapter: ClaudeAdapter, tmp_path: Path) -> None:
-        adapter._evaluate_permission = AsyncMock(return_value=PermissionDecision.deny)
-        callback = adapter._build_can_use_tool(
-            _make_config(workspace_path=str(tmp_path), session_kind="preflight"), "scout"
-        )
-        result = await callback("Read", {"file_path": "src.py"}, None)
-        assert isinstance(result, _FakePermissionResultDeny)
-        adapter._evaluate_permission.assert_awaited_once()
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize("session_kind", ["job", "sidecar"])
-    async def test_scout_guard_does_not_restrict_other_sessions(
-        self, adapter: ClaudeAdapter, tmp_path: Path, session_kind: str
-    ) -> None:
-        adapter._evaluate_permission = AsyncMock(return_value=PermissionDecision.allow)
-        callback = adapter._build_can_use_tool(
-            _make_config(workspace_path=str(tmp_path), session_kind=session_kind), "ordinary"
-        )
-        result = await callback("Bash", {"command": "cat src.py"}, None)
-        assert isinstance(result, _FakePermissionResultAllow)
-        adapter._evaluate_permission.assert_awaited_once()
-
-    @pytest.mark.asyncio
-    async def test_scout_sdk_configuration_keeps_reads_and_excludes_mutations(
-        self, adapter: ClaudeAdapter, tmp_path: Path
-    ) -> None:
-        from backend.services.tools.preflight_curator import _DISALLOWED_BUILTIN_TOOLS
-
-        clients: list[_FakeClaudeSDKClient] = []
-
-        def capture_client(options: Any) -> _FakeClaudeSDKClient:
-            client = _FakeClaudeSDKClient(options)
-            client._messages = [_FakeResultMessage(result="brief")]
-            clients.append(client)
-            return client
-
-        config = _make_config(
-            workspace_path=str(tmp_path),
-            model="utility-model",
-            session_kind="preflight",
-            disallowed_tools=_DISALLOWED_BUILTIN_TOOLS,
-        )
-        with patch.dict(sys.modules["claude_code_sdk"].__dict__, {"ClaudeSDKClient": capture_client}):
-            session_id = await adapter.create_session(config)
-        try:
-            assert adapter.get_session_kind(session_id) == "preflight"
-            assert adapter._session_to_job[session_id] == config.job_id
-            options = clients[0].options
-            assert options.model == "utility-model"
-            assert options.cwd == str(tmp_path)
-            excluded = set(options.disallowed_tools)
-            assert {"Bash", "Write", "Edit", "MultiEdit", "Task", "WebFetch", "WebSearch"} <= excluded
-            assert not excluded.intersection({"Read", "Glob", "Grep"})
-            assert callable(options.can_use_tool)
-        finally:
-            consumer = adapter._consumer_tasks.get(session_id)
-            if consumer is not None:
-                await consumer
-            adapter._cleanup_session(session_id)
-
 
 # ---------------------------------------------------------------------------
 # Tests: message processing
@@ -694,7 +571,7 @@ class TestScoutPermissions:
 
 
 class TestProcessAssistantMessage:
-    @pytest.mark.parametrize("role", ["job", "preflight"])
+    @pytest.mark.parametrize("role", ["job"])
     @pytest.mark.parametrize("requested_model", ["", "requested-model"])
     async def test_attempt_model_is_recorded_from_assistant_metadata(self, adapter, role, requested_model) -> None:
         sid = "actual-session"
@@ -716,24 +593,6 @@ class TestProcessAssistantMessage:
         assert observed.metadata.run_id == sid
         assert adapter.get_reported_model(sid) == "reported-model"
         assert adapter._job_main_models["job-1"] == "job-default"
-
-    @pytest.mark.asyncio
-    async def test_scout_text_after_tool_request_is_not_a_final_response(self, adapter: ClaudeAdapter) -> None:
-        sid = "scout-tool-request"
-        adapter._queues[sid] = asyncio.Queue()
-        adapter.set_job_id(sid, "job-1")
-        adapter.set_session_kind(sid, "preflight")
-        message = _FakeAssistantMessage(
-            content=[_FakeToolUseBlock(name="Read"), _FakeTextBlock("Let me inspect the implementation.")]
-        )
-        await adapter._process_assistant_message(sid, message)
-        messages = []
-        while not adapter._queues[sid].empty():
-            event = adapter._queues[sid].get_nowait()
-            if event is not None and event.kind == EventKind.message_assistant:
-                messages.append(event)
-        assert len(messages) == 1
-        assert messages[0].payload.get("has_tool_requests") is True
 
     @pytest.mark.asyncio
     async def test_text_block_emits_transcript(self, adapter: ClaudeAdapter) -> None:
@@ -923,57 +782,6 @@ class TestProcessAssistantMessage:
 
 
 class TestProcessResultMessage:
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize("include_result", [False, True])
-    async def test_scout_narration_without_final_result_fails(
-        self, adapter: ClaudeAdapter, tmp_path: Path, include_result: bool
-    ) -> None:
-        from backend.services.tools.preflight_curator import PreflightCurator
-
-        client = _FakeClaudeSDKClient()
-        client._messages = [_FakeAssistantMessage(content=[_FakeTextBlock("I will inspect the callers next.")])]
-        if include_result:
-            client._messages.append(_FakeResultMessage(result=None))
-        with (
-            patch("claude_code_sdk.ClaudeSDKClient", return_value=client),
-            pytest.raises(RuntimeError, match="without a final context brief"),
-        ):
-            await PreflightCurator(adapter, model="utility-model").curate(
-                "Inspect the callers", repo=str(tmp_path), worktree=str(tmp_path), job_id="job-1"
-            )
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize("brief", ["", "src.py contains the parser."])
-    async def test_scout_result_keeps_its_model_and_explicit_final_brief(
-        self, adapter: ClaudeAdapter, brief: str
-    ) -> None:
-        sid = "scout"
-        adapter._queues[sid] = asyncio.Queue()
-        adapter.set_job_id(sid, "job-1")
-        adapter.set_session_kind(sid, "preflight")
-        adapter._job_main_models["job-1"] = "primary-model"
-        adapter._requested_models["job-1"] = "primary-model"
-        adapter._schedule_db_write = lambda coro: coro.close()
-        await adapter._process_assistant_message(
-            sid, _FakeAssistantMessage(content=[_FakeTextBlock("Exploring")], model="utility-observed")
-        )
-        await adapter._process_result_message(
-            sid,
-            _FakeResultMessage(result=brief, usage={"input_tokens": 10, "output_tokens": 5}),
-        )
-        events = []
-        while not adapter._queues[sid].empty():
-            events.append(adapter._queues[sid].get_nowait())
-        usage = next(event for event in events if event.kind == EventKind.telemetry_usage)
-        assert usage.payload["model"] == "utility-observed"
-        assert usage.payload["input_tokens"] == 10
-        final = next(event for event in events if event.kind == EventKind.session_ended)
-        assert final.payload["result"] == brief
-        adapter._cleanup_session(sid)
-        assert adapter._job_main_models["job-1"] == "primary-model"
-        assert adapter._requested_models["job-1"] == "primary-model"
-        assert sid not in adapter._scout_models
-
     @pytest.mark.asyncio
     async def test_successful_result(self, adapter: ClaudeAdapter) -> None:
         sid = "sess-1"
@@ -1450,7 +1258,7 @@ class TestComplete:
                 raise OSError("stream cleanup failed")
 
         with (
-            patch.dict(sys.modules["claude_code_sdk"].__dict__, {"query": query}),
+            patch.dict(sys.modules["claude_agent_sdk"].__dict__, {"query": query}),
             patch("backend.services.claude_adapter._adapter.COMPLETION_TIMEOUT_S", 0.05),
             patch.object(registry, "_resolve_completion_adapter", return_value=adapter),
             completion_context(
@@ -1503,7 +1311,7 @@ class TestComplete:
             yield _FakeResultMessage(result=native_text, usage={"input_tokens": 7}, total_cost_usd=0.1)
 
         with (
-            patch.dict(sys.modules["claude_code_sdk"].__dict__, {"query": query}),
+            patch.dict(sys.modules["claude_agent_sdk"].__dict__, {"query": query}),
             patch.object(registry, "_resolve_completion_adapter", return_value=adapter),
             completion_context(
                 CompletionContext(max_output_bytes=4, job_id="job-1", execution_epoch="epoch", execution_contract=pin)
@@ -1543,7 +1351,7 @@ class TestComplete:
             yield _FakeResultMessage(result="", usage={"input_tokens": 7}, total_cost_usd=0.1)
 
         with (
-            patch.dict(sys.modules["claude_code_sdk"].__dict__, {"query": query}),
+            patch.dict(sys.modules["claude_agent_sdk"].__dict__, {"query": query}),
             completion_context(CompletionContext(role="title")),
             pytest.raises(UtilityCompletionError) as caught,
         ):
@@ -1562,12 +1370,50 @@ class TestComplete:
             yield _FakeAssistantMessage(content=[_FakeTextBlock("Hello")])
             yield _FakeResultMessage(result="World")
 
-        with patch.dict(sys.modules["claude_code_sdk"].__dict__, {"query": _fake_query}):
+        with patch.dict(sys.modules["claude_agent_sdk"].__dict__, {"query": _fake_query}):
             result = await adapter.complete("test prompt")
 
         assert result.text is not None
         assert "Hello" in result.text
         assert "World" in result.text
+
+    @pytest.mark.asyncio
+    async def test_complete_keeps_default_system_prompt_unless_overridden(self, adapter: ClaudeAdapter) -> None:
+        seen: list[Any] = []
+
+        async def _fake_query(**kwargs: Any):
+            seen.append(kwargs["options"].system_prompt)
+            yield _FakeAssistantMessage(content=[_FakeTextBlock("ok")])
+            yield _FakeResultMessage(result="")
+
+        with patch.dict(sys.modules["claude_agent_sdk"].__dict__, {"query": _fake_query}):
+            await adapter.complete("a")
+            await adapter.complete("b", system_message="be terse")
+
+        assert seen == [{"type": "preset", "preset": "claude_code"}, "be terse"]
+
+    @pytest.mark.asyncio
+    async def test_complete_disables_vendor_enabled_plugins(
+        self, adapter: ClaudeAdapter, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        config_dir = tmp_path / "claude"
+        config_dir.mkdir()
+        (config_dir / "settings.json").write_text(
+            json.dumps({"enabledPlugins": {"raw@market": True}}), encoding="utf-8"
+        )
+        monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(config_dir))
+        monkeypatch.chdir(tmp_path)
+        seen: list[Any] = []
+
+        async def _fake_query(**kwargs: Any):
+            seen.append(kwargs["options"].settings)
+            yield _FakeAssistantMessage(content=[_FakeTextBlock("ok")])
+            yield _FakeResultMessage(result="")
+
+        with patch.dict(sys.modules["claude_agent_sdk"].__dict__, {"query": _fake_query}):
+            await adapter.complete("a")
+
+        assert json.loads(seen[0]) == {"enabledPlugins": {"raw@market": False}}
 
     @pytest.mark.asyncio
     async def test_complete_handles_exception(self, adapter: ClaudeAdapter) -> None:
@@ -1578,7 +1424,7 @@ class TestComplete:
         from backend.services.adapters.agent_adapter import UtilityCompletionError
 
         with (
-            patch.dict(sys.modules["claude_code_sdk"].__dict__, {"query": _exploding_query}),
+            patch.dict(sys.modules["claude_agent_sdk"].__dict__, {"query": _exploding_query}),
             pytest.raises(UtilityCompletionError, match="failed"),
         ):
             await adapter.complete("test")
@@ -1592,7 +1438,7 @@ class TestComplete:
             yield _FakeResultMessage(result="")
 
         with (
-            patch.dict(sys.modules["claude_code_sdk"].__dict__, {"query": oversized}),
+            patch.dict(sys.modules["claude_agent_sdk"].__dict__, {"query": oversized}),
             completion_context(CompletionContext(max_output_bytes=4)),
             pytest.raises(UtilityCompletionError) as failure,
         ):
@@ -1603,7 +1449,7 @@ class TestComplete:
             yield _FakeResultMessage(result="")
 
         with (
-            patch.dict(sys.modules["claude_code_sdk"].__dict__, {"query": empty}),
+            patch.dict(sys.modules["claude_agent_sdk"].__dict__, {"query": empty}),
             pytest.raises(UtilityCompletionError) as failure,
         ):
             await adapter.complete("test")
@@ -1620,7 +1466,7 @@ class TestCreateSession:
         client = _FakeClaudeSDKClient()
         client.connect = AsyncMock(side_effect=asyncio.CancelledError())
         with (
-            patch.dict(sys.modules["claude_code_sdk"].__dict__, {"ClaudeSDKClient": lambda opts: client}),
+            patch.dict(sys.modules["claude_agent_sdk"].__dict__, {"ClaudeSDKClient": lambda opts: client}),
             patch("backend.services.claude_adapter._adapter._kill_sdk_subprocess") as release,
             pytest.raises(asyncio.CancelledError),
         ):
@@ -1634,7 +1480,7 @@ class TestCreateSession:
         fake_client.connect = AsyncMock()
         fake_client.query = AsyncMock()
         fake_client._messages = []
-        with patch.dict(sys.modules["claude_code_sdk"].__dict__, {"ClaudeSDKClient": lambda opts: fake_client}):
+        with patch.dict(sys.modules["claude_agent_sdk"].__dict__, {"ClaudeSDKClient": lambda opts: fake_client}):
             session_id = await adapter.create_session(_make_config(defer_start=True))
         fake_client.connect.assert_awaited_once_with(None)
         fake_client.query.assert_not_awaited()
@@ -1649,7 +1495,7 @@ class TestCreateSession:
         fake_client._messages = [_FakeResultMessage(result="done")]
 
         with patch.dict(
-            sys.modules["claude_code_sdk"].__dict__,
+            sys.modules["claude_agent_sdk"].__dict__,
             {"ClaudeSDKClient": lambda opts: fake_client},
         ):
             session_id = await adapter.create_session(config)
@@ -1674,7 +1520,7 @@ class TestCreateSession:
             return c
 
         with patch.dict(
-            sys.modules["claude_code_sdk"].__dict__,
+            sys.modules["claude_agent_sdk"].__dict__,
             {"ClaudeSDKClient": _capture_client},
         ):
             await adapter.create_session(config)
@@ -1697,7 +1543,7 @@ class TestCreateSession:
             return c
 
         with patch.dict(
-            sys.modules["claude_code_sdk"].__dict__,
+            sys.modules["claude_agent_sdk"].__dict__,
             {"ClaudeSDKClient": _capture_client},
         ):
             await adapter.create_session(config)
@@ -1705,25 +1551,67 @@ class TestCreateSession:
         assert captured_opts[0].resume == "prev-session"
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("error_type", [ConnectionError, asyncio.CancelledError])
-    async def test_scout_connect_failure_kills_unregistered_client(
-        self, adapter: ClaudeAdapter, error_type: type[BaseException]
-    ) -> None:
-        client = _FakeClaudeSDKClient()
-        client.connect = AsyncMock(side_effect=error_type())
-        with (
-            patch("claude_code_sdk.ClaudeSDKClient", return_value=client),
-            patch("backend.services.claude_adapter._adapter._kill_sdk_subprocess") as kill,
-            pytest.raises(error_type),
-        ):
-            await adapter.create_session(_make_config(session_kind="preflight"))
+    async def test_catalog_plugin_dirs_load_as_local_plugins(self, adapter: ClaudeAdapter) -> None:
+        captured_opts = []
 
-        kill.assert_called_once_with(client)
-        assert not adapter._queues
-        assert not adapter._clients
-        assert not adapter._scout_models
-        assert not adapter._stderr_file_objects
-        assert not adapter._stderr_files
+        def _capture_client(opts: Any) -> _FakeClaudeSDKClient:
+            captured_opts.append(opts)
+            c = _FakeClaudeSDKClient(opts)
+            c._messages = [_FakeResultMessage(result="done")]
+            return c
+
+        with patch.dict(
+            sys.modules["claude_agent_sdk"].__dict__,
+            {"ClaudeSDKClient": _capture_client},
+        ):
+            await adapter.create_session(_make_config(catalog_plugin_dirs=["/catalog/plan"]))
+
+        assert captured_opts[0].plugins == [{"type": "local", "path": "/catalog/plan"}]
+
+    @pytest.mark.asyncio
+    async def test_vendor_enabled_plugins_are_disabled_for_the_session(
+        self, adapter: ClaudeAdapter, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        config_dir = tmp_path / "claude"
+        config_dir.mkdir()
+        (config_dir / "settings.json").write_text(
+            json.dumps({"enabledPlugins": {"raw@market": True, "off@market": False}}), encoding="utf-8"
+        )
+        workspace = tmp_path / "repo"
+        (workspace / ".claude").mkdir(parents=True)
+        (workspace / ".claude" / "settings.local.json").write_text(
+            json.dumps({"enabledPlugins": {"local@market": True}}), encoding="utf-8"
+        )
+        monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(config_dir))
+        captured_opts = []
+
+        def _capture_client(opts: Any) -> _FakeClaudeSDKClient:
+            captured_opts.append(opts)
+            c = _FakeClaudeSDKClient(opts)
+            c._messages = [_FakeResultMessage(result="done")]
+            return c
+
+        with patch.dict(sys.modules["claude_agent_sdk"].__dict__, {"ClaudeSDKClient": _capture_client}):
+            await adapter.create_session(_make_config(workspace_path=str(workspace)))
+
+        assert json.loads(captured_opts[0].settings) == {"enabledPlugins": {"raw@market": False, "local@market": False}}
+
+    @pytest.mark.asyncio
+    async def test_sdk_stderr_lines_reach_the_capture_file(self, adapter: ClaudeAdapter) -> None:
+        captured_opts = []
+
+        def _capture_client(opts: Any) -> _FakeClaudeSDKClient:
+            captured_opts.append(opts)
+            c = _FakeClaudeSDKClient(opts)
+            c._messages = [_FakeResultMessage(result="done")]
+            return c
+
+        with patch.dict(sys.modules["claude_agent_sdk"].__dict__, {"ClaudeSDKClient": _capture_client}):
+            session_id = await adapter.create_session(_make_config())
+
+        assert not hasattr(captured_opts[0], "debug_stderr")
+        captured_opts[0].stderr("boom")
+        assert Path(adapter._stderr_files[session_id]).read_text() == "boom\n"
 
     @pytest.mark.asyncio
     async def test_create_session_connect_failure_cleans_up(self, adapter: ClaudeAdapter) -> None:
@@ -1735,7 +1623,7 @@ class TestCreateSession:
 
         with (
             patch.dict(
-                sys.modules["claude_code_sdk"].__dict__,
+                sys.modules["claude_agent_sdk"].__dict__,
                 {"ClaudeSDKClient": lambda opts: _FailingClient()},
             ),
             pytest.raises(ConnectionError),

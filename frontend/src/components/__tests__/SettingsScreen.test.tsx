@@ -1,7 +1,8 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
+import { renderWithQuery } from "../../test/renderWithQuery";
 
 // Mock the API client
 vi.mock("../../api/client", () => ({
@@ -13,6 +14,8 @@ vi.mock("../../api/client", () => ({
   fetchCredentials: vi.fn().mockResolvedValue({ credentials: [] }),
   fetchTrackerLinks: vi.fn().mockResolvedValue({ trackerLinks: [] }),
   refreshTrackerLink: vi.fn(),
+  fetchCatalogSettings: vi.fn().mockResolvedValue({ enforceAllowlist: false }),
+  fetchCatalogItems: vi.fn().mockResolvedValue({ items: [] }),
 }));
 
 // Mock sonner toast
@@ -41,7 +44,7 @@ beforeEach(() => {
 
 describe("SettingsScreen", () => {
   it("renders Settings heading after loading", async () => {
-    render(
+    renderWithQuery(
       <MemoryRouter>
         <SettingsScreen />
       </MemoryRouter>,
@@ -52,7 +55,7 @@ describe("SettingsScreen", () => {
   });
 
   it("displays Runtime section", async () => {
-    render(
+    renderWithQuery(
       <MemoryRouter>
         <SettingsScreen />
       </MemoryRouter>,
@@ -73,7 +76,7 @@ describe("SettingsScreen", () => {
         { id: "p2", name: "Pair", repoPaths: ["/a", "/b"] },
       ],
     } as any);
-    render(
+    renderWithQuery(
       <MemoryRouter>
         <SettingsScreen />
       </MemoryRouter>,
@@ -87,7 +90,7 @@ describe("SettingsScreen", () => {
     vi.mocked(fetchProjects).mockResolvedValueOnce({
       items: [{ id: "p1", name: "Solo", repoPaths: ["/a"] }],
     } as any);
-    render(
+    renderWithQuery(
       <MemoryRouter>
         <SettingsScreen />
       </MemoryRouter>,
@@ -103,7 +106,7 @@ describe("SettingsScreen", () => {
   it("shows error toast when settings fail to load", async () => {
     const { toast } = await import("sonner");
     vi.mocked(fetchSettings).mockRejectedValueOnce(new Error("fail"));
-    render(
+    renderWithQuery(
       <MemoryRouter>
         <SettingsScreen />
       </MemoryRouter>,

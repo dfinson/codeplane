@@ -563,7 +563,7 @@ class TestClaudeAdapterPermissions:
     @pytest.mark.asyncio
     async def test_policy_router_allow(self, adapter) -> None:
         """When the policy router allows, the callback returns PermissionResultAllow."""
-        from claude_code_sdk import PermissionResultAllow
+        from claude_agent_sdk import PermissionResultAllow
 
         from backend.services.adapters.base_adapter import PermissionDecision
 
@@ -577,7 +577,7 @@ class TestClaudeAdapterPermissions:
     @pytest.mark.asyncio
     async def test_policy_router_deny(self, adapter) -> None:
         """When the policy router denies, the callback returns PermissionResultDeny."""
-        from claude_code_sdk import PermissionResultDeny
+        from claude_agent_sdk import PermissionResultDeny
 
         from backend.services.adapters.base_adapter import PermissionDecision
 
@@ -591,7 +591,7 @@ class TestClaudeAdapterPermissions:
     @pytest.mark.asyncio
     async def test_no_policy_router_denies(self, adapter) -> None:
         """Without a policy router, the callback denies by default."""
-        from claude_code_sdk import PermissionResultDeny
+        from claude_agent_sdk import PermissionResultDeny
 
         adapter._session_to_job["sess-1"] = "job-1"
 
@@ -602,7 +602,7 @@ class TestClaudeAdapterPermissions:
     @pytest.mark.asyncio
     async def test_trusted_job_auto_approves(self, adapter) -> None:
         """Trusted jobs skip all permission checks."""
-        from claude_code_sdk import PermissionResultAllow
+        from claude_agent_sdk import PermissionResultAllow
 
         from backend.services.adapters.base_adapter import PermissionDecision
 

@@ -10,7 +10,7 @@ from sqlalchemy import event as sa_event
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from backend.config import CPLConfig
-from backend.models.domain import JobMode, JobSpec, Preset, StateConflictError
+from backend.models.domain import CatalogValidationError, JobMode, JobSpec, Preset, StateConflictError
 from backend.models.schemas.profiles import ExecutionProfileSpec
 from backend.persistence.database import _set_sqlite_pragmas
 from backend.persistence.execution_profile_repo import ExecutionProfileRepository
@@ -183,3 +183,32 @@ def test_copilot_discovery_roots_point_at_installed_agent_and_skills(
     )
     with pytest.raises(RuntimeError, match="not installed for Copilot"):
         agents.copilot_discovery_roots("missing")
+
+
+@pytest.mark.asyncio
+async def test_catalog_refs_are_checked_on_save_and_empty_lists_keep_old_checksums(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    from backend.models.schemas.profiles import CatalogRef
+    from backend.persistence.catalog_repo import CatalogRepository
+    from backend.services.catalog import CatalogService
+
+    assert "skills" not in svc_module._canonical(ExecutionProfileSpec(description="d"))
+
+    library = tmp_path / "lib" / "skills" / "plan"
+    library.mkdir(parents=True)
+    (library / "SKILL.md").write_text("---\nname: plan\ndescription: Plan\n---\n", encoding="utf-8")
+    catalog = CatalogService(CatalogRepository(session), home=tmp_path / "home")
+    source = await catalog.add_source(kind="local", local_path=str(tmp_path / "lib"))
+    await catalog.sync_source(source.id)
+    profiles = ExecutionProfileService(ExecutionProfileRepository(session), CPLConfig(), catalog)
+
+    with pytest.raises(CatalogValidationError):
+        await profiles.create("Bad", ExecutionProfileSpec(skills=[CatalogRef(source=source.name, item="missing")]))
+
+    spec = ExecutionProfileSpec(skills=[CatalogRef(source=source.name, item="plan")])
+    created = await profiles.create("Good", spec)
+    assert created.skills == spec.skills
+    assert svc_module.catalog_refs(spec)[0].kind == "skill"
+    with pytest.raises(StateConflictError, match="cannot be checked"):
+        await ExecutionProfileService(ExecutionProfileRepository(session), CPLConfig()).create("Other", spec)

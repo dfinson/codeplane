@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import {
-  BarChart3, BookOpen, Bot, Columns3, FolderGit2, Globe, History, Inbox as InboxIcon, Layers, Plus,
+  BarChart3, BookOpen, Bot, Columns3, FolderGit2, Globe, History, Inbox as InboxIcon, Layers, Package, Plus,
   Settings, TerminalSquare, Workflow,
 } from "lucide-react";
 import { useStore } from "../store";
@@ -175,6 +175,9 @@ export function ScopeNav({ collapsed, onNavigate, inboxCounts, coordinatorProjec
           </Tooltip>
           <Link to="/settings/profiles" className={rowClass(isActive("/settings/profiles"))} onClick={followed}>
             <Layers size={14} className="shrink-0" />Profiles
+          </Link>
+          <Link to="/settings/catalog" className={rowClass(isActive("/settings/catalog"))} onClick={followed}>
+            <Package size={14} className="shrink-0" />Catalog
           </Link>
           <Link to="/workflows" className={rowClass(isActive("/workflows"))} onClick={followed}>
             <Workflow size={14} className="shrink-0" />Workflows

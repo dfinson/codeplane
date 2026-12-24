@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import os
 import tempfile
 import time
 import uuid
-from typing import TYPE_CHECKING, Any
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, cast
 
 import structlog
 
@@ -29,7 +31,7 @@ from backend.services.claude_adapter._helpers import (
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Callable
 
-    from claude_code_sdk.types import HookContext, HookJSONOutput
+    from claude_agent_sdk.types import HookContext, HookInput, HookJSONOutput
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
     from backend.models.domain import SessionConfig
@@ -38,6 +40,27 @@ if TYPE_CHECKING:
     from backend.services.job.decision_service import DecisionService
 
 log = structlog.get_logger()
+
+
+def _vendor_enabled_plugins(workspace_path: str | None) -> list[str]:
+    """Return plugin keys Claude's user, project or local settings enable."""
+    config_dir = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+    paths = [config_dir / "settings.json"]
+    if workspace_path:
+        paths += [
+            Path(workspace_path) / ".claude" / "settings.json",
+            Path(workspace_path) / ".claude" / "settings.local.json",
+        ]
+    keys: list[str] = []
+    for path in paths:
+        try:
+            data = json.loads(path.read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError):
+            continue
+        enabled = data.get("enabledPlugins") if isinstance(data, dict) else None
+        if isinstance(enabled, dict):
+            keys += [key for key, on in enabled.items() if isinstance(key, str) and on is not False and key not in keys]
+    return keys
 
 
 class ClaudeAdapter(BaseAgentAdapter):
@@ -65,7 +88,6 @@ class ClaudeAdapter(BaseAgentAdapter):
         )
         self._consumer_tasks: dict[str, asyncio.Task[None]] = {}
         self._requested_models: dict[str, str] = {}
-        self._scout_models: dict[str, str] = {}
         self._model_verified: dict[str, bool] = {}
         # Stderr capture files for debugging failed sessions
         self._stderr_files: dict[str, str] = {}
@@ -93,7 +115,6 @@ class ClaudeAdapter(BaseAgentAdapter):
                 os.unlink(stderr_path)
         # Claude-specific model tracking
         job_id = self._session_to_job.get(session_id)
-        self._scout_models.pop(session_id, None)
         self._requested_models.pop(session_id, None)
         self._model_verified.pop(session_id, None)
         if job_id and not any(sid != session_id and owner == job_id for sid, owner in self._session_to_job.items()):
@@ -123,7 +144,7 @@ class ClaudeAdapter(BaseAgentAdapter):
         Wraps the base adapter's ``_evaluate_permission`` to return SDK-
         specific PermissionResultAllow / PermissionResultDeny objects.
         """
-        from claude_code_sdk import PermissionResultAllow, PermissionResultDeny
+        from claude_agent_sdk import PermissionResultAllow, PermissionResultDeny
 
         # Map Claude tool names to permission_policy kinds
         _claude_tool_kind: dict[str, str] = {
@@ -167,20 +188,6 @@ class ClaudeAdapter(BaseAgentAdapter):
             except CapabilityDeniedError as exc:
                 log.warning("execution_capability_denied", job_id=job_id, reason=str(exc))
                 return PermissionResultDeny(message=str(exc))
-            if config.session_kind == "preflight":
-                from backend.services.tools.preflight_curator import scout_read_allowed
-
-                if not scout_read_allowed(
-                    config.workspace_path,
-                    tool_kind,
-                    tool_name,
-                    [
-                        value
-                        for key in (("file_path", "path", "pattern") if tool_name == "Glob" else ("file_path", "path"))
-                        if isinstance(value := input_data.get(key), str) and value
-                    ],
-                ):
-                    return PermissionResultDeny(message="Scout tools are limited to workspace reads and searches")
             decision = await self._evaluate_permission(
                 session_id,
                 job_id,
@@ -208,18 +215,18 @@ class ClaudeAdapter(BaseAgentAdapter):
 
     async def _consume_messages(self, session_id: str, client: object) -> None:
         """Consume messages from the ClaudeSDKClient and translate to SessionEvents."""
-        from claude_code_sdk import (
+        from claude_agent_sdk import (
             AssistantMessage,
             ResultMessage,
             SystemMessage,
             UserMessage,
         )
-        from claude_code_sdk.types import StreamEvent
+        from claude_agent_sdk.types import StreamEvent
 
         # Guard against SDK message-parse failures for unknown event types
         # (e.g. rate_limit_event in SDK ≤0.0.25).
         try:
-            from claude_code_sdk._errors import MessageParseError
+            from claude_agent_sdk._errors import MessageParseError
         except ImportError:
             MessageParseError = None  # type: ignore[assignment,misc]  # noqa: N806
 
@@ -239,7 +246,7 @@ class ClaudeAdapter(BaseAgentAdapter):
                             if isinstance(message, SystemMessage):
                                 job_id = self._session_to_job.get(session_id)
                                 metadata = self._session_metadata.get(session_id)
-                                if job_id and self.get_session_kind(session_id) != "preflight":
+                                if job_id:
                                     if metadata is not None and metadata.attempt_id is not None:
                                         self._emit_log_line(session_id, job_id, "Claude session initialized")
                                     else:
@@ -273,13 +280,6 @@ class ClaudeAdapter(BaseAgentAdapter):
 
                     else:
                         # Iterator exhausted without ResultMessage — session ended
-                        if self.get_session_kind(session_id) == "preflight":
-                            self._emit_tf(
-                                session_id,
-                                self._session_to_job.get(session_id) or session_id,
-                                EventKind.job_failed,
-                                {"message": "Claude Scout ended without a final context brief"},
-                            )
                         done = True
                 except Exception as exc:
                     if MessageParseError is not None and isinstance(exc, MessageParseError):
@@ -342,7 +342,7 @@ class ClaudeAdapter(BaseAgentAdapter):
         message: object,
     ) -> None:
         """Handle a UserMessage — extract ToolResultBlocks for telemetry/transcript."""
-        from claude_code_sdk import ToolResultBlock
+        from claude_agent_sdk import ToolResultBlock
 
         content = getattr(message, "content", None)
         job_id = self._session_to_job.get(session_id)
@@ -360,21 +360,16 @@ class ClaudeAdapter(BaseAgentAdapter):
         message: object,
     ) -> None:
         """Translate an AssistantMessage's content blocks into pipeline events."""
-        from claude_code_sdk import TextBlock, ThinkingBlock, ToolResultBlock, ToolUseBlock
+        from claude_agent_sdk import TextBlock, ThinkingBlock, ToolResultBlock, ToolUseBlock
 
         content_blocks = getattr(message, "content", []) or []
         model = getattr(message, "model", "") or ""
         job_id = self._session_to_job.get(session_id)
         metadata = self._session_metadata.get(session_id)
         is_attempt = metadata is not None and metadata.attempt_id is not None
-        is_scout = self.get_session_kind(session_id) == "preflight"
-        if is_scout and model:
-            self._scout_models[session_id] = model
-            if not is_attempt:
-                self._session_models[session_id] = model
 
         # Lock in the main model from the first AssistantMessage that carries one
-        if job_id and model and (self.get_session_kind(session_id) != "preflight" or is_attempt):
+        if job_id and model:
             requested = self._requested_models.get(session_id, "")
             if not getattr(message, "parent_tool_use_id", None) and (
                 is_attempt or not self._model_verified.get(session_id)
@@ -385,7 +380,7 @@ class ClaudeAdapter(BaseAgentAdapter):
         if not job_id:
             return
 
-        if is_scout or is_attempt:
+        if is_attempt:
             texts = [block.text or "" for block in content_blocks if isinstance(block, TextBlock)]
             has_tool_requests = any(isinstance(block, ToolUseBlock) for block in content_blocks)
             if texts or has_tool_requests:
@@ -397,7 +392,7 @@ class ClaudeAdapter(BaseAgentAdapter):
                 )
         for block in content_blocks:
             if isinstance(block, TextBlock):
-                if is_scout or is_attempt:
+                if is_attempt:
                     continue
                 text = block.text or ""
                 if not text.strip():
@@ -554,21 +549,6 @@ class ClaudeAdapter(BaseAgentAdapter):
                 EventKind.job_failed,
                 {"message": "Claude session ended with error", "result": result_text},
             )
-        elif self.get_session_kind(session_id) == "preflight":
-            if getattr(message, "result", None) is None:
-                self._emit_tf(
-                    session_id,
-                    job_id or session_id,
-                    EventKind.job_failed,
-                    {"message": "Claude Scout ended without a final context brief"},
-                )
-                return
-            self._emit_tf(
-                session_id,
-                job_id or session_id,
-                EventKind.session_ended,
-                {"result": getattr(message, "result", None)},
-            )
         elif (metadata := self._session_metadata.get(session_id)) is not None and metadata.attempt_id is not None:
             self._emit_tf(
                 session_id,
@@ -638,11 +618,11 @@ class ClaudeAdapter(BaseAgentAdapter):
     # ------------------------------------------------------------------
 
     async def create_session(self, config: SessionConfig) -> str:
-        from claude_code_sdk import ClaudeCodeOptions, ClaudeSDKClient
+        from claude_agent_sdk import ClaudeAgentOptions, ClaudeSDKClient
 
         from backend.services.action_policy.session_policy import SessionPolicy
 
-        # Sidecar/preflight sessions define their own identity — skip the
+        # Sidecar sessions define their own identity — skip the
         # main-agent CODEPLANE_SYSTEM_PROMPT entirely.
         system_prompt = config.system_prompt_override or CODEPLANE_SYSTEM_PROMPT
 
@@ -667,8 +647,6 @@ class ClaudeAdapter(BaseAgentAdapter):
 
         if config.job_id:
             self.set_job_id(session_id, config.job_id)
-            if config.session_kind == "preflight":
-                self._scout_models[session_id] = config.model or ""
             if config.model:
                 self._requested_models[session_id] = config.model
         if config.session_kind != "job":
@@ -680,17 +658,32 @@ class ClaudeAdapter(BaseAgentAdapter):
         self._stderr_files[session_id] = stderr_path
         self._stderr_file_objects[session_id] = stderr_file
 
+        def _capture_stderr(line: str) -> None:
+            with contextlib.suppress(OSError, ValueError):
+                stderr_file.write(line + "\n")
+                stderr_file.flush()
+
         # Build options
-        options = ClaudeCodeOptions(
+        options = ClaudeAgentOptions(
             cwd=config.workspace_path,
             model=config.model,
             permission_mode="default",  # Always use callback — policy router handles all decisions
             can_use_tool=self._build_can_use_tool(config, session_id),
-            append_system_prompt=system_prompt,
+            system_prompt={"type": "preset", "preset": "claude_code", "append": system_prompt},
             extra_args={"debug-to-stderr": None},
-            debug_stderr=stderr_file,
+            stderr=_capture_stderr,
             include_partial_messages=True,
         )
+
+        # Plugins the user enabled in Claude's own settings are not catalog-approved. Flag
+        # settings take precedence over user, project and local settings, so disabling every
+        # enabled plugin there leaves only the catalog's materialized plugin dirs loaded.
+        vendor_plugins = _vendor_enabled_plugins(config.workspace_path)
+        if vendor_plugins:
+            options.settings = json.dumps({"enabledPlugins": dict.fromkeys(vendor_plugins, False)})
+
+        if config.catalog_plugin_dirs:
+            options.plugins = [{"type": "local", "path": path} for path in config.catalog_plugin_dirs]
 
         # Session-level constraints
         if config.max_turns is not None:
@@ -702,11 +695,12 @@ class ClaudeAdapter(BaseAgentAdapter):
             options.disallowed_tools = excluded_tools
         standalone = isinstance(self._policy_router.get(config.job_id), SessionPolicy)
         if config.execution_capabilities is not None or standalone:
-            from claude_code_sdk import HookMatcher
+            from claude_agent_sdk import HookMatcher
 
             async def _guard_invocation(
-                request: dict[str, Any], tool_use_id: str | None, context: HookContext
+                hook_input: HookInput, tool_use_id: str | None, context: HookContext
             ) -> HookJSONOutput:
+                request = cast("dict[str, Any]", hook_input)
                 from backend.services.adapters.capability_guard import (
                     enforce_tool_capabilities,
                     invocation_permission_request,
@@ -934,9 +928,9 @@ class ClaudeAdapter(BaseAgentAdapter):
         excluded_tools: list[str] | None = None,
     ) -> CompletionResult:
         """Single-turn completion using the Claude Agent SDK."""
-        from claude_code_sdk import (
+        from claude_agent_sdk import (
             AssistantMessage,
-            ClaudeCodeOptions,
+            ClaudeAgentOptions,
             PermissionResultDeny,
             ResultMessage,
             TextBlock,
@@ -952,16 +946,22 @@ class ClaudeAdapter(BaseAgentAdapter):
             tool_attempted = True
             return PermissionResultDeny(message="Text-only utility sessions cannot invoke tools")
 
-        options = ClaudeCodeOptions(
+        options = ClaudeAgentOptions(
             max_turns=1,
             model=model or "claude-haiku-4-5",
             permission_mode="default",
             allowed_tools=[],
             disallowed_tools=sorted(set(excluded_tools or ()) | {"*"}),
             can_use_tool=_deny_tool,
-            system_prompt=system_message,
+            # claude-agent-sdk sends an empty prompt for None; keep the CLI default instead.
+            system_prompt=system_message if system_message is not None else {"type": "preset", "preset": "claude_code"},
             extra_args={"tools": ""},
         )
+        # Disabling tools does not stop lifecycle hooks, so vendor-enabled plugins are
+        # turned off here as in create_session. The CLI inherits this process's cwd.
+        vendor_plugins = _vendor_enabled_plugins(os.getcwd())
+        if vendor_plugins:
+            options.settings = json.dumps({"enabledPlugins": dict.fromkeys(vendor_plugins, False)})
 
         collected: list[str] = []
         usage: list[UsageAmount] = []
