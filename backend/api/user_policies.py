@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime  # noqa: TC003 - Pydantic resolves annotations at runtime
-from typing import Annotated, Any, Literal
+from typing import Annotated, Literal
 
 import structlog
 from dishka.integrations.fastapi import DishkaRoute, FromDishka
@@ -16,6 +16,7 @@ from backend.models.schemas.base import CamelModel
 from backend.persistence.user_policy_repo import UserPolicyRecord
 from backend.services.action_policy.user_policy_service import UserPolicyService
 from backend.services.events.event_bus import EventBus
+from backend.services.adapters.agent_adapter import UtilityCompletionError
 
 log = structlog.get_logger()
 
@@ -39,6 +40,7 @@ class UserPolicyResponse(CamelModel):
     title: str
     description: str
     readback: str
+    cedar: str
     rules: list[UserPolicyRule]
     enabled: bool
     created_at: datetime
@@ -52,7 +54,9 @@ class UserPolicyListResponse(CamelModel):
 class UserPolicyDraft(CamelModel):
     title: str
     readback: str
-    rules: list[UserPolicyRule]
+    cedar: str
+    # Derived from the Cedar annotations on the server, for display only.
+    rules: list[UserPolicyRule] = Field(default_factory=list)
 
 
 class GenerateUserPolicyRequest(CamelModel):
@@ -66,7 +70,7 @@ class CreateUserPolicyRequest(CamelModel):
     title: str = Field(min_length=1, max_length=80)
     description: str = Field(default="", max_length=4000)
     readback: str = Field(min_length=1, max_length=2000)
-    rules: list[UserPolicyRule] = Field(min_length=1)
+    cedar: str = Field(min_length=1, max_length=20000)
     enabled: bool = True
 
 
@@ -74,7 +78,7 @@ class UpdateUserPolicyRequest(CamelModel):
     title: str | None = Field(default=None, min_length=1, max_length=80)
     description: str | None = Field(default=None, max_length=4000)
     readback: str | None = Field(default=None, min_length=1, max_length=2000)
-    rules: list[UserPolicyRule] | None = None
+    cedar: str | None = Field(default=None, min_length=1, max_length=20000)
     enabled: bool | None = None
 
 
@@ -86,15 +90,12 @@ def _response(record: UserPolicyRecord) -> UserPolicyResponse:
         title=record.title,
         description=record.description,
         readback=record.readback,
+        cedar=record.cedar,
         rules=[UserPolicyRule(**rule) for rule in record.rules],
         enabled=record.enabled,
         created_at=record.created_at,
         updated_at=record.updated_at,
     )
-
-
-def _rules(rules: list[UserPolicyRule]) -> list[dict[str, Any]]:
-    return [rule.model_dump() for rule in rules]
 
 
 @router.get("", response_model=UserPolicyListResponse)
@@ -121,7 +122,9 @@ async def generate_user_policy(
         draft = await service.generate(body.description, current)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    except (ConnectionError, TimeoutError, OSError) as exc:
+    except TimeoutError as exc:
+        raise HTTPException(status_code=504, detail=str(exc) or "The sidecar took too long") from exc
+    except (ConnectionError, OSError, UtilityCompletionError) as exc:
         log.warning("user_policy_generate_failed", exc_info=exc)
         raise HTTPException(status_code=503, detail="The sidecar is not available right now") from exc
     return UserPolicyDraft(**draft)
@@ -141,7 +144,7 @@ async def create_user_policy(
             title=body.title,
             description=body.description,
             readback=body.readback,
-            rules=_rules(body.rules),
+            cedar=body.cedar,
             enabled=body.enabled,
         )
     except ValueError as exc:
@@ -165,7 +168,7 @@ async def update_user_policy(
             title=body.title,
             description=body.description,
             readback=body.readback,
-            rules=_rules(body.rules) if body.rules is not None else None,
+            cedar=body.cedar,
             enabled=body.enabled,
         )
     except ValueError as exc:

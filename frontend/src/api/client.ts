@@ -423,17 +423,17 @@ function isStaleUiSession(error: unknown): boolean {
   return error instanceof ApiError && error.status === 403 && /human UI session/i.test(error.detail);
 }
 
-export async function request<T>(path: string, init?: RequestInit): Promise<T> {
+export async function request<T>(path: string, init?: RequestInit, timeoutMs: number = REQUEST_TIMEOUT_MS): Promise<T> {
   const isIdempotent = !init?.method || init.method === "GET" || init.method === "HEAD";
   try {
-    return await send<T>(path, init, isIdempotent, false);
+    return await send<T>(path, init, isIdempotent, false, timeoutMs);
   } catch (e) {
     if (isIdempotent || !isStaleUiSession(e)) throw e;
-    return send<T>(path, init, isIdempotent, true);
+    return send<T>(path, init, isIdempotent, true, timeoutMs);
   }
 }
 
-async function send<T>(path: string, init: RequestInit | undefined, isIdempotent: boolean, refreshCsrf: boolean): Promise<T> {
+async function send<T>(path: string, init: RequestInit | undefined, isIdempotent: boolean, refreshCsrf: boolean, timeoutMs: number): Promise<T> {
   const headers: Record<string, string> = {};
   if (init?.body) {
     headers["Content-Type"] = "application/json";
@@ -451,7 +451,7 @@ async function send<T>(path: string, init: RequestInit | undefined, isIdempotent
     }
 
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+    const timeout = setTimeout(() => controller.abort(), timeoutMs);
 
     try {
       const res = await fetch(`${BASE}${path}`, {
@@ -1168,11 +1168,15 @@ export function listUserPolicies(scope: UserPolicyScope, scopeId?: string | null
   return request(`/policies?${params.toString()}`);
 }
 
+// The server compiles and repairs Cedar for up to 150 s; wait past that so its own error reaches the user.
+const POLICY_GENERATE_TIMEOUT_MS = 170_000;
+
 export function generateUserPolicy(description: string, current?: UserPolicyDraft | null): Promise<UserPolicyDraft> {
-  return request("/policies/generate", {
-    method: "POST",
-    body: JSON.stringify({ description, current: current ?? null }),
-  });
+  return request(
+    "/policies/generate",
+    { method: "POST", body: JSON.stringify({ description, current: current ?? null }) },
+    POLICY_GENERATE_TIMEOUT_MS,
+  );
 }
 
 export function createUserPolicy(body: CreateUserPolicyRequest): Promise<UserPolicy> {

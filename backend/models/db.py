@@ -1432,11 +1432,13 @@ class SidecarTemplateRow(Base):
 
 
 class UserPolicyRow(Base):
-    """A policy the user wrote in plain English, compiled to AGT rules.
+    """A policy the user wrote in plain English, compiled to a Cedar policy set.
 
     ``scope`` is global, project or job; ``scope_id`` is the project or job id
     (null for global). ``description`` keeps the user's own words and
     ``readback`` the sidecar's plain-English restatement of the compiled rules.
+    ``cedar`` is the validated policy set evaluated at runtime and ``rules_json``
+    the per-rule summary derived from its annotations.
     """
 
     __tablename__ = "user_policies"
@@ -1448,6 +1450,7 @@ class UserPolicyRow(Base):
     title: Mapped[str] = mapped_column(String, nullable=False)
     description: Mapped[str] = mapped_column(Text, nullable=False)
     readback: Mapped[str] = mapped_column(Text, nullable=False)
+    cedar: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
     rules_json: Mapped[str] = mapped_column(Text, nullable=False)
     enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="1")
     created_at: Mapped[datetime] = mapped_column(TZDateTime, nullable=False)

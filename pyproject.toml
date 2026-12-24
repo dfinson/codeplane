@@ -43,6 +43,7 @@ dependencies = [
     "tree-sitter-bash==0.25.1",
     "tree-sitter-powershell==0.26.4",
     "tree-sitter-markdown==0.5.1",
+    "cedarpy>=4.12.2",
 ]
 
 [project.optional-dependencies]

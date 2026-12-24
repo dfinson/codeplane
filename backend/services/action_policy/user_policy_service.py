@@ -1,7 +1,8 @@
-"""Plain-English user policies: sidecar generation and validated persistence."""
+"""Plain-English user policies: Cedar generation by the sidecar and validated persistence."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 import uuid
 from datetime import UTC, datetime
@@ -10,7 +11,7 @@ from typing import TYPE_CHECKING, Any
 import structlog
 
 from backend.persistence.user_policy_repo import UserPolicyRecord, UserPolicyRepository
-from backend.services.action_policy.user_policy import FACT_VOCABULARY, MAX_RULES, USER_SCOPES, normalize_rules
+from backend.services.action_policy.user_policy import USER_SCOPES, cedar_skill, compile_check
 from backend.services.sidecar.template_service import _strip_markdown_fences
 
 if TYPE_CHECKING:
@@ -18,47 +19,38 @@ if TYPE_CHECKING:
 
 log = structlog.get_logger()
 
-_GENERATE_PROMPT = """\
-You turn a person's plain-English safety policy for a coding agent into rules for the
-Microsoft Agent Governance Toolkit policy engine. CodePlane computes facts about every
-action the agent attempts, and each rule's condition is tested against those facts.
-
-{vocabulary}
-Condition syntax (nothing else is accepted):
-- fact == 'value' or fact != 'value' for text facts
-- fact in ['a', 'b'] for text facts
-- job.spend_usd > 5 (also >=, <, <=) for numbers
-- a bare yes/no fact such as command.git_push or capability.network_exec
-- combine with " and " and " or " (no parentheses, "and" binds tighter)
-
-Actions: deny (block it), require_approval (ask the person first), warn (let it run but
-flag it), allow (let it run without asking, only when the person clearly says so).
-
-Rules are checked in order and the first match wins, so put specific rules before broad
-ones. Use at most {max_rules} rules. Only express what the person asked for; do not add
-rules they did not request. If the request cannot be expressed with these facts, return
-{{"error": "<one plain-English sentence explaining what cannot be checked>"}}.
-
-Otherwise return only JSON:
-{{"title": "<short title, at most 60 characters>",
-  "readback": "<two or three plain-English sentences describing exactly what the rules do,
-  written for the person, no fact names or code>",
-  "rules": [{{"name": "<snake_case>", "description": "<one plain-English sentence>",
-             "condition": "<condition>", "action": "<action>"}}]}}
-"""
+# A model sometimes writes Cedar that does not validate; it gets the errors and repairs it.
+_ATTEMPTS = 3
+_TIMEOUT_S = 60.0
+# The sidecar retries a timed-out call once, so attempts alone could run for minutes.
+_DEADLINE_S = 150.0
+_TOO_SLOW = "The sidecar took too long to write this policy. Try again or simplify the wording."
+_UNREADABLE = "The sidecar could not turn that into a policy. Try rewording it."
 
 
 def _prompt(description: str, current: dict[str, Any] | None) -> str:
-    prompt = _GENERATE_PROMPT.format(vocabulary=FACT_VOCABULARY, max_rules=MAX_RULES)
     if current:
-        prompt += (
-            "\nThe person is changing this existing policy. Apply their change and keep the rest:\n"
-            + json.dumps(current, indent=2)
+        return (
+            "The person is changing this existing policy. Apply their change, keep every other rule, "
+            "and return the complete updated policy set.\n\nCurrent title: "
+            + str(current.get("title") or "")
+            + "\nCurrent Cedar:\n"
+            + str(current.get("cedar") or "")
             + "\n\nRequested change:\n"
+            + description.strip()
         )
-    else:
-        prompt += "\nPolicy:\n"
-    return prompt + description.strip()
+    return "Write the Cedar policy set for this plain-English policy:\n" + description.strip()
+
+
+def _repair_prompt(base: str, cedar: str, error: str) -> str:
+    return (
+        base
+        + "\n\nYour previous Cedar was rejected:\n"
+        + error
+        + "\n\nPrevious Cedar:\n"
+        + cedar
+        + "\n\nReturn the corrected JSON object."
+    )
 
 
 class UserPolicyService:
@@ -67,27 +59,53 @@ class UserPolicyService:
         self._sidecar_sessions = sidecar_sessions
 
     async def generate(self, description: str, current: dict[str, Any] | None = None) -> dict[str, Any]:
-        """Compile plain English into a validated draft ``{title, readback, rules}``."""
+        """Compile plain English into a validated draft ``{title, readback, cedar, rules}``.
+
+        The sidecar runs with the Cedar policy skill as its system context. Cedar that fails
+        to parse or validate goes back to the sidecar with the errors, up to three attempts.
+        """
         if not description.strip():
             raise ValueError("Describe the policy in a sentence or two")
-        raw = await self._sidecar_sessions.complete(_prompt(description, current))
-        if not raw:
-            raise ConnectionError("The sidecar returned nothing")
         try:
-            parsed = json.loads(_strip_markdown_fences(raw.strip()))
-        except json.JSONDecodeError as exc:
-            log.warning("user_policy_generate_invalid_json", response_length=len(raw))
-            raise ValueError("The sidecar could not turn that into a policy. Try rewording it.") from exc
-        if not isinstance(parsed, dict):
-            raise ValueError("The sidecar could not turn that into a policy. Try rewording it.")
-        if parsed.get("error"):
-            raise ValueError(str(parsed["error"]))
-        rules = normalize_rules(parsed.get("rules"))
-        title = str(parsed.get("title") or "").strip()[:80] or "Untitled policy"
-        readback = str(parsed.get("readback") or "").strip()
-        if not readback:
-            raise ValueError("The sidecar did not explain the policy. Try again.")
-        return {"title": title, "readback": readback, "rules": rules}
+            async with asyncio.timeout(_DEADLINE_S):
+                return await self._generate(_prompt(description, current))
+        except TimeoutError as exc:
+            log.warning("user_policy_generate_deadline", deadline_s=_DEADLINE_S)
+            raise TimeoutError(_TOO_SLOW) from exc
+
+    async def _generate(self, base: str) -> dict[str, Any]:
+        prompt = base
+        error = ""
+        for attempt in range(_ATTEMPTS):
+            raw = await self._sidecar_sessions.complete(prompt, timeout=_TIMEOUT_S, system_prompt=cedar_skill())
+            if not raw:
+                raise ConnectionError("The sidecar returned nothing")
+            try:
+                parsed = json.loads(_strip_markdown_fences(raw.strip()))
+            except json.JSONDecodeError as exc:
+                log.warning("user_policy_generate_invalid_json", response_length=len(raw), attempt=attempt)
+                if attempt + 1 >= _ATTEMPTS:
+                    raise ValueError(_UNREADABLE) from exc
+                prompt = base + "\n\nYour previous answer was not a JSON object. Return only the JSON object."
+                continue
+            if not isinstance(parsed, dict):
+                raise ValueError(_UNREADABLE)
+            if parsed.get("error"):
+                raise ValueError(str(parsed["error"]))
+            cedar = str(parsed.get("cedar") or "").strip()
+            try:
+                rules = compile_check(cedar)
+            except ValueError as exc:
+                error = str(exc)
+                log.info("user_policy_generate_repair", attempt=attempt, error=error)
+                prompt = _repair_prompt(base, cedar, error)
+                continue
+            title = str(parsed.get("title") or "").strip()[:80] or "Untitled policy"
+            readback = str(parsed.get("readback") or "").strip()
+            if not readback:
+                raise ValueError("The sidecar did not explain the policy. Try again.")
+            return {"title": title, "readback": readback, "cedar": cedar, "rules": rules}
+        raise ValueError(f"The sidecar could not produce a valid policy: {error}")
 
     async def list(self, scope: str, scope_id: str | None) -> list[UserPolicyRecord]:
         _check_scope(scope, scope_id)
@@ -104,7 +122,7 @@ class UserPolicyService:
         title: str,
         description: str,
         readback: str,
-        rules: object,
+        cedar: str,
         enabled: bool = True,
     ) -> UserPolicyRecord:
         _check_scope(scope, scope_id)
@@ -117,7 +135,8 @@ class UserPolicyService:
                 title=_title(title),
                 description=description.strip(),
                 readback=readback.strip(),
-                rules=normalize_rules(rules),
+                cedar=cedar.strip(),
+                rules=compile_check(cedar),
                 enabled=enabled,
                 created_at=now,
                 updated_at=now,
@@ -131,16 +150,18 @@ class UserPolicyService:
         title: str | None = None,
         description: str | None = None,
         readback: str | None = None,
-        rules: object | None = None,
+        cedar: str | None = None,
         enabled: bool | None = None,
     ) -> UserPolicyRecord | None:
+        rules = compile_check(cedar) if cedar is not None else None
         return await self._repo.update(
             policy_id,
             updated_at=datetime.now(UTC),
             title=_title(title) if title is not None else None,
             description=description.strip() if description is not None else None,
             readback=readback.strip() if readback is not None else None,
-            rules=normalize_rules(rules) if rules is not None else None,
+            cedar=cedar.strip() if cedar is not None else None,
+            rules=rules,
             enabled=enabled,
         )
 

@@ -1,10 +1,19 @@
-"""User-authored policies, evaluated by AGT over the facts CodePlane extracts for each action.
+"""User-authored safety policies, stored as Cedar and evaluated with cedarpy.
 
-People write policies in plain English. The sidecar turns the English into AGT rules
-whose conditions only reference the documented fact vocabulary below, and AGT's
-``PolicyEngine`` evaluates them. Global policies load at AGT's ``global`` scope, project
-policies at ``tenant`` and job policies at ``agent``, so AGT's ``most_specific_wins``
-strategy lets a job policy override a project policy, which overrides a global one.
+People write policies in plain English. A sidecar equipped with the Cedar policy skill
+(``skills/cedar-policy/SKILL.md``) compiles the English into Cedar over the fixed
+``CodePlane`` schema below, and every compiled policy set is parsed and validated against
+that schema before it is stored. Cedar is the policy language the Microsoft Agent
+Governance Toolkit's Cedar backend evaluates; CodePlane calls cedarpy directly so it can
+report which annotated rule matched.
+
+Each Cedar policy carries three annotations: ``@id`` (a snake_case rule name),
+``@action`` (``deny``, ``require_approval``, ``warn`` or ``allow``) and ``@description``
+(one plain-English sentence). ``allow`` rules are ``permit`` policies, the rest ``forbid``.
+
+Evaluation checks the job's policies first, then the project's, then the global ones.
+The first scope with any matching rule decides, and within that scope the strictest
+matching rule wins.
 """
 
 from __future__ import annotations
@@ -14,12 +23,12 @@ import json
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Literal
+from functools import lru_cache
+from pathlib import Path
+from typing import Any, Literal
 
+import cedarpy
 import structlog
-
-if TYPE_CHECKING:
-    from agentmesh.governance.policy import PolicyEngine
 
 log = structlog.get_logger()
 
@@ -27,19 +36,11 @@ UserScope = Literal["global", "project", "job"]
 UserAction = Literal["allow", "warn", "require_approval", "deny"]
 USER_SCOPES: tuple[UserScope, ...] = ("global", "project", "job")
 USER_ACTIONS: tuple[UserAction, ...] = ("allow", "warn", "require_approval", "deny")
-AGT_SCOPE: dict[str, str] = {"global": "global", "project": "tenant", "job": "agent"}
+# Stricter actions rank higher.
+ACTION_RANK: dict[str, int] = {"allow": 0, "warn": 1, "require_approval": 2, "deny": 3}
 MAX_RULES = 12
-MAX_CONDITION_LENGTH = 600
+MAX_CEDAR_LENGTH = 12_000
 
-# Fact name -> allowed string values. Booleans are listed in BOOLEAN_FACTS.
-ENUM_FACTS: dict[str, tuple[str, ...]] = {
-    "action.effect": ("read_only", "mutating", "destructive", "unknown"),
-    "action.scope": ("workspace", "external", "mixed", "unknown"),
-    "action.network": ("none", "outbound", "unknown"),
-    "action.reversibility": ("not_applicable", "git", "external", "irreversible", "unknown"),
-    "action.mechanism": ("file", "shell", "mcp", "sdk", "unknown"),
-    "job.preset": ("autonomous", "supervised", "locked"),
-}
 CAPABILITIES = (
     "credential_exposure",
     "raw_device_write",
@@ -51,56 +52,55 @@ CAPABILITIES = (
     "external_service_write",
 )
 STRUCTURES = ("pipeline", "redirection", "substitution", "encoded", "script", "compound")
-BOOLEAN_FACTS: tuple[str, ...] = (
-    *(f"capability.{name}" for name in CAPABILITIES),
-    *(f"structure.{name}" for name in STRUCTURES),
-    "budget.pressure",
-    "mcp.instruction",
-    "mcp.drift",
-    "path.protected",
-)
-NUMERIC_FACTS: tuple[str, ...] = ("job.spend_usd",)
-# Open families: any identifier after the prefix is a valid boolean fact.
-OPEN_FAMILIES = ("command.",)
-FREE_STRING_FACTS = ("command.name",)
+ENUM_ATTRIBUTES: dict[str, tuple[str, ...]] = {
+    "effect": ("read_only", "mutating", "destructive", "unknown"),
+    "scope": ("workspace", "external", "mixed", "unknown"),
+    "network": ("none", "outbound", "unknown"),
+    "reversibility": ("not_applicable", "git", "external", "irreversible", "unknown"),
+    "mechanism": ("file", "shell", "mcp", "sdk", "unknown"),
+    "preset": ("autonomous", "supervised", "locked"),
+}
+SET_VALUES: dict[str, tuple[str, ...]] = {"capabilities": CAPABILITIES, "structures": STRUCTURES}
 
-FACT_VOCABULARY = (
-    """\
-Facts available for every action the agent attempts (use only these):
-- action.effect: one of read_only, mutating, destructive, unknown
-- action.scope: one of workspace, external, mixed, unknown (where the action lands)
-- action.network: one of none, outbound, unknown
-- action.reversibility: one of not_applicable, git, external, irreversible, unknown
-- action.mechanism: one of file, shell, mcp, sdk, unknown
-- job.preset: one of autonomous, supervised, locked
-- job.spend_usd: number, verified US dollars this job has spent so far
-- capability.<name>: true when the action has that capability. Names: """
-    + ", ".join(CAPABILITIES)
-    + """
-- structure.<name>: true when the shell command uses that structure. Names: """
-    + ", ".join(STRUCTURES)
-    + """
-- command.name: the first shell command's program name, lowercase, non-word characters replaced with _
-- command.<program>: true when the shell command runs that program anywhere (for example command.curl, command.rm)
-- command.<program>_<subcommand>: true when that program runs with that first argument
-  (for example command.git_push, command.npm_publish, command.docker_run)
-- budget.pressure: true when the job is close to its action budget
-- mcp.instruction: true when an MCP tool definition carries instructions to the model
-- mcp.drift: true when an MCP tool definition changed since it was first seen
-- path.protected: true when the action writes to a protected path
+CEDAR_SCHEMA = """\
+namespace CodePlane {
+  entity Agent;
+  entity Target;
+  action "use" appliesTo {
+    principal: [Agent],
+    resource: [Target],
+    context: {
+      effect: String,
+      scope: String,
+      network: String,
+      reversibility: String,
+      mechanism: String,
+      preset: String,
+      command_name: String,
+      commands: Set<String>,
+      flags: Set<String>,
+      capabilities: Set<String>,
+      structures: Set<String>,
+      budget_pressure: Bool,
+      mcp_instruction: Bool,
+      mcp_drift: Bool,
+      path_protected: Bool,
+      spend_cents?: Long,
+    },
+  };
+}
 """
-)
+
+SKILL_PATH = Path(__file__).parent / "skills" / "cedar-policy" / "SKILL.md"
 
 _IDENT = re.compile(r"[^a-z0-9_]+")
-_PATH = r"[A-Za-z_]\w*(?:\.\w+)*"
-_EQ = re.compile(rf"^({_PATH})\s*(==|!=)\s*'([^'\"]+)'$")
-_IN = re.compile(rf"^({_PATH})\s+in\s+\[([^\]]*)\]$")
-_CMP = re.compile(rf"^({_PATH})\s*(>=|<=|>|<)\s*(\d+(?:\.\d+)?)$")
-_BOOL = re.compile(rf"^({_PATH})$")
+_ENUM_COMPARE = re.compile(r'context\.(\w+)\s*[!=]=\s*"([^"]*)"|"([^"]*)"\s*[!=]=\s*context\.(\w+)')
+_SET_CONTAINS = re.compile(r'context\.(capabilities|structures)\)?\.contains\("([^"]*)"\)')
+_SET_CONTAINS_MANY = re.compile(r"context\.(capabilities|structures)\)?\.contains(?:Any|All)\(\[([^\]]*)\]\)")
 
 
 def identifier(value: str | None) -> str | None:
-    """Fold a program name into the identifier form AGT dotted paths accept."""
+    """Fold a program name into the lowercase identifier form used in ``context.commands``."""
     if not value:
         return None
     name = value.replace("\\", "/").rsplit("/", 1)[-1].lower()
@@ -109,79 +109,146 @@ def identifier(value: str | None) -> str | None:
     return name or None
 
 
-def _check_value(path: str, value: str) -> None:
-    if path in ENUM_FACTS:
-        if value not in ENUM_FACTS[path]:
-            raise ValueError(f"'{value}' is not a known value of {path}")
-    elif path not in FREE_STRING_FACTS:
-        raise ValueError(f"{path} cannot be compared with a text value")
+def command_flags(arguments: Sequence[str], program: str | None = None) -> set[str]:
+    """Option names a command was given, in ``context.flags`` form.
 
-
-def _check_boolean(path: str) -> None:
-    if path in BOOLEAN_FACTS:
-        return
-    for family in OPEN_FAMILIES:
-        rest = path.removeprefix(family)
-        if rest != path and rest and rest != "name" and re.fullmatch(r"[a-z0-9_]+", rest):
-            return
-    raise ValueError(f"{path} is not a known yes/no fact")
-
-
-def validate_condition(condition: str) -> None:
-    """Accept only AGT condition syntax over the documented fact vocabulary."""
-    if not condition or len(condition) > MAX_CONDITION_LENGTH:
-        raise ValueError("Each rule needs a condition shorter than 600 characters")
-    if "(" in condition or ")" in condition:
-        raise ValueError("Conditions cannot use parentheses")
-    for disjunct in condition.split(" or "):
-        for atom in disjunct.split(" and "):
-            atom = atom.strip()
-            if match := _EQ.match(atom):
-                _check_value(match.group(1), match.group(3))
-            elif match := _IN.match(atom):
-                values = [item.strip().strip("'\"") for item in match.group(2).split(",") if item.strip()]
-                if not values:
-                    raise ValueError("An 'in' list needs at least one value")
-                for value in values:
-                    _check_value(match.group(1), value)
-            elif match := _CMP.match(atom):
-                if match.group(1) not in NUMERIC_FACTS:
-                    raise ValueError(f"{match.group(1)} is not a number")
-            elif match := _BOOL.match(atom):
-                _check_boolean(match.group(1))
-            else:
-                raise ValueError(f"'{atom}' is not a condition the policy engine understands")
-
-
-def normalize_rules(raw: object) -> list[dict[str, Any]]:
-    """Validate generated rules and return them in the stored shape.
-
-    Each rule is ``{name, description, condition, action}``. Earlier rules take
-    precedence, which becomes the AGT priority.
+    ``--force`` and ``--force=1`` become ``force``, ``--force-with-lease`` becomes
+    ``force_with_lease`` and bundled short options such as ``-rf`` become ``r`` and ``f``.
+    Arguments after a bare ``--`` are operands, not options. For ``git push`` the refspec
+    forms ``+ref`` (force) and ``:ref`` (delete) also add ``force`` and ``delete``.
     """
-    if not isinstance(raw, list) or not raw:
-        raise ValueError("A policy needs at least one rule")
-    if len(raw) > MAX_RULES:
+    flags: set[str] = set()
+    operands: list[str] = []
+    for index, argument in enumerate(arguments):
+        if argument == "--":
+            operands.extend(arguments[index + 1 :])
+            break
+        if argument.startswith("--"):
+            name = identifier(argument[2:].split("=", 1)[0])
+            if name:
+                flags.add(name)
+        elif argument.startswith("-") and len(argument) > 1 and argument[1].isalpha():
+            flags.update(letter.lower() for letter in argument[1:] if letter.isalnum())
+        else:
+            operands.append(argument)
+    if identifier(program) == "git" and operands[:1] == ["push"]:
+        for refspec in operands[2:]:
+            if refspec.startswith("+"):
+                flags.add("force")
+            elif refspec.startswith(":") and len(refspec) > 1:
+                flags.add("delete")
+    return flags
+
+@lru_cache(maxsize=1)
+def cedar_skill() -> str:
+    """The Cedar policy skill the compiling sidecar runs with."""
+    return SKILL_PATH.read_text(encoding="utf-8")
+
+
+def cedar_context(facts: Mapping[str, Any]) -> dict[str, Any]:
+    """Flatten ``agt_policy.facts_context`` output into the Cedar request context."""
+    action = facts.get("action") or {}
+    command = facts.get("command") or {}
+    capability = facts.get("capability") or {}
+    structure = facts.get("structure") or {}
+    job = facts.get("job") or {}
+    context: dict[str, Any] = {
+        **{name: str(action.get(name) or "unknown") for name in ("effect", "scope", "network", "reversibility")},
+        "mechanism": str(action.get("mechanism") or "unknown"),
+        "preset": str(job.get("preset") or ""),
+        "command_name": str(command.get("name") or ""),
+        "commands": sorted(name for name, value in command.items() if name != "name" and value is True),
+        "flags": sorted(str(flag) for flag in facts.get("flags") or ()),
+        "capabilities": sorted(name for name, value in capability.items() if value),
+        "structures": sorted(name for name, value in structure.items() if value),
+        "budget_pressure": bool((facts.get("budget") or {}).get("pressure")),
+        "mcp_instruction": bool((facts.get("mcp") or {}).get("instruction")),
+        "mcp_drift": bool((facts.get("mcp") or {}).get("drift")),
+        "path_protected": bool((facts.get("path") or {}).get("protected")),
+    }
+    spend = job.get("spend_usd")
+    if isinstance(spend, int | float) and not isinstance(spend, bool):
+        context["spend_cents"] = round(spend * 100)
+    return context
+
+
+def _parse_error(cedar: str) -> str:
+    try:
+        cedarpy.format_policies(cedar)
+    except ValueError as exc:
+        return str(exc).strip() or "the Cedar text does not parse"
+    return "the Cedar text does not parse"
+
+
+def _check_literals(cedar: str) -> None:
+    """Reject comparisons against values CodePlane never produces, so typos cannot silently never match."""
+    for match in _ENUM_COMPARE.finditer(cedar):
+        attribute = match.group(1) or match.group(4)
+        value = match.group(2) if match.group(1) else match.group(3)
+        allowed = ENUM_ATTRIBUTES.get(attribute)
+        if allowed is not None and value not in allowed:
+            raise ValueError(f'"{value}" is never a value of context.{attribute}; use one of {", ".join(allowed)}')
+    pairs = [(m.group(1), m.group(2)) for m in _SET_CONTAINS.finditer(cedar)]
+    for match in _SET_CONTAINS_MANY.finditer(cedar):
+        pairs.extend((match.group(1), item.strip().strip('"')) for item in match.group(2).split(",") if item.strip())
+    for attribute, value in pairs:
+        if value not in SET_VALUES[attribute]:
+            raise ValueError(
+                f'"{value}" is never in context.{attribute}; use one of {", ".join(SET_VALUES[attribute])}'
+            )
+
+
+def compile_check(cedar: str) -> list[dict[str, Any]]:
+    """Parse and validate a Cedar policy set and return its rules for display.
+
+    Raises ``ValueError`` with a message a model or a person can act on. Each returned
+    rule is ``{name, description, condition, action}`` where ``condition`` is that
+    policy's formatted Cedar without its annotations.
+    """
+    text = (cedar or "").strip()
+    if not text:
+        raise ValueError("The policy has no Cedar rules")
+    if len(text) > MAX_CEDAR_LENGTH:
+        raise ValueError(f"The Cedar policy is longer than {MAX_CEDAR_LENGTH} characters")
+    try:
+        parsed = json.loads(cedarpy.policies_to_json_str(text))
+    except ValueError as exc:
+        raise ValueError(f"Cedar parse error: {str(exc).strip() or _parse_error(text)}") from exc
+    if parsed.get("templates"):
+        raise ValueError("Policy templates (?principal, ?resource) are not supported; write static policies")
+    policies: dict[str, Any] = parsed.get("staticPolicies") or {}
+    if not policies:
+        raise ValueError("The policy has no Cedar rules")
+    if len(policies) > MAX_RULES:
         raise ValueError(f"A policy can have at most {MAX_RULES} rules")
+    result = cedarpy.validate_policies(text, CEDAR_SCHEMA)
+    if not result.validation_passed:
+        errors = "; ".join(str(error) for error in result.errors) or _parse_error(text)
+        raise ValueError(f"Cedar validation failed: {errors}")
+    _check_literals(text)
     rules: list[dict[str, Any]] = []
     names: set[str] = set()
-    for item in raw:
-        if not isinstance(item, Mapping):
-            raise ValueError("Each rule must be an object")
-        name = identifier(str(item.get("name") or "")) or f"rule_{len(rules) + 1}"
+    for key, policy in policies.items():
+        annotations = policy.get("annotations") or {}
+        name = identifier(annotations.get("id"))
+        if not name:
+            raise ValueError(f"Rule {key} needs an @id annotation")
         if name in names:
-            name = f"{name}_{len(rules) + 1}"
+            raise ValueError(f"Two rules share the @id {name}")
         names.add(name)
-        description = str(item.get("description") or "").strip()
-        if not description:
-            raise ValueError(f"Rule {name} needs a plain-English description")
-        condition = str(item.get("condition") or "").strip()
-        validate_condition(condition)
-        action = str(item.get("action") or "").strip()
+        action = str(annotations.get("action") or "")
         if action not in USER_ACTIONS:
-            raise ValueError(f"Rule {name} has an unknown action '{action}'")
+            raise ValueError(f"Rule {name} needs @action set to one of {', '.join(USER_ACTIONS)}")
+        expected = "permit" if action == "allow" else "forbid"
+        if policy.get("effect") != expected:
+            raise ValueError(f"Rule {name} has @action {action} so it must be a {expected} policy")
+        description = str(annotations.get("description") or "").strip()
+        if not description:
+            raise ValueError(f"Rule {name} needs a plain-English @description")
+        single = {"staticPolicies": {"p": policy}, "templates": {}, "templateLinks": []}
+        formatted = cedarpy.format_policies(cedarpy.policies_from_json_str(json.dumps(single)))
+        condition = "\n".join(line for line in formatted.strip().splitlines() if not line.startswith("@"))
         rules.append({"name": name, "description": description, "condition": condition, "action": action})
-    _load_into_agt([{"id": "validation", "scope": "global", "title": "validation", "rules": rules}])
     return rules
 
 
@@ -206,76 +273,82 @@ class UserPolicyMatch:
         }
 
 
-def _agt_policy_name(policy: Mapping[str, Any]) -> str:
-    return f"user:{policy['scope']}:{policy['id']}"
+@dataclass(frozen=True, slots=True)
+class _CompiledScope:
+    text: str
+    # Cedar's positional policy id -> (policy record, annotations)
+    owners: dict[str, tuple[Mapping[str, Any], Mapping[str, Any]]]
 
 
-def _load_into_agt(policies: Sequence[Mapping[str, Any]]) -> PolicyEngine:
-    from agentmesh.governance.policy import Policy, PolicyEngine
-
-    engine = PolicyEngine(conflict_strategy="most_specific_wins")
+def _compile_scope(policies: Sequence[Mapping[str, Any]]) -> _CompiledScope:
+    text = "\n\n".join(str(policy["cedar"]).strip() for policy in policies)
+    parsed = json.loads(cedarpy.policies_to_json_str(text))
+    statics: dict[str, Any] = parsed.get("staticPolicies") or {}
+    owners: dict[str, tuple[Mapping[str, Any], Mapping[str, Any]]] = {}
+    index = 0
     for policy in policies:
-        rules = list(policy.get("rules") or ())
-        engine.load_policy(
-            Policy.model_validate(
-                {
-                    "name": _agt_policy_name(policy),
-                    "description": str(policy.get("title") or ""),
-                    "agents": ["*"],
-                    "scope": AGT_SCOPE[str(policy["scope"])],
-                    # No user rule matching means the user has no opinion about this action.
-                    "default_action": "allow",
-                    "rules": [
-                        {
-                            "name": rule["name"],
-                            "description": rule["description"],
-                            "condition": rule["condition"],
-                            "action": rule["action"],
-                            "priority": 100 + len(rules) - index,
-                            "stage": "pre_tool",
-                        }
-                        for index, rule in enumerate(rules)
-                    ],
-                }
-            )
-        )
-    return engine
+        count = len(json.loads(cedarpy.policies_to_json_str(str(policy["cedar"]))).get("staticPolicies") or {})
+        for _ in range(count):
+            key = f"policy{index}"
+            owners[key] = (policy, statics[key].get("annotations") or {})
+            index += 1
+    return _CompiledScope(text=text, owners=owners)
 
 
 class UserPolicyLayer:
-    """An AGT engine over one job's applicable user policies, cached by content."""
+    """Cedar evaluation over one job's applicable user policies, cached by content."""
 
     def __init__(self) -> None:
-        self._cache: dict[str, PolicyEngine] = {}
+        self._cache: dict[str, _CompiledScope] = {}
 
     @staticmethod
     def key(policies: Sequence[Mapping[str, Any]]) -> str:
         return hashlib.sha256(json.dumps(list(policies), sort_keys=True, default=str).encode()).hexdigest()
 
+    def _compiled(self, policies: Sequence[Mapping[str, Any]]) -> _CompiledScope:
+        key = self.key(policies)
+        compiled = self._cache.get(key)
+        if compiled is None:
+            if len(self._cache) > 64:
+                self._cache.clear()
+            compiled = self._cache[key] = _compile_scope(policies)
+        return compiled
+
     def evaluate(
         self, job_id: str, policies: Sequence[Mapping[str, Any]], facts: Mapping[str, Any]
     ) -> UserPolicyMatch | None:
-        active = [policy for policy in policies if policy.get("enabled", True) and policy.get("rules")]
+        """Return the deciding rule, or None when no user rule has an opinion.
+
+        Raises when Cedar cannot evaluate a request, so the caller fails closed.
+        """
+        active = [policy for policy in policies if policy.get("enabled", True) and str(policy.get("cedar") or "").strip()]
         if not active:
             return None
-        key = self.key(active)
-        engine = self._cache.get(key)
-        if engine is None:
-            if len(self._cache) > 64:
-                self._cache.clear()
-            engine = self._cache[key] = _load_into_agt(active)
-        result = engine.evaluate(job_id, dict(facts), stage="pre_tool")
-        if result.matched_rule is None or result.action not in USER_ACTIONS:
-            return None
-        policy = next((item for item in active if _agt_policy_name(item) == result.policy_name), None)
-        if policy is None:
-            return None
-        rule = next((item for item in policy["rules"] if item["name"] == result.matched_rule), None)
-        return UserPolicyMatch(
-            action=result.action,
-            policy_id=str(policy["id"]),
-            policy_title=str(policy.get("title") or ""),
-            scope=policy["scope"],
-            rule=str(result.matched_rule),
-            description=str(rule["description"]) if rule else "",
-        )
+        request = {
+            "principal": f'CodePlane::Agent::"{job_id}"',
+            "action": 'CodePlane::Action::"use"',
+            "resource": 'CodePlane::Target::"action"',
+            "context": cedar_context(facts),
+        }
+        for scope in ("job", "project", "global"):
+            scoped = [policy for policy in active if policy.get("scope") == scope]
+            if not scoped:
+                continue
+            compiled = self._compiled(scoped)
+            result = cedarpy.is_authorized(request, compiled.text, [], schema=CEDAR_SCHEMA)
+            if result.diagnostics.errors:
+                raise RuntimeError("Cedar could not evaluate a user policy: " + "; ".join(result.diagnostics.errors))
+            matched = [compiled.owners[reason] for reason in result.diagnostics.reasons if reason in compiled.owners]
+            if not matched:
+                continue
+            policy, annotations = max(matched, key=lambda item: ACTION_RANK.get(str(item[1].get("action")), 3))
+            action = str(annotations.get("action"))
+            return UserPolicyMatch(
+                action=action if action in USER_ACTIONS else "deny",  # type: ignore[arg-type]
+                policy_id=str(policy["id"]),
+                policy_title=str(policy.get("title") or ""),
+                scope=scope,  # type: ignore[arg-type]
+                rule=str(annotations.get("id") or ""),
+                description=str(annotations.get("description") or ""),
+            )
+        return None

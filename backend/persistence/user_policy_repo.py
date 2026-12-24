@@ -23,6 +23,7 @@ class UserPolicyRecord:
     title: str
     description: str
     readback: str
+    cedar: str
     rules: list[dict[str, str]]
     enabled: bool
     created_at: datetime
@@ -35,7 +36,7 @@ class UserPolicyRecord:
             "scope": self.scope,
             "title": self.title,
             "enabled": self.enabled,
-            "rules": [dict(rule) for rule in self.rules],
+            "cedar": self.cedar,
         }
 
 
@@ -49,6 +50,7 @@ class UserPolicyRepository(BaseRepository):
             title=row.title,
             description=row.description,
             readback=row.readback,
+            cedar=row.cedar,
             rules=json.loads(row.rules_json),
             enabled=row.enabled,
             created_at=row.created_at,
@@ -96,6 +98,7 @@ class UserPolicyRepository(BaseRepository):
                 title=record.title,
                 description=record.description,
                 readback=record.readback,
+                cedar=record.cedar,
                 rules_json=json.dumps(record.rules),
                 enabled=record.enabled,
                 created_at=record.created_at,
@@ -113,6 +116,7 @@ class UserPolicyRepository(BaseRepository):
         title: str | None = None,
         description: str | None = None,
         readback: str | None = None,
+        cedar: str | None = None,
         rules: list[dict[str, str]] | None = None,
         enabled: bool | None = None,
     ) -> UserPolicyRecord | None:
@@ -125,6 +129,8 @@ class UserPolicyRepository(BaseRepository):
             row.description = description
         if readback is not None:
             row.readback = readback
+        if cedar is not None:
+            row.cedar = cedar
         if rules is not None:
             row.rules_json = json.dumps(rules)
         if enabled is not None:

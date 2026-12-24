@@ -19,7 +19,7 @@ from backend.persistence.user_policy_repo import UserPolicyRepository
 from backend.services.action_policy.agt_policy import USER_RELAXABLE, AgtPolicy, PolicyInput
 from backend.services.action_policy.classifier import Preset
 from backend.services.action_policy.syntax import analyze_syntax
-from backend.services.action_policy.user_policy import normalize_rules, validate_condition
+from backend.services.action_policy.user_policy import UserPolicyLayer, cedar_skill, compile_check
 from backend.services.action_policy.user_policy_service import UserPolicyService
 from backend.tests.schema import create_schema
 from backend.tests.unit.test_agt_policy import _facts
@@ -28,12 +28,20 @@ if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
 
 
-def _rule(condition: str, action: str, name: str = "r") -> dict[str, str]:
-    return {"name": name, "description": "A rule.", "condition": condition, "action": action}
+def _rule(when: str, action: str, name: str = "r") -> str:
+    effect = "permit" if action == "allow" else "forbid"
+    return (
+        f'@id("{name}")\n@action("{action}")\n@description("A rule.")\n'
+        f"{effect} (principal, action, resource)\nwhen {{ {when} }};"
+    )
 
 
-def _policy(scope: str, rules: list[dict[str, str]], policy_id: str = "p1") -> dict[str, object]:
-    return {"id": policy_id, "scope": scope, "title": f"{scope} policy", "enabled": True, "rules": rules}
+def _push(action: str = "deny", name: str = "r") -> str:
+    return _rule('context.commands.contains("git_push")', action, name)
+
+
+def _policy(scope: str, cedar: str, policy_id: str = "p1") -> dict[str, object]:
+    return {"id": policy_id, "scope": scope, "title": f"{scope} policy", "enabled": True, "cedar": cedar}
 
 
 def _shell(command: str, preset: Preset = Preset.autonomous, **facts) -> PolicyInput:
@@ -53,50 +61,59 @@ def policy() -> AgtPolicy:
     return instance
 
 
-@pytest.mark.parametrize(
-    "condition",
-    [
-        "command.git_push",
-        "action.effect == 'destructive' or command.rm and structure.pipeline",
-        "action.scope in ['external', 'mixed']",
-        "job.spend_usd >= 2.5",
-        "command.name == 'npm'",
-    ],
-)
-def test_vocabulary_conditions_validate(condition) -> None:
-    validate_condition(condition)
+def test_skill_examples_compile() -> None:
+    blocks = [block for block in cedar_skill().split("```cedar")[1:] if block.lstrip().startswith("@id")]
+    assert len(blocks) == 4
+    for block in blocks:
+        rules = compile_check(block.split("```")[0])
+        assert all(rule["description"] and rule["condition"].startswith(("permit", "forbid")) for rule in rules)
+
+
+def test_compile_check_returns_display_rules() -> None:
+    rules = compile_check(_push("require_approval", "Ask Before Push"))
+    assert rules == [
+        {
+            "name": "ask_before_push",
+            "description": "A rule.",
+            "condition": rules[0]["condition"],
+            "action": "require_approval",
+        }
+    ]
+    assert "git_push" in rules[0]["condition"]
 
 
 @pytest.mark.parametrize(
-    "condition",
+    ("cedar", "message"),
     [
-        "action.effect == 'exploding'",
-        "capability.teleport",
-        "action.effect > 3",
-        "(command.git_push)",
-        "os.system('rm -rf /')",
-        "",
+        ("", "no Cedar rules"),
+        ("forbid (principal, action, resource", "parse error"),
+        (_rule("context.teleport", "deny"), "validation failed"),
+        (_rule('context.effect == "exploding"', "deny"), '"exploding" is never a value of context.effect'),
+        (_rule('context.capabilities.contains("teleport")', "deny"), "never in context.capabilities"),
+        (_rule('context.commands.contains("rm")', "explode"), "@action"),
+        (_rule('context.commands.contains("rm")', "allow").replace("permit", "forbid"), "must be a permit"),
+        ('@action("deny")\n@description("d")\nforbid (principal, action, resource);', "@id"),
+        (_push(name="a") + "\n" + _push(name="a"), "share the @id"),
+        ('@id("a")\n@action("deny")\nforbid (principal, action, resource);', "@description"),
     ],
 )
-def test_conditions_outside_vocabulary_are_rejected(condition) -> None:
-    with pytest.raises(ValueError):
-        validate_condition(condition)
+def test_compile_check_explains_rejections(cedar, message) -> None:
+    with pytest.raises(ValueError, match=message):
+        compile_check(cedar)
 
 
-def test_normalize_rejects_unknown_action_and_requires_description() -> None:
-    with pytest.raises(ValueError):
-        normalize_rules([_rule("command.git_push", "explode")])
-    with pytest.raises(ValueError):
-        normalize_rules([{"name": "x", "condition": "command.git_push", "action": "deny"}])
-    with pytest.raises(ValueError):
-        normalize_rules([])
+def test_strictest_rule_wins_within_a_scope() -> None:
+    cedar = _push("warn", "warn_push") + "\n" + _push("deny", "deny_push")
+    facts = {"command": {"name": "git", "git_push": True}}
+    match = UserPolicyLayer().evaluate("job-1", [_policy("global", cedar)], facts)
+    assert match is not None and match.action == "deny" and match.rule == "deny_push"
 
 
 def test_user_rule_tightens_builtin_allow(policy) -> None:
     request = _shell("git push origin main", effect="mutating", reversibility="git")
     assert policy.decide(request).action == "allow"
 
-    decision = policy.decide(request, [_policy("global", [_rule("command.git_push", "deny", "no_push")])])
+    decision = policy.decide(request, [_policy("global", _push("deny", "no_push"))])
 
     assert decision.action == "deny"
     assert decision.reason_code == "user_policy"
@@ -106,8 +123,33 @@ def test_user_rule_tightens_builtin_allow(policy) -> None:
 
 def test_user_rule_that_does_not_match_keeps_builtin(policy) -> None:
     request = _shell("git status", effect="mutating", reversibility="git")
-    decision = policy.decide(request, [_policy("global", [_rule("command.git_push", "deny")])])
+    decision = policy.decide(request, [_policy("global", _push())])
     assert decision.reason_code != "user_policy"
+
+
+@pytest.mark.parametrize(
+    ("command", "rule"),
+    [
+        ("git push --force origin main", "block_force_push"),
+        ("git push -f origin main", "block_force_push"),
+        ("git push --force-with-lease=main origin main", "block_force_push"),
+        ("git push origin +main", "block_force_push"),
+        ("git push origin --delete feature", "block_remote_branch_delete"),
+        ("git push origin :feature", "block_remote_branch_delete"),
+        ("git push origin main", None),
+        ("git push origin main -- --force", None),
+    ],
+)
+def test_force_push_and_remote_delete_rules_see_push_options(policy, command, rule) -> None:
+    example = next(block for block in cedar_skill().split("```cedar")[1:] if "block_force_push" in block)
+    request = _shell(command, effect="mutating", reversibility="git")
+
+    decision = policy.decide(request, [_policy("global", example.split("```")[0])])
+
+    if rule is None:
+        assert decision.reason_code != "user_policy"
+    else:
+        assert decision.action == "deny" and decision.conditions[0]["rule"] == rule
 
 
 def test_user_allow_relaxes_a_relaxable_builtin_rule(policy) -> None:
@@ -115,7 +157,7 @@ def test_user_allow_relaxes_a_relaxable_builtin_rule(policy) -> None:
     builtin = policy.decide(request)
     assert builtin.action == "escalate" and builtin.reason_code == "git_mutation_locked"
 
-    decision = policy.decide(request, [_policy("project", [_rule("command.git_commit", "allow")])])
+    decision = policy.decide(request, [_policy("project", _rule('context.commands.contains("git_commit")', "allow"))])
 
     assert decision.action == "allow"
     assert decision.conditions[0]["relaxed_rule"] == "git_mutation_locked"
@@ -129,7 +171,7 @@ def test_user_allow_cannot_relax_a_hard_gate(policy) -> None:
     assert builtin.action in {"escalate", "deny", "reject"}
     assert builtin.reason_code not in USER_RELAXABLE
 
-    decision = policy.decide(request, [_policy("global", [_rule("command.curl", "allow")])])
+    decision = policy.decide(request, [_policy("global", _rule('context.commands.contains("curl")', "allow"))])
 
     assert decision.action == builtin.action
     assert decision.reason_code == builtin.reason_code
@@ -138,8 +180,8 @@ def test_user_allow_cannot_relax_a_hard_gate(policy) -> None:
 def test_job_policy_overrides_project_policy(policy) -> None:
     request = _shell("git push", effect="mutating", reversibility="git")
     policies = [
-        _policy("project", [_rule("command.git_push", "deny")], "proj"),
-        _policy("job", [_rule("command.git_push", "warn")], "job"),
+        _policy("project", _push(), "proj"),
+        _policy("job", _push("warn"), "job"),
     ]
     decision = policy.decide(request, policies)
     assert decision.action == "warn"
@@ -148,7 +190,7 @@ def test_job_policy_overrides_project_policy(policy) -> None:
 
 def test_spend_fact_drives_numeric_rule(policy) -> None:
     request = _shell("ls", effect="read_only")
-    policies = [_policy("global", [_rule("job.spend_usd > 5", "require_approval")])]
+    policies = [_policy("global", _rule("context has spend_cents && context.spend_cents > 500", "require_approval"))]
     assert policy.decide(request, policies, {"job.spend_usd": 7.0}).action == "escalate"
     assert policy.decide(request, policies, {"job.spend_usd": 1.0}).action == "allow"
     assert policy.decide(request, policies, {"job.spend_usd": None}).action == "allow"
@@ -156,7 +198,7 @@ def test_spend_fact_drives_numeric_rule(policy) -> None:
 
 def test_disabled_policy_is_ignored(policy) -> None:
     request = _shell("git push", effect="mutating", reversibility="git")
-    disabled = {**_policy("global", [_rule("command.git_push", "deny")]), "enabled": False}
+    disabled = {**_policy("global", _push()), "enabled": False}
     assert policy.decide(request, [disabled]).action == "allow"
 
 
@@ -198,20 +240,20 @@ async def test_layer_for_job_collects_global_project_and_job(session) -> None:
     await session.commit()
     await _make_job(session, "job-1", "proj-1")
     service = UserPolicyService(UserPolicyRepository(session), AsyncMock())
-    rules = [_rule("command.git_push", "deny")]
+    cedar = _push()
 
     global_policy = await service.create(
-        scope="global", scope_id="ignored", title="G", description="d", readback="r", rules=rules
+        scope="global", scope_id="ignored", title="G", description="d", readback="r", cedar=cedar
     )
     project_policy = await service.create(
-        scope="project", scope_id="proj-1", title="P", description="d", readback="r", rules=rules
+        scope="project", scope_id="proj-1", title="P", description="d", readback="r", cedar=cedar
     )
-    await service.create(scope="project", scope_id="proj-2", title="Other", description="d", readback="r", rules=rules)
+    await service.create(scope="project", scope_id="proj-2", title="Other", description="d", readback="r", cedar=cedar)
     job_policy = await service.create(
-        scope="job", scope_id="job-1", title="J", description="d", readback="r", rules=rules
+        scope="job", scope_id="job-1", title="J", description="d", readback="r", cedar=cedar
     )
     disabled = await service.create(
-        scope="job", scope_id="job-1", title="Off", description="d", readback="r", rules=rules, enabled=False
+        scope="job", scope_id="job-1", title="Off", description="d", readback="r", cedar=cedar, enabled=False
     )
     await session.commit()
 
@@ -237,56 +279,88 @@ async def test_service_rejects_scoped_policy_without_target(session) -> None:
             title="P",
             description="d",
             readback="r",
-            rules=[_rule("command.rm", "deny")],
+            cedar=_rule('context.commands.contains("rm")', "deny"),
         )
 
 
-async def test_generate_returns_validated_draft() -> None:
+def _sidecar(*responses: str) -> AsyncMock:
     sidecar = AsyncMock()
-    sidecar.complete.return_value = (
-        "```json\n"
-        + json.dumps(
-            {
-                "title": "No pushes",
-                "readback": "The agent must ask before pushing.",
-                "rules": [
-                    {
-                        "name": "Ask Before Push",
-                        "description": "Ask before git push.",
-                        "condition": "command.git_push",
-                        "action": "require_approval",
-                    }
-                ],
-            }
-        )
-        + "\n```"
-    )
-    service = UserPolicyService(AsyncMock(), sidecar)
+    sidecar.complete.side_effect = list(responses)
+    return sidecar
 
-    draft = await service.generate("ask me before any git push")
+
+def _draft(cedar: str) -> str:
+    return json.dumps({"title": "No pushes", "readback": "The agent must ask before pushing.", "cedar": cedar})
+
+
+async def test_generate_runs_the_cedar_skill_and_returns_a_validated_draft() -> None:
+    sidecar = _sidecar("```json\n" + _draft(_push("require_approval", "ask_before_push")) + "\n```")
+
+    draft = await UserPolicyService(AsyncMock(), sidecar).generate("ask me before any git push")
 
     assert draft["title"] == "No pushes"
+    assert "git_push" in draft["cedar"]
     assert draft["rules"][0]["name"] == "ask_before_push"
-    assert "ask me before any git push" in sidecar.complete.call_args.args[0]
+    call = sidecar.complete.call_args
+    assert "ask me before any git push" in call.args[0]
+    assert call.kwargs["system_prompt"] == cedar_skill()
+
+
+async def test_generate_feeds_validation_errors_back_for_repair() -> None:
+    bad = _rule('context.effect == "exploding"', "deny")
+    sidecar = _sidecar(_draft(bad), _draft(_push()))
+
+    draft = await UserPolicyService(AsyncMock(), sidecar).generate("no pushes")
+
+    assert draft["rules"][0]["action"] == "deny"
+    repair = sidecar.complete.call_args_list[1].args[0]
+    assert '"exploding" is never a value of context.effect' in repair
+    assert bad in repair
+
+
+async def test_generate_gives_up_after_three_invalid_attempts() -> None:
+    bad = _draft(_rule("context.teleport", "deny"))
+    sidecar = _sidecar(bad, bad, bad)
+    with pytest.raises(ValueError, match="could not produce a valid policy"):
+        await UserPolicyService(AsyncMock(), sidecar).generate("something")
+    assert sidecar.complete.await_count == 3
+
+
+async def test_generate_edit_sends_the_current_cedar() -> None:
+    sidecar = _sidecar(_draft(_push("warn")))
+    await UserPolicyService(AsyncMock(), sidecar).generate("only warn", {"title": "No pushes", "cedar": _push()})
+    prompt = sidecar.complete.call_args.args[0]
+    assert "only warn" in prompt and 'context.commands.contains("git_push")' in prompt
 
 
 @pytest.mark.parametrize(
-    "response",
+    "responses",
     [
-        json.dumps({"error": "CodePlane cannot see file contents."}),
-        json.dumps({"title": "x", "readback": "y", "rules": [_rule("vibes.bad", "deny")]}),
-        "not json",
+        (json.dumps({"error": "CodePlane cannot see file contents."}),),
+        ("not json", "still not json", "nope"),
     ],
 )
-async def test_generate_surfaces_unusable_output_as_value_error(response) -> None:
-    sidecar = AsyncMock()
-    sidecar.complete.return_value = response
+async def test_generate_surfaces_unusable_output_as_value_error(responses) -> None:
     with pytest.raises(ValueError):
-        await UserPolicyService(AsyncMock(), sidecar).generate("something")
+        await UserPolicyService(AsyncMock(), _sidecar(*responses)).generate("something")
 
 
 async def test_generate_with_empty_sidecar_response_is_connection_error() -> None:
-    sidecar = AsyncMock()
-    sidecar.complete.return_value = ""
     with pytest.raises(ConnectionError):
+        await UserPolicyService(AsyncMock(), _sidecar("")).generate("something")
+
+
+async def test_generate_stops_at_the_overall_deadline(monkeypatch) -> None:
+    import asyncio
+
+    from backend.services.action_policy import user_policy_service
+
+    async def _hang(*_args, **_kwargs) -> str:
+        await asyncio.sleep(10)
+        return ""
+
+    sidecar = AsyncMock()
+    sidecar.complete.side_effect = _hang
+    monkeypatch.setattr(user_policy_service, "_DEADLINE_S", 0.05)
+    with pytest.raises(TimeoutError, match="took too long"):
         await UserPolicyService(AsyncMock(), sidecar).generate("something")
