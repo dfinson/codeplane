@@ -25,6 +25,16 @@ from backend.tests.unit.test_execution_contracts import _contract
 from backend.tests.unit.test_inference_account import accounts as accounts
 
 
+@pytest.fixture
+async def file_sessions(tmp_path):
+    # The titler reads while events are persisted. Concurrent sessions must not share the
+    # single physical transaction of an in-memory database, so these tests use a file.
+    from backend.tests.unit.test_decision_service import approval_database
+
+    async with approval_database(f"sqlite+aiosqlite:///{tmp_path / 'data.db'}") as factory:
+        yield factory
+
+
 async def test_title_deletion_during_registered_receipt_preserves_worker(accounts, monkeypatch):
     config = CPLConfig()
     config.runtime.utility_sdk = "claude"
@@ -251,7 +261,8 @@ async def test_plan_labelled_activity_is_not_retitled(session_factory):
         await assessments.shutdown()
 
 
-async def test_exchange_is_titled_once_when_the_agent_goes_idle(session_factory):
+async def test_exchange_is_titled_once_when_the_agent_goes_idle(file_sessions):
+    session_factory = file_sessions
     from backend.services.events.exchange_titles import WORKER_TITLE_PROMPT, ExchangeTitler
 
     events = EventBus()
@@ -312,7 +323,7 @@ async def test_exchange_is_titled_once_when_the_agent_goes_idle(session_factory)
         assert [event.payload for event in published] == [
             {"message_event_id": message.id, "title": "Switch retries to backoff", "title_version": titler.version}
         ]
-        # After a restart the stored exchange is swept again but its durable claim stops a second title.
+        # After a restart the stored exchange is swept again but its stored title stops a second one.
         await titler.close()
         restarted = ExchangeTitler(host, assessments)
         await restarted.observe(idle)
@@ -323,7 +334,8 @@ async def test_exchange_is_titled_once_when_the_agent_goes_idle(session_factory)
         await assessments.shutdown()
 
 
-async def test_exchanges_stored_before_a_restart_are_titled_at_the_next_message(session_factory):
+async def test_exchanges_stored_before_a_restart_are_titled_at_the_next_message(file_sessions):
+    session_factory = file_sessions
     from backend.services.events.exchange_titles import ExchangeTitler
 
     provider = SimpleNamespace(
@@ -370,6 +382,132 @@ async def test_exchanges_stored_before_a_restart_are_titled_at_the_next_message(
         assert [(t.payload["message_event_id"], t.payload["title"]) for t in titles] == [
             (first.id, "Diagnosed the failing build import")
         ]
+    finally:
+        await titler.close()
+        await assessments.shutdown()
+
+
+async def _stored_exchange(session_factory):
+    metadata = EventMetadata(execution_epoch="epoch")
+    message = new_event("job-1", EventKind.message_user, {"content": "Why does the build fail?"}, metadata=metadata)
+    async with session_factory() as session:
+        await EventRepository(session).append(message)
+        await EventRepository(session).append(
+            new_event("job-1", EventKind.message_assistant, {"content": "A missing import."}, metadata=metadata)
+        )
+        await session.commit()
+    return message
+
+
+async def _stored_pin(session_factory):
+    from backend.models.execution_contracts import ExecutionAdmission
+    from backend.persistence.execution_admission_repo import ExecutionAdmissionRepository
+    from backend.persistence.execution_contract_repo import ExecutionContractRepository
+    from backend.services.runtime.execution_contracts import ExecutionContracts
+
+    admission = ExecutionAdmission(id="run", job_id="job-1", origin="creation")
+    async with session_factory() as session:
+        await ExecutionAdmissionRepository(session).declare(admission, expected_current=None)
+        await session.commit()
+    contracts = ExecutionContracts(
+        ExecutionContractRepository(session_factory), available={"test": _contract("test")}, selected_for_new="test"
+    )
+    return await contracts.fresh("job-1", admission.id)
+
+
+def _host(session_factory, provider, pins):
+    registry = MagicMock()
+    registry.get_completion_provider.return_value = provider
+    return SimpleNamespace(
+        _event_bus=EventBus(),
+        _session_factory=session_factory,
+        _adapter_registry=registry,
+        _config=CPLConfig(),
+        _recipe_contract_pins={},
+        _job_contract_pins=pins,
+        execution_epoch="epoch",
+    )
+
+
+async def _wait_for(predicate):
+    async with asyncio.timeout(5):
+        while not await predicate():
+            await asyncio.sleep(0.01)
+
+
+async def test_startup_titles_stored_exchanges_with_the_stored_pin_after_transient_failures(file_sessions):
+    session_factory = file_sessions
+    """A finished job has no live pin, and its exchange is titled on startup after retries."""
+    from backend.services.adapters.agent_adapter import UtilityCompletionError
+    from backend.services.events.exchange_titles import ExchangeTitler
+
+    message = await _stored_exchange(session_factory)
+    pin = await _stored_pin(session_factory)
+    outcomes = [
+        UtilityCompletionError("busy"),
+        TimeoutError(),
+        CompletionResult(text='{"title":"Diagnosed the failing build import"}', model="m"),
+    ]
+    contracts = []
+
+    async def complete(*_args, **_kwargs):
+        contracts.append(current_completion_context().execution_contract)
+        outcome = outcomes.pop(0)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    provider = SimpleNamespace(complete=AsyncMock(side_effect=complete))
+    host = _host(session_factory, provider, {})
+    assessments = AssessmentService()
+    titler = ExchangeTitler(host, assessments)
+    titler._retry_delays = (0, 0, 0)
+    titler.start()
+
+    async def titled():
+        async with session_factory() as session:
+            return await EventRepository(session).list_all_by_job("job-1", [EventKind.conversation_title])
+
+    try:
+        await _wait_for(titled)
+        assert [(t.payload["message_event_id"], t.payload["title"]) for t in await titled()] == [
+            (message.id, "Diagnosed the failing build import")
+        ]
+        assert provider.complete.await_count == 3
+        # The job has no live run, so every attempt used the contract stored for its admission.
+        assert contracts == [pin] * 3
+    finally:
+        await titler.close()
+        await assessments.shutdown()
+
+
+async def test_exchange_that_never_titles_gets_no_entry_and_is_not_retried_forever(file_sessions):
+    session_factory = file_sessions
+    from backend.services.adapters.agent_adapter import UtilityCompletionError
+    from backend.services.events.exchange_titles import ExchangeTitler
+
+    message = await _stored_exchange(session_factory)
+    pin = ExecutionContractPin(job_id="job-1", admission_id="run", budget_id="job-1", contract=_contract("test"))
+    provider = SimpleNamespace(complete=AsyncMock(side_effect=UtilityCompletionError("down")))
+    host = _host(session_factory, provider, {"job-1": pin})
+    assessments = AssessmentService()
+    titler = ExchangeTitler(host, assessments)
+    titler._retry_delays = (0, 0, 0)
+    titler.start()
+
+    async def failed():
+        async with session_factory() as session:
+            return await EventRepository(session).list_all_by_job("job-1", [EventKind.conversation_title_failed])
+
+    try:
+        await _wait_for(failed)
+        assert [event.payload["message_event_id"] for event in await failed()] == [message.id]
+        assert provider.complete.await_count == 4
+        async with session_factory() as session:
+            assert await EventRepository(session).list_all_by_job("job-1", [EventKind.conversation_title]) == []
+        await titler.observe(new_event("job-1", EventKind.job_review, {}, metadata=message.metadata))
+        assert titler._queue.empty()
+        assert provider.complete.await_count == 4
     finally:
         await titler.close()
         await assessments.shutdown()

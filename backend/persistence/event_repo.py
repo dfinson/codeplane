@@ -201,6 +201,17 @@ class EventRepository(BaseRepository):
         result = await self._session.execute(stmt)
         return [self._to_domain(row) for row in result.scalars().all()]
 
+    async def list_job_ids_with_kind(self, kind: EventKind) -> list[str]:
+        """Jobs that have at least one event of ``kind``, most recently active first."""
+        stmt = (
+            select(EventRow.job_id)
+            .where(EventRow.kind == kind.value)
+            .group_by(EventRow.job_id)
+            .order_by(func.max(EventRow.id).desc())
+        )
+        result = await self._session.execute(stmt)
+        return list(result.scalars().all())
+
     async def get_latest_progress_preview(self, job_id: str) -> tuple[str, str] | None:
         """Return the latest progress headline and summary for a job, if present."""
         previews = await self.list_latest_progress_previews([job_id])

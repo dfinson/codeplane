@@ -18,9 +18,12 @@ import structlog
 from pydantic import ValidationError
 from sqlalchemy.exc import SQLAlchemyError
 
+from backend.models.domain import StateConflictError
 from backend.models.events import EventKind, SessionEvent, is_admission_receipt, new_event
 from backend.persistence.database import serialized_write
 from backend.persistence.event_repo import EventRepository
+from backend.persistence.execution_admission_repo import ExecutionAdmissionRepository
+from backend.persistence.execution_contract_repo import ExecutionContractRepository
 from backend.persistence.job_repo import JobRepository
 from backend.services.action_policy.credential_filter import filter_credentials
 from backend.services.adapters.agent_adapter import UtilityCompletionError
@@ -122,26 +125,34 @@ def _exchanges(events: list[SessionEvent], open_message_id: str | None) -> list[
 
 
 class ExchangeTitler:
-    """Titles each closed exchange once, durably, and publishes ``conversation.title``.
+    """Titles every closed exchange, durably, and publishes ``conversation.title``.
 
-    Exchanges are rebuilt from the stored event log whenever the agent goes idle or the
-    operator sends a new message, so an exchange still untitled after a restart, or one
-    that predates the titler, is titled at the job's next such point.
+    Exchanges are rebuilt from the stored event log whenever the agent goes idle, the
+    operator sends a new message, or the server starts, so an exchange left untitled by
+    a restart or a failed completion, or one that predates the titler, is titled at the
+    next such point. An exchange is finished when its title event exists, or when every
+    retry failed and a failure marker was recorded. The table of contents shows titled
+    exchanges only.
     """
 
     version = "cp-exchange-title-v1"
+    _workers = 4
+    _retry_delays = (2.0, 8.0, 30.0)
 
     def __init__(self, host: RuntimeService, assessments: AssessmentService) -> None:
         self._host = host
         self._assessments = assessments
-        self._queue: asyncio.Queue[_Request] = asyncio.Queue(maxsize=64)
+        self._queue: asyncio.Queue[_Request] = asyncio.Queue(maxsize=256)
         self._queued: set[str] = set()
-        self._task: asyncio.Task[None] | None = None
+        self._tasks: list[asyncio.Task[None]] = []
         self._closed = False
 
     def start(self) -> None:
         self._host._event_bus.subscribe(self.observe)
-        self._task = asyncio.create_task(self._run(), name="exchange-titler")
+        self._tasks = [
+            asyncio.create_task(self._run(), name=f"exchange-titler-{index}") for index in range(self._workers)
+        ]
+        self._tasks.append(asyncio.create_task(self._backfill(), name="exchange-titler-backfill"))
 
     async def observe(self, event: SessionEvent) -> None:
         if self._closed or event.metadata.integration_binding_id is not None or is_admission_receipt(event):
@@ -155,16 +166,39 @@ class ExchangeTitler:
             # The agent went idle: every exchange so far is complete.
             await self._sweep(event.session_id, open_message_id=None)
 
-    def _claim_id(self, job_id: str, message_id: str) -> str:
-        return str(uuid.uuid5(uuid.NAMESPACE_URL, f"{self.version}:{job_id}:{message_id}"))
+    def _title_id(self, message_id: str) -> str:
+        return str(uuid.uuid5(uuid.NAMESPACE_URL, f"{message_id}:{self.version}:title"))
 
-    async def _sweep(self, job_id: str, *, open_message_id: str | None) -> None:
-        # The pin is released when the run's state is cleaned up, so capture it now.
+    def _failed_id(self, message_id: str) -> str:
+        return str(uuid.uuid5(uuid.NAMESPACE_URL, f"{message_id}:{self.version}:failed"))
+
+    async def _finished(self, repository: EventRepository, message_id: str) -> bool:
+        return (
+            await repository.get(self._title_id(message_id)) is not None
+            or await repository.get(self._failed_id(message_id)) is not None
+        )
+
+    async def _pin(self, job_id: str) -> ExecutionContractPin | None:
+        """The run's live pin, or the pin stored for the job's latest admission."""
         pin = self._host._recipe_contract_pins.get(job_id) or self._host._job_contract_pins.get(job_id)
-        if pin is None:
-            log.info("exchange_title_skipped", job_id=job_id, reason="no_execution_contract")
-            return
+        if pin is not None:
+            return pin
         try:
+            async with self._host._session_factory() as session:
+                admission = await ExecutionAdmissionRepository(session).current(job_id)
+            if admission is None:
+                return None
+            return await ExecutionContractRepository(self._host._session_factory).get(job_id, admission.id)
+        except (StateConflictError, ValueError, ValidationError):
+            log.info("exchange_title_skipped", job_id=job_id, reason="untrusted_execution_contract", exc_info=True)
+            return None
+
+    async def _sweep(self, job_id: str, *, open_message_id: str | None, wait: bool = False) -> None:
+        try:
+            pin = await self._pin(job_id)
+            if pin is None:
+                log.info("exchange_title_skipped", job_id=job_id, reason="no_execution_contract")
+                return
             async with self._host._session_factory() as session:
                 repository = EventRepository(session)
                 stored = await repository.list_all_by_job(job_id, [EventKind.message_user, EventKind.message_assistant])
@@ -172,37 +206,39 @@ class ExchangeTitler:
                 # Newest first, so a long backlog never delays the exchange that just closed.
                 for exchange in reversed(_exchanges(stored, open_message_id)):
                     message_id = exchange.message.id
-                    if message_id in self._queued or await repository.get(self._claim_id(job_id, message_id)):
+                    if message_id in self._queued or await self._finished(repository, message_id):
                         continue
                     pending.append(exchange)
         except (SQLAlchemyError, OSError):
             log.error("exchange_title_sweep_failed", job_id=job_id, exc_info=True)
             return
         for exchange in pending:
-            if self._queue.full():
-                # Left unclaimed, so the job's next sweep picks it up.
-                log.warning("exchange_title_queue_full", job_id=job_id)
+            if exchange.message.id in self._queued:
+                continue
+            request = _Request(exchange.message, pin, exchange.question, "\n".join(exchange.answer))
+            if wait:
+                self._queued.add(exchange.message.id)
+                await self._queue.put(request)
+            elif self._queue.full():
+                # Nothing was recorded, so the job's next sweep picks the rest up.
+                log.warning("exchange_title_queue_full", job_id=job_id, deferred=len(pending))
                 return
-            self._queued.add(exchange.message.id)
-            self._queue.put_nowait(_Request(exchange.message, pin, exchange.question, "\n".join(exchange.answer)))
+            else:
+                self._queued.add(exchange.message.id)
+                self._queue.put_nowait(request)
 
-    async def _claim(self, message: SessionEvent) -> bool:
-        """Record the single attempt at titling this exchange. False when one was already made."""
-        claim_id = self._claim_id(message.session_id, message.id)
-        async with serialized_write(self._host._session_factory) as session:
-            repository = EventRepository(session)
-            if await repository.get(claim_id) is not None:
-                return False
-            await repository.append(
-                new_event(
-                    message.session_id,
-                    "conversation.title.claimed",
-                    {"message_event_id": message.id, "status": "claimed", "title_version": self.version},
-                    event_id=claim_id,
-                    metadata=message.metadata,
-                )
-            )
-        return True
+    async def _backfill(self) -> None:
+        """Title exchanges left open by a restart or that predate the titler."""
+        try:
+            async with self._host._session_factory() as session:
+                job_ids = await EventRepository(session).list_job_ids_with_kind(EventKind.message_user)
+        except (SQLAlchemyError, OSError):
+            log.error("exchange_title_backfill_failed", exc_info=True)
+            return
+        for job_id in job_ids:
+            if self._closed:
+                return
+            await self._sweep(job_id, open_message_id=None, wait=True)
 
     async def _run(self) -> None:
         while True:
@@ -216,47 +252,90 @@ class ExchangeTitler:
     async def _title(self, request: _Request) -> None:
         message = request.message
         job_id = message.session_id
-        try:
-            if not await self._claim(message):
+        error: Exception | None = None
+        for delay in (*self._retry_delays, None):
+            try:
+                await self._attempt(request)
                 return
-            async with self._host._session_factory() as session:
-                job = await JobRepository(session).get(job_id)
-            coordinator = job is not None and job.role == "coordinator"
-            goal = None if coordinator or job is None else (job.title or job.prompt)
-            title = await complete_title(
-                self._host,
-                self._assessments,
-                job_id=job_id,
-                pin=request.pin,
-                prompt=_bounded_prompt(goal, request.question, request.answer),
-                system_message=ORCHESTRATOR_TITLE_PROMPT if coordinator else WORKER_TITLE_PROMPT,
-            )
-            titled = new_event(
-                job_id,
-                EventKind.conversation_title,
-                {"message_event_id": message.id, "title": title, "title_version": self.version},
-                metadata=message.metadata,
-                event_id=str(uuid.uuid5(uuid.NAMESPACE_URL, f"{message.id}:{self.version}:title")),
-            )
+            except (TimeoutError, UtilityCompletionError, SQLAlchemyError, OSError, ValueError, ValidationError) as exc:
+                error = exc
+                log.warning(
+                    "exchange_title_attempt_failed",
+                    job_id=job_id,
+                    message_event_id=message.id,
+                    error_type=type(exc).__name__,
+                    reason=str(exc),
+                    retrying=delay is not None,
+                )
+            if delay is not None:
+                await asyncio.sleep(delay)
+        await self._record_failure(message, error)
+
+    async def _attempt(self, request: _Request) -> None:
+        message = request.message
+        job_id = message.session_id
+        async with self._host._session_factory() as session:
+            if await self._finished(EventRepository(session), message.id):
+                return
+            job = await JobRepository(session).get(job_id)
+        coordinator = job is not None and job.role == "coordinator"
+        goal = None if coordinator or job is None else (job.title or job.prompt)
+        title = await complete_title(
+            self._host,
+            self._assessments,
+            job_id=job_id,
+            pin=request.pin,
+            prompt=_bounded_prompt(goal, request.question, request.answer),
+            system_message=ORCHESTRATOR_TITLE_PROMPT if coordinator else WORKER_TITLE_PROMPT,
+        )
+        titled = new_event(
+            job_id,
+            EventKind.conversation_title,
+            {"message_event_id": message.id, "title": title, "title_version": self.version},
+            metadata=message.metadata,
+            event_id=self._title_id(message.id),
+        )
+        async with serialized_write(self._host._session_factory) as session:
+            repository = EventRepository(session)
+            if await self._finished(repository, message.id):
+                return
+            await repository.append(titled)
+        await self._host._event_bus.publish(titled)
+
+    async def _record_failure(self, message: SessionEvent, error: Exception | None) -> None:
+        """Stop retrying this exchange. It gets no table-of-contents entry."""
+        try:
             async with serialized_write(self._host._session_factory) as session:
-                await EventRepository(session).append(titled)
-            await self._host._event_bus.publish(titled)
-        except (TimeoutError, UtilityCompletionError, SQLAlchemyError, OSError, ValueError, ValidationError) as exc:
-            log.warning(
-                "exchange_title_unavailable",
-                job_id=job_id,
-                error_type=type(exc).__name__,
-                reason=str(exc),
-            )
+                repository = EventRepository(session)
+                if await self._finished(repository, message.id):
+                    return
+                await repository.append(
+                    new_event(
+                        message.session_id,
+                        EventKind.conversation_title_failed,
+                        {
+                            "message_event_id": message.id,
+                            "title_version": self.version,
+                            "error_type": type(error).__name__ if error else None,
+                        },
+                        event_id=self._failed_id(message.id),
+                        metadata=message.metadata,
+                    )
+                )
+        except (SQLAlchemyError, OSError):
+            log.error("exchange_title_failure_unrecorded", job_id=message.session_id, exc_info=True)
+        log.error("exchange_title_failed", job_id=message.session_id, message_event_id=message.id)
 
     async def close(self) -> None:
         self._closed = True
         self._host._event_bus.unsubscribe(self.observe)
-        if self._task is not None:
-            self._task.cancel()
-            done, _ = await asyncio.wait({self._task}, timeout=2)
-            if done:
-                with contextlib.suppress(asyncio.CancelledError):
-                    self._task.result()
-            else:
-                log.warning("exchange_title_shutdown_pending")
+        if not self._tasks:
+            return
+        for task in self._tasks:
+            task.cancel()
+        done, pending = await asyncio.wait(set(self._tasks), timeout=2)
+        for task in done:
+            with contextlib.suppress(asyncio.CancelledError):
+                task.result()
+        if pending:
+            log.warning("exchange_title_shutdown_pending", tasks=len(pending))
