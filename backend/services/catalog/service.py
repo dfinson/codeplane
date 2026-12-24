@@ -37,12 +37,15 @@ from backend.persistence.catalog_repo import (
     StoredSource,
 )
 from backend.services.catalog import git_source
+from backend.services.catalog.factories import discover
 from backend.services.catalog.materialize import ContentMismatchError, materialize
 from backend.services.catalog.scanner import ScannedItem, scan_library, scan_plugin
 from backend.services.catalog.vendor_cli import ClaudeCli, CopilotCli, Runner, VendorCliError
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Iterable
+
+    from backend.services.runtime.service import RuntimeService
 
 log = structlog.get_logger()
 
@@ -128,7 +131,9 @@ class CatalogService:
         claude_cli: ClaudeCli | None = None,
         git_runner: Runner | None = None,
         home: Path | None = None,
+        runtime: RuntimeService | None = None,
     ) -> None:
+        self._runtime = runtime
         self._repo = repo
         self._copilot = copilot_cli or CopilotCli()
         self._claude = claude_cli or ClaudeCli()
@@ -277,9 +282,15 @@ class CatalogService:
             log.warning("catalog_sync_failed", source_id=source_id, error=str(exc))
             await self._repo.update_source(source_id, _now(), status="error", last_error=str(exc))
             return await self.get_source(source_id)
+        root = snapshot or (Path(source.local_path) if source.local_path else None)
+        factory = None
+        if root:
+            allowed = source.allowlisted or not await self.enforce_allowlist()
+            factory = await discover(root, source.factory, self._runtime if allowed else None)
         now = _now()
         await self._repo.replace_items(source_id, items, now)
         changes: dict[str, Any] = {"status": "ready", "last_error": None, "synced_at": now}
+        changes["factory_json"] = factory.model_dump_json() if factory else None
         if resolved is not None:
             changes["resolved_ref"] = resolved
         await self._repo.update_source(source_id, now, **changes)

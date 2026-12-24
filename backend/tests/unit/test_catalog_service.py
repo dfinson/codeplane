@@ -8,7 +8,9 @@ import subprocess
 import sys
 import time
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from typing import TYPE_CHECKING
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from sqlalchemy import event as sa_event
@@ -94,6 +96,64 @@ def _service(session: AsyncSession, home: Path, **kwargs: object) -> CatalogServ
 
 
 # -- scanner and materialization ---------------------------------------------
+
+
+async def test_workflows_without_executable_items_refresh_independently(session: AsyncSession, tmp_path: Path) -> None:
+    root = tmp_path / "graphs"
+    path = root / ".archon/workflows/ship.yaml"
+    _write(
+        path,
+        "name: ship\nnodes:\n- id: rounds\n  loop_group:\n    nodes: [{id: implement}, {id: review}]\n- id: report",
+    )
+    _write(
+        root / "workflows/bug/workflow.yml",
+        "workflow: {id: bug, name: Fix}\nsteps: [{id: assess, command: kit.assess}, {id: gate, type: gate}]",
+    )
+    _write(root / "workflows/bad.yml", "steps: [")
+    _write(root / ".github/workflows/build.yml", "name: CI\njobs: {build: {steps: [{run: false}]}}")
+    service = _service(session, tmp_path)
+    source = await service.add_source(kind="local", local_path=str(root))
+    first = (await service.sync_source(source.id)).factory
+    assert first and not await service.list_items()
+    flows = {w.key: w for w in first.workflows}
+    assert flows["ship"].phases == ["implement", "review", "report"]
+    assert flows["bug"].signals["assess"] == ["kit.assess"]
+    assert set(flows) == {"bug", "ship"}
+    assert (await service.sync_source(source.id)).factory == first
+    path.unlink()
+    second = (await service.sync_source(source.id)).factory
+    assert second and second.revision != first.revision
+    assert [w.key for w in second.workflows] == ["bug"]
+
+
+async def test_semantic_discovery_is_allowlisted_tool_free_and_cached(session: AsyncSession, tmp_path: Path) -> None:
+    _write(tmp_path / "agents/ship.agent.md", "Ship workflow: design, check. Invoke inspect for check.")
+    flow = dict(key="Ship", name="Ship", phases=["design", "check"], signals={"check": ["inspect"]}, agent="ship")
+    model = AsyncMock(
+        return_value=SimpleNamespace(
+            text=json.dumps(
+                {
+                    "workflows": [
+                        flow,
+                        {**flow, "key": "invented", "phases": ["design", "check", "publish"]},
+                    ]
+                }
+            )
+        )
+    )
+    runtime = Mock()
+    runtime._adapter_registry.get_completion_provider.return_value.complete = model
+    service = _service(session, tmp_path, runtime=runtime)
+    source = await service.add_source(kind="local", local_path=str(tmp_path))
+    await service.set_enforce_allowlist(True)
+    assert not (await service.sync_source(source.id)).factory
+    model.assert_not_called()
+    await service.update_source(source.id, allowlisted=True)
+    first = (await service.sync_source(source.id)).factory
+    assert first and [w.key for w in first.workflows] == ["Ship"]
+    assert (await service.sync_source(source.id)).factory == first
+    model.assert_awaited_once()
+    assert model.await_args.kwargs["excluded_tools"] == ["*"]
 
 
 def test_scan_library_finds_plugins_and_standalone_items(tmp_path: Path) -> None:

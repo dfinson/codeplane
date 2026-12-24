@@ -24,6 +24,7 @@ from backend.services.action_policy.authority import PolicyAuthority
 from backend.services.action_policy.standalone_router import StandalonePolicyRouter
 from backend.services.events.decision_summaries import DecisionSummarizer
 from backend.services.events.exchange_titles import ExchangeTitler
+from backend.services.events.factory_phases import FactoryObserver
 from backend.services.events.title_refinement import TitleRefinement
 from backend.services.runtime.contract_catalog import standalone_contract
 
@@ -47,6 +48,7 @@ class StandaloneGovernance:
         self._assessments = AssessmentService()
         self._titles = TitleRefinement(host, self._assessments)
         self._exchange_titles = ExchangeTitler(host, self._assessments)
+        self._factories = FactoryObserver(host, self._assessments)
         self._decision_summaries = DecisionSummarizer(host, self._assessments)
         self._policy = AgtPolicy()
         self._delivery: asyncio.Task[None] | None = None
@@ -107,6 +109,7 @@ class StandaloneGovernance:
         self._host._event_bus.subscribe(self.observe)
         self._titles.start()
         self._exchange_titles.start()
+        self._factories.start()
         self._decision_summaries.start()
         self._delivery = asyncio.create_task(self._deliver(), name="governance-audit-delivery")
 
@@ -472,6 +475,7 @@ class StandaloneGovernance:
             raise asyncio.CancelledError
 
     async def _close_resources(self) -> None:
+        await self._factories.close()
         try:
             try:
                 await self._exchange_titles.close()

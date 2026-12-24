@@ -356,8 +356,8 @@ class RequestProvider(Provider):
         return CatalogRepository(session)
 
     @provide
-    def catalog_service(self, repo: CatalogRepository) -> CatalogService:
-        return CatalogService(repo)
+    def catalog_service(self, repo: CatalogRepository, runtime: RuntimeService) -> CatalogService:
+        return CatalogService(repo, runtime=runtime)
 
     @provide
     def project_service(

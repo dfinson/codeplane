@@ -11,6 +11,7 @@ export { enrichJob } from "./handlers/jobHandlers";
 export { mergeTrackerOperations } from "./handlers/miscHandlers";
 
 import type { SSEHandler } from "./handlers/types";
+import type { JobSummary } from "./types";
 import { jobHandlers } from "./handlers/jobHandlers";
 import { transcriptHandlers } from "./handlers/transcriptHandlers";
 import { timelineHandlers } from "./handlers/timelineHandlers";
@@ -23,6 +24,13 @@ import { orchestrationHandlers } from "./handlers/orchestrationHandlers";
 // ---------------------------------------------------------------------------
 
 export const sseHandlers: Record<string, SSEHandler> = {
+  "factory.phase": (state, payload) => {
+    const id = payload.jobId;
+    if (typeof id !== "string" || !state.jobs[id]) return null;
+    const factory = payload.factory as JobSummary["factory"];
+    if (!factory || !Array.isArray(factory.phases)) return null;
+    return { jobs: { ...state.jobs, [id]: { ...state.jobs[id], factory } } };
+  },
   "recipe.updated": (state, payload) => {
     const jobId = payload.jobId;
     if (typeof jobId !== "string") return null;

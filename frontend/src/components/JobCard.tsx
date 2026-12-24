@@ -140,6 +140,12 @@ export const JobCard = memo(function JobCard({ job, onOpen, identity, decision }
         {repoName && (
           <span className="text-xs text-muted-foreground/90 font-mono truncate" title={`Repository: ${repoName}`}>{repoName}</span>
         )}
+        {job.factory && (
+          <span className="ml-auto max-w-[50%] truncate rounded border border-border px-1.5 text-xs text-muted-foreground"
+            title={`${job.factory.sourceName} / ${job.factory.workflowName}: ${job.factory.phase ?? "Unknown phase"}`}>
+            {job.factory.inferred && "Estimated: "}{job.factory.phase ?? "Unknown phase"}
+          </span>
+        )}
       </div>
 
       <div className="flex items-center gap-2 mb-1">

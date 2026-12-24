@@ -120,6 +120,7 @@ def job_to_response(
     if board is not None:
         overrides["profile_name"] = board.profile_name
         overrides["open_decision_count"] = board.open_decision_count
+        overrides["factory"] = board.factory
     if progress_preview is not None:
         overrides["progress_headline"] = progress_preview.headline
         overrides["progress_summary"] = progress_preview.summary

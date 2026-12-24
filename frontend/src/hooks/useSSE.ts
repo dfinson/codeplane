@@ -61,6 +61,7 @@ const STORE_EVENT_TYPES = [
   "job.title_updated",
   "job.pr_status_changed",
   "recipe.updated",
+  "factory.phase",
   "model.downgraded",
   "merge.completed",
   "merge.conflict",

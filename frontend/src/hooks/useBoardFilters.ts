@@ -53,7 +53,9 @@ export function useBoardFilters() {
   // A repo outside the scope is ignored rather than producing an empty board.
   const repo = rawRepo && (!scope.projectId || scope.repoPaths.includes(rawRepo)) ? rawRepo : null;
 
-  const update = useCallback((key: "q" | "sort" | "repo", value: string | null) => {
+  const factory = params.get("view") === "factory";
+  const workflow = params.get("workflow");
+  const update = useCallback((key: "q" | "sort" | "repo" | "view" | "workflow", value: string | null) => {
     setParams((current) => {
       const next = new URLSearchParams(current);
       if (value) next.set(key, value);
@@ -76,10 +78,14 @@ export function useBoardFilters() {
     query,
     sort,
     repo,
+    factory,
+    workflow,
+    setFactory: (enabled: boolean) => update("view", enabled ? "factory" : null),
+    setWorkflow: (key: string) => update("workflow", key),
     setQuery: (q: string) => update("q", q || null),
     setSort: (s: SortKey) => update("sort", s === "newest" ? null : s),
     setRepo: (r: string | null) => update("repo", r),
     process,
     inScopeOnly,
-  }), [scope, query, sort, repo, update, process, inScopeOnly]);
+  }), [scope, query, sort, repo, factory, workflow, update, process, inScopeOnly]);
 }
