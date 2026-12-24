@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import json
-from datetime import UTC, datetime
+import os
+from datetime import UTC, datetime, timedelta, timezone
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
 from unittest.mock import AsyncMock, patch
@@ -120,6 +121,32 @@ async def test_native_record_and_phase_reports_are_bound_to_the_workspace(tmp_pa
         )
         assert observe_signal(flow, event, bound=True) == (expected, "a")
         assert observe_signal(flow, event, bound=False) is None
+
+
+@pytest.mark.parametrize("local_hours", [-8, 2])
+@pytest.mark.parametrize(("delta", "expected"), [(-2, None), (-1, "review"), (1, "review")])
+def test_native_stage_uses_utc_for_naive_sqlite_job_times(
+    tmp_path: Path, local_hours: int, delta: int, expected: str | None
+) -> None:
+    local = timezone(timedelta(hours=local_hours))
+
+    class LocalDatetime(datetime):
+        # Simulate the host's interpretation of naive timestamps even on UTC workers.
+        def timestamp(self) -> float:
+            return datetime.timestamp(self.replace(tzinfo=local) if self.tzinfo is None else self)
+
+    created = LocalDatetime(2026, 1, 15, 12)
+    instant = created.replace(tzinfo=UTC)
+    job = make_job(worktree_path=str(tmp_path), branch="one", created_at=created)
+    record = tmp_path / "owner/test/one.json"
+    record.parent.mkdir(parents=True)
+    record.write_text(json.dumps(dict(repository="owner/test", branch="one", worktree=str(tmp_path), stage="review")))
+
+    mtime = instant.timestamp() + delta
+    os.utime(record, (mtime, mtime))
+    assert native_stage(tmp_path, job) == expected
+    job.created_at = instant.astimezone(local)
+    assert native_stage(tmp_path, job) == expected
 
 
 async def test_skill_workflow_requires_an_invocation_not_a_mention(tmp_path: Path) -> None:

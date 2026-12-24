@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import json
 import re
+from datetime import UTC
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -55,10 +56,14 @@ def native_stage(root: Path, job: Job) -> str | None:
         return None
     matches = []
     try:
+        created = job.created_at
+        if created.tzinfo is None:
+            created = created.replace(tzinfo=UTC)
+        cutoff = created.timestamp() - 1
         for path in root.glob(f"*/{repo}/{job.branch}.json"):
             if path.is_symlink() or not path.resolve().is_relative_to(root.resolve()) or not path.is_file():
                 continue
-            if path.stat().st_mtime < job.created_at.timestamp() - 1:
+            if path.stat().st_mtime < cutoff:
                 continue
             with path.open("rb") as stream:
                 raw = stream.read(1024 * 1024 + 1)
