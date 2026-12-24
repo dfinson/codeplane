@@ -10,13 +10,12 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any
+from pathlib import Path
+from typing import Any
 
 import yaml
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 MANIFEST_PATHS = (".claude-plugin/plugin.json", ".github/plugin/plugin.json", "plugin.json")
 MARKETPLACE_PATHS = (".claude-plugin/marketplace.json", ".github/plugin/marketplace.json")
@@ -72,11 +71,14 @@ def hash_tree(root: Path) -> dict[str, str]:
     if root.is_file():
         return {root.name: _sha256_bytes(root.read_bytes())}
     files: dict[str, str] = {}
-    for path in sorted(root.rglob("*")):
-        rel = path.relative_to(root)
-        if any(part in _SKIP_DIRS for part in rel.parts) or not path.is_file():
-            continue
-        files[rel.as_posix()] = _sha256_bytes(path.read_bytes())
+    for dirpath, dirnames, filenames in os.walk(root):
+        # Prune in place so large dependency trees are never enumerated.
+        dirnames[:] = [name for name in dirnames if name not in _SKIP_DIRS]
+        base = Path(dirpath)
+        for name in filenames:
+            path = base / name
+            if path.is_file():
+                files[path.relative_to(root).as_posix()] = _sha256_bytes(path.read_bytes())
     return files
 
 
@@ -359,9 +361,8 @@ def _needs_source_files(root: Path, spec: dict[str, Any]) -> bool:
     raw_args = spec.get("args")
     words = [spec.get("command"), *(raw_args if isinstance(raw_args, list) else [])]
     for word in words:
+        # Bare names count too: ``node server.js`` launches a file from the checkout.
         if not isinstance(word, str) or not word or word.startswith("-"):
-            continue
-        if not word.startswith((".", "/", "\\")) and "/" not in word and "\\" not in word:
             continue
         path = inside(root, word)
         if path is not None and path.exists():

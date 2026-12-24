@@ -957,6 +957,11 @@ class ClaudeAdapter(BaseAgentAdapter):
             system_prompt=system_message if system_message is not None else {"type": "preset", "preset": "claude_code"},
             extra_args={"tools": ""},
         )
+        # Disabling tools does not stop lifecycle hooks, so vendor-enabled plugins are
+        # turned off here as in create_session. The CLI inherits this process's cwd.
+        vendor_plugins = _vendor_enabled_plugins(os.getcwd())
+        if vendor_plugins:
+            options.settings = json.dumps({"enabledPlugins": dict.fromkeys(vendor_plugins, False)})
 
         collected: list[str] = []
         usage: list[UsageAmount] = []

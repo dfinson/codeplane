@@ -12,12 +12,15 @@ from __future__ import annotations
 import hashlib
 import json
 import shutil
+import threading
 import uuid
 from typing import TYPE_CHECKING, Any
 
 from backend.services.catalog.scanner import (
     MANIFEST_PATHS,
+    content_sha,
     find_manifest,
+    hash_tree,
     hook_command,
     hook_key,
     mcp_servers,
@@ -81,14 +84,14 @@ def _write_json(path: Path, data: Any) -> None:
     path.write_text(json.dumps(data, indent=2, sort_keys=True), encoding="utf-8")
 
 
-def _materialize_plugin(src: Path, dest: Path, approved: Collection[str]) -> None:
-    found = find_manifest(src)
+def _rewrite_plugin(dest: Path, approved: Collection[str]) -> None:
+    """Turn a verified plugin copy into the layout a session loads."""
+    found = find_manifest(dest)
     if found is None:
-        raise ValueError(f"{src} has no plugin manifest")
+        raise ValueError("The plugin has no manifest")
     _, manifest = found
-    configs = plugin_hook_configs(src, manifest)
-    servers = mcp_servers(src, manifest)
-    shutil.copytree(src, dest, ignore=_IGNORE)
+    configs = plugin_hook_configs(dest, manifest)
+    servers = mcp_servers(dest, manifest)
 
     clean_manifest = {k: v for k, v in manifest.items() if k not in ("hooks", "mcpServers")}
     for rel in MANIFEST_PATHS:
@@ -109,6 +112,15 @@ def _materialize_plugin(src: Path, dest: Path, approved: Collection[str]) -> Non
         _write_json(dest / ".mcp.json", {"mcpServers": servers})
 
 
+class ContentMismatchError(ValueError):
+    """The source no longer matches the content that was approved."""
+
+
+def _verify(copy: Path, expected_sha: str) -> None:
+    if content_sha(hash_tree(copy)) != expected_sha:
+        raise ContentMismatchError("The content on disk differs from the approved content")
+
+
 def _synthetic_manifest(name: str, description: str) -> dict[str, Any]:
     return {"name": name, "description": description, "version": "0.0.0"}
 
@@ -116,6 +128,65 @@ def _synthetic_manifest(name: str, description: str) -> dict[str, Any]:
 def materialized_dir(home: Path, item_id: str, sha: str, approved: Collection[str]) -> Path:
     hooks_digest = hashlib.sha256("\n".join(sorted(approved)).encode()).hexdigest()[:8]
     return home / "catalog" / "materialized" / f"{item_id}@{sha[:16]}-{hooks_digest}"
+
+
+# Output digests of directories this process built. Sessions and their plugins can
+# write to a materialized dir, so a dir is reused only while its files still match
+# what was built, and never trusted on the strength of an on-disk record.
+_built: dict[Path, str] = {}
+_publish_lock = threading.Lock()
+
+
+def _build(
+    tmp: Path,
+    *,
+    kind: str,
+    name: str,
+    description: str,
+    root: Path,
+    sha: str,
+    capabilities: dict[str, Any],
+    approved_hooks: Collection[str],
+) -> None:
+    # The source is copied once and the private copy is what gets verified and
+    # read, so a change to the source after verification cannot reach a session.
+    if kind == "plugin":
+        shutil.copytree(root, tmp, ignore=_IGNORE)
+        _verify(tmp, sha)
+        _rewrite_plugin(tmp, approved_hooks)
+        return
+    tmp.mkdir()
+    if kind == "skill":
+        shutil.copytree(root, tmp / "skills" / root.name, ignore=_IGNORE)
+        _verify(tmp / "skills" / root.name, sha)
+    elif kind == "agent":
+        (tmp / "agents").mkdir()
+        shutil.copy2(root, tmp / "agents" / root.name)
+        _verify(tmp / "agents" / root.name, sha)
+    elif kind == "mcp_server":
+        spec = capabilities.get("spec")
+        if not isinstance(spec, dict):
+            raise ValueError(f"MCP server {name!r} has no stored definition")
+        _write_json(tmp / ".mcp.json", {"mcpServers": {name: spec}})
+    else:
+        raise ValueError(f"Unknown catalog item kind {kind!r}")
+    _write_json(tmp / ".claude-plugin" / "plugin.json", _synthetic_manifest(name, description))
+
+
+def _publish(tmp: Path, dest: Path) -> Path:
+    """Move a freshly built dir into place and return where it ended up."""
+    with _publish_lock:
+        if dest.exists():
+            stale = dest.parent / f".stale-{uuid.uuid4().hex[:8]}"
+            try:
+                dest.rename(stale)
+            except OSError:
+                # A running session still holds the old dir (Windows), so publish beside it.
+                dest = dest.with_name(f"{dest.name}-{uuid.uuid4().hex[:8]}")
+            else:
+                shutil.rmtree(stale, ignore_errors=True)
+        tmp.rename(dest)
+        return dest
 
 
 def materialize(
@@ -130,37 +201,34 @@ def materialize(
     capabilities: dict[str, Any],
     approved_hooks: Collection[str],
 ) -> Path:
-    """Return a plugin directory for the item, creating it on first use."""
+    """Return a plugin directory for the item, building it when needed.
+
+    ``sha`` is the approved content hash. Raises :class:`ContentMismatchError`
+    when the source no longer matches it. Blocking, so call it off the event loop.
+    """
     dest = materialized_dir(home, item_id, sha, approved_hooks)
-    if dest.is_dir():
-        return dest
+    for built, digest in list(_built.items()):
+        if built.parent == dest.parent and built.name.startswith(dest.name) and built.is_dir():
+            if content_sha(hash_tree(built)) == digest:
+                return built
+            _built.pop(built, None)
     dest.parent.mkdir(parents=True, exist_ok=True)
     tmp = dest.parent / f".tmp-{uuid.uuid4().hex[:8]}"
     try:
-        if kind == "plugin":
-            _materialize_plugin(root, tmp, approved_hooks)
-        else:
-            tmp.mkdir()
-            _write_json(tmp / ".claude-plugin" / "plugin.json", _synthetic_manifest(name, description))
-            if kind == "skill":
-                shutil.copytree(root, tmp / "skills" / root.name, ignore=_IGNORE)
-            elif kind == "agent":
-                (tmp / "agents").mkdir()
-                shutil.copy2(root, tmp / "agents" / root.name)
-            elif kind == "mcp_server":
-                spec = capabilities.get("spec")
-                if not isinstance(spec, dict):
-                    raise ValueError(f"MCP server {name!r} has no stored definition")
-                _write_json(tmp / ".mcp.json", {"mcpServers": {name: spec}})
-            else:
-                raise ValueError(f"Unknown catalog item kind {kind!r}")
-        try:
-            tmp.rename(dest)
-        except OSError:
-            if not dest.is_dir():
-                raise
-            shutil.rmtree(tmp, ignore_errors=True)
+        _build(
+            tmp,
+            kind=kind,
+            name=name,
+            description=description,
+            root=root,
+            sha=sha,
+            capabilities=capabilities,
+            approved_hooks=approved_hooks,
+        )
+        digest = content_sha(hash_tree(tmp))
+        published = _publish(tmp, dest)
     except BaseException:
         shutil.rmtree(tmp, ignore_errors=True)
         raise
-    return dest
+    _built[published] = digest
+    return published

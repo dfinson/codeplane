@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
+import sys
+import time
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
@@ -12,14 +15,19 @@ from sqlalchemy import event as sa_event
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from backend.models.db import ProjectRow
-from backend.models.domain import CatalogNotFoundError, CatalogValidationError, StateConflictError
+from backend.models.domain import (
+    CatalogNotFoundError,
+    CatalogValidationError,
+    CatalogVendorError,
+    StateConflictError,
+)
 from backend.persistence.catalog_repo import CatalogRepository
 from backend.persistence.database import _set_sqlite_pragmas
 from backend.services.catalog import CatalogService, ClaudeCli, CopilotCli, RefSpec
 from backend.services.catalog.git_source import fetch_git_source
-from backend.services.catalog.materialize import filter_hook_config
-from backend.services.catalog.scanner import iter_hooks, scan_library
-from backend.services.catalog.vendor_cli import CliResult
+from backend.services.catalog.materialize import ContentMismatchError, filter_hook_config, materialize
+from backend.services.catalog.scanner import content_sha, hash_tree, iter_hooks, scan_library
+from backend.services.catalog.vendor_cli import CliResult, run_headless
 from backend.tests.schema import create_schema
 
 if TYPE_CHECKING:
@@ -131,6 +139,55 @@ def test_scan_library_skips_mcp_servers_that_need_source_files(tmp_path: Path) -
     }
     _write(root / ".mcp.json", json.dumps({"mcpServers": servers}))
     assert {i.name for i in scan_library(root)} == {"packaged", "remote"}
+
+
+def test_scan_library_skips_mcp_servers_with_bare_script_args(tmp_path: Path) -> None:
+    root = tmp_path / "lib"
+    _write(root / "server.js", "// server\n")
+    servers = {"bare": {"command": "node", "args": ["server.js"]}, "packaged": {"command": "npx", "args": ["x"]}}
+    _write(root / ".mcp.json", json.dumps({"mcpServers": servers}))
+    assert {i.name for i in scan_library(root)} == {"packaged"}
+
+
+def test_hash_tree_skips_dependency_dirs(tmp_path: Path) -> None:
+    _write(tmp_path / "a.txt", "a")
+    _write(tmp_path / "node_modules" / "dep" / "x.js", "x")
+    _write(tmp_path / ".git" / "HEAD", "ref")
+    assert set(hash_tree(tmp_path)) == {"a.txt"}
+
+
+def test_tampered_materialized_dir_is_rebuilt(tmp_path: Path) -> None:
+    skill = tmp_path / "lib" / "skills" / "plan"
+    _write(skill / "SKILL.md", "---\nname: plan\n---\n")
+    args = {
+        "home": tmp_path / "home",
+        "item_id": "i1",
+        "kind": "skill",
+        "name": "plan",
+        "description": "",
+        "root": skill,
+        "sha": content_sha(hash_tree(skill)),
+        "capabilities": {},
+        "approved_hooks": (),
+    }
+    first = materialize(**args)  # type: ignore[arg-type]
+    target = first / "skills" / "plan" / "SKILL.md"
+    target.write_text("tampered", encoding="utf-8")
+    second = materialize(**args)  # type: ignore[arg-type]
+    assert (second / "skills" / "plan" / "SKILL.md").read_text(encoding="utf-8") == "---\nname: plan\n---\n"
+
+    _write(skill / "SKILL.md", "changed after approval")
+    shutil.rmtree(second)
+    with pytest.raises(ContentMismatchError):
+        materialize(**args)  # type: ignore[arg-type]
+
+
+@pytest.mark.asyncio
+async def test_run_headless_kills_a_hung_process_on_timeout() -> None:
+    started = time.monotonic()
+    with pytest.raises(TimeoutError):
+        await run_headless([sys.executable, "-c", "import time; time.sleep(60)"], timeout=0.5)
+    assert time.monotonic() - started < 15
 
 
 def test_hooks_parse_both_formats_and_filter_by_approval() -> None:
@@ -329,6 +386,35 @@ async def test_copilot_marketplace_sync_and_install(
     assert ["plugin", "install", "tools@awesome"] in runner.calls
     assert after.trust == "unapproved" and after.item.installed
     assert [h["command"] for h in after.item.capabilities["hooks"]] == ["guard.sh", "hello.sh"]
+
+
+@pytest.mark.asyncio
+async def test_install_failure_log_survives_the_request_rollback(
+    session: AsyncSession, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("COPILOT_HOME", str(tmp_path / "copilot"))
+    runner = FakeRunner(
+        {
+            ("plugin", "marketplace", "list"): json.dumps([{"name": "awesome", "source": "github/awesome"}]),
+            ("plugin", "marketplace", "browse"): json.dumps([{"name": "tools", "description": "Tools"}]),
+            ("plugin", "list"): "[]",
+        }
+    )
+
+    async def run(argv: list[str], cwd: Path | None) -> CliResult:
+        if argv[1:3] == ["plugin", "install"]:
+            return CliResult(1, "", "network down")
+        return await runner(argv, cwd)
+
+    svc = _service(session, tmp_path / "home", copilot_cli=CopilotCli(runner=run, binary="copilot"))
+    source = await svc.add_source(kind="copilot_marketplace", name="awesome")
+    await svc.sync_source(source.id)
+    [view] = await svc.list_items()
+    with pytest.raises(CatalogVendorError):
+        await svc.install(view.item.id)
+    await session.rollback()
+    item = await svc._repo.get_item(view.item.id)
+    assert item is not None and item.install_log is not None and "network down" in item.install_log
 
 
 @pytest.mark.asyncio

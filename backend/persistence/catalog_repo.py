@@ -97,6 +97,14 @@ class ItemUpsert:
 
 
 class CatalogRepository(BaseRepository):
+    async def commit(self) -> None:
+        """Commit now, for work that must not be undone by a later failure.
+
+        Catalog writes flush as they go, so SQLite's write lock is already held
+        and the application write lock is not taken here (see ``di.session``).
+        """
+        await self._session.commit()
+
     # -- settings ---------------------------------------------------------
 
     async def enforce_allowlist(self) -> bool:

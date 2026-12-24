@@ -13,17 +13,23 @@ import contextlib
 import json
 import os
 import shutil
+import signal
 import subprocess
+import sys
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import structlog
+
+if TYPE_CHECKING:
+    from backend.services.recipe.windows_process import WindowsCommandJob
 
 log = structlog.get_logger()
 
 _DEFAULT_TIMEOUT_S = 300.0
+_DRAIN_TIMEOUT_S = 10.0
 
 
 @dataclass(frozen=True)
@@ -48,29 +54,66 @@ class VendorCliError(RuntimeError):
     """A vendor CLI is missing or a command failed."""
 
 
+async def _kill_tree(proc: asyncio.subprocess.Process, windows_job: WindowsCommandJob | None) -> None:
+    """Kill the CLI and every process it started, then reap it within a bound.
+
+    Git and vendor installers can leave children holding the output pipes, so
+    killing only the direct child could leave the final drain waiting forever.
+    """
+    # os.name drives behavior (tests patch it); sys.platform lets mypy narrow killpg/SIGKILL.
+    if os.name == "posix" and sys.platform != "win32":
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(proc.pid, signal.SIGKILL)
+    else:
+        with contextlib.suppress(ProcessLookupError):
+            proc.kill()
+        if windows_job is not None:
+            with contextlib.suppress(OSError):
+                windows_job.terminate()
+    with contextlib.suppress(Exception):
+        await asyncio.wait_for(proc.communicate(), _DRAIN_TIMEOUT_S)
+
+
 async def run_headless(argv: list[str], cwd: Path | None = None, *, timeout: float = _DEFAULT_TIMEOUT_S) -> CliResult:
-    """Run ``argv`` without a console window and capture its output."""
+    """Run ``argv`` without a console window and capture its output.
+
+    The CLI runs in its own process group (POSIX) or job object (Windows), so a
+    timeout or cancellation stops everything it started.
+    """
     env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "NO_COLOR": "1", "CI": "1"}
+    windows_job: WindowsCommandJob | None = None
+    launch = argv
     try:
+        if os.name == "nt":
+            from backend.services.recipe.windows_process import WindowsCommandJob
+
+            windows_job = WindowsCommandJob()
+            launch = windows_job.launch_argv(argv)
         proc = await asyncio.create_subprocess_exec(
-            *argv,
+            *launch,
             cwd=str(cwd) if cwd else None,
             stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
             env=env,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            start_new_session=os.name == "posix",
         )
     except OSError as exc:
+        if windows_job is not None:
+            with contextlib.suppress(OSError):
+                windows_job.close()
         return CliResult(127, "", f"failed to start {argv[0]}: {exc}")
     try:
         stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout)
     except (TimeoutError, asyncio.CancelledError):
-        with contextlib.suppress(ProcessLookupError):
-            proc.kill()
-        with contextlib.suppress(Exception):
-            await proc.communicate()
+        await _kill_tree(proc, windows_job)
         raise
+    finally:
+        if windows_job is not None:
+            # The job kills anything still in it when its last handle closes.
+            with contextlib.suppress(OSError):
+                windows_job.close()
     return CliResult(
         proc.returncode if proc.returncode is not None else -1,
         stdout.decode("utf-8", errors="replace"),

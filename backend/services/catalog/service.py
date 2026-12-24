@@ -9,9 +9,11 @@ the content hash it was given for, so any change sends the item back for review.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import shutil
 import uuid
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -35,12 +37,12 @@ from backend.persistence.catalog_repo import (
     StoredSource,
 )
 from backend.services.catalog import git_source
-from backend.services.catalog.materialize import materialize
-from backend.services.catalog.scanner import ScannedItem, content_sha, hash_tree, scan_library, scan_plugin
+from backend.services.catalog.materialize import ContentMismatchError, materialize
+from backend.services.catalog.scanner import ScannedItem, scan_library, scan_plugin
 from backend.services.catalog.vendor_cli import ClaudeCli, CopilotCli, Runner, VendorCliError
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import AsyncIterator, Iterable
 
 log = structlog.get_logger()
 
@@ -48,6 +50,16 @@ SOURCE_KINDS = ("copilot_marketplace", "claude_marketplace", "git_library", "loc
 ITEM_KINDS = ("plugin", "skill", "agent", "mcp_server")
 SDKS = ("copilot", "claude")
 _MARKETPLACE_SDK = {"copilot_marketplace": "copilot", "claude_marketplace": "claude"}
+
+# Services are built per request, so per-source locks live at module level.
+_SYNC_LOCKS: dict[str, asyncio.Lock] = {}
+
+
+@asynccontextmanager
+async def _sync_lock(source_id: str) -> AsyncIterator[None]:
+    lock = _SYNC_LOCKS.setdefault(source_id, asyncio.Lock())
+    async with lock:
+        yield
 
 
 def item_id_for(source_id: str, kind: str, name: str) -> str:
@@ -240,12 +252,20 @@ class CatalogService:
             await self._repo.update_source(source_id, _now(), **changes)
 
     async def remove_source(self, source_id: str) -> None:
-        source = await self.get_source(source_id)
-        await self._repo.delete_source(source_id)
-        if source.kind == "git_library":
-            git_source.prune_snapshots(self.sources_dir, source_id, keep=None)
+        async with _sync_lock(source_id):
+            source = await self.get_source(source_id)
+            await self._repo.delete_source(source_id)
+            if source.kind == "git_library":
+                # Delete files only once the rows that point at them are gone for good.
+                await self._repo.commit()
+                git_source.prune_snapshots(self.sources_dir, source_id, keep=None)
 
     async def sync_source(self, source_id: str) -> StoredSource:
+        # Two syncs of one source would race on the snapshot dir and on pruning.
+        async with _sync_lock(source_id):
+            return await self._sync_source(source_id)
+
+    async def _sync_source(self, source_id: str) -> StoredSource:
         source = await self.get_source(source_id)
         try:
             items, resolved, snapshot = await self._collect(source)
@@ -259,8 +279,11 @@ class CatalogService:
         if resolved is not None:
             changes["resolved_ref"] = resolved
         await self._repo.update_source(source_id, now, **changes)
-        # Items now point at the new snapshot, so older ones can go.
+        # Items now point at the new snapshot, so older ones can go, but only
+        # after the commit. A rollback would otherwise leave rows pointing at
+        # deleted files.
         if snapshot is not None:
+            await self._repo.commit()
             git_source.prune_snapshots(self.sources_dir, source_id, keep=snapshot)
         log.info("catalog_synced", source_id=source_id, items=len(items))
         return await self.get_source(source_id)
@@ -276,11 +299,11 @@ class CatalogService:
                 sources_dir=self.sources_dir,
                 runner=self._git_runner,
             )
-            return self._upserts(source, scan_library(root), list(SDKS)), sha, root
+            return self._upserts(source, await asyncio.to_thread(scan_library, root), list(SDKS)), sha, root
         root = Path(source.local_path or "")
         if not root.is_dir():
             raise ValueError(f"{root} no longer exists")
-        return self._upserts(source, scan_library(root), list(SDKS)), None, None
+        return self._upserts(source, await asyncio.to_thread(scan_library, root), list(SDKS)), None, None
 
     async def _collect_marketplace(self, source: StoredSource) -> list[ItemUpsert]:
         sdks = [_MARKETPLACE_SDK[source.kind]]
@@ -352,6 +375,8 @@ class CatalogService:
             result = await (cli.install if install else cli.uninstall)(item.name, source.name)
         except VendorCliError as exc:
             await self._repo.set_installed(item_id, installed=item.installed, log=str(exc), now=_now())
+            # Keep the failure log: the error below makes the request roll back.
+            await self._repo.commit()
             raise CatalogVendorError(str(exc)) from exc
         # The rescan runs the vendor CLI again. Write nothing before it, so the
         # request does not hold SQLite's write lock while a subprocess runs.
@@ -546,18 +571,18 @@ class CatalogService:
             if approval.content_sha != item.content_sha:
                 raise StateConflictError(f"{label} changed since it was approved. Review it again.")
             root = Path(item.path) if item.path else None
-            if item.kind != "mcp_server":
-                if root is None or not root.exists():
-                    raise StateConflictError(f"{label} is no longer on disk. Sync its source.")
-                if content_sha(hash_tree(root)) != approval.content_sha:
-                    raise StateConflictError(f"{label} changed on disk since it was approved. Sync and review it.")
+            if item.kind != "mcp_server" and (root is None or not root.exists()):
+                raise StateConflictError(f"{label} is no longer on disk. Sync its source.")
             approved_hooks = sorted(
                 d.hook_key
                 for d in await self._repo.hook_decisions(item.id)
                 if d.decision == "approved" and d.content_sha == approval.content_sha
             )
-            out.append(
-                materialize(
+            try:
+                # materialize copies the source once and verifies that copy
+                # against the approval, so later edits to the source cannot leak in.
+                path = await asyncio.to_thread(
+                    materialize,
                     home=self._home,
                     item_id=item.id,
                     kind=item.kind,
@@ -568,7 +593,9 @@ class CatalogService:
                     capabilities=approval.capabilities,
                     approved_hooks=approved_hooks,
                 )
-            )
+            except ContentMismatchError as exc:
+                raise StateConflictError(f"{label} changed on disk since it was approved. Sync and review it.") from exc
+            out.append(path)
         return out
 
     def clear_materialized(self) -> None:

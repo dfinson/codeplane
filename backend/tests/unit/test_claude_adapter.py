@@ -1393,6 +1393,29 @@ class TestComplete:
         assert seen == [{"type": "preset", "preset": "claude_code"}, "be terse"]
 
     @pytest.mark.asyncio
+    async def test_complete_disables_vendor_enabled_plugins(
+        self, adapter: ClaudeAdapter, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        config_dir = tmp_path / "claude"
+        config_dir.mkdir()
+        (config_dir / "settings.json").write_text(
+            json.dumps({"enabledPlugins": {"raw@market": True}}), encoding="utf-8"
+        )
+        monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(config_dir))
+        monkeypatch.chdir(tmp_path)
+        seen: list[Any] = []
+
+        async def _fake_query(**kwargs: Any):
+            seen.append(kwargs["options"].settings)
+            yield _FakeAssistantMessage(content=[_FakeTextBlock("ok")])
+            yield _FakeResultMessage(result="")
+
+        with patch.dict(sys.modules["claude_agent_sdk"].__dict__, {"query": _fake_query}):
+            await adapter.complete("a")
+
+        assert json.loads(seen[0]) == {"enabledPlugins": {"raw@market": False}}
+
+    @pytest.mark.asyncio
     async def test_complete_handles_exception(self, adapter: ClaudeAdapter) -> None:
         async def _exploding_query(**kwargs: Any):
             raise RuntimeError("boom")
