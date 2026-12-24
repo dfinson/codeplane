@@ -125,11 +125,11 @@ async def test_allowlist_setting_defaults_off(session: AsyncSession) -> None:
     assert await repo.enforce_allowlist() is True
 
 
-def test_migration_0102_upgrade_and_downgrade(tmp_path) -> None:
+def test_migration_0105_upgrade_and_downgrade(tmp_path) -> None:
     config = Config()
     config.set_main_option("script_location", "alembic")
     config.set_main_option("sqlalchemy.url", f"sqlite:///{tmp_path / 'migration.db'}")
-    command.upgrade(config, "0102")
+    command.upgrade(config, "0105")
     engine = create_engine(config.get_main_option("sqlalchemy.url"))
     catalog = {
         "catalog_settings",
@@ -141,7 +141,7 @@ def test_migration_0102_upgrade_and_downgrade(tmp_path) -> None:
     }
     try:
         assert catalog <= set(inspect(engine).get_table_names())
-        command.downgrade(config, "0101")
+        command.downgrade(config, "0104")
         assert not catalog & set(inspect(engine).get_table_names())
     finally:
         engine.dispose()
