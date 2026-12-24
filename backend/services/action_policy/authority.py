@@ -49,6 +49,19 @@ if TYPE_CHECKING:
 log = structlog.get_logger()
 
 
+def _savepoint_unavailable(warned: FactDecision, cause: str) -> FactDecision:
+    """A warn-level action escalates because its required rollback point does not exist."""
+    return FactDecision(
+        "escalate",
+        "savepoint_unavailable",
+        True,
+        conditions=(
+            {"condition": cause, "warned_by_rule": warned.reason_code},
+            *warned.conditions,
+        ),
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class Authorization:
     proceed: bool
@@ -141,7 +154,18 @@ class PolicyAuthority:
                 else:
                     return (
                         FactDecision(
-                            "escalate", "cp_usd_ceiling", False, monitor_eligible=local.preset != Preset.locked
+                            "escalate",
+                            "cp_usd_ceiling",
+                            False,
+                            monitor_eligible=local.preset != Preset.locked,
+                            conditions=(
+                                {
+                                    "condition": "job_spend_at_ceiling",
+                                    "verified_usd": str(totals.verified_usd),
+                                    "ceiling_usd": str(ceiling),
+                                    "preset": str(local.preset),
+                                },
+                            ),
                         ),
                         frozenset(consumed),
                     )
@@ -149,7 +173,22 @@ class PolicyAuthority:
                 if "cp_usd_ceiling_warn" in grants:
                     consumed.add("cp_usd_ceiling_warn")
                 else:
-                    return FactDecision("warn", "cp_usd_ceiling_warn", False), frozenset(consumed)
+                    return (
+                        FactDecision(
+                            "warn",
+                            "cp_usd_ceiling_warn",
+                            False,
+                            conditions=(
+                                {
+                                    "condition": "job_spend_past_warning",
+                                    "verified_usd": str(totals.verified_usd),
+                                    "warning_usd": str(warn),
+                                    "preset": str(local.preset),
+                                },
+                            ),
+                        ),
+                        frozenset(consumed),
+                    )
         return decision, frozenset(consumed)
 
     async def trust_job(
@@ -330,17 +369,29 @@ class PolicyAuthority:
                 if not await is_current():
                     decision = FactDecision("reject", "execution_ineligible", False)
         except TimeoutError:
-            decision = FactDecision("escalate", "decision_timeout", True)
+            decision = FactDecision(
+                "escalate",
+                "decision_timeout",
+                True,
+                conditions=(
+                    {
+                        "condition": "policy_check_exceeded_deadline",
+                        "deadline_seconds": DECISION_SECONDS,
+                        "assessment_reason": assessment_reason,
+                    },
+                ),
+            )
 
         if decision.action != "reject" and not await is_current():
             decision = FactDecision("reject", "execution_ineligible", False)
         if decision.action == "warn":
+            warned = decision
             if savepoint is None:
-                decision = FactDecision("escalate", "savepoint_unavailable", True)
+                decision = _savepoint_unavailable(warned, "no_savepoint_mechanism")
             else:
                 checkpoint_ref = await savepoint()
                 if not checkpoint_ref:
-                    decision = FactDecision("escalate", "savepoint_unavailable", True)
+                    decision = _savepoint_unavailable(warned, "savepoint_creation_failed")
 
         decision = replace(decision, policy_version=selected_policy)
         if decision.action in {"escalate", "deny"} and not decision.individual_human and savepoint is not None:
@@ -403,6 +454,7 @@ class PolicyAuthority:
                     "policy": pin.contract.policy.model_dump(mode="json"),
                     "reason_code": decision.reason_code,
                     "reason_text": reason_text(decision.reason_code),
+                    "trigger": {**decision.trigger(), "assessment_reason": assessment_reason},
                     "policy_scope": policy_scope,
                     **({"correlation_id": origin.correlation_id} if origin.correlation_id is not None else {}),
                     "fields": {key: filter_credentials(value).text for key, value in source_fields.items()},

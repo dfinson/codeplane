@@ -56,6 +56,8 @@ export interface ApprovalRequest {
   specNote?: string | null;
   /** One plain sentence written by the summary sidecar; absent until it succeeds. */
   summary?: string | null;
+  /** Plain-English account, written by the sidecar, of the policy condition that stopped the action. */
+  stopReason?: string | null;
 }
 
 /** TraceForge governance verdict — surfaced natively (replaces the retired CP tier). */

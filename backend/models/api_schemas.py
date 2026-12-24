@@ -558,6 +558,8 @@ class DecisionResponse(CamelModel):
     links: list[DecisionLink] = Field(default_factory=list)
     spec_note: str | None = None
     summary: str | None = None
+    # Why policy stopped the action, written by the summary sidecar from the policy trigger.
+    stop_reason: str | None = None
     requested_by: str = "runtime"
     resolved_by: str | None = None
     resolution_channel: str | None = None
@@ -591,6 +593,7 @@ class DecisionResponse(CamelModel):
             links=DecisionLink.parse_list(decision.links),
             spec_note=decision.spec_note,
             summary=decision.summary,
+            stop_reason=decision.stop_reason,
             requested_by=decision.requested_by,
             resolved_by=decision.resolved_by,
             resolution_channel=decision.resolution_channel,

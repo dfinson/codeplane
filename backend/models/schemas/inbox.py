@@ -77,6 +77,7 @@ class InboxItem(CamelModel):
     links: list[DecisionLink] = []
     spec_note: str | None = None
     summary: str | None = None
+    stop_reason: str | None = None
     pr_url: str | None = None
     resumable: bool = False
     from_coordinator: bool = False

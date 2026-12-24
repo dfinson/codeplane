@@ -19,6 +19,7 @@ if TYPE_CHECKING:
 
 log = structlog.get_logger()
 POLICY_VERSION = "cp-policy-v1"
+Condition = dict[str, object]
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,6 +55,20 @@ class FactDecision:
     policy_version: str = POLICY_VERSION
     risk_score: int | None = None
     risk_band: str = "unknown"
+    # The matched rule's conditions that held, as structured facts (see _conditions).
+    conditions: tuple[Condition, ...] = ()
+
+    def trigger(self) -> dict[str, object]:
+        """The structured record of what made policy reach this decision."""
+        rule = next(((action, priority) for name, action, priority in _RULES if name == self.reason_code), None)
+        trigger: dict[str, object] = {
+            "policy_version": self.policy_version,
+            "rule": self.reason_code,
+            "conditions": [dict(condition) for condition in self.conditions],
+        }
+        if rule is not None:
+            trigger["rule_action"], trigger["rule_priority"] = rule
+        return trigger
 
 
 _RULES = (
@@ -82,7 +97,17 @@ _HARD_CAPABILITIES = frozenset(
 )
 
 
+
 def _context(request: PolicyInput) -> dict[str, bool]:
+    return {rule: bool(fired) for rule, fired in _conditions(request).items()}
+
+
+def _conditions(request: PolicyInput) -> dict[str, tuple[Condition, ...]]:
+    """Each rule's atomic conditions that hold for this request, with the facts behind them.
+
+    A rule holds when it has at least one condition. The conditions are the structured
+    record of why a rule matched; people read them through the summary sidecar.
+    """
     facts = request.assessment
     effect = facts.effect if facts is not None else "read_only" if request.trusted_file_read else "unknown"
     network = facts.network if facts is not None else "none" if request.trusted_file_read else "unknown"
@@ -102,45 +127,107 @@ def _context(request: PolicyInput) -> dict[str, bool]:
         reversibility = request.local_reversibility
     if effect == "mutating" and reversibility == "git" and request.local_reversibility != "git":
         reversibility = "unknown"
-    incomplete = (
-        (facts is None and not request.trusted_file_read)
-        or (facts is not None and not facts.complete)
-        or (facts is not None and facts.mechanism == "shell" and request.syntax is None)
-        or (request.syntax is not None and not request.syntax.complete)
-        or "unknown"
-        in {
-            request.local_effect,
-            request.local_network,
-            request.local_scope,
-            request.local_reversibility,
-        }
-        or "unknown" in {effect, network, scope, reversibility}
-        or (effect in {"mutating", "destructive"} and reversibility == "not_applicable")
-        or request.mcp_instruction
-        or request.mcp_drift
-        or request.accounting_unresolved
-    )
-    hard = (
-        request.hard_gate
-        or request.protected_write
-        or effect == "destructive"
-        or (facts is not None and bool(_HARD_CAPABILITIES.intersection(facts.capabilities)))
-    )
+    resolved = {"effect": effect, "network": network, "scope": scope, "reversibility": reversibility}
+    local = {
+        "effect": request.local_effect,
+        "network": request.local_network,
+        "scope": request.local_scope,
+        "reversibility": request.local_reversibility,
+    }
+
+    incomplete: list[Condition] = []
+    if facts is None and not request.trusted_file_read:
+        incomplete.append({"condition": "assessment_unavailable"})
+    if facts is not None and not facts.complete:
+        incomplete.append(
+            {
+                "condition": "assessment_incomplete",
+                "unknowns": list(facts.unknowns),
+                "unknown_dimensions": [
+                    name
+                    for name, value in (
+                        ("effect", facts.effect),
+                        ("scope", facts.scope),
+                        ("network", facts.network),
+                        ("reversibility", facts.reversibility),
+                    )
+                    if value == "unknown"
+                ],
+            }
+        )
+    if facts is not None and facts.mechanism == "shell" and request.syntax is None:
+        incomplete.append({"condition": "shell_syntax_unavailable"})
+    if request.syntax is not None and not request.syntax.complete:
+        incomplete.append({"condition": "shell_syntax_incomplete", "incomplete": list(request.syntax.incomplete)})
+    if local_unknown := [name for name, value in local.items() if value == "unknown"]:
+        incomplete.append({"condition": "local_inspection_unknown", "dimensions": local_unknown})
+    if resolved_unknown := [name for name, value in resolved.items() if value == "unknown"]:
+        incomplete.append({"condition": "combined_facts_unknown", "dimensions": resolved_unknown})
+    if effect in {"mutating", "destructive"} and reversibility == "not_applicable":
+        incomplete.append({"condition": "mutation_without_reversibility", "effect": effect})
+    if request.mcp_instruction:
+        incomplete.append({"condition": "mcp_tool_carries_instructions"})
+    if request.mcp_drift:
+        incomplete.append({"condition": "mcp_tool_definition_changed"})
+    if request.accounting_unresolved:
+        incomplete.append({"condition": "budget_accounting_unresolved"})
+
+    hard: list[Condition] = []
+    if request.hard_gate:
+        hard.append({"condition": "hard_gated_command"})
+    if request.protected_write:
+        hard.append({"condition": "protected_path_write"})
+    if effect == "destructive":
+        hard.append({"condition": "destructive_effect"})
+    if facts is not None and (capabilities := sorted(_HARD_CAPABILITIES.intersection(facts.capabilities))):
+        hard.append({"condition": "forbidden_capability", "capabilities": capabilities})
+
+    ineligible: list[Condition] = [
+        {"condition": name}
+        for name, held in (
+            ("job_terminal", request.terminal),
+            ("job_paused", request.paused),
+            ("policy_disabled", request.disabled),
+            ("execution_stale", request.stale),
+        )
+        if held
+    ]
     mutation = effect == "mutating"
+    external: list[Condition] = []
+    if mutation:
+        if network == "outbound":
+            external.append({"condition": "mutation_uses_network"})
+        if scope != "workspace":
+            external.append({"condition": "mutation_outside_workspace", "scope": scope})
+        if reversibility != "git":
+            external.append({"condition": "mutation_not_git_reversible", "reversibility": reversibility})
     git_mutation = mutation and scope == "workspace" and network == "none" and reversibility == "git"
     readonly_shell = effect == "read_only" and facts is not None and facts.mechanism == "shell"
+    preset = str(request.preset)
+
+    def when(held: bool, condition: Condition) -> tuple[Condition, ...]:
+        return (condition,) if held else ()
+
     return {
-        "execution_ineligible": request.terminal or request.paused or request.disabled or request.stale,
-        "hard_gate": hard,
-        "incomplete_evidence": incomplete,
-        "budget_pressure": request.budget_pressure,
-        "external_mutation": mutation and (network == "outbound" or scope != "workspace" or reversibility != "git"),
-        "git_mutation_autonomous": git_mutation and request.preset == Preset.autonomous,
-        "git_mutation_supervised": git_mutation and request.preset == Preset.supervised,
-        "git_mutation_locked": git_mutation and request.preset == Preset.locked,
-        "readonly_shell_locked": readonly_shell and request.preset == Preset.locked,
-        "known_read": effect == "read_only",
-        "unknown_combination": True,
+        "execution_ineligible": tuple(ineligible),
+        "hard_gate": tuple(hard),
+        "incomplete_evidence": tuple(incomplete),
+        "budget_pressure": when(request.budget_pressure, {"condition": "job_action_budget_pressure"}),
+        "external_mutation": tuple(external),
+        "git_mutation_autonomous": when(
+            git_mutation and request.preset == Preset.autonomous, {"condition": "git_reversible_edit", "preset": preset}
+        ),
+        "git_mutation_supervised": when(
+            git_mutation and request.preset == Preset.supervised, {"condition": "git_reversible_edit", "preset": preset}
+        ),
+        "git_mutation_locked": when(
+            git_mutation and request.preset == Preset.locked, {"condition": "git_reversible_edit", "preset": preset}
+        ),
+        "readonly_shell_locked": when(
+            readonly_shell and request.preset == Preset.locked, {"condition": "read_only_shell", "preset": preset}
+        ),
+        "known_read": when(effect == "read_only", {"condition": "read_only"}),
+        "unknown_combination": ({"condition": "no_more_specific_rule", "facts": resolved},),
     }
 
 
@@ -179,11 +266,17 @@ class AgtPolicy:
             log.error("governance_policy_unavailable", reason=self.unavailable_reason)
 
     def decide(self, request: PolicyInput) -> FactDecision:
-        flags = _context(request)
+        conditions = _conditions(request)
+        flags = {rule: bool(fired) for rule, fired in conditions.items()}
         if flags["execution_ineligible"]:
-            return FactDecision("reject", "execution_ineligible", False)
+            return FactDecision("reject", "execution_ineligible", False, conditions=conditions["execution_ineligible"])
         if self._engine is None or self._engine.get_policy(POLICY_VERSION) is None:
-            return FactDecision("escalate", "policy_unavailable", True)
+            return FactDecision(
+                "escalate",
+                "policy_unavailable",
+                True,
+                conditions=({"condition": "policy_engine_not_loaded", "reason": self.unavailable_reason},),
+            )
         result = self._engine.evaluate(request.job_id, {"cp": flags}, stage="pre_tool")
         rule = result.matched_rule
         if rule is None or rule not in {name for name, _, _ in _RULES}:
@@ -203,4 +296,5 @@ class AgtPolicy:
             rule,
             individual,
             monitor_eligible=action == "escalate" and not individual and request.preset != Preset.locked,
+            conditions=conditions[rule],
         )

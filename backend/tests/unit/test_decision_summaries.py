@@ -36,14 +36,15 @@ def _proposed() -> str:
 
 
 async def _decision(session_factory, **overrides) -> Decision:
-    decision = Decision(
-        id=str(uuid.uuid4()),
-        job_id="job-1",
-        description="Run a shell command",
-        proposed_action=_proposed(),
-        requested_at=datetime.now(UTC),
+    fields = {
+        "id": str(uuid.uuid4()),
+        "job_id": "job-1",
+        "description": "Run a shell command",
+        "proposed_action": _proposed(),
+        "requested_at": datetime.now(UTC),
         **overrides,
-    )
+    }
+    decision = Decision(**fields)
     async with session_factory() as session:
         await DecisionRepository(session).create(decision)
         await session.commit()
@@ -89,10 +90,74 @@ async def test_request_is_summarized_once_persisted_and_streamed(file_sessions):
         await _wait_for(summarized)
         assert (await _stored(file_sessions, decision.id)).summary == _SUMMARY
         events = [e for e in published if e.kind == EventKind.approval_summarized]
-        assert [e.payload for e in events] == [{"approval_id": decision.id, "summary": _SUMMARY}]
+        assert [e.payload for e in events] == [{"approval_id": decision.id, "summary": _SUMMARY, "stop_reason": None}]
         await summarizer.observe(_requested(decision))
         await summarizer._queue.join()
         assert provider.complete.await_count == 1
+    finally:
+        await summarizer.close()
+        await assessments.shutdown()
+
+
+_TRIGGER = {
+    "policy_version": "v1",
+    "rule": "cp_usd_ceiling",
+    "conditions": [
+        {"condition": "job_spend_at_ceiling", "verified_usd": "5.10", "ceiling_usd": "5.00", "preset": "supervised"}
+    ],
+}
+_STOP_REASON = "This job has already spent $5.10, which reaches its $5.00 spending ceiling."
+
+
+async def test_policy_trigger_is_explained_by_the_sidecar_and_persisted(file_sessions):
+    reply = json.dumps({"summary": _SUMMARY, "stop_reason": _STOP_REASON})
+    provider = SimpleNamespace(complete=AsyncMock(return_value=CompletionResult(text=reply, model="m")))
+    host = _host(file_sessions, provider, _pin())
+    published = []
+
+    async def collect(event):
+        published.append(event)
+
+    host._event_bus.subscribe(collect)
+    assessments = AssessmentService()
+    summarizer = DecisionSummarizer(host, assessments)
+    summarizer.start()
+    try:
+        record = {**json.loads(_proposed()), "trigger": _TRIGGER}
+        decision = await _decision(file_sessions, proposed_action=json.dumps(record))
+        await summarizer.observe(_requested(decision))
+
+        async def summarized():
+            return (await _stored(file_sessions, decision.id)).summary is not None
+
+        await _wait_for(summarized)
+        stored = await _stored(file_sessions, decision.id)
+        assert stored.stop_reason == _STOP_REASON
+        prompt = provider.complete.await_args.kwargs.get("prompt") or provider.complete.await_args.args[0]
+        assert "job_spend_at_ceiling" in str(prompt)
+        events = [e for e in published if e.kind == EventKind.approval_summarized]
+        assert events[0].payload["stop_reason"] == _STOP_REASON
+    finally:
+        await summarizer.close()
+        await assessments.shutdown()
+
+
+async def test_trigger_reply_without_stop_reason_is_rejected(file_sessions):
+    provider = SimpleNamespace(
+        complete=AsyncMock(return_value=CompletionResult(text=json.dumps({"summary": _SUMMARY}), model="m"))
+    )
+    host = _host(file_sessions, provider, _pin())
+    assessments = AssessmentService()
+    summarizer = DecisionSummarizer(host, assessments)
+    summarizer._retry_delays = (0, 0, 0)
+    summarizer.start()
+    try:
+        record = {**json.loads(_proposed()), "trigger": _TRIGGER}
+        decision = await _decision(file_sessions, proposed_action=json.dumps(record))
+        await summarizer.observe(_requested(decision))
+        await summarizer._queue.join()
+        stored = await _stored(file_sessions, decision.id)
+        assert stored.summary is None and stored.stop_reason is None
     finally:
         await summarizer.close()
         await assessments.shutdown()
@@ -159,6 +224,7 @@ async def test_prompt_keeps_the_action_and_fits_the_budget(file_sessions, size):
                 "kind": "policy_action",
                 "binding_sha256": "a" * 64,
                 "reason_text": "Shell commands need approval",
+                "trigger": {"rule": "cp_shell", "conditions": [{"condition": "shell_command"}]},
                 "fields": {"command": "x" * size, "arguments": json.dumps({"cwd": "/repo"})},
             }
         ),
@@ -168,5 +234,6 @@ async def test_prompt_keeps_the_action_and_fits_the_budget(file_sessions, size):
     assert len(prompt.encode()) <= 3800
     body = json.loads(prompt)
     assert body["arguments"] == {"cwd": "/repo"}
-    assert body["policy_reason"] == "Shell commands need approval"
+    assert body["policy_trigger"]["conditions"] == [{"condition": "shell_command"}]
+    assert "policy_reason" not in body
     assert "a" * 64 not in prompt

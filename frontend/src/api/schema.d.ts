@@ -5168,6 +5168,8 @@ export interface components {
             specNote?: string | null;
             /** Summary */
             summary?: string | null;
+            /** Stopreason */
+            stopReason?: string | null;
             /**
              * Requestedby
              * @default runtime
@@ -6015,6 +6017,8 @@ export interface components {
             specNote?: string | null;
             /** Summary */
             summary?: string | null;
+            /** Stopreason */
+            stopReason?: string | null;
             /** Prurl */
             prUrl?: string | null;
             /**

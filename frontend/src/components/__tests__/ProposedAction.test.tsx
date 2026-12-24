@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import { ProposedAction } from "../ProposedAction";
 import { approvalQuestion, approvalTitle, parsePolicyAction } from "../../lib/policyAction";
 
@@ -17,7 +17,6 @@ describe("parsePolicyAction", () => {
   it("reads tool, permission kind, command and arguments from the policy record", () => {
     expect(parsePolicyAction(shell)).toMatchObject({
       reasonCode: "incomplete_evidence",
-      reasonText: "Stopped: incomplete_evidence.",
       toolName: "powershell",
       permissionKind: "shell",
       command: "git push origin main",
@@ -87,16 +86,23 @@ describe("approvalTitle", () => {
 });
 
 describe("ProposedAction", () => {
-  it("renders a shell approval like the job feed's tool step, with the raw record collapsed", () => {
-    render(<ProposedAction text={shell} />);
+  it("renders a shell approval like the job feed's tool step, without the raw policy record", () => {
+    const { container } = render(<ProposedAction text={shell} />);
     expect(screen.getByText("Run command")).toBeInTheDocument();
     expect(screen.queryByText("powershell")).not.toBeInTheDocument();
-    expect(screen.getByText("Stopped: incomplete_evidence.")).toBeInTheDocument();
+    expect(screen.queryByText("Stopped: incomplete_evidence.")).not.toBeInTheDocument();
     expect(screen.getByText("Push the branch")).toBeInTheDocument();
     expect(screen.getByText("git push origin main")).toBeInTheDocument();
     expect(screen.getByText("$")).toBeInTheDocument();
     expect(screen.queryByText("mode")).not.toBeInTheDocument();
-    expect(screen.getByText("Technical details").closest("details")).not.toHaveAttribute("open");
+    expect(container.querySelector("details")).toBeNull();
+    expect(screen.queryByText(/Why it/)).not.toBeInTheDocument();
+  });
+
+  it("explains why it stopped with the sidecar's sentence, shortening paths", () => {
+    render(<ProposedAction text={shell} worktreeRoot="/home/me/repo" stopReason="This pushes to main, which the project policy only allows after a person approves it." />);
+    expect(screen.getByText("Why it stopped:")).toBeInTheDocument();
+    expect(screen.getByText("This pushes to main, which the project policy only allows after a person approves it.")).toBeInTheDocument();
   });
 
   it("puts each chained statement on its own line", () => {
@@ -127,7 +133,7 @@ describe("ProposedAction", () => {
   });
 
   it("shows the outcome instead of awaiting approval once the decision is resolved", () => {
-    render(<ProposedAction text={shell} resolution="approved" />);
+    render(<ProposedAction text={shell} resolution="approved" stopReason="Pushing to main needs a person." />);
     expect(screen.getByText("approved")).toBeInTheDocument();
     expect(screen.queryByText("awaiting approval")).not.toBeInTheDocument();
     expect(screen.getByText("Why it asked:")).toBeInTheDocument();
@@ -206,23 +212,6 @@ describe("ProposedAction", () => {
     expect(container.textContent).not.toMatch(/[{}"]/);
   });
 
-  it("builds the technical details table only when opened, without raw JSON or absolute paths", () => {
-    const withPaths = policy({
-      command: "x",
-      context: "Native tool: powershell; permission kind: shell",
-      arguments: JSON.stringify({ command: "x", cwd: "/home/me/repo" }),
-    });
-    const { container } = render(<ProposedAction text={withPaths} jobId="j" worktreeRoot="/home/me/repo" />);
-    const details = container.querySelector("details")!;
-    expect(details.querySelector("table")).toBeNull();
-    details.open = true;
-    fireEvent(details, new Event("toggle"));
-    const table = details.querySelector("table")!;
-    expect(table).not.toBeNull();
-    expect(within(details).getByRole("rowheader", { name: "reason code" })).toBeInTheDocument();
-    expect(table.textContent).not.toMatch(/[{}]|\/home\//);
-  });
-
   it("shortens paths everywhere on screen and keeps the exact request in tooltips", () => {
     const withPaths = policy({
       command: String.raw`Remove-Item C:\Users\me\repo\build -Recurse`,
@@ -230,17 +219,9 @@ describe("ProposedAction", () => {
       arguments: JSON.stringify({ command: "x", description: String.raw`Delete C:\Users\me\repo\build`, cwd: "/home/me/repo" }),
     });
     const { container } = render(<ProposedAction text={withPaths} />);
-    const details = container.querySelector("details")!;
-    details.open = true;
-    fireEvent(details, new Event("toggle"));
     expect(container.textContent).not.toMatch(/C:\\|\/home\//);
-    const matches = screen.getAllByText("Remove-Item build -Recurse");
-    expect(matches).toHaveLength(2);
-    const [shortened, inTable] = matches as [HTMLElement, HTMLElement];
+    const shortened = screen.getByText("Remove-Item build -Recurse");
     expect(shortened.closest("[title]")).toHaveAttribute("title", String.raw`Remove-Item C:\Users\me\repo\build -Recurse`);
-    expect(details).toContainElement(inTable);
-    expect(inTable).toHaveAttribute("title", String.raw`Remove-Item C:\Users\me\repo\build -Recurse`);
-    expect(within(details).getByText("repo")).toHaveAttribute("title", "/home/me/repo");
     expect(screen.getAllByText("Delete build")[0]).toHaveAttribute("title", String.raw`Delete C:\Users\me\repo\build`);
   });
 
