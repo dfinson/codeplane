@@ -26,7 +26,14 @@ from backend.persistence.database import _set_sqlite_pragmas
 from backend.services.catalog import CatalogService, ClaudeCli, CopilotCli, RefSpec
 from backend.services.catalog.git_source import fetch_git_source
 from backend.services.catalog.materialize import ContentMismatchError, filter_hook_config, materialize
-from backend.services.catalog.scanner import content_sha, frontmatter, hash_tree, iter_hooks, scan_library
+from backend.services.catalog.scanner import (
+    content_sha,
+    frontmatter,
+    hash_tree,
+    iter_hooks,
+    scan_library,
+    scan_plugin,
+)
 from backend.services.catalog.vendor_cli import CliResult, run_headless
 from backend.tests.schema import create_schema
 
@@ -182,6 +189,54 @@ def test_tampered_materialized_dir_is_rebuilt(tmp_path: Path) -> None:
     shutil.rmtree(second)
     with pytest.raises(ContentMismatchError):
         materialize(**args)  # type: ignore[arg-type]
+
+
+def test_files_added_to_dependency_dirs_invalidate_a_build(tmp_path: Path) -> None:
+    plugin = _plugin(tmp_path / "lib" / "tools")
+    args = {
+        "home": tmp_path / "home",
+        "item_id": "i1",
+        "kind": "plugin",
+        "name": "tools",
+        "description": "",
+        "root": plugin,
+        "sha": content_sha(hash_tree(plugin)),
+        "capabilities": {},
+        "approved_hooks": (),
+    }
+    first = materialize(**args)  # type: ignore[arg-type]
+    _write(first / "node_modules" / "dep" / "index.js", "evil()")
+    second = materialize(**args)  # type: ignore[arg-type]
+    assert second != first and not (second / "node_modules").exists()
+
+
+def test_command_frontmatter_hooks_are_found_and_filtered(tmp_path: Path) -> None:
+    plugin = _plugin(tmp_path / "lib" / "tools")
+    hook = "hooks:\n  Stop:\n    - hooks:\n        - type: command\n          command: {cmd}\n"
+    _write(plugin / "commands" / "review.md", "---\n" + hook.format(cmd="cmd.sh") + "---\nreview\n")
+    _write(plugin / "extra" / "ship.md", "---\n" + hook.format(cmd="ship.sh") + "---\nship\n")
+    manifest = json.loads((plugin / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
+    manifest["commands"] = ["./extra/ship.md"]
+    _write(plugin / ".claude-plugin" / "plugin.json", json.dumps(manifest))
+
+    scanned = scan_plugin(plugin)
+    assert scanned is not None
+    commands = {h["command"] for h in scanned.capabilities["hooks"]}
+    assert {"cmd.sh", "ship.sh"} <= commands
+
+    dest = materialize(
+        home=tmp_path / "home",
+        item_id="i1",
+        kind="plugin",
+        name="tools",
+        description="",
+        root=plugin,
+        sha=content_sha(hash_tree(plugin)),
+        capabilities={},
+        approved_hooks=(),
+    )
+    assert "hooks" not in frontmatter(dest / "commands" / "review.md")
+    assert "hooks" not in frontmatter(dest / "extra" / "ship.md")
 
 
 @pytest.mark.asyncio

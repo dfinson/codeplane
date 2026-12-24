@@ -219,7 +219,7 @@ def _publish(tmp: Path, dest: Path) -> Path:
 
 def _still_built(path: Path, digest: str) -> bool:
     try:
-        return path.is_dir() and content_sha(hash_tree(path)) == digest
+        return path.is_dir() and content_sha(hash_tree(path, prune=False)) == digest
     except OSError:
         return False
 
@@ -260,7 +260,7 @@ def materialize(
             capabilities=capabilities,
             approved_hooks=approved_hooks,
         )
-        digest = content_sha(hash_tree(tmp))
+        digest = content_sha(hash_tree(tmp, prune=False))
         published = _publish(tmp, dest)
     except BaseException:
         shutil.rmtree(tmp, ignore_errors=True)

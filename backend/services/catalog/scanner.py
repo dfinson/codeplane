@@ -66,14 +66,19 @@ def _sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def hash_tree(root: Path) -> dict[str, str]:
-    """Map every file under ``root`` (posix relpath) to its sha256."""
+def hash_tree(root: Path, *, prune: bool = True) -> dict[str, str]:
+    """Map every file under ``root`` (posix relpath) to its sha256.
+
+    ``prune`` skips VCS and dependency directories. Pass ``False`` to cover the
+    whole tree, for example when checking that nothing was added to a build.
+    """
     if root.is_file():
         return {root.name: _sha256_bytes(root.read_bytes())}
     files: dict[str, str] = {}
     for dirpath, dirnames, filenames in os.walk(root):
-        # Prune in place so large dependency trees are never enumerated.
-        dirnames[:] = [name for name in dirnames if name not in _SKIP_DIRS]
+        if prune:
+            # Prune in place so large dependency trees are never enumerated.
+            dirnames[:] = [name for name in dirnames if name not in _SKIP_DIRS]
         base = Path(dirpath)
         for name in filenames:
             path = base / name
@@ -306,9 +311,27 @@ def markdown_hooks(path: Path) -> list[HookEntry]:
     return iter_hooks({"hooks": declared}) if isinstance(declared, dict) else []
 
 
+def command_files(root: Path, manifest: dict[str, Any] | None) -> list[Path]:
+    bases = ["commands", *_as_paths((manifest or {}).get("commands"))]
+    found: list[Path] = []
+    for rel in bases:
+        base = inside(root, rel)
+        if base is None:
+            continue
+        if base.is_file() and base.suffix == ".md":
+            found.append(base)
+        elif base.is_dir():
+            found.extend(sorted(base.rglob("*.md")))
+    return list(dict.fromkeys(found))
+
+
 def component_markdown(root: Path, manifest: dict[str, Any] | None) -> list[Path]:
-    """Every SKILL.md and agent file whose frontmatter a session reads."""
-    return [d / "SKILL.md" for d in skill_dirs(root, manifest)] + agent_files(root, manifest)
+    """Every SKILL.md, agent and command file whose frontmatter a session reads."""
+    return [
+        *(d / "SKILL.md" for d in skill_dirs(root, manifest)),
+        *agent_files(root, manifest),
+        *command_files(root, manifest),
+    ]
 
 
 # -- items -------------------------------------------------------------------
