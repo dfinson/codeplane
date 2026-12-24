@@ -345,6 +345,10 @@ async def attempt_resume_fallback(
 
     await host._clear_sdk_session_id(job_id)
     try:
+        config = await host._refresh_catalog_plugins_for(job_id, config)
+    except StateConflictError as exc:
+        return SessionAttemptResult(error_reason=str(exc))
+    try:
         fallback_prompt = await _build_resume_handoff_prompt(host, job_id, config.prompt)
     except (OSError, KeyError, ValueError, LookupError):
         log.warning("resume_handoff_prompt_build_failed", job_id=job_id, exc_info=True)

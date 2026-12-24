@@ -76,6 +76,7 @@ class TestRuntimeContract:
             _echo_suppress={},
             _session_ids={},
             _resolve_adapter=lambda sdk: object(),
+            _refresh_catalog_plugins_for=AsyncMock(side_effect=lambda job_id, config: config),
             _event_bus=EventBus(),
             _event_processor=None,
         )
@@ -102,6 +103,7 @@ class TestRuntimeContract:
             _echo_suppress={},
             _session_ids={},
             _resolve_adapter=lambda sdk: object(),
+            _refresh_catalog_plugins_for=AsyncMock(side_effect=lambda job_id, config: config),
             _event_bus=EventBus(),
             _event_processor=None,
             _execution_control=ExecutionControl(),
@@ -125,6 +127,7 @@ class TestRuntimeContract:
         execute_attempt = AsyncMock(return_value="result")
         host = SimpleNamespace(
             _clear_sdk_session_id=AsyncMock(),
+            _refresh_catalog_plugins_for=AsyncMock(side_effect=lambda job_id, config: config),
             _register_replacement_session=AsyncMock(return_value=replacement),
             _execute_session_attempt=execute_attempt,
         )
@@ -2136,6 +2139,10 @@ class TestRecovery:
             await session.commit()
         with pytest.raises(StateConflictError, match="approved"):
             await runtime._refresh_catalog_plugins(job, applied)
+        # Verification, self-review and resume fallback refresh by job id.
+        await _create_db_job(session_factory, job)
+        with pytest.raises(StateConflictError, match="approved"):
+            await runtime._refresh_catalog_plugins_for(job.id, applied)
 
     async def test_recover_failure_records_an_interruption_reason_instead_of_the_exception(
         self,

@@ -16,6 +16,7 @@ import structlog
 from sqlalchemy.exc import DBAPIError
 
 from backend.config import DEFAULT_SELF_REVIEW_PROMPT, DEFAULT_VERIFY_PROMPT
+from backend.models.domain import StateConflictError
 from backend.models.events import EventKind, new_event
 from backend.models.schemas.base import ExecutionPhase
 
@@ -70,6 +71,11 @@ async def run_followup_turn(
     the turn encountered an error; callers decide whether to abort.
     """
     from backend.services.runtime.service import AgentSession, EventAction
+
+    try:
+        base_config = await host._refresh_catalog_plugins_for(job_id, base_config)
+    except StateConflictError as exc:
+        return None, str(exc)
 
     followup_session = AgentSession()
     followup_config = dataclass_replace(
