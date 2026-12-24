@@ -40,6 +40,11 @@ _READ_TOOLS = frozenset(
 # checked when invoked. The SDK may report these as custom tools, but never MCP.
 _TOOL_DISCOVERY_TOOLS = frozenset({"toolsearch", "tool_search_tool", "tool_search_tool_regex"})
 _READ_TOOLS = _READ_TOOLS | _TOOL_DISCOVERY_TOOLS
+
+
+def is_tool_discovery(tool_name: str) -> bool:
+    return tool_name.lower() in _TOOL_DISCOVERY_TOOLS
+
 _WRITE_TOOLS = frozenset(
     {
         "edit",

@@ -125,6 +125,69 @@ class TestOnPolicySettingsChanged:
         mock_adapter.update_repo_policy.assert_not_called()
 
 
+class _StopAuthorize(Exception):
+    pass
+
+
+class TestNativeTrustedRead:
+    """Native read classification decides whether the model review runs at all."""
+
+    @staticmethod
+    async def _local_for(tmp_path: Any, tool_name: str, **request: Any) -> Any:
+        from types import SimpleNamespace
+
+        from backend.models.session_event import EventMetadata
+        from backend.services.action_policy.classifier import RepoPolicy
+        from backend.services.action_policy.session_policy import PermissionInvocation
+        from backend.services.auth.permission_policy import PermissionRequest
+
+        captured: dict[str, Any] = {}
+
+        async def authorize(**kwargs: Any) -> Any:
+            captured.update(kwargs)
+            raise _StopAuthorize
+
+        router = StandalonePolicyRouter(
+            pin=SimpleNamespace(job_id="job-1"),
+            execution_epoch="epoch",
+            policy=RepoPolicy(),
+            authority=SimpleNamespace(authorize=authorize),
+            contracts=SimpleNamespace(require_available=MagicMock(), bind_handle=AsyncMock()),
+            events=EventBus(),
+            checkpoint=MagicMock(),
+            git=MagicMock(),
+            job_is_current=AsyncMock(return_value=True),
+        )
+        invocation = PermissionInvocation(
+            job_id="job-1",
+            session_id="session",
+            provider="copilot",
+            metadata=EventMetadata(run_id="session", execution_epoch="epoch", execution_token="token"),
+            workspace=str(tmp_path),
+            protected_paths=(),
+            request=PermissionRequest(kind="read", workspace_path=str(tmp_path), **request),
+            tool_name=tool_name,
+            arguments_json='{"pattern": "codeplane"}',
+            is_current=AsyncMock(return_value=True),
+        )
+        try:
+            await router.authorize_permission(invocation)
+        except _StopAuthorize:
+            pass
+        return captured["local"]
+
+    async def test_tool_discovery_is_a_trusted_read(self, tmp_path: Any) -> None:
+        assert (await self._local_for(tmp_path, "tool_search_tool")).trusted_file_read
+
+    async def test_tool_discovery_with_a_command_or_path_is_not_trusted(self, tmp_path: Any) -> None:
+        assert not (await self._local_for(tmp_path, "tool_search_tool", full_command_text="ls")).trusted_file_read
+        outside = str(tmp_path.parent / "elsewhere")
+        assert not (await self._local_for(tmp_path, "tool_search_tool", path=outside)).trusted_file_read
+
+    async def test_pathless_file_read_still_needs_review(self, tmp_path: Any) -> None:
+        assert not (await self._local_for(tmp_path, "read")).trusted_file_read
+
+
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
