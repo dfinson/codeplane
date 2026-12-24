@@ -58,7 +58,7 @@ function CommentItem({ comment, isRoot, onUpdate, onDelete }: CommentItemProps) 
         <time dateTime={comment.createdAt} title={new Date(comment.createdAt).toLocaleString()} className="text-muted-foreground">
           {formatCommentTime(comment.createdAt)}
         </time>
-        {comment.updatedAt !== comment.createdAt && <span className="text-muted-foreground/70">(edited)</span>}
+        {comment.updatedAt !== comment.createdAt && <span className="text-muted-foreground/90">(edited)</span>}
       </div>
       {editing ? (
         <ReviewCommentComposer

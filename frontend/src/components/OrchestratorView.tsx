@@ -149,7 +149,7 @@ export function OrchestratorView({ jobId }: { jobId: string }) {
           <section aria-label="Needs you" className="space-y-2">
             <h3 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
               Needs you
-              {contextCount > 0 && <span className="font-normal normal-case tracking-normal text-muted-foreground/70">{contextCount}</span>}
+              {contextCount > 0 && <span className="font-normal normal-case tracking-normal text-muted-foreground/90">{contextCount}</span>}
             </h3>
             {needsYou.length === 0
               ? <p className="text-xs text-muted-foreground">Nothing in this project needs you right now.</p>

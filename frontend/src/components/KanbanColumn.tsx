@@ -59,7 +59,7 @@ export const KanbanColumn = memo(function KanbanColumn({
                   </div>
                   <div className="text-center">
                     <p className="text-sm font-medium text-muted-foreground">No jobs running</p>
-                    <p className="text-xs text-muted-foreground/70 mt-1">Create a new job to get started</p>
+                    <p className="text-xs text-muted-foreground/90 mt-1">Create a new job to get started</p>
                   </div>
                 </div>
               );
@@ -72,7 +72,7 @@ export const KanbanColumn = memo(function KanbanColumn({
                   </div>
                   <div className="text-center">
                     <p className="text-sm font-medium text-muted-foreground">All caught up</p>
-                    <p className="text-xs text-muted-foreground/70 mt-1">Nothing is waiting for your input</p>
+                    <p className="text-xs text-muted-foreground/90 mt-1">Nothing is waiting for your input</p>
                   </div>
                 </div>
               );
@@ -85,7 +85,7 @@ export const KanbanColumn = memo(function KanbanColumn({
                   </div>
                   <div className="text-center">
                     <p className="text-sm font-medium text-muted-foreground">All clear</p>
-                    <p className="text-xs text-muted-foreground/70 mt-1">No failures or issues</p>
+                    <p className="text-xs text-muted-foreground/90 mt-1">No failures or issues</p>
                   </div>
                 </div>
               );

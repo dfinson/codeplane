@@ -68,7 +68,7 @@ export function DashboardScreen({ plannedCards, plannedCount = 0 }: DashboardScr
           <Button size="sm" className="hidden md:inline-flex" onClick={() => navigate(newJob)}>
             <Plus size={16} />
             New Job
-            <kbd className="ml-1 rounded border border-white/20 px-1 py-px font-mono text-[0.6875rem] leading-none opacity-70">Alt+N</kbd>
+            <kbd className="ml-1 rounded border border-white/20 px-1 py-px font-mono text-[0.75rem] leading-none opacity-70">Alt+N</kbd>
           </Button>
         </div>
       </div>

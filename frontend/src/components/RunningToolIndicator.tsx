@@ -23,7 +23,7 @@ function getSeverity(elapsed: number): Severity {
 }
 
 const SEVERITY_STYLES: Record<Severity, { bar: string; text: string; border: string; button: string }> = {
-  silent: { bar: "", text: "text-muted-foreground/60", border: "", button: "" },
+  silent: { bar: "", text: "text-muted-foreground/85", border: "", button: "" },
   normal: { bar: "bg-blue-500/20", text: "text-blue-400/80", border: "border-blue-500/20", button: "bg-blue-500/10 text-blue-400 hover:bg-blue-500/20 border-blue-500/20" },
   warning: { bar: "bg-yellow-500/15", text: "text-yellow-400/80", border: "border-yellow-500/20", button: "bg-yellow-500/10 text-yellow-400 hover:bg-yellow-500/20 border-yellow-500/20" },
   danger: { bar: "bg-orange-500/15", text: "text-orange-400/80", border: "border-orange-500/20", button: "bg-orange-500/10 text-orange-400 hover:bg-orange-500/20 border-orange-500/20" },
@@ -107,7 +107,7 @@ export function RunningToolIndicator({
           onClick={handleInterrupt}
           disabled={interrupting}
           className={cn(
-            "inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[0.6875rem] font-medium",
+            "inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[0.75rem] font-medium",
             "border transition-colors disabled:opacity-50",
             styles.button,
           )}

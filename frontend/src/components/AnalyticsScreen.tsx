@@ -302,7 +302,7 @@ function FleetAnalytics() {
           </h1>
           <p className="text-sm text-muted-foreground mt-0.5">
             Budget, activity, and model effectiveness
-            {updatedAgo && <span className="ml-2 text-xs text-muted-foreground/60">· {updatedAgo}</span>}
+            {updatedAgo && <span className="ml-2 text-xs text-muted-foreground/85">· {updatedAgo}</span>}
           </p>
         </div>
         <div className="flex items-center gap-2">

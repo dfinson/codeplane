@@ -77,7 +77,7 @@ export const KIND_ICON_COLORS: Record<ClusterKind, string> = {
   search:  "text-violet-400/70",
   agent:   "text-primary/70",
   web:     "text-cyan-400/70",
-  other:   "text-muted-foreground/60",
+  other:   "text-muted-foreground/85",
 };
 
 export function clusterLabel(kind: ClusterKind, count: number): string {

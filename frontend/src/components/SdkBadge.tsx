@@ -86,7 +86,7 @@ export const SdkBadge = memo(function SdkBadge({ sdk, size = "md" }: SdkBadgePro
   const tip = cfg?.tip ?? `Agent SDK: ${sdk}`;
 
   const sizeClass =
-    size === "sm" ? "px-1.5 py-0.5 text-[0.6875rem]" : "px-2 py-0.5 text-[0.75rem]";
+    size === "sm" ? "px-1.5 py-0.5 text-[0.75rem]" : "px-2 py-0.5 text-[0.75rem]";
   const iconSize = size === "sm" ? 9 : 11;
 
   return (

@@ -68,7 +68,7 @@ export function ScopeNav({ collapsed, onNavigate, inboxCounts, coordinatorProjec
               {!collapsed && <span className="flex-1">{label}</span>}
               {!collapsed && key === "inbox" && inboxCount > 0 && (
                 <Tooltip content={`${inboxCount} open ${inboxCount === 1 ? "decision" : "decisions"} waiting for you`}>
-                  <span className="rounded-full bg-primary/15 px-1.5 text-[0.6875rem] font-semibold tabular-nums text-primary">{inboxCount}</span>
+                  <span className="rounded-full bg-primary/15 px-1.5 text-[0.75rem] font-semibold tabular-nums text-primary">{inboxCount}</span>
                 </Tooltip>
               )}
             </Link>
@@ -78,7 +78,7 @@ export function ScopeNav({ collapsed, onNavigate, inboxCounts, coordinatorProjec
 
       <div className="flex flex-col gap-0.5" aria-label="Projects" role="group">
         {!collapsed && (
-          <span className="px-2 pb-1 text-[0.6875rem] font-semibold uppercase tracking-wide text-muted-foreground/70">Projects</span>
+          <span className="px-2 pb-1 text-[0.75rem] font-semibold uppercase tracking-wide text-muted-foreground/90">Projects</span>
         )}
         <Link
           to={scopedPath(null, view)}
@@ -92,7 +92,7 @@ export function ScopeNav({ collapsed, onNavigate, inboxCounts, coordinatorProjec
           {!collapsed && <span className="flex-1">All projects</span>}
           {!collapsed && (inboxCounts?.[""] ?? 0) > 0 && scope.projectId && (
             <Tooltip content="Open decisions across all projects">
-              <span className="text-[0.6875rem] tabular-nums text-muted-foreground">{inboxCounts?.[""]}</span>
+              <span className="text-[0.75rem] tabular-nums text-muted-foreground">{inboxCounts?.[""]}</span>
             </Tooltip>
           )}
         </Link>
@@ -124,7 +124,7 @@ export function ScopeNav({ collapsed, onNavigate, inboxCounts, coordinatorProjec
                 {!collapsed && (
                   <span className="flex min-w-0 flex-1 flex-col">
                     <span className="truncate">{p.name}</span>
-                    <span className="text-[0.6875rem] text-muted-foreground/70">
+                    <span className="text-[0.75rem] text-muted-foreground/90">
                       {p.repoPaths.length} {p.repoPaths.length === 1 ? "repo" : "repos"}
                     </span>
                   </span>
@@ -132,7 +132,7 @@ export function ScopeNav({ collapsed, onNavigate, inboxCounts, coordinatorProjec
               </Link>
               {!collapsed && count > 0 && (
                 <Tooltip content={`${count} open ${count === 1 ? "decision" : "decisions"} in ${p.name}`}>
-                  <span className="text-[0.6875rem] tabular-nums text-muted-foreground">{count}</span>
+                  <span className="text-[0.75rem] tabular-nums text-muted-foreground">{count}</span>
                 </Tooltip>
               )}
               {!collapsed && (
@@ -140,7 +140,7 @@ export function ScopeNav({ collapsed, onNavigate, inboxCounts, coordinatorProjec
                   <Link
                     to={`/projects/id/${encodeURIComponent(p.id)}/settings`}
                     aria-label={`${p.name} settings`}
-                    className="rounded p-1 text-muted-foreground/60 hover:text-foreground md:opacity-0 md:group-hover:opacity-100 focus-visible:opacity-100"
+                    className="rounded p-1 text-muted-foreground/85 hover:text-foreground md:opacity-0 md:group-hover:opacity-100 focus-visible:opacity-100"
                     onClick={followed}
                   >
                     <Settings size={13} />
@@ -152,7 +152,7 @@ export function ScopeNav({ collapsed, onNavigate, inboxCounts, coordinatorProjec
         })}
         {!collapsed && (
           <Tooltip content="Group one or more repositories into a project" side="right">
-            <button type="button" onClick={() => setCreateOpen(true)} className={cn(rowClass(false), "text-muted-foreground/80")}>
+            <button type="button" onClick={() => setCreateOpen(true)} className={cn(rowClass(false), "text-muted-foreground/90")}>
               <Plus size={14} className="shrink-0" />
               <span className="flex-1">New project</span>
             </button>

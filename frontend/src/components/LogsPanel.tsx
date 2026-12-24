@@ -102,7 +102,7 @@ export function LogsPanel({ jobId }: { jobId: string }) {
         <span className="flex items-center gap-1.5 text-sm font-semibold text-muted-foreground">
           {collapsed ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
           Logs
-          <span className="tabular-nums text-xs text-muted-foreground/60">({logs.length})</span>
+          <span className="tabular-nums text-xs text-muted-foreground/85">({logs.length})</span>
         </span>
         {/* Minimum-level selector — radio style, each button activates that level+ */}
         <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
@@ -121,7 +121,7 @@ export function LogsPanel({ jobId }: { jobId: string }) {
                     active
                       ? "border-transparent bg-muted text-foreground ring-1 ring-ring"
                       : dimmed
-                      ? "border-transparent text-muted-foreground/40"
+                      ? "border-transparent text-muted-foreground/75"
                       : "border-border text-muted-foreground hover:text-foreground",
                   )}
                 >

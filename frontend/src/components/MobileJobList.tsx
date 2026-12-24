@@ -89,7 +89,7 @@ export function MobileJobList({ inProgressPrepend, inProgressPrependCount = 0 }:
             >
               <span>{t}</span>
               {count > 0 && (
-                <span className="inline-flex items-center rounded-full border border-border px-1.5 text-[0.6875rem] font-medium text-muted-foreground">
+                <span className="inline-flex items-center rounded-full border border-border px-1.5 text-[0.75rem] font-medium text-muted-foreground">
                   {count}
                 </span>
               )}
@@ -112,7 +112,7 @@ export function MobileJobList({ inProgressPrepend, inProgressPrependCount = 0 }:
                   </div>
                   <div className="text-center">
                     <p className="text-sm font-medium text-muted-foreground">No jobs running</p>
-                    <p className="text-xs text-muted-foreground/70 mt-1">Create a new job to get started</p>
+                    <p className="text-xs text-muted-foreground/90 mt-1">Create a new job to get started</p>
                   </div>
                   <Button size="sm" onClick={() => navigate(newJobPath(scope, repo))}>
                     <Plus size={14} />
@@ -129,7 +129,7 @@ export function MobileJobList({ inProgressPrepend, inProgressPrependCount = 0 }:
                   </div>
                   <div className="text-center">
                     <p className="text-sm font-medium text-muted-foreground">All caught up</p>
-                    <p className="text-xs text-muted-foreground/70 mt-1">Nothing is waiting for your input</p>
+                    <p className="text-xs text-muted-foreground/90 mt-1">Nothing is waiting for your input</p>
                   </div>
                 </div>
               );
@@ -142,7 +142,7 @@ export function MobileJobList({ inProgressPrepend, inProgressPrependCount = 0 }:
                   </div>
                   <div className="text-center">
                     <p className="text-sm font-medium text-muted-foreground">All clear</p>
-                    <p className="text-xs text-muted-foreground/70 mt-1">No failures or issues</p>
+                    <p className="text-xs text-muted-foreground/90 mt-1">No failures or issues</p>
                   </div>
                 </div>
               );

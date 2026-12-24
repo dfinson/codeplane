@@ -161,7 +161,7 @@ export function MetricsChatPanel({ period, onMetricPinned }: MetricsChatPanelPro
           <div ref={chatContainerRef} className="max-h-[500px] overflow-y-auto px-4 py-3 space-y-4">
             {messages.length === 0 && (
               <div className="text-center py-8">
-                <MessageSquare size={24} className="mx-auto text-muted-foreground/50 mb-2" />
+                <MessageSquare size={24} className="mx-auto text-muted-foreground/75 mb-2" />
                 <p className="text-sm text-muted-foreground">
                   Ask a question about your telemetry data
                 </p>

@@ -209,7 +209,7 @@ export function StructuredToolContent({ entry, pending = false }: StructuredTool
             <Codicon name="file-code" size={11} className="text-blue-400 shrink-0" />
             <span className="text-foreground/80" title={pathTooltip(filePath, worktreeRoot)}>{shortPath}</span>
             {range && <span className="text-muted-foreground">{range}</span>}
-            {lines != null && <span className="text-muted-foreground/60">({lines} lines)</span>}
+            {lines != null && <span className="text-muted-foreground/85">({lines} lines)</span>}
           </div>
           {entry.result && (
             <div className="px-3 py-1.5">
@@ -275,7 +275,7 @@ export function StructuredToolContent({ entry, pending = false }: StructuredTool
             const newStr = (e.new_string ?? e.new_str ?? e.newString) as string | undefined;
             return (
               <div key={i} className="mt-1.5 pl-5">
-                {paths.length > 1 && <div className="text-muted-foreground/60 font-mono text-[0.6875rem]" title={pathTooltip(rawPath, worktreeRoot)}>{p}</div>}
+                {paths.length > 1 && <div className="text-muted-foreground/85 font-mono text-[0.75rem]" title={pathTooltip(rawPath, worktreeRoot)}>{p}</div>}
                 {typeof oldStr === "string" && typeof newStr === "string" && (
                   <div className="font-mono text-[0.75rem] leading-relaxed">
                     <div className="text-red-400/80">- {oldStr.slice(0, 80)}{oldStr.length > 80 ? "…" : ""}</div>
@@ -286,7 +286,7 @@ export function StructuredToolContent({ entry, pending = false }: StructuredTool
             );
           })}
           {edits.length > 3 && (
-            <div className="mt-1 pl-5 text-muted-foreground/60 text-[0.6875rem]">
+            <div className="mt-1 pl-5 text-muted-foreground/85 text-[0.75rem]">
               +{edits.length - 3} more edit{edits.length - 3 !== 1 ? "s" : ""}
             </div>
           )}
@@ -343,7 +343,7 @@ export function StructuredToolContent({ entry, pending = false }: StructuredTool
         <div className="font-mono text-xs">
           <div className={cn("px-3 py-1.5 flex items-center gap-2 min-w-0", (query || entry.result) && "border-b border-border/30")}>
             <Globe size={11} className="text-sky-400 shrink-0" />
-            <span className="shrink-0 rounded bg-sky-500/10 px-1 text-[0.6875rem] font-semibold text-sky-300">{method}</span>
+            <span className="shrink-0 rounded bg-sky-500/10 px-1 text-[0.75rem] font-semibold text-sky-300">{method}</span>
             <span className="min-w-0 truncate" title={rawUrl}>
               {parts ? (
                 <>
@@ -381,7 +381,7 @@ export function StructuredToolContent({ entry, pending = false }: StructuredTool
             <Codicon name="file-code" size={11} className="text-blue-400 shrink-0" />
             <span className="text-foreground/80" title={pathTooltip(path, worktreeRoot)}>{abbreviatePath(path, worktreeRoot)}</span>
             {range && <span className="text-muted-foreground">{range}</span>}
-            {lines != null && <span className="text-muted-foreground/60">({lines} lines)</span>}
+            {lines != null && <span className="text-muted-foreground/85">({lines} lines)</span>}
           </div>
           {entry.result && (
             <SyntaxBlock
@@ -405,7 +405,7 @@ export function StructuredToolContent({ entry, pending = false }: StructuredTool
           <div className={cn("px-3 py-1.5 flex items-center gap-2", entry.result && "border-b border-border/30")}>
             <Codicon name="search" size={11} className="text-blue-400 shrink-0" />
             <span className="text-foreground/80">{hideAbsolutePaths(pattern, worktreeRoot)}</span>
-            {searchPath && <span className="text-muted-foreground/60" title={pathTooltip(searchPath, worktreeRoot)}>in {abbreviatePath(searchPath, worktreeRoot)}</span>}
+            {searchPath && <span className="text-muted-foreground/85" title={pathTooltip(searchPath, worktreeRoot)}>in {abbreviatePath(searchPath, worktreeRoot)}</span>}
             {lines != null && <span className="text-muted-foreground">→ {lines} files</span>}
           </div>
           {entry.result && (
@@ -426,7 +426,7 @@ export function StructuredToolContent({ entry, pending = false }: StructuredTool
             <Codicon name="search" size={11} className="text-blue-400 shrink-0" />
             <span className="text-foreground/80">&ldquo;{hideAbsolutePaths(pattern, worktreeRoot)}&rdquo;</span>
             {(globFilter || searchPath) && (
-              <span className="text-muted-foreground/60" title={globFilter ? undefined : pathTooltip(searchPath, worktreeRoot)}>in {globFilter || abbreviatePath(searchPath, worktreeRoot)}</span>
+              <span className="text-muted-foreground/85" title={globFilter ? undefined : pathTooltip(searchPath, worktreeRoot)}>in {globFilter || abbreviatePath(searchPath, worktreeRoot)}</span>
             )}
             {lines != null && <span className="text-muted-foreground">→ {lines} matches</span>}
           </div>
@@ -445,7 +445,7 @@ export function StructuredToolContent({ entry, pending = false }: StructuredTool
           <div className={cn("px-3 py-1.5 flex items-center gap-2", entry.result && "border-b border-border/30")}>
             <Codicon name="file-code" size={11} className="text-blue-400 shrink-0" />
             <span className="text-foreground/80" title={pathTooltip(path, worktreeRoot)}>{abbreviatePath(path, worktreeRoot) || "."}</span>
-            {lines != null && <span className="text-muted-foreground/60">({lines} entries)</span>}
+            {lines != null && <span className="text-muted-foreground/85">({lines} entries)</span>}
           </div>
           {entry.result && (
             <SyntaxBlock content={output!} maxLength={600} />
@@ -520,13 +520,13 @@ export function ToolDetail({ entry }: { entry: TranscriptEntry }) {
         <>
           {entry.arguments && (
             <div className="px-3 py-1.5 border-b border-border/30">
-              <span className="text-muted-foreground font-medium text-[0.6875rem] uppercase">Input</span>
+              <span className="text-muted-foreground font-medium text-[0.75rem] uppercase">Input</span>
               <pre className="mt-0.5 whitespace-pre-wrap break-all text-xs">{hideAbsolutePaths(prettifyJson(entry.arguments), worktreeRoot)}</pre>
             </div>
           )}
           {entry.result && (
             <div className="px-3 py-1.5">
-              <span className="text-muted-foreground font-medium text-[0.6875rem] uppercase">Output</span>
+              <span className="text-muted-foreground font-medium text-[0.75rem] uppercase">Output</span>
               <SyntaxBlock content={hideAbsolutePaths(entry.result, worktreeRoot)} maxLength={500} />
             </div>
           )}
@@ -617,7 +617,7 @@ function SubAgentResult({ result, jobId }: { result: string; jobId: string }) {
     <div className="rounded border border-border/30 bg-muted/10 overflow-hidden mt-1">
       <button
         onClick={() => setOpen(!open)}
-        className="w-full flex items-center gap-1.5 px-2.5 py-1 text-left text-[0.6875rem] text-muted-foreground hover:text-foreground hover:bg-muted/30 transition-colors"
+        className="w-full flex items-center gap-1.5 px-2.5 py-1 text-left text-[0.75rem] text-muted-foreground hover:text-foreground hover:bg-muted/30 transition-colors"
       >
         <Network size={10} className="shrink-0 text-violet-400/60" />
         <span className="font-medium uppercase tracking-wide">Sub-agent Result</span>
@@ -689,12 +689,12 @@ export function SubAgentSection({
             {label}{isRunning ? "\u2026" : ""}
           </span>
           {entry.toolDurationMs != null && (
-            <span className="text-[0.6875rem] text-muted-foreground/60 shrink-0">
+            <span className="text-[0.75rem] text-muted-foreground/85 shrink-0">
               {formatDuration(entry.toolDurationMs)}
             </span>
           )}
           {failed && entry.toolIssue && (
-            <span className="text-[0.6875rem] text-red-400 truncate max-w-[200px] shrink-0">
+            <span className="text-[0.75rem] text-red-400 truncate max-w-[200px] shrink-0">
               {hideAbsolutePaths(entry.toolIssue, worktreeRoot)}
             </span>
           )}
@@ -702,7 +702,7 @@ export function SubAgentSection({
             <ChevronDown
               size={10}
               className={cn(
-                "shrink-0 text-muted-foreground/50",
+                "shrink-0 text-muted-foreground/75",
                 !collapsed && "rotate-180",
               )}
             />
@@ -766,7 +766,7 @@ export function ToolStep({ entry, isActive }: {
         <ToolIconGlyph icon={icon} className={cn(
           failed ? "text-red-400"
             : (isActive || isRunning) ? "text-blue-400"
-            : "text-muted-foreground/80",
+            : "text-muted-foreground/90",
         )} />
         {!failed && entry.pairingStatus !== "unresolved" && (isActive || isRunning) && (
           <span className="absolute -right-0.5 -top-0.5 w-1.5 h-1.5 rounded-full bg-blue-400" />
@@ -786,17 +786,17 @@ export function ToolStep({ entry, isActive }: {
             {label}{isRunning ? "…" : ""}
           </span>
           {entry.toolDurationMs != null && (
-            <span className="text-[0.6875rem] text-muted-foreground/60 shrink-0">
+            <span className="text-[0.75rem] text-muted-foreground/85 shrink-0">
               {formatDuration(entry.toolDurationMs)}
             </span>
           )}
           {entry.pairingStatus === "unresolved" && (
-            <span className="text-[0.6875rem] text-amber-400 shrink-0">
+            <span className="text-[0.75rem] text-amber-400 shrink-0">
               {entry.kind === "tool.call.started" ? "Outcome unrecorded" : "Start unrecorded"}
             </span>
           )}
           {failed && entry.toolIssue && (
-            <span className="text-[0.6875rem] text-red-400 truncate max-w-[200px] shrink-0">
+            <span className="text-[0.75rem] text-red-400 truncate max-w-[200px] shrink-0">
               {hideAbsolutePaths(entry.toolIssue, worktreeRoot)}
             </span>
           )}

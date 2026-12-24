@@ -90,7 +90,7 @@ export interface JobCardProps {
 
 function DecisionQuestion({ question }: { question: ApprovalQuestion }) {
   if (!question.target) return <>{question.text}</>;
-  const target = <code className="rounded bg-amber-500/10 px-1 font-mono text-[0.6875rem] text-amber-300 break-all">{question.target}</code>;
+  const target = <code className="rounded bg-amber-500/10 px-1 font-mono text-[0.75rem] text-amber-300 break-all">{question.target}</code>;
   if (question.kind === "other") return <>Use the {target} tool?</>;
   return <>{question.verb} {target}?</>;
 }
@@ -131,13 +131,13 @@ export const JobCard = memo(function JobCard({ job, onOpen, projectName, decisio
       </div>
 
       <div className="flex items-center gap-1 mb-1 min-w-0">
-        <FolderGit2 size={11} className="text-muted-foreground/60 shrink-0" />
+        <FolderGit2 size={11} className="text-muted-foreground/85 shrink-0" />
         {projectName && (
           <Tooltip content={`Project: ${projectName}`}>
-            <span className="shrink-0 rounded border border-border bg-muted/50 px-1 text-[0.6875rem] text-foreground/80">{projectName}</span>
+            <span className="shrink-0 rounded border border-border bg-muted/50 px-1 text-[0.75rem] text-foreground/80">{projectName}</span>
           </Tooltip>
         )}
-        <span className="text-xs text-muted-foreground/80 font-mono truncate" title={repoName ? `Repository: ${repoName}` : undefined}>{repoName}</span>
+        <span className="text-xs text-muted-foreground/90 font-mono truncate" title={repoName ? `Repository: ${repoName}` : undefined}>{repoName}</span>
       </div>
 
       <div className="flex items-center gap-2 mb-1">
@@ -150,7 +150,7 @@ export const JobCard = memo(function JobCard({ job, onOpen, projectName, decisio
         <SdkBadge sdk={job.sdk} size="sm" />
         {job.profileName && job.profileName !== "Direct" && (
           <Tooltip content={`Agent profile: ${job.profileName}`}>
-            <span className="inline-flex items-center gap-0.5 rounded-full border border-sky-500/30 bg-sky-500/10 px-1.5 py-0.5 text-[0.6875rem] font-medium text-sky-400">
+            <span className="inline-flex items-center gap-0.5 rounded-full border border-sky-500/30 bg-sky-500/10 px-1.5 py-0.5 text-[0.75rem] font-medium text-sky-400">
               <Layers size={9} />{job.profileName}
             </span>
           </Tooltip>
@@ -158,10 +158,10 @@ export const JobCard = memo(function JobCard({ job, onOpen, projectName, decisio
       </div>
 
       {previewHeadline ? (
-        <div className="text-xs leading-snug text-foreground/70 mb-2">
+        <div className="text-xs leading-snug text-foreground/85 mb-2">
           <p className="italic text-primary/70 line-clamp-1">{previewHeadline}</p>
           {previewSummary && (
-            <p className="text-xs text-muted-foreground/70 mt-0.5 line-clamp-2">
+            <p className="text-xs text-muted-foreground/90 mt-0.5 line-clamp-2">
               {previewSummary}
             </p>
           )}

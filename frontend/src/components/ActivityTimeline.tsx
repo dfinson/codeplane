@@ -9,7 +9,7 @@ function SectionStatusIcon({ status }: { status: ProgressSectionStatus }) {
   if (status === "done") return <CheckCircle2 size={14} className="text-emerald-400 shrink-0" />;
   if (status === "active") return <Loader2 size={14} className="text-blue-400 animate-spin shrink-0" />;
   if (status === "failed") return <XCircle size={14} className="text-red-400 shrink-0" />;
-  return <Circle size={14} className="text-muted-foreground/40 shrink-0" />;
+  return <Circle size={14} className="text-muted-foreground/75 shrink-0" />;
 }
 
 function StepDot({ active }: { active: boolean }) {
@@ -24,7 +24,7 @@ function StepDot({ active }: { active: boolean }) {
 }
 
 const ACTION_BADGE: Record<string, { icon: string; cls: string; tip: string }> = {
-  allow: { icon: "○", cls: "text-muted-foreground/60", tip: "Allow — proceeded automatically" },
+  allow: { icon: "○", cls: "text-muted-foreground/85", tip: "Allow — proceeded automatically" },
   warn: { icon: "◐", cls: "text-amber-400", tip: "Warn — proceeded with a rollback savepoint" },
   transform: { icon: "◐", cls: "text-amber-400", tip: "Transform — advisory change suggested" },
   escalate: { icon: "●", cls: "text-red-400", tip: "Escalate — sent for review before continuing" },
@@ -74,7 +74,7 @@ function StepButton({
       <span
         className={cn(
           "text-[0.8125rem] leading-snug transition-opacity duration-300 flex-1",
-          isActive ? "text-foreground font-medium" : "text-foreground/70",
+          isActive ? "text-foreground font-medium" : "text-foreground/85",
           updated && "text-blue-400",
         )}
         title={step.title}
@@ -175,7 +175,7 @@ function ProgressSectionRow({
           )}
         >
           {section.unplanned ? (
-            <ListTree size={14} className="text-muted-foreground/60 shrink-0" />
+            <ListTree size={14} className="text-muted-foreground/85 shrink-0" />
           ) : (
             <SectionStatusIcon status={section.status} />
           )}
@@ -185,14 +185,14 @@ function ProgressSectionRow({
               section.status === "active" && "text-foreground font-semibold",
               section.status === "done" && "text-muted-foreground",
               section.status === "failed" && "text-foreground",
-              section.status === "pending" && "text-muted-foreground/70",
+              section.status === "pending" && "text-muted-foreground/90",
             )}
             title={section.label}
           >
             {section.label}
           </span>
           {hasWork && (
-            <span className="text-[0.75rem] text-muted-foreground/60 tabular-nums shrink-0">
+            <span className="text-[0.75rem] text-muted-foreground/85 tabular-nums shrink-0">
               {section.turnIds.length}
             </span>
           )}
@@ -312,7 +312,7 @@ export function ActivityTimeline({
                 type="button"
                 onClick={toggleAll}
                 aria-label={allExpanded ? "Collapse all sections" : "Expand all sections"}
-                className="ml-auto text-muted-foreground/60 hover:text-muted-foreground transition-colors"
+                className="ml-auto text-muted-foreground/85 hover:text-muted-foreground transition-colors"
               >
                 {allExpanded ? <ChevronsDownUp size={13} /> : <ChevronsUpDown size={13} />}
               </button>

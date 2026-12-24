@@ -388,7 +388,7 @@ export default function WorkspaceBrowser({ jobId }: Props) {
           <p className="text-xs text-muted-foreground text-center py-6 px-3">No files available</p>
         )}
         {fetchFailed && effectiveEntries.length > 0 && (
-          <p className="text-[0.6875rem] text-muted-foreground/70 text-center py-1">Showing changed files only</p>
+          <p className="text-[0.75rem] text-muted-foreground/90 text-center py-1">Showing changed files only</p>
         )}
         {effectiveEntries.map((e) => (
           <TreeNode key={e.path} entry={e} depth={0} selected={selected} onSelect={handleSelect} jobId={jobId} isMobile={isMobile} diffMap={diffMap} changedDirs={changedDirs} diffFallback={fetchFailed} allDiffs={diffs} />

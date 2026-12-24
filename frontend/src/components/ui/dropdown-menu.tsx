@@ -26,7 +26,7 @@ export const DropdownMenuLabel = forwardRef<
   ElementRef<typeof DropdownMenuPrimitive.Label>,
   ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.Label>
 >(({ className, ...props }, ref) => (
-  <DropdownMenuPrimitive.Label ref={ref} className={cn("px-3 py-1 text-[0.6875rem] font-semibold uppercase tracking-wide text-muted-foreground/70", className)} {...props} />
+  <DropdownMenuPrimitive.Label ref={ref} className={cn("px-3 py-1 text-[0.75rem] font-semibold uppercase tracking-wide text-muted-foreground/90", className)} {...props} />
 ));
 DropdownMenuLabel.displayName = "DropdownMenuLabel";
 

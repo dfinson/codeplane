@@ -116,17 +116,17 @@ function DiffCard({
           <span className="font-mono text-[0.75rem] text-primary/80 truncate min-w-0">{file}</span>
         )}
         {lineLabel(anchor) && !missing && (
-          <span className="font-mono text-[0.6875rem] text-muted-foreground shrink-0">{lineLabel(anchor)}</span>
+          <span className="font-mono text-[0.75rem] text-muted-foreground shrink-0">{lineLabel(anchor)}</span>
         )}
         {missing && onOpenFile && (
-          <span className="text-[0.6875rem] text-muted-foreground shrink-0" title="This file is not in the job's current diff">
+          <span className="text-[0.75rem] text-muted-foreground shrink-0" title="This file is not in the job's current diff">
             not in current diff
           </span>
         )}
       </div>
       <pre className="px-0 py-1 font-mono text-[0.75rem] overflow-x-auto whitespace-pre m-0">
         {displayLines.map((line, i) => {
-          let cls = "text-foreground/60 px-3";
+          let cls = "text-foreground/80 px-3";
           if (line.startsWith("+") && !line.startsWith("+++")) {
             cls = "text-green-400/90 bg-green-400/10 px-3";
           } else if (line.startsWith("-") && !line.startsWith("---")) {
@@ -172,7 +172,7 @@ function StoryTOC({ blocks, onOpenFile }: { blocks: StoryBlock[]; onOpenFile?: O
     const chipClass = "font-mono text-[0.75rem] text-primary/70 bg-muted/30 px-1.5 py-0.5 rounded break-all";
     return (
       <div className="flex items-start gap-2 min-w-0">
-        <span className={`text-[0.6875rem] font-semibold uppercase tracking-wider shrink-0 mt-px ${color}`}>
+        <span className={`text-[0.75rem] font-semibold uppercase tracking-wider shrink-0 mt-px ${color}`}>
           {label}
         </span>
         <div className="flex flex-wrap gap-x-2 gap-y-1 min-w-0">
@@ -200,7 +200,7 @@ function StoryTOC({ blocks, onOpenFile }: { blocks: StoryBlock[]; onOpenFile?: O
 
   return (
     <div className="border border-border/30 rounded-md bg-muted/10 p-3 mb-2 flex flex-col gap-2">
-      <span className="text-[0.6875rem] font-semibold text-muted-foreground uppercase tracking-wider">
+      <span className="text-[0.75rem] font-semibold text-muted-foreground uppercase tracking-wider">
         Files &middot; {unique.length}
       </span>
       <FileList items={modified} label="Modified" color="text-yellow-500/80" linkable />
@@ -351,14 +351,14 @@ function TrailStory({ jobId, onOpenFile }: { jobId: string; onOpenFile?: OpenFil
 
   const versionPicker =
     versionCount > 1 && shown?.version != null ? (
-      <label className="flex items-center gap-1.5 text-[0.6875rem] text-muted-foreground/70">
+      <label className="flex items-center gap-1.5 text-[0.75rem] text-muted-foreground/90">
         <span>Version</span>
         <select
           aria-label="Story version"
           value={shown.version}
           disabled={versionLoading}
           onChange={(e) => void handleSelectVersion(Number(e.target.value))}
-          className="bg-transparent border border-border/40 rounded px-1 py-0.5 text-[0.6875rem] text-muted-foreground"
+          className="bg-transparent border border-border/40 rounded px-1 py-0.5 text-[0.75rem] text-muted-foreground"
         >
           {(versions ?? [{ version: shown.version, createdAt: "", model: null }]).map((v) => (
             <option key={v.version} value={v.version}>
@@ -391,13 +391,13 @@ function TrailStory({ jobId, onOpenFile }: { jobId: string; onOpenFile?: OpenFil
       <div className="flex items-center gap-2">{versionPicker}</div>
       <div className="flex items-center gap-2">
         {pending && story && (
-          <span className="text-[0.6875rem] text-muted-foreground/60">Generating a new version…</span>
+          <span className="text-[0.75rem] text-muted-foreground/85">Generating a new version…</span>
         )}
         <button
           type="button"
           disabled={regenerating || pending}
           onClick={handleRegenerate}
-          className="flex items-center gap-1 text-[0.6875rem] text-muted-foreground/60 hover:text-muted-foreground transition-colors"
+          className="flex items-center gap-1 text-[0.75rem] text-muted-foreground/85 hover:text-muted-foreground transition-colors"
         >
           <RefreshCw size={10} className={cn((regenerating || pending) && "animate-spin")} />
           {regenerating ? "Regenerating\u2026" : "Regenerate"}
@@ -629,7 +629,7 @@ function StoryTimelineSidebar({
                           "flex items-start gap-1.5 w-full text-left py-1 px-1 rounded-sm transition-colors",
                           isChildActive
                             ? "text-foreground bg-primary/5"
-                            : "text-muted-foreground/70 hover:text-foreground/70 hover:bg-accent/50",
+                            : "text-muted-foreground/90 hover:text-foreground/85 hover:bg-accent/50",
                         )}
                       >
                         <span

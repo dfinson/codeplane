@@ -676,7 +676,7 @@ export default function DiffViewer({ jobId, jobState, onAskSent, stepFilter, onC
             <Tooltip content="Clear step filter — show all changes">
               <button
                 onClick={onClearStepFilter}
-                className="p-1.5 min-h-[44px] md:min-h-0 min-w-[44px] md:min-w-0 flex items-center justify-center text-muted-foreground/50 hover:text-muted-foreground transition-colors ml-1"
+                className="p-1.5 min-h-[44px] md:min-h-0 min-w-[44px] md:min-w-0 flex items-center justify-center text-muted-foreground/75 hover:text-muted-foreground transition-colors ml-1"
               >
                 <X size={13} />
               </button>
@@ -855,7 +855,7 @@ export default function DiffViewer({ jobId, jobState, onAskSent, stepFilter, onC
               >
                 <FolderOpen size={13} />
                 <span className="max-w-[120px] truncate">{selectedFile.path.split("/").pop()}</span>
-                <span className="text-muted-foreground/60">{selectedIdx + 1}/{diffs.length}</span>
+                <span className="text-muted-foreground/85">{selectedIdx + 1}/{diffs.length}</span>
               </button>
             )}
             </>

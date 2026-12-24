@@ -80,7 +80,7 @@ function ActionBody({ kind, args, command, root }: { kind: ActionKind; args: Rec
       return (
         <div className="px-3 py-1.5 flex items-center gap-2 min-w-0 font-mono">
           <span className="min-w-0 break-words text-foreground/85" title={pattern}>{hideAbsolutePaths(pattern, root)}</span>
-          {within && <span className="shrink-0 text-muted-foreground/60" title={path ? pathTooltip(path, root) : undefined}>in {within}</span>}
+          {within && <span className="shrink-0 text-muted-foreground/85" title={path ? pathTooltip(path, root) : undefined}>in {within}</span>}
         </div>
       );
     }
@@ -116,7 +116,7 @@ function ActionBody({ kind, args, command, root }: { kind: ActionKind; args: Rec
       const parts = splitUrl(rawUrl);
       return (
         <div className="px-3 py-1.5 flex items-center gap-2 min-w-0 font-mono">
-          <span className="shrink-0 rounded bg-sky-500/10 px-1 text-[0.6875rem] font-semibold text-sky-300">{String(args.method ?? "GET").toUpperCase()}</span>
+          <span className="shrink-0 rounded bg-sky-500/10 px-1 text-[0.75rem] font-semibold text-sky-300">{String(args.method ?? "GET").toUpperCase()}</span>
           <span className="min-w-0 break-all">
             {parts ? (
               <>
@@ -163,7 +163,7 @@ const STATUS: Record<string, { label: string; className: string }> = {
   pending: { label: "awaiting approval", className: "text-amber-400/90" },
   approved: { label: "approved", className: "text-emerald-400/90" },
   rejected: { label: "rejected", className: "text-red-400/90" },
-  withdrawn: { label: "withdrawn", className: "text-muted-foreground/70" },
+  withdrawn: { label: "withdrawn", className: "text-muted-foreground/90" },
 };
 
 export function ProposedAction({
@@ -185,7 +185,7 @@ export function ProposedAction({
     // Paths are shortened on screen; the exact request, with its real target, is in the tooltip.
     return (
       <div className="space-y-1 text-xs">
-        <pre className="max-h-24 overflow-auto whitespace-pre-wrap break-words rounded bg-black/20 px-2 py-1 text-[0.75rem] text-muted-foreground/80" title={text}>
+        <pre className="max-h-24 overflow-auto whitespace-pre-wrap break-words rounded bg-black/20 px-2 py-1 text-[0.75rem] text-muted-foreground/90" title={text}>
           {hideAbsolutePaths(text, root)}
         </pre>
       </div>
@@ -211,24 +211,24 @@ export function ProposedAction({
           <Icon size={12} className={cn("shrink-0", KIND_ICON_COLORS[cluster])} />
           <span className="shrink-0 font-medium text-foreground/80">{heading}</span>
           {description && (
-            <span className="order-last basis-full italic text-muted-foreground/70" title={description}>
+            <span className="order-last basis-full italic text-muted-foreground/90" title={description}>
               {hideAbsolutePaths(description, root)}
             </span>
           )}
-          <span className={cn("ml-auto shrink-0 text-[0.6875rem]", status.className)}>{status.label}</span>
+          <span className={cn("ml-auto shrink-0 text-[0.75rem]", status.className)}>{status.label}</span>
         </div>
         <div className="border-t border-border/20">
           <ActionBody kind={kind} args={action.arguments} command={actionCommand(action)} root={root} />
         </div>
       </div>
       <p className="text-muted-foreground">
-        <span className="text-muted-foreground/60">{resolution ? "Why it asked: " : "Why it stopped: "}</span>
+        <span className="text-muted-foreground/85">{resolution ? "Why it asked: " : "Why it stopped: "}</span>
         <span>{hideAbsolutePaths(action.reasonText, root)}</span>
       </p>
       <details className="group">
-        <summary className="cursor-pointer select-none py-1 text-muted-foreground/70 hover:text-foreground">Technical details</summary>
+        <summary className="cursor-pointer select-none py-1 text-muted-foreground/90 hover:text-foreground">Technical details</summary>
         <pre
-          className="mt-1 max-h-60 overflow-auto whitespace-pre-wrap break-all rounded bg-black/20 px-2 py-1.5 font-mono text-[0.6875rem] text-muted-foreground"
+          className="mt-1 max-h-60 overflow-auto whitespace-pre-wrap break-all rounded bg-black/20 px-2 py-1.5 font-mono text-[0.75rem] text-muted-foreground"
           title={JSON.stringify(action.raw, null, 2)}
         >
           {JSON.stringify(hideAbsolutePathsDeep(action.raw, root), null, 2)}

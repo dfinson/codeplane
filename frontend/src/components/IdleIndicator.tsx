@@ -52,14 +52,14 @@ export function IdleIndicator({ jobId }: { jobId: string }) {
         <span>
           Idle {formatDuration(elapsed)}
           {heartbeat.activeToolName && (
-            <> — waiting on <code className="px-1 py-0.5 rounded bg-muted text-[0.6875rem]">{heartbeat.activeToolName}</code></>
+            <> — waiting on <code className="px-1 py-0.5 rounded bg-muted text-[0.75rem]">{heartbeat.activeToolName}</code></>
           )}
         </span>
       </span>
       <button
         onClick={handleInterrupt}
         disabled={interrupting}
-        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[0.6875rem] font-medium
+        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[0.75rem] font-medium
                    bg-yellow-500/10 text-yellow-400 hover:bg-yellow-500/20 border border-yellow-500/20
                    disabled:opacity-50 transition-colors"
       >
