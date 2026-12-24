@@ -140,6 +140,8 @@ class EventKind(StrEnum):
     secondary_session_completed = "secondary_session.completed"
     # --- Context handoff — emitted when context crosses a session boundary ---
     context_handoff = "context.handoff"
+    # --- Sidecar title for one operator message and the reply it received ---
+    conversation_title = "conversation.title"
     # --- Orchestration relationships (G5/G6) ---
     job_child_created = "job.child_created"
     agent_spawned = "agent.spawned"

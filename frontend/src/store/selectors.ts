@@ -197,6 +197,10 @@ const EMPTY_ORCHESTRATION: import("./types").OrchestrationEntry[] = [];
 export const selectOrchestrationEvents = (jobId: string) => (state: AppState) =>
   state.orchestrationEvents[jobId] ?? EMPTY_ORCHESTRATION;
 
+const EMPTY_CONVERSATION_TITLES: Record<string, string> = {};
+export const selectConversationTitles = (jobId: string) => (state: AppState) =>
+  state.conversationTitles[jobId] ?? EMPTY_CONVERSATION_TITLES;
+
 export const selectGraphVersion = (jobId: string | null | undefined) => (state: AppState) =>
   (jobId ? state.graphVersions[jobId] : undefined) ?? 0;
 

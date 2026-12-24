@@ -99,6 +99,7 @@ def standalone_contract() -> ExecutionContract:
             "cp-title-v1",
             "services/events/activity_projection.py",
             "services/events/title_refinement.py",
+            "services/events/exchange_titles.py",
             "services/action_policy/credential_filter.py",
         ),
         grammars=tuple(

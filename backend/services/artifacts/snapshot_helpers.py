@@ -452,6 +452,7 @@ async def assemble_snapshot(
         turn_summary_events,
         handoff_events,
         orchestration_events,
+        conversation_title_events,
     ) = await asyncio.gather(
         svc.list_events_by_job(job_id, [EventKind.log_line_emitted], limit=EVENT_QUERY_DEFAULT),
         svc.list_events_by_job(job_id, list(TRANSCRIPT_KINDS), limit=EVENT_QUERY_DEFAULT),
@@ -462,6 +463,7 @@ async def assemble_snapshot(
         svc.list_events_by_job(job_id, [EventKind.turn_summary], limit=EVENT_QUERY_CEILING),
         svc.list_events_by_job(job_id, [EventKind.context_handoff], limit=EVENT_QUERY_CEILING),
         svc.list_events_by_job(job_id, list(ORCHESTRATION_SNAPSHOT_KINDS), limit=EVENT_QUERY_CEILING),
+        svc.list_events_by_job(job_id, [EventKind.conversation_title], limit=EVENT_QUERY_CEILING),
     )
 
     logs = _build_logs(log_events)
@@ -572,7 +574,19 @@ async def assemble_snapshot(
             for e in handoff_events
         ],
         orchestration_events=_build_orchestration_events(orchestration_events),
+        conversation_titles=_build_conversation_titles(conversation_title_events),
     )
+
+
+def _build_conversation_titles(events: list[Any]) -> dict[str, str]:
+    """Map each operator message event to its sidecar title; a later title version wins."""
+    titles: dict[str, str] = {}
+    for event in events:
+        message_id = event.payload.get("message_event_id")
+        title = event.payload.get("title")
+        if isinstance(message_id, str) and isinstance(title, str) and title:
+            titles[message_id] = title
+    return titles
 
 
 def _build_orchestration_events(events: list[Any]) -> list[OrchestrationEventEntry]:

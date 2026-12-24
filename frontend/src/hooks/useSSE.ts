@@ -107,6 +107,7 @@ const STORE_EVENT_TYPES = [
   "secondary_session.completed",
   // Context handoff visibility
   "context.handoff",
+  "conversation.title",
   // Orchestration: child jobs, sub-agents, peer notes, task links
   "job.child_created",
   "agent.spawned",

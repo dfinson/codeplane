@@ -1300,6 +1300,8 @@ class JobSnapshotResponse(CamelModel):
     context_handoffs: list[ContextHandoffPayload] = []
     verification_results: list[VerificationResultResponse] = []
     orchestration_events: list[OrchestrationEventEntry] = []
+    # Operator message event id -> sidecar title naming that exchange.
+    conversation_titles: dict[str, str] = {}
 
 
 class SDKInfoResponse(CamelModel):

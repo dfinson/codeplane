@@ -253,6 +253,21 @@ export function handleContextHandoff(state: AppState, payload: Record<string, un
   };
 }
 
+export function handleConversationTitle(state: AppState, payload: Record<string, unknown>): Partial<AppState> | null {
+  const jobId = payload.jobId;
+  const messageEventId = payload.messageEventId;
+  const title = payload.title;
+  if (typeof jobId !== "string" || typeof messageEventId !== "string" || typeof title !== "string" || !title) {
+    return null;
+  }
+  return {
+    conversationTitles: {
+      ...state.conversationTitles,
+      [jobId]: { ...(state.conversationTitles[jobId] ?? {}), [messageEventId]: title },
+    },
+  };
+}
+
 export const miscHandlers: Record<string, SSEHandler> = {
   "tracker.operation_updated": handleTrackerOperationUpdated,
   snapshot: handleSnapshot,
@@ -263,4 +278,5 @@ export const miscHandlers: Record<string, SSEHandler> = {
   "artifacts.updated": handleArtifactsUpdated,
   "policy.settings_changed": handlePolicySettingsChanged,
   "context.handoff": handleContextHandoff,
+  "conversation.title": handleConversationTitle,
 };

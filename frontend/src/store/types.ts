@@ -304,6 +304,8 @@ export interface AppState {
   contextHandoffs: Record<string, ContextHandoff[]>;
   /** Orchestration events per job (child jobs, sub-agents, peer notes). */
   orchestrationEvents: Record<string, OrchestrationEntry[]>;
+  /** Sidecar titles per job, keyed by the operator message event they name. */
+  conversationTitles: Record<string, Record<string, string>>;
   /** Bumped when a job's graph gains a child or peer edge, keyed by jobId. */
   graphVersions: Record<string, number>;
   /** Bumped on task_link.updated, keyed by projectId. */
@@ -372,6 +374,7 @@ export interface AppState {
     secondarySessions?: Array<{ id: string; kind: string; name: string; icon: string; status: string; startedAt: string; completedAt?: string | null; output?: string | null; inputTokens?: number; outputTokens?: number; costUsd?: number; entries?: Array<{ seq: number; kind: string; content: string; toolName?: string | null; toolArgs?: string | null; durationMs?: number | null; toolResult?: string | null; toolDisplay?: string | null; toolDisplayFull?: string | null; toolSuccess?: boolean | null; toolIssue?: string | null; toolVisibility?: string | null }> }>;
     contextHandoffs?: Array<{ source: string; sourceSessionId?: string | null; summary: string; content?: string | null; timestamp: string }>;
     orchestrationEvents?: Array<{ id: string; kind: string; timestamp: string; payload: Record<string, unknown> }>;
+    conversationTitles?: Record<string, string>;
   }, readSeq: number) => void;
 
   // Terminal actions
