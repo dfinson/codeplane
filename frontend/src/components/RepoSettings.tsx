@@ -24,6 +24,7 @@ import { useUpsertProject } from "../hooks/useProjects";
 import { pathBasename } from "../lib/paths";
 import { PROJECTS_QUERY_KEY } from "../lib/queryKeys";
 import { DirectoryField } from "./DirectoryField";
+import { PlainEnglishPolicies } from "./PlainEnglishPolicies";
 
 /** Turns a git remote (https, ssh:// or scp-style git@host:owner/repo) into a browsable https URL. */
 export function remoteWebUrl(remote: string): string | null {
@@ -511,6 +512,9 @@ export function RepoSettings() {
                 </span>
               </div>
             </div>
+          )}
+          {!repoPath && (
+            <PlainEnglishPolicies scope="project" scopeId={project.id} className="rounded-lg border border-border bg-card p-5" />
           )}
           <div className="rounded-lg border border-red-500/40 bg-card p-5 space-y-3">
             <h3 className="text-sm font-semibold">Delete project</h3>

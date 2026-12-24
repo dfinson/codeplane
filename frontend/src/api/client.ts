@@ -7,6 +7,11 @@ import type { CurrencyValue } from "./types";
  */
 
 import type {
+  UserPolicy,
+  UserPolicyDraft,
+  UserPolicyScope,
+  CreateUserPolicyRequest,
+  UpdateUserPolicyRequest,
   ArtifactListResponse,
   CreateJobRequest,
   CreateCredentialRequest as CredentialInput,
@@ -1153,6 +1158,33 @@ export function updateUsdCeilings(
     method: "PUT",
     body: JSON.stringify({ ceilings }),
   });
+}
+
+// --- Plain-English user policies (compiled to AGT rules by the sidecar) ---
+
+export function listUserPolicies(scope: UserPolicyScope, scopeId?: string | null): Promise<{ items: UserPolicy[] }> {
+  const params = new URLSearchParams({ scope });
+  if (scopeId) params.set("scopeId", scopeId);
+  return request(`/policies?${params.toString()}`);
+}
+
+export function generateUserPolicy(description: string, current?: UserPolicyDraft | null): Promise<UserPolicyDraft> {
+  return request("/policies/generate", {
+    method: "POST",
+    body: JSON.stringify({ description, current: current ?? null }),
+  });
+}
+
+export function createUserPolicy(body: CreateUserPolicyRequest): Promise<UserPolicy> {
+  return request("/policies", { method: "POST", body: JSON.stringify(body) });
+}
+
+export function updateUserPolicy(policyId: string, body: UpdateUserPolicyRequest): Promise<UserPolicy> {
+  return request(`/policies/${encodeURIComponent(policyId)}`, { method: "PUT", body: JSON.stringify(body) });
+}
+
+export function deleteUserPolicy(policyId: string): Promise<void> {
+  return request(`/policies/${encodeURIComponent(policyId)}`, { method: "DELETE" });
 }
 
 // --- Credentials (Story 3.1, global Settings > Integrations) ---

@@ -1467,6 +1467,7 @@ class RuntimeService:
         and the job will fail.
         """
         from backend.persistence.policy_repo import PolicyRepository
+        from backend.persistence.user_policy_repo import UserPolicyRepository
         from backend.services.action_policy.classifier import Preset, RepoPolicy
 
         if self._standalone_governance is None:
@@ -1477,6 +1478,7 @@ class RuntimeService:
             db_config = await policy_repo.get_config()
             mcp_configs_list = await policy_repo.list_mcp_configs()
             usd_ceilings = await policy_repo.get_usd_ceilings()
+            user_policies = await UserPolicyRepository(session).layer_for_job(job_id)
 
         # Build MCP config lookup: name → server config dict
         mcp_configs = {c["name"]: c for c in mcp_configs_list}
@@ -1489,6 +1491,7 @@ class RuntimeService:
             batch_window_seconds=db_config["batch_window_seconds"],
             mcp_configs=mcp_configs,
             usd_ceilings=usd_ceilings,
+            user_policies=user_policies,
         )
 
         pin = self._recipe_contract_pins.get(job_id) or self._job_contract_pins.get(job_id)
@@ -1521,6 +1524,7 @@ class RuntimeService:
         try:
             from backend.persistence.job_repo import JobRepository
             from backend.persistence.policy_repo import PolicyRepository
+            from backend.persistence.user_policy_repo import UserPolicyRepository
             from backend.services.action_policy.classifier import Preset, RepoPolicy
 
             async with self._session_factory() as session:
@@ -1531,11 +1535,14 @@ class RuntimeService:
 
                 # Look up per-job presets
                 job_repo = JobRepository(session)
+                user_repo = UserPolicyRepository(session)
                 job_presets: dict[str, str] = {}
+                job_user_policies: dict[str, tuple[dict[str, Any], ...]] = {}
                 for jid in job_ids:
                     job = await job_repo.get(jid)
                     if job is not None:
                         job_presets[jid] = job.preset
+                    job_user_policies[jid] = await user_repo.layer_for_job(jid)
 
             mcp_configs = {c["name"]: c for c in mcp_configs_list}
 
@@ -1551,6 +1558,7 @@ class RuntimeService:
                     batch_window_seconds=db_config["batch_window_seconds"],
                     mcp_configs=mcp_configs,
                     usd_ceilings=usd_ceilings,
+                    user_policies=job_user_policies.get(job_id, ()),
                 )
                 self._repo_policies[job_id] = new_policy
                 self._policy_routers[job_id].update_policy(new_policy)

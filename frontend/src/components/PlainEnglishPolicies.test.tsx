@@ -1,0 +1,49 @@
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { createUserPolicy, generateUserPolicy, listUserPolicies } from "../api/client";
+import { PlainEnglishPolicies } from "./PlainEnglishPolicies";
+
+vi.mock("../api/client", () => ({
+  listUserPolicies: vi.fn(),
+  generateUserPolicy: vi.fn(),
+  createUserPolicy: vi.fn(),
+  updateUserPolicy: vi.fn(),
+  deleteUserPolicy: vi.fn(),
+}));
+vi.mock("./VoiceButton", () => ({ MicButton: () => null }));
+
+const draft = {
+  title: "Ask before pushing",
+  readback: "Agents in this project must ask you before pushing to a remote.",
+  rules: [{ name: "ask-push", description: "Pushing to a remote", condition: "action_kind == 'git_push'", action: "require_approval" as const }],
+};
+
+describe("PlainEnglishPolicies", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(listUserPolicies).mockResolvedValue({ items: [] });
+  });
+
+  it("turns a description into a readable preview and saves it at project scope", async () => {
+    vi.mocked(generateUserPolicy).mockResolvedValue(draft);
+    vi.mocked(createUserPolicy).mockResolvedValue({
+      id: "p1", scope: "project", scopeId: "proj-1", description: "ask before push", enabled: true,
+      createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", ...draft,
+    });
+    render(<PlainEnglishPolicies scope="project" scopeId="proj-1" />);
+    await waitFor(() => expect(listUserPolicies).toHaveBeenCalledWith("project", "proj-1"));
+
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "ask before push" } });
+    fireEvent.click(screen.getByRole("button", { name: "Generate" }));
+
+    expect(await screen.findByText(draft.readback)).toBeInTheDocument();
+    expect(screen.getByText("Ask me first")).toBeInTheDocument();
+    expect(screen.queryByText("action_kind == 'git_push'")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Save rule" }));
+    await waitFor(() => expect(createUserPolicy).toHaveBeenCalledWith(expect.objectContaining({
+      scope: "project", scopeId: "proj-1", title: draft.title, rules: draft.rules, enabled: true,
+    })));
+    expect(await screen.findByText(draft.title)).toBeInTheDocument();
+  });
+});

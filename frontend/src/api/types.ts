@@ -425,3 +425,11 @@ export interface SuggestNamesResponse {
 export type JobTelemetryResponse = components["schemas"]["JobTelemetryResponse"];
 export type CurrencyValue = JobTelemetryResponse["totalCost"];
 export type RetryCostResponse = components["schemas"]["RetryCostResponse"];
+
+// --- Plain-English user policies ---
+export type UserPolicy = components["schemas"]["UserPolicyResponse"];
+export type UserPolicyRule = components["schemas"]["UserPolicyRule"];
+export type UserPolicyDraft = components["schemas"]["UserPolicyDraft"];
+export type UserPolicyScope = UserPolicy["scope"];
+export type CreateUserPolicyRequest = components["schemas"]["CreateUserPolicyRequest"];
+export type UpdateUserPolicyRequest = components["schemas"]["UpdateUserPolicyRequest"];

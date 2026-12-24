@@ -1431,6 +1431,29 @@ class SidecarTemplateRow(Base):
     enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="1")
 
 
+class UserPolicyRow(Base):
+    """A policy the user wrote in plain English, compiled to AGT rules.
+
+    ``scope`` is global, project or job; ``scope_id`` is the project or job id
+    (null for global). ``description`` keeps the user's own words and
+    ``readback`` the sidecar's plain-English restatement of the compiled rules.
+    """
+
+    __tablename__ = "user_policies"
+    __table_args__ = (Index("ix_user_policies_scope", "scope", "scope_id"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    scope: Mapped[str] = mapped_column(String, nullable=False)
+    scope_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    title: Mapped[str] = mapped_column(String, nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False)
+    readback: Mapped[str] = mapped_column(Text, nullable=False)
+    rules_json: Mapped[str] = mapped_column(Text, nullable=False)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="1")
+    created_at: Mapped[datetime] = mapped_column(TZDateTime, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(TZDateTime, nullable=False)
+
+
 # ---------------------------------------------------------------------------
 # Secondary Sessions (preflight, sidecars, monitors)
 # ---------------------------------------------------------------------------

@@ -37,6 +37,8 @@ from backend.persistence.task_link_repo import TaskLinkRepository
 from backend.persistence.telemetry_spans_repo import TelemetrySpansRepository
 from backend.persistence.telemetry_summary_repo import TelemetrySummaryRepository
 from backend.persistence.tracker_link_repo import TrackerLinkRepository
+from backend.persistence.user_policy_repo import UserPolicyRepository
+from backend.services.action_policy.user_policy_service import UserPolicyService
 from backend.services.adapters.platform_adapter import PlatformRegistry
 from backend.services.analytics.analytics_service import AnalyticsService
 from backend.services.analytics.model_pricing import ModelPricingService
@@ -285,6 +287,18 @@ class RequestProvider(Provider):
         sidecar_sessions: SidecarSessionManager,
     ) -> SidecarTemplateService:
         return SidecarTemplateService(repo=repo, sidecar_sessions=sidecar_sessions)
+
+    @provide
+    def user_policy_repo(self, session: AsyncSession) -> UserPolicyRepository:
+        return UserPolicyRepository(session)
+
+    @provide
+    def user_policy_service(
+        self,
+        repo: UserPolicyRepository,
+        sidecar_sessions: SidecarSessionManager,
+    ) -> UserPolicyService:
+        return UserPolicyService(repo, sidecar_sessions)
 
     @provide
     def job_service(
