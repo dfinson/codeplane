@@ -43,9 +43,9 @@ const SCOPE_COPY: Record<UserPolicyScope, { heading: string; blurb: string; plac
 
 type VoiceState = "idle" | "recording" | "transcribing";
 
-/** A rendered rule table: plain description and outcome first, the compiled condition only on request. */
+/** A rendered rule table: plain description and outcome first, each rule's Cedar policy only on request. */
 export function PolicyRuleTable({ rules }: { rules: UserPolicyRule[] }) {
-  const [showConditions, setShowConditions] = useState(false);
+  const [showCedar, setShowCedar] = useState(false);
   if (rules.length === 0) return null;
   return (
     <div className="space-y-1">
@@ -64,8 +64,13 @@ export function PolicyRuleTable({ rules }: { rules: UserPolicyRule[] }) {
                 <tr key={rule.name} className="border-b border-border last:border-0 align-top">
                   <td className="px-3 py-2">
                     <div className="text-foreground">{rule.description || rule.name}</div>
-                    {showConditions && (
-                      <code className="mt-1 block break-all text-[0.7rem] text-muted-foreground">{rule.condition}</code>
+                    {showCedar && (
+                      <pre
+                        aria-label={`Cedar policy for ${rule.description || rule.name}`}
+                        className="mt-1.5 overflow-x-auto whitespace-pre rounded bg-muted/50 px-2 py-1.5 font-mono text-[0.7rem] leading-relaxed text-muted-foreground"
+                      >
+                        {rule.condition}
+                      </pre>
                     )}
                   </td>
                   <td className="px-3 py-2">
@@ -80,9 +85,9 @@ export function PolicyRuleTable({ rules }: { rules: UserPolicyRule[] }) {
       <button
         type="button"
         className="text-[0.7rem] text-muted-foreground hover:text-foreground"
-        onClick={() => setShowConditions((v) => !v)}
+        onClick={() => setShowCedar((v) => !v)}
       >
-        {showConditions ? "Hide compiled conditions" : "Show compiled conditions"}
+        {showCedar ? "Hide Cedar policy" : "Show Cedar policy"}
       </button>
     </div>
   );
@@ -169,7 +174,7 @@ function DraftPreview({
         <p className="text-sm font-medium text-foreground">{draft.title}</p>
         <p className="mt-1 text-sm text-muted-foreground">{draft.readback}</p>
       </div>
-      <PolicyRuleTable rules={draft.rules} />
+      <PolicyRuleTable rules={draft.rules ?? []} />
       <div className="flex justify-end gap-2">
         <Button variant="ghost" size="sm" onClick={onDiscard} disabled={saving}>
           Discard
@@ -196,6 +201,7 @@ function PolicyCard({
   const [change, setChange] = useState("");
   const [draft, setDraft] = useState<UserPolicyDraft | null>(null);
   const [busy, setBusy] = useState(false);
+  const needsRegenerating = !policy.cedar.trim();
 
   const toggle = async (enabled: boolean) => {
     try {
@@ -213,7 +219,7 @@ function PolicyCard({
         await generateUserPolicy(change.trim(), {
           title: policy.title,
           readback: policy.readback,
-          rules: policy.rules,
+          cedar: policy.cedar,
         }),
       );
     } catch (e) {
@@ -232,7 +238,7 @@ function PolicyCard({
         await updateUserPolicy(policy.id, {
           title: draft.title,
           readback: draft.readback,
-          rules: draft.rules,
+          cedar: draft.cedar,
           description,
         }),
       );
@@ -274,6 +280,11 @@ function PolicyCard({
             {policy.title}
           </p>
           <p className="text-xs text-muted-foreground">{policy.readback}</p>
+          {needsRegenerating && (
+            <p className="mt-1 text-xs text-yellow-500">
+              Not enforced: this rule was saved before rules were compiled to Cedar. Use Change to regenerate it.
+            </p>
+          )}
         </div>
         <Switch checked={policy.enabled} onCheckedChange={toggle} aria-label={`Enforce ${policy.title}`} />
       </div>
@@ -313,14 +324,16 @@ function PolicyCard({
 }
 
 /**
- * Chat-first policy editor. The user describes rules in plain English, the sidecar
- * compiles them into Agent Governance Toolkit rules, and the user confirms the readback.
+ * Chat-first policy editor. The user describes rules in plain English, a sidecar session
+ * running the Cedar policy skill writes a validated Cedar policy set, and the user confirms
+ * the readback before it is enforced.
  */
 export function PlainEnglishPolicies({ scope, scopeId, className }: { scope: UserPolicyScope; scopeId?: string | null; className?: string }) {
   const [policies, setPolicies] = useState<UserPolicy[] | null>(null);
   const [input, setInput] = useState("");
   const [draft, setDraft] = useState<UserPolicyDraft | null>(null);
   const [busy, setBusy] = useState(false);
+  const [generateError, setGenerateError] = useState<string | null>(null);
   const copy = SCOPE_COPY[scope];
 
   const load = useCallback(async () => {
@@ -339,10 +352,11 @@ export function PlainEnglishPolicies({ scope, scopeId, className }: { scope: Use
   const generate = async () => {
     if (!input.trim()) return;
     setBusy(true);
+    setGenerateError(null);
     try {
       setDraft(await generateUserPolicy(input.trim()));
     } catch (e) {
-      toast.error(`Could not turn that into rules: ${e}`);
+      setGenerateError(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(false);
     }
@@ -358,7 +372,7 @@ export function PlainEnglishPolicies({ scope, scopeId, className }: { scope: Use
         title: draft.title,
         description: input.trim(),
         readback: draft.readback,
-        rules: draft.rules,
+        cedar: draft.cedar,
         enabled: true,
       });
       setPolicies((prev) => [...(prev ?? []), created]);
@@ -399,15 +413,25 @@ export function PlainEnglishPolicies({ scope, scopeId, className }: { scope: Use
         {draft ? (
           <DraftPreview draft={draft} onSave={save} onDiscard={() => setDraft(null)} saving={busy} saveLabel="Save rule" />
         ) : (
-          <DescribeBox
-            value={input}
-            onChange={setInput}
-            onSubmit={generate}
-            placeholder={copy.placeholder}
-            busy={busy}
-            submitLabel="Generate"
-            busyLabel="Turning that into rules…"
-          />
+          <>
+            <DescribeBox
+              value={input}
+              onChange={(v) => {
+                setInput(v);
+                setGenerateError(null);
+              }}
+              onSubmit={generate}
+              placeholder={copy.placeholder}
+              busy={busy}
+              submitLabel="Generate"
+              busyLabel="Turning that into rules…"
+            />
+            {generateError && (
+              <p role="alert" className="mt-2 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+                Could not turn that into rules. {generateError}
+              </p>
+            )}
+          </>
         )}
       </div>
     </section>

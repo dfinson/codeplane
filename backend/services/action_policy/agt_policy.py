@@ -9,7 +9,13 @@ from typing import TYPE_CHECKING, Any, Literal
 import structlog
 
 from backend.services.action_policy.classifier import Preset
-from backend.services.action_policy.user_policy import CAPABILITIES, STRUCTURES, UserPolicyLayer, identifier
+from backend.services.action_policy.user_policy import (
+    CAPABILITIES,
+    STRUCTURES,
+    UserPolicyLayer,
+    command_flags,
+    identifier,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -131,7 +137,7 @@ def _resolved(request: PolicyInput) -> dict[str, str]:
 
 
 def facts_context(request: PolicyInput, extra: Mapping[str, object] | None = None) -> dict[str, object]:
-    """The documented fact vocabulary (see user_policy.FACT_VOCABULARY) as an AGT context."""
+    """The documented action facts (see the cedar-policy skill) as an AGT context."""
     resolved = _resolved(request)
     facts = request.assessment
     capabilities = set(facts.capabilities) if facts is not None else set()
@@ -139,6 +145,7 @@ def facts_context(request: PolicyInput, extra: Mapping[str, object] | None = Non
     if request.syntax is not None:
         structures |= set(request.syntax.structures)
     commands: dict[str, object] = {}
+    flags: set[str] = set()
     first: str | None = None
     if request.syntax is not None:
         for command in request.syntax.commands:
@@ -150,6 +157,7 @@ def facts_context(request: PolicyInput, extra: Mapping[str, object] | None = Non
             sub = identifier(next((arg for arg in command.arguments if arg and not arg.startswith("-")), None))
             if sub:
                 commands[f"{name}_{sub}"] = True
+            flags |= command_flags([arg for arg in command.arguments if arg], command.name)
     commands["name"] = first
     context: dict[str, object] = {
         "action": {
@@ -159,6 +167,7 @@ def facts_context(request: PolicyInput, extra: Mapping[str, object] | None = Non
         "capability": {name: name in capabilities for name in CAPABILITIES},
         "structure": {name: name in structures for name in STRUCTURES},
         "command": commands,
+        "flags": sorted(flags),
         "job": {"preset": str(request.preset), "spend_usd": None},
         "budget": {"pressure": request.budget_pressure},
         "mcp": {"instruction": request.mcp_instruction, "drift": request.mcp_drift},

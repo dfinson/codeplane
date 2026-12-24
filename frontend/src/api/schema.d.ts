@@ -5058,8 +5058,8 @@ export interface components {
             description: string;
             /** Readback */
             readback: string;
-            /** Rules */
-            rules: components["schemas"]["UserPolicyRule"][];
+            /** Cedar */
+            cedar: string;
             /**
              * Enabled
              * @default true
@@ -11543,8 +11543,8 @@ export interface components {
             description?: string | null;
             /** Readback */
             readback?: string | null;
-            /** Rules */
-            rules?: components["schemas"]["UserPolicyRule"][] | null;
+            /** Cedar */
+            cedar?: string | null;
             /** Enabled */
             enabled?: boolean | null;
         };
@@ -11606,8 +11606,10 @@ export interface components {
             title: string;
             /** Readback */
             readback: string;
+            /** Cedar */
+            cedar: string;
             /** Rules */
-            rules: components["schemas"]["UserPolicyRule"][];
+            rules?: components["schemas"]["UserPolicyRule"][];
         };
         /** UserPolicyListResponse */
         UserPolicyListResponse: {
@@ -11631,6 +11633,8 @@ export interface components {
             description: string;
             /** Readback */
             readback: string;
+            /** Cedar */
+            cedar: string;
             /** Rules */
             rules: components["schemas"]["UserPolicyRule"][];
             /** Enabled */

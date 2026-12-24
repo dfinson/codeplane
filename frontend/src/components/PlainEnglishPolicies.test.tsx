@@ -15,7 +15,13 @@ vi.mock("./VoiceButton", () => ({ MicButton: () => null }));
 const draft = {
   title: "Ask before pushing",
   readback: "Agents in this project must ask you before pushing to a remote.",
-  rules: [{ name: "ask-push", description: "Pushing to a remote", condition: "action_kind == 'git_push'", action: "require_approval" as const }],
+  cedar: '@id("ask-push")\nforbid (principal, action, resource)\nwhen { context.commands.contains("git_push") };',
+  rules: [{
+    name: "ask-push",
+    description: "Pushing to a remote",
+    condition: 'forbid (principal, action, resource)\nwhen { context.commands.contains("git_push") };',
+    action: "require_approval" as const,
+  }],
 };
 
 describe("PlainEnglishPolicies", () => {
@@ -38,12 +44,25 @@ describe("PlainEnglishPolicies", () => {
 
     expect(await screen.findByText(draft.readback)).toBeInTheDocument();
     expect(screen.getByText("Ask me first")).toBeInTheDocument();
-    expect(screen.queryByText("action_kind == 'git_push'")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Cedar policy for Pushing to a remote")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Show Cedar policy" }));
+    expect(screen.getByLabelText("Cedar policy for Pushing to a remote")).toHaveTextContent('context.commands.contains("git_push")');
 
     fireEvent.click(screen.getByRole("button", { name: "Save rule" }));
     await waitFor(() => expect(createUserPolicy).toHaveBeenCalledWith(expect.objectContaining({
-      scope: "project", scopeId: "proj-1", title: draft.title, rules: draft.rules, enabled: true,
+      scope: "project", scopeId: "proj-1", title: draft.title, cedar: draft.cedar, enabled: true,
     })));
     expect(await screen.findByText(draft.title)).toBeInTheDocument();
+  });
+
+  it("flags a saved rule that has no Cedar policy as not enforced", async () => {
+    vi.mocked(listUserPolicies).mockResolvedValue({
+      items: [{
+        id: "p0", scope: "global", scopeId: null, description: "", enabled: true,
+        createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", ...draft, cedar: "",
+      }],
+    });
+    render(<PlainEnglishPolicies scope="global" />);
+    expect(await screen.findByText(/Not enforced: this rule was saved before rules were compiled to Cedar/)).toBeInTheDocument();
   });
 });
