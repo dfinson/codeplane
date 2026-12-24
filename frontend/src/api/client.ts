@@ -1168,6 +1168,13 @@ export function listUserPolicies(scope: UserPolicyScope, scopeId?: string | null
   return request(`/policies?${params.toString()}`);
 }
 
+/** Enabled rules from broader scopes that also apply at this scope. */
+export function listInheritedUserPolicies(scope: UserPolicyScope, scopeId?: string | null): Promise<{ items: UserPolicy[] }> {
+  const params = new URLSearchParams({ scope });
+  if (scopeId) params.set("scopeId", scopeId);
+  return request(`/policies/inherited?${params.toString()}`);
+}
+
 // The server compiles and repairs Cedar for up to 150 s; wait past that so its own error reaches the user.
 const POLICY_GENERATE_TIMEOUT_MS = 170_000;
 

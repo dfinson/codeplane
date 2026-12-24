@@ -177,15 +177,44 @@ def test_user_allow_cannot_relax_a_hard_gate(policy) -> None:
     assert decision.reason_code == builtin.reason_code
 
 
-def test_job_policy_overrides_project_policy(policy) -> None:
+def test_narrower_scope_cannot_loosen_a_broader_rule(policy) -> None:
     request = _shell("git push", effect="mutating", reversibility="git")
     policies = [
         _policy("project", _push(), "proj"),
         _policy("job", _push("warn"), "job"),
     ]
     decision = policy.decide(request, policies)
-    assert decision.action == "warn"
+    assert decision.action == "deny"
+    assert decision.conditions[0]["policy_id"] == "proj"
+
+
+def test_job_allow_does_not_shadow_global_approval(policy) -> None:
+    request = _shell("git push origin main", effect="mutating", reversibility="git")
+    policies = [
+        _policy("global", _push("require_approval"), "glob"),
+        _policy("job", _push("allow"), "job"),
+    ]
+    decision = policy.decide(request, policies)
+    assert decision.action == "escalate"
+    assert decision.conditions[0]["policy_id"] == "glob"
+
+
+def test_narrower_scope_can_tighten_a_broader_rule(policy) -> None:
+    request = _shell("git push", effect="mutating", reversibility="git")
+    policies = [
+        _policy("global", _push("warn"), "glob"),
+        _policy("job", _push(), "job"),
+    ]
+    decision = policy.decide(request, policies)
+    assert decision.action == "deny"
     assert decision.conditions[0]["policy_id"] == "job"
+
+
+def test_equal_outcomes_cite_the_broadest_scope() -> None:
+    facts = {"command": {"name": "git", "git_push": True}}
+    policies = [_policy("job", _push(), "job"), _policy("project", _push(), "proj"), _policy("global", _push(), "glob")]
+    match = UserPolicyLayer().evaluate("job-1", policies, facts)
+    assert match is not None and match.policy_id == "glob" and match.scope == "global"
 
 
 def test_spend_fact_drives_numeric_rule(policy) -> None:
@@ -268,6 +297,9 @@ async def test_layer_for_job_collects_global_project_and_job(session) -> None:
     assert await service.delete(job_policy.id)
     assert await service.get(job_policy.id) is None
     assert [item.title for item in await service.list("project", "proj-1")] == ["P"]
+    assert [item.title for item in await service.inherited("project", "proj-1")] == ["G"]
+    assert [item.title for item in await service.inherited("job", "job-1")] == ["G", "P"]
+    assert await service.inherited("global", None) == []
 
 
 async def test_service_rejects_scoped_policy_without_target(session) -> None:

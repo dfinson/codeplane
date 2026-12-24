@@ -111,6 +111,20 @@ async def list_user_policies(
     return UserPolicyListResponse(items=[_response(record) for record in records])
 
 
+@router.get("/inherited", response_model=UserPolicyListResponse)
+async def list_inherited_user_policies(
+    service: FromDishka[UserPolicyService],
+    scope: Annotated[PolicyScope, Query()],
+    scope_id: Annotated[str | None, Query(alias="scopeId")] = None,
+) -> UserPolicyListResponse:
+    """Enabled global (and, for a job, project) policies that also apply at this scope."""
+    try:
+        records = await service.inherited(scope, scope_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return UserPolicyListResponse(items=[_response(record) for record in records])
+
+
 @router.post("/generate", response_model=UserPolicyDraft)
 async def generate_user_policy(
     body: GenerateUserPolicyRequest,

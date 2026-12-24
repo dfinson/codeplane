@@ -5,6 +5,7 @@ import {
   createUserPolicy,
   deleteUserPolicy,
   generateUserPolicy,
+  listInheritedUserPolicies,
   listUserPolicies,
   updateUserPolicy,
 } from "../api/client";
@@ -26,20 +27,65 @@ const ACTION_LABEL: Record<UserPolicyRule["action"], { label: string; variant: "
 const SCOPE_COPY: Record<UserPolicyScope, { heading: string; blurb: string; placeholder: string }> = {
   global: {
     heading: "Your safety rules",
-    blurb: "Describe rules in plain English. They apply to every job. Project and job rules override these.",
+    blurb: "Describe rules in plain English. They apply to every job. Project and job rules can add to them but never loosen them.",
     placeholder: "e.g. Always ask me before any agent pushes to a remote or deletes files outside the worktree",
   },
   project: {
     heading: "Project safety rules",
-    blurb: "Rules for every job in this project. They override your global rules, and a job's own rules override them.",
+    blurb: "Rules here add to your global rules for every job in this project. The strictest matching rule always wins.",
     placeholder: "e.g. In this project, let agents run the test suite and git commit without asking",
   },
   job: {
     heading: "Rules for this job",
-    blurb: "Rules for this job only. They take priority over project and global rules.",
+    blurb: "Rules here add to your global and project rules for this job only, and end with it. The strictest matching rule always wins.",
     placeholder: "e.g. Block any network access for this job",
   },
 };
+
+const INHERITED_SOURCE: Record<UserPolicyScope, string> = {
+  global: "Global",
+  project: "Project",
+  job: "Job",
+};
+
+const INHERITED_EDIT_HINT: Record<UserPolicyScope, string> = {
+  global: "Edit in Settings",
+  project: "Edit in project settings",
+  job: "",
+};
+
+/** Read-only list of broader-scope rules that also govern this scope. */
+function InheritedPolicies({ policies }: { policies: UserPolicy[] }) {
+  const [open, setOpen] = useState(false);
+  if (policies.length === 0) return null;
+  return (
+    <div className="mt-3 rounded-md border border-dashed border-border">
+      <button
+        type="button"
+        className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs text-muted-foreground hover:text-foreground"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+      >
+        {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+        Also in effect here ({policies.length})
+      </button>
+      {open && (
+        <ul className="space-y-2 border-t border-dashed border-border px-3 py-2">
+          {policies.map((p) => (
+            <li key={p.id} className="flex items-start gap-2">
+              <Badge variant="outline" className="mt-0.5 shrink-0">{INHERITED_SOURCE[p.scope]}</Badge>
+              <div className="min-w-0 flex-1">
+                <p className="text-sm text-foreground">{p.title}</p>
+                <p className="text-xs text-muted-foreground">{p.readback}</p>
+              </div>
+              <span className="shrink-0 text-[0.7rem] text-muted-foreground">{INHERITED_EDIT_HINT[p.scope]}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
 
 type VoiceState = "idle" | "recording" | "transcribing";
 
@@ -330,6 +376,7 @@ function PolicyCard({
  */
 export function PlainEnglishPolicies({ scope, scopeId, className }: { scope: UserPolicyScope; scopeId?: string | null; className?: string }) {
   const [policies, setPolicies] = useState<UserPolicy[] | null>(null);
+  const [inherited, setInherited] = useState<UserPolicy[]>([]);
   const [input, setInput] = useState("");
   const [draft, setDraft] = useState<UserPolicyDraft | null>(null);
   const [busy, setBusy] = useState(false);
@@ -342,6 +389,12 @@ export function PlainEnglishPolicies({ scope, scopeId, className }: { scope: Use
     } catch (e) {
       setPolicies([]);
       toast.error(`Could not load rules: ${e}`);
+    }
+    if (scope === "global") return;
+    try {
+      setInherited((await listInheritedUserPolicies(scope, scopeId)).items);
+    } catch {
+      setInherited([]);
     }
   }, [scope, scopeId]);
 
@@ -393,6 +446,7 @@ export function PlainEnglishPolicies({ scope, scopeId, className }: { scope: Use
         <div>
           <h3 className="text-sm font-semibold text-foreground">{copy.heading}</h3>
           <p className="text-xs text-muted-foreground">{copy.blurb}</p>
+          <p className="mt-0.5 text-[0.7rem] text-muted-foreground">Changes apply to running jobs at their next action.</p>
         </div>
       </div>
       <div className="space-y-2">
@@ -409,6 +463,7 @@ export function PlainEnglishPolicies({ scope, scopeId, className }: { scope: Use
           ))
         )}
       </div>
+      <InheritedPolicies policies={inherited} />
       <div className="mt-3">
         {draft ? (
           <DraftPreview draft={draft} onSave={save} onDiscard={() => setDraft(null)} saving={busy} saveLabel="Save rule" />
