@@ -84,10 +84,13 @@ class UserPolicyRepository(BaseRepository):
 
     async def layer_for_job(self, job_id: str) -> tuple[dict[str, Any], ...]:
         """The ``RepoPolicy.user_policies`` value for a job, resolving its project."""
+        project_id = await self.project_for_job(job_id)
+        return tuple(record.as_layer() for record in await self.applicable(project_id, job_id))
+
+    async def project_for_job(self, job_id: str) -> str | None:
         from backend.models.db import JobRow
 
-        project_id = (await self._session.execute(select(JobRow.project_id).where(JobRow.id == job_id))).scalar()
-        return tuple(record.as_layer() for record in await self.applicable(project_id, job_id))
+        return (await self._session.execute(select(JobRow.project_id).where(JobRow.id == job_id))).scalar()
 
     async def create(self, record: UserPolicyRecord) -> UserPolicyRecord:
         self._session.add(

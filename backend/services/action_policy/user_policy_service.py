@@ -15,6 +15,8 @@ from backend.services.action_policy.user_policy import USER_SCOPES, cedar_skill,
 from backend.services.sidecar.template_service import _strip_markdown_fences
 
 if TYPE_CHECKING:
+    import builtins
+
     from backend.services.sidecar.session import SidecarSessionManager
 
 log = structlog.get_logger()
@@ -107,9 +109,17 @@ class UserPolicyService:
             return {"title": title, "readback": readback, "cedar": cedar, "rules": rules}
         raise ValueError(f"The sidecar could not produce a valid policy: {error}")
 
-    async def list(self, scope: str, scope_id: str | None) -> list[UserPolicyRecord]:
+    async def list(self, scope: str, scope_id: str | None) -> builtins.list[UserPolicyRecord]:
         _check_scope(scope, scope_id)
         return await self._repo.list_scope(scope, scope_id)
+
+    async def inherited(self, scope: str, scope_id: str | None) -> builtins.list[UserPolicyRecord]:
+        """Enabled broader-scope policies that also govern ``scope``, evaluated alongside its own."""
+        _check_scope(scope, scope_id)
+        if scope == "global":
+            return []
+        project_id = scope_id if scope == "project" else await self._repo.project_for_job(str(scope_id))
+        return [record for record in await self._repo.applicable(project_id, None) if record.scope != scope]
 
     async def get(self, policy_id: str) -> UserPolicyRecord | None:
         return await self._repo.get(policy_id)

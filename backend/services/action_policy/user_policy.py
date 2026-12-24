@@ -11,9 +11,10 @@ Each Cedar policy carries three annotations: ``@id`` (a snake_case rule name),
 ``@action`` (``deny``, ``require_approval``, ``warn`` or ``allow``) and ``@description``
 (one plain-English sentence). ``allow`` rules are ``permit`` policies, the rest ``forbid``.
 
-Evaluation checks the job's policies first, then the project's, then the global ones.
-The first scope with any matching rule decides, and within that scope the strictest
-matching rule wins.
+Global, project and job policies are evaluated together and the strictest matching rule
+wins, so a narrower scope can add or tighten rules but never loosen a broader one. When
+scopes tie on the outcome, the broadest scope is reported, since that is the rule a
+person would have to change to change the decision.
 """
 
 from __future__ import annotations
@@ -40,6 +41,7 @@ USER_SCOPES: tuple[UserScope, ...] = ("global", "project", "job")
 USER_ACTIONS: tuple[UserAction, ...] = ("allow", "warn", "require_approval", "deny")
 # Stricter actions rank higher.
 ACTION_RANK: dict[str, int] = {"allow": 0, "warn": 1, "require_approval": 2, "deny": 3}
+_SCOPE_BREADTH: dict[str, int] = {"job": 0, "project": 1, "global": 2}
 MAX_RULES = 12
 MAX_CEDAR_LENGTH = 12_000
 
@@ -140,6 +142,7 @@ def command_flags(arguments: Sequence[str], program: str | None = None) -> set[s
             elif refspec.startswith(":") and len(refspec) > 1:
                 flags.add("delete")
     return flags
+
 
 @lru_cache(maxsize=1)
 def cedar_skill() -> str:
@@ -334,25 +337,27 @@ class UserPolicyLayer:
             "resource": 'CodePlane::Target::"action"',
             "context": cedar_context(facts),
         }
-        for scope in ("job", "project", "global"):
-            scoped = [policy for policy in active if policy.get("scope") == scope]
-            if not scoped:
-                continue
-            compiled = self._compiled(scoped)
-            result = cedarpy.is_authorized(request, compiled.text, [], schema=CEDAR_SCHEMA)
-            if result.diagnostics.errors:
-                raise RuntimeError("Cedar could not evaluate a user policy: " + "; ".join(result.diagnostics.errors))
-            matched = [compiled.owners[reason] for reason in result.diagnostics.reasons if reason in compiled.owners]
-            if not matched:
-                continue
-            policy, annotations = max(matched, key=lambda item: ACTION_RANK.get(str(item[1].get("action")), 3))
-            action = str(annotations.get("action"))
-            return UserPolicyMatch(
-                action=action if action in USER_ACTIONS else "deny",
-                policy_id=str(policy["id"]),
-                policy_title=str(policy.get("title") or ""),
-                scope=scope,
-                rule=str(annotations.get("id") or ""),
-                description=str(annotations.get("description") or ""),
-            )
-        return None
+        compiled = self._compiled(active)
+        result = cedarpy.is_authorized(request, compiled.text, [], schema=CEDAR_SCHEMA)
+        if result.diagnostics.errors:
+            raise RuntimeError("Cedar could not evaluate a user policy: " + "; ".join(result.diagnostics.errors))
+        matched = [compiled.owners[reason] for reason in result.diagnostics.reasons if reason in compiled.owners]
+        if not matched:
+            return None
+        policy, annotations = max(
+            matched,
+            key=lambda item: (
+                ACTION_RANK.get(str(item[1].get("action")), 3),
+                _SCOPE_BREADTH.get(str(item[0].get("scope")), 0),
+            ),
+        )
+        action = str(annotations.get("action"))
+        scope = str(policy.get("scope"))
+        return UserPolicyMatch(
+            action=action if action in USER_ACTIONS else "deny",
+            policy_id=str(policy["id"]),
+            policy_title=str(policy.get("title") or ""),
+            scope=scope if scope in USER_SCOPES else "global",
+            rule=str(annotations.get("id") or ""),
+            description=str(annotations.get("description") or ""),
+        )
