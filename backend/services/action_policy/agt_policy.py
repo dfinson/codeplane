@@ -182,7 +182,7 @@ def _conditions(request: PolicyInput) -> dict[str, tuple[Condition, ...]]:
     if facts is not None and (capabilities := sorted(_HARD_CAPABILITIES.intersection(facts.capabilities))):
         hard.append({"condition": "forbidden_capability", "capabilities": capabilities})
 
-    ineligible = [
+    ineligible: list[Condition] = [
         {"condition": name}
         for name, held in (
             ("job_terminal", request.terminal),
