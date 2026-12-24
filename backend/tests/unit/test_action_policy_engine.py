@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -125,7 +126,7 @@ class TestOnPolicySettingsChanged:
         mock_adapter.update_repo_policy.assert_not_called()
 
 
-class _StopAuthorize(Exception):
+class _StopAuthorizeError(Exception):
     pass
 
 
@@ -145,7 +146,7 @@ class TestNativeTrustedRead:
 
         async def authorize(**kwargs: Any) -> Any:
             captured.update(kwargs)
-            raise _StopAuthorize
+            raise _StopAuthorizeError
 
         router = StandalonePolicyRouter(
             pin=SimpleNamespace(job_id="job-1"),
@@ -170,10 +171,8 @@ class TestNativeTrustedRead:
             arguments_json='{"pattern": "codeplane"}',
             is_current=AsyncMock(return_value=True),
         )
-        try:
+        with contextlib.suppress(_StopAuthorizeError):
             await router.authorize_permission(invocation)
-        except _StopAuthorize:
-            pass
         return captured["local"]
 
     async def test_tool_discovery_is_a_trusted_read(self, tmp_path: Any) -> None:
