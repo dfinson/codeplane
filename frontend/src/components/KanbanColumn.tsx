@@ -2,6 +2,7 @@ import { memo, type ReactNode } from "react";
 import { PlayCircle, CheckCircle2 } from "lucide-react";
 import type { JobSummary } from "../store";
 import type { ApprovalQuestion } from "../lib/policyAction";
+import type { JobIdentityOf } from "../lib/jobIdentity";
 import { JobCard } from "./JobCard";
 import { Button } from "./ui/button";
 import { Tooltip } from "./ui/tooltip";
@@ -10,7 +11,7 @@ interface KanbanColumnProps {
   title: string;
   jobs: JobSummary[];
   onOpen: (jobId: string) => void;
-  projectNameOf: (job: JobSummary) => string | undefined;
+  identityOf: JobIdentityOf;
   decisionOf: (job: JobSummary) => ApprovalQuestion | undefined;
   onLoadMore?: () => void;
   hasMore?: boolean;
@@ -25,7 +26,7 @@ export const KanbanColumn = memo(function KanbanColumn({
   title,
   jobs,
   onOpen,
-  projectNameOf,
+  identityOf,
   decisionOf,
   onLoadMore,
   hasMore,
@@ -97,7 +98,7 @@ export const KanbanColumn = memo(function KanbanColumn({
             );
           })()
         ) : (
-          jobs.map((job) => <JobCard key={job.id} job={job} onOpen={onOpen} projectName={projectNameOf(job)} decision={decisionOf(job)} />)
+          jobs.map((job) => <JobCard key={job.id} job={job} onOpen={onOpen} identity={identityOf(job)} decision={decisionOf(job)} />)
         )}
         {hasMore && onLoadMore && (
           <Button variant="ghost" size="sm" className="w-full" onClick={onLoadMore}>

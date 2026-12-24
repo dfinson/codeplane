@@ -57,8 +57,9 @@ class CreateJobRequest(CamelModel):
     # Unknown keys fail loudly so a misspelled or retired field never silently changes what launches.
     model_config = ConfigDict(extra="forbid")
 
-    project_id: str | None = None
-    # Optional when the Project has exactly one repository.
+    # Every Job belongs to a Project; the repository is a choice within it.
+    project_id: str = Field(min_length=1)
+    # Required only when the Project has more than one repository.
     repo: str | None = None
     prompt: str
     base_ref: str | None = None

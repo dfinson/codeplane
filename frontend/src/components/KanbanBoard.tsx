@@ -75,7 +75,7 @@ export function KanbanBoard({ inProgressPrepend, inProgressPrependCount = 0 }: K
   const attentionJobs = useStore(useShallow(selectAttentionJobs));
   const filters = useBoardFilters();
   const { query, sort, repo, process, inScopeOnly, scope } = filters;
-  const { onOpen, projectNameOf, decisionOf } = useJobCardProps(scope.projectId);
+  const { onOpen, identityOf, decisionOf } = useJobCardProps();
   const filterInputRef = useRef<HTMLInputElement>(null);
 
   // "/" focuses the filter input (skip when already inside an input/textarea)
@@ -147,13 +147,13 @@ export function KanbanBoard({ inProgressPrepend, inProgressPrependCount = 0 }: K
           title={KANBAN_COLUMNS.IN_PROGRESS}
           jobs={filteredActive}
           onOpen={onOpen}
-          projectNameOf={projectNameOf} decisionOf={decisionOf}
+          identityOf={identityOf} decisionOf={decisionOf}
           filtered={hasQuery && scopedActive > 0}
           prepend={inProgressPrepend}
           prependCount={inProgressPrependCount}
         />
-        <KanbanColumn title={KANBAN_COLUMNS.AWAITING_INPUT} jobs={filteredSignoff} onOpen={onOpen} projectNameOf={projectNameOf} decisionOf={decisionOf} filtered={hasQuery && scopedSignoff > 0} />
-        <KanbanColumn title={KANBAN_COLUMNS.FAILED} jobs={filteredAttention} onOpen={onOpen} projectNameOf={projectNameOf} decisionOf={decisionOf} filtered={hasQuery && scopedAttention > 0} />
+        <KanbanColumn title={KANBAN_COLUMNS.AWAITING_INPUT} jobs={filteredSignoff} onOpen={onOpen} identityOf={identityOf} decisionOf={decisionOf} filtered={hasQuery && scopedSignoff > 0} />
+        <KanbanColumn title={KANBAN_COLUMNS.FAILED} jobs={filteredAttention} onOpen={onOpen} identityOf={identityOf} decisionOf={decisionOf} filtered={hasQuery && scopedAttention > 0} />
       </div>
     </div>
   );

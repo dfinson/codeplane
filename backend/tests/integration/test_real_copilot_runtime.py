@@ -44,6 +44,7 @@ def _wait(predicate, *, timeout=180, description):
 class _Runtime:
     def __init__(self, root):
         self.root = root
+        self.project_id = None
         self.home = root / "runtime-home"
         self.home.mkdir(parents=True)
         self.copilot_home = root / "copilot-home"
@@ -225,7 +226,7 @@ class _Runtime:
             "POST",
             "/api/jobs",
             json={
-                "repo": str(self.repository),
+                "projectId": self.project_id,
                 "prompt": prompt,
                 "verify": True,
                 "maxTurns": 1,
@@ -301,11 +302,12 @@ def real_runtime():
     runtime = _Runtime(run_root)
     try:
         runtime.start()
-        runtime.request(
+        project = runtime.request(
             "POST",
             "/api/settings/projects",
             json={"name": "Real Copilot acceptance", "repoPaths": [str(runtime.repository)]},
         )
+        runtime.project_id = project["id"]
         yield runtime
     finally:
         runtime.close()

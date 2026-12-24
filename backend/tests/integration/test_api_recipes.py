@@ -293,6 +293,11 @@ async def test_job_creation_pins_selected_revision_and_request_before_background
 
 
 async def test_invalid_recipe_launch_inputs_leave_no_job_or_run(client, session_factory, mock_runtime_service):
+    from backend.persistence.project_repo import ProjectRepository
+
+    async with session_factory() as session:
+        await ProjectRepository(session).create("project", "Recipe project", ["/test/repo"])
+        await session.commit()
     body = {
         "name": "Typed launch",
         "parameters": {"count": {"type": "integer"}},
@@ -318,7 +323,7 @@ async def test_invalid_recipe_launch_inputs_leave_no_job_or_run(client, session_
     response = await client.post(
         "/api/jobs",
         json={
-            "repo": "/test/repo",
+            "projectId": "project",
             "prompt": "Must not start",
             "workflow": {"revisionId": revision["id"], "parameters": {"count": True}},
         },

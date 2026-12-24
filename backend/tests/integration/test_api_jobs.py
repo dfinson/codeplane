@@ -81,7 +81,7 @@ async def _seed_default_project(
 
 def _create_body(**overrides: object) -> dict[str, object]:
     """Minimal valid POST /api/jobs body."""
-    base: dict[str, object] = {"repo": "/test/repo", "prompt": "Fix bug"}
+    base: dict[str, object] = {"projectId": "proj-default", "prompt": "Fix bug"}
     base.update(overrides)
     return base
 
@@ -302,29 +302,31 @@ class TestJobsCrud:
     async def test_newly_registered_repo_immediately_usable(
         self, client: AsyncClient, session_factory: async_sessionmaker[AsyncSession]
     ) -> None:
-        """Regression: a repo newly added to a Project must be usable without a server restart.
+        """Regression: a newly created Project must be launchable without a server restart.
 
-        A Job can never exist without an owning Project (AD-5) — job creation
-        resolves the owning Project for the repo on every call, so a repo
-        added to a Project's repo_paths after startup must work immediately.
+        Job creation loads the Project on every call, so a Project and its
+        repository registered after startup must work immediately.
         """
         from backend.persistence.project_repo import ProjectRepository
 
-        # Repo not yet owned by any Project — must be rejected
-        resp = await client.post("/api/jobs", json=_create_body(repo="/new/repo"))
-        assert resp.status_code == 400
+        resp = await client.post("/api/jobs", json=_create_body(projectId="proj-new-repo"))
+        assert resp.status_code == 404
 
-        # Simulate what registering a repo to a Project does
         async with session_factory() as session:
             await ProjectRepository(session).create("proj-new-repo", "New Repo Project", ["/new/repo"])
             await session.commit()
 
-        # Job creation must now succeed without a server restart
-        resp = await client.post("/api/jobs", json=_create_body(repo="/new/repo"))
+        resp = await client.post("/api/jobs", json=_create_body(projectId="proj-new-repo"))
         assert resp.status_code == 201
+        job = await client.get(f"/api/jobs/{resp.json()['id']}")
+        assert job.json()["projectId"] == "proj-new-repo"
+
+    async def test_create_job_requires_project(self, client: AsyncClient) -> None:
+        resp = await client.post("/api/jobs", json={"repo": "/test/repo", "prompt": "Fix bug"})
+        assert resp.status_code == 422
 
     async def test_create_job_missing_prompt(self, client: AsyncClient) -> None:
-        resp = await client.post("/api/jobs", json={"repo": "/test/repo"})
+        resp = await client.post("/api/jobs", json={"projectId": "proj-default"})
         assert resp.status_code == 422
 
     async def test_create_job_pins_requested_profile(self, client: AsyncClient) -> None:
