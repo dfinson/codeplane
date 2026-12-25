@@ -28,7 +28,7 @@ import { Tooltip } from "./ui/tooltip";
  * surface. Beside it, a rail shows what the orchestrator is coordinating:
  * what needs you across the project and the project's sessions.
  */
-export function OrchestratorView({ jobId }: { jobId: string }) {
+export function OrchestratorView({ jobId, mobileHeightClass = "h-[calc(100dvh-196px)]" }: { jobId: string; mobileHeightClass?: string }) {
   const { loading, loadError } = useJobHydration(jobId);
   const job = useStore((s) => s.jobs[jobId]);
   const [pane, setPane] = useState<"chat" | "context">("chat");
@@ -139,7 +139,7 @@ export function OrchestratorView({ jobId }: { jobId: string }) {
             pausable={job.state === "running"}
             mobileProgressOpen={mobileProgressOpen}
             onMobileProgressOpenChange={setMobileProgressOpen}
-            mobileHeightClass="h-[calc(100dvh-196px)]"
+            mobileHeightClass={mobileHeightClass}
           />
         </div>
         <aside

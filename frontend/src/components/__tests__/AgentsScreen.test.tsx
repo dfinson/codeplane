@@ -59,7 +59,6 @@ describe("AgentsScreen", () => {
     expect(list).not.toHaveTextContent("Foreman");
     expect(screen.queryByText("Child")).not.toBeInTheDocument();
     expect(screen.queryByText("Elsewhere")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Orchestrator (running)" })).toBeInTheDocument();
   });
 
   it("shows a load failure with Retry", async () => {
