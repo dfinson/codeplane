@@ -10,7 +10,6 @@ import { KanbanBoard } from "./KanbanBoard";
 import { MobileJobList } from "./MobileJobList";
 import { Button } from "./ui/button";
 import { KanbanSkeleton } from "./KanbanSkeleton";
-import { OrchestratorButton } from "./OrchestratorButton";
 import { useBoardFilters } from "../hooks/useBoardFilters";
 import { newJobPath } from "../hooks/useScope";
 
@@ -64,7 +63,6 @@ export function DashboardScreen({ plannedCards, plannedCount = 0 }: DashboardScr
       <div className="flex items-center justify-between mb-4">
         <h1 className="text-lg font-semibold text-foreground truncate">{scope.projectId ? (scope.project?.name ?? "Project") : "Jobs"}</h1>
         <div className="flex items-center gap-2">
-          {scope.projectId && <OrchestratorButton projectId={scope.projectId} />}
           <Button size="sm" className="hidden md:inline-flex" onClick={() => navigate(newJob)}>
             <Plus size={16} />
             New Job

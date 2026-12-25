@@ -9,6 +9,7 @@ import { useSSE } from "./hooks/useSSE";
 import { useStore } from "./store";
 import { ScopeNav } from "./components/ScopeNav";
 import { JobInspector } from "./components/JobInspector";
+import { OrchestratorLauncher } from "./components/OrchestratorLauncher";
 import { ProjectScopeGate } from "./components/ProjectScopeGate";
 import { newJobPath, scopedPath, useScope } from "./hooks/useScope";
 import { useShellIndicators } from "./hooks/useShellIndicators";
@@ -332,6 +333,7 @@ export function App() {
         <TerminalDrawer />
       </Suspense>
       <CommandPalette />
+      <OrchestratorLauncher />
     </div>
   );
 }

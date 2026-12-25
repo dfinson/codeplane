@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import {
-  BarChart3, BookOpen, Bot, Columns3, FolderGit2, Globe, History, Inbox as InboxIcon, Layers, MessageCircle, Package, Plus,
+  BarChart3, BookOpen, Bot, Columns3, FolderGit2, Globe, History, Inbox as InboxIcon, Layers, Package, Plus,
   Settings, TerminalSquare, Workflow,
 } from "lucide-react";
 import { useStore } from "../store";
@@ -14,7 +14,6 @@ import { Tooltip } from "./ui/tooltip";
 import { pathBasename } from "../lib/paths";
 
 const VIEWS: { key: ScopedView; label: string; icon: typeof Columns3; hotkey?: string }[] = [
-  { key: "chat", label: "Chat", icon: MessageCircle },
   { key: "board", label: "Board", icon: Columns3, hotkey: "Alt+J" },
   { key: "inbox", label: "Inbox", icon: InboxIcon, hotkey: "Alt+I" },
   { key: "agents", label: "Agents", icon: Bot, hotkey: "Alt+G" },

@@ -11,7 +11,6 @@ import { StateBadge } from "./StateBadge";
 import { Button } from "./ui/button";
 import { Spinner } from "./ui/spinner";
 import { Tooltip } from "./ui/tooltip";
-import { OrchestratorButton } from "./OrchestratorButton";
 import { cn } from "../lib/utils";
 import { timeAgo, formatDateTime } from "../lib/time";
 import { pathBasename } from "../lib/paths";
@@ -69,7 +68,6 @@ export function AgentsScreen() {
       <div className={cn("shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-2", jobId ? "hidden md:flex" : "flex")}>
         <h1 className="w-full truncate text-xl font-semibold sm:w-auto sm:min-w-0 sm:flex-1">{title}</h1>
         <div className="flex items-center gap-2">
-          {scope.projectId && <OrchestratorButton projectId={scope.projectId} />}
           <Button size="sm" onClick={() => navigate(newJobPath(scope))}>
             <Plus size={14} /> New session
           </Button>
