@@ -41,6 +41,17 @@ class EventRepository(BaseRepository):
     RuntimeTelemetry (log lines). All other services must use
     TrailNodeRepository projections. See internal-docs/design/unified-trail-service.md §6."""
 
+    async def factory_positions(self, job_ids: list[str]) -> dict[str, SessionEvent]:
+        if not job_ids:
+            return {}
+        latest = (
+            select(func.max(EventRow.id))
+            .where(EventRow.job_id.in_(job_ids), EventRow.kind == EventKind.factory_phase)
+            .group_by(EventRow.job_id)
+        )
+        rows = await self._session.scalars(select(EventRow).where(EventRow.id.in_(latest)))
+        return {row.job_id: self._to_domain(row) for row in rows}
+
     async def has_any_kind(self, job_id: str, kinds: tuple[str, ...]) -> bool:
         result = await self._session.execute(
             select(EventRow.id).where(EventRow.job_id == job_id, EventRow.kind.in_(kinds)).limit(1)

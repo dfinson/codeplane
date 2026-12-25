@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 from datetime import datetime  # noqa: TC003
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import Field
+from pydantic import Field, StringConstraints, model_validator
 
 from backend.models.schemas.base import CamelModel
 
@@ -16,7 +16,43 @@ CatalogTrust = Literal["unavailable", "unapproved", "approved", "changed"]
 CatalogHookDecision = Literal["pending", "approved", "denied"]
 
 
+Label = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120, pattern=r"^[^\p{Cc}]+$")]
+
+
+class FactoryWorkflow(CamelModel):
+    key: Label
+    name: Label
+    phases: list[Label] = Field(min_length=2, max_length=100)
+    signals: dict[Label, list[Label]] = Field(default_factory=dict)
+    agent: Label | None = None
+    run_record: bool = False
+    reports: dict[Label, Label] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def distinct_phases(self) -> FactoryWorkflow:
+        if len(set(self.phases)) != len(self.phases) or not self.signals.keys() <= set(self.phases):
+            raise ValueError("Ambiguous workflow")
+        return self
+
+
+class FactoryDefinition(CamelModel):
+    revision: str
+    workflows: list[FactoryWorkflow]
+
+
+class FactoryPosition(CamelModel):
+    source_id: str
+    source_name: str
+    revision: str
+    workflow_id: str
+    workflow_name: str
+    phases: list[str]
+    phase: str | None
+    inferred: bool
+
+
 class CatalogSourceResponse(CamelModel):
+    factory: FactoryDefinition | None = None
     id: str
     name: str
     kind: CatalogSourceKind

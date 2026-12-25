@@ -113,6 +113,7 @@ class EventKind(StrEnum):
     artifacts_updated = "artifacts.updated"
     tracker_operation_updated = "tracker.operation_updated"
     recipe_updated = "recipe.updated"
+    factory_phase = "factory.phase"
     review_recorded = "review.recorded"
     # --- Steps / plan ---
     step_started = "step.started"

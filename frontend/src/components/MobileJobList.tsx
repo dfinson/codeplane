@@ -4,6 +4,7 @@ import { PlayCircle, CheckCircle2, Search, Plus } from "lucide-react";
 import { useStore, selectJobs, selectActiveJobs, selectSignoffJobs, selectAttentionJobs } from "../store";
 import type { AppState, JobSummary } from "../store";
 import { JobCard } from "./JobCard";
+import { BoardView } from "./BoardView";
 import { cn } from "../lib/utils";
 import { KANBAN_COLUMNS } from "../constants/kanban";
 import type { KanbanColumn } from "../constants/kanban";
@@ -70,6 +71,8 @@ export function MobileJobList({ inProgressPrepend, inProgressPrependCount = 0 }:
       </div>
       <RepoFilter repoPaths={scope.repoPaths} repo={repo} onChange={filters.setRepo} className="h-8 gap-1.5 text-xs shrink-0" />
       </div>
+      <BoardView filters={filters} jobs={filters.factory ? TABS.flatMap((t) => filterForTab({ jobs } as AppState, t)) : []}
+        cards={{ onOpen, identityOf, decisionOf }} plans={inProgressPrepend} planCount={inProgressPrependCount}>
       <div className="flex rounded-lg bg-muted p-1 mb-4 gap-0.5" role="group" aria-label="Job status">
         {TABS.map((t) => {
           const count = tabCount(t);
@@ -153,6 +156,7 @@ export function MobileJobList({ inProgressPrepend, inProgressPrependCount = 0 }:
           filtered.map((job) => <JobCard key={job.id} job={job} onOpen={onOpen} identity={identityOf(job)} decision={decisionOf(job)} />)
         )}
       </div>
+      </BoardView>
     </div>
   );
 }

@@ -34,6 +34,7 @@ router = APIRouter(prefix="/catalog", tags=["catalog"], route_class=DishkaRoute)
 
 def _source(source: StoredSource) -> CatalogSourceResponse:
     return CatalogSourceResponse(
+        factory=source.factory,
         id=source.id,
         name=source.name,
         kind=source.kind,

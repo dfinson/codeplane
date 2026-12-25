@@ -4634,6 +4634,7 @@ export interface components {
         };
         /** CatalogSourceResponse */
         CatalogSourceResponse: {
+            factory?: components["schemas"]["FactoryDefinition"] | null;
             /** Id */
             id: string;
             /** Name */
@@ -5703,6 +5704,56 @@ export interface components {
             /** Executiontoken */
             executionToken: string;
         };
+        /** FactoryDefinition */
+        FactoryDefinition: {
+            /** Revision */
+            revision: string;
+            /** Workflows */
+            workflows: components["schemas"]["FactoryWorkflow"][];
+        };
+        /** FactoryPosition */
+        FactoryPosition: {
+            /** Sourceid */
+            sourceId: string;
+            /** Sourcename */
+            sourceName: string;
+            /** Revision */
+            revision: string;
+            /** Workflowid */
+            workflowId: string;
+            /** Workflowname */
+            workflowName: string;
+            /** Phases */
+            phases: string[];
+            /** Phase */
+            phase: string | null;
+            /** Inferred */
+            inferred: boolean;
+        };
+        /** FactoryWorkflow */
+        FactoryWorkflow: {
+            /** Key */
+            key: string;
+            /** Name */
+            name: string;
+            /** Phases */
+            phases: string[];
+            /** Signals */
+            signals?: {
+                [key: string]: string[];
+            };
+            /** Agent */
+            agent?: string | null;
+            /**
+             * Runrecord
+             * @default false
+             */
+            runRecord: boolean;
+            /** Reports */
+            reports?: {
+                [key: string]: string;
+            };
+        };
         /** FileAccessEntry */
         FileAccessEntry: {
             /**
@@ -6552,6 +6603,7 @@ export interface components {
              * @default 0
              */
             openDecisionCount: number;
+            factory?: components["schemas"]["FactoryPosition"] | null;
             /** Operatorpausedat */
             operatorPausedAt?: string | null;
         };
@@ -8708,6 +8760,7 @@ export interface components {
              * @default 0
              */
             openDecisionCount: number;
+            factory?: components["schemas"]["FactoryPosition"] | null;
             /** Operatorpausedat */
             operatorPausedAt?: string | null;
             recipeRun: components["schemas"]["RecipeRunResponse"];

@@ -441,6 +441,7 @@ async def get_job_snapshot(
 
     ct = (await TelemetrySummaryRepository(session).batch_cost_tokens([job_id])).get(job_id, {})
     usage = (await TelemetrySummaryRepository(session).batch_cost_usage([job_id])).get(job_id, [])
+    board = (await svc.board_annotations([job]))[job_id]
 
     return await assemble_snapshot(
         job=job,
@@ -458,6 +459,7 @@ async def get_job_snapshot(
             input_tokens=ct.get("input_tokens"),
             output_tokens=ct.get("output_tokens"),
             cost_usage=usage,
+            board=board,
         ),
         filter_transcript_deltas=True,
         detect_plan_generations=True,

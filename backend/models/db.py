@@ -1107,6 +1107,7 @@ class CatalogSettingsRow(Base):
 class CatalogSourceRow(Base):
     __tablename__ = "catalog_sources"
 
+    factory_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     id: Mapped[str] = mapped_column(String, primary_key=True)
     name: Mapped[str] = mapped_column(String, nullable=False, unique=True)
     kind: Mapped[str] = mapped_column(String, nullable=False)

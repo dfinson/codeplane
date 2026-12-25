@@ -4,6 +4,7 @@ import { Search, ArrowDownUp, FolderGit2, X } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
 import { useStore, selectSignoffJobs, selectActiveJobs, selectAttentionJobs } from "../store";
 import { KanbanColumn } from "./KanbanColumn";
+import { BoardView } from "./BoardView";
 import { KANBAN_COLUMNS } from "../constants/kanban";
 import { Input } from "./ui/input";
 import { Button } from "./ui/button";
@@ -142,6 +143,8 @@ export function KanbanBoard({ inProgressPrepend, inProgressPrependCount = 0 }: K
       </div>
 
       {/* Board */}
+      <BoardView filters={filters} jobs={[...activeJobs, ...signoffJobs, ...attentionJobs]}
+        cards={{ onOpen, identityOf, decisionOf }} plans={inProgressPrepend} planCount={inProgressPrependCount}>
       <div className="grid grid-cols-3 gap-3 flex-1 min-h-0 max-lg:grid-cols-2">
         <KanbanColumn
           title={KANBAN_COLUMNS.IN_PROGRESS}
@@ -155,6 +158,7 @@ export function KanbanBoard({ inProgressPrepend, inProgressPrependCount = 0 }: K
         <KanbanColumn title={KANBAN_COLUMNS.AWAITING_INPUT} jobs={filteredSignoff} onOpen={onOpen} identityOf={identityOf} decisionOf={decisionOf} filtered={hasQuery && scopedSignoff > 0} />
         <KanbanColumn title={KANBAN_COLUMNS.FAILED} jobs={filteredAttention} onOpen={onOpen} identityOf={identityOf} decisionOf={decisionOf} filtered={hasQuery && scopedAttention > 0} />
       </div>
+      </BoardView>
     </div>
   );
 }

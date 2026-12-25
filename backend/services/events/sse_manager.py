@@ -36,6 +36,7 @@ _BROADCAST_KINDS: frozenset[str] = frozenset(
         EventKind.job_created,
         EventKind.tracker_operation_updated,
         EventKind.recipe_updated,
+        EventKind.factory_phase,
         EventKind.review_recorded,
         EventKind.job_setup_progress,
         EventKind.log_line_emitted,
@@ -310,6 +311,7 @@ class SSEManager:
 
             job_ids = [j.id for j in fetched_jobs]
             progress_by_job = await event_repo.list_latest_progress_previews(job_ids)
+            positions = await event_repo.factory_positions(job_ids) if session is not None else {}
             cost_by_job: dict[str, dict[str, float | int]] = {}
             usage_by_job = {}
             if session is not None:
@@ -321,6 +323,7 @@ class SSEManager:
                     j,
                     progress_headline=progress_by_job.get(j.id, (None, None))[0],
                     progress_summary=progress_by_job.get(j.id, (None, None))[1],
+                    factory=positions[j.id].payload["factory"] if j.id in positions else None,
                     cost_usage=usage_by_job.get(j.id, []),
                     **{k: v for k, v in cost_by_job.get(j.id, {}).items()},
                 )
@@ -350,7 +353,7 @@ class SSEManager:
                     stored
                     for stored in stored_events
                     if (
-                        stored.event.kind != EventKind.approval_resolved
+                        stored.event.kind not in (EventKind.approval_resolved, EventKind.factory_phase)
                         or stored.event.session_id not in snapshot_job_ids
                     )
                     and (

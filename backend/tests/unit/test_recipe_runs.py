@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from backend.models.db import JobRow, ProjectRow, RecipeAttemptRow, RecipeWorkspaceLeaseRow
 from backend.models.domain import DecisionResolution, StateConflictError
+from backend.models.events import EventKind, EventMetadata, new_event
 from backend.models.schemas.recipes import (
     RecipeAgentResult,
     RecipeAgentRunner,
@@ -43,6 +44,7 @@ from backend.models.schemas.recipes import (
 from backend.persistence.database import _set_sqlite_pragmas
 from backend.persistence.recipe_repo import RecipeRepository
 from backend.persistence.recipe_run_repo import RecipeRunRepository
+from backend.services.events.factory_phases import _recipe
 from backend.services.job.decision_service import DecisionService
 from backend.services.project.repo_membership import normalize_repo_path
 from backend.services.recipe.definition_service import RecipeDefinitionService
@@ -628,6 +630,21 @@ async def test_block_children_reference_their_invoking_step_instance(sessions):
         nested = await repo.get_step_by_path(run.id, "call@1/child")
         assert caller.parent_step_instance_id is None
         assert nested.parent_step_instance_id == caller.id == invocation.step_instance_id
+        await ready_attempt(session, run, "call@1/child")
+        update = new_event(
+            "job",
+            EventKind.recipe_updated,
+            {},
+            metadata=EventMetadata(
+                recipe_run_id=run.id,
+                step_instance_id=nested.id,
+            ),
+        )
+        position = await _recipe(session, update)
+        assert position and position.workflow_name == "Caller" and position.phase == "call"
+        assert position.phases == ["call"]
+        stale = update.model_copy(update={"metadata": EventMetadata(recipe_run_id="previous")})
+        assert await _recipe(session, stale) is None
         # Re-expanding the same scope keeps the stored parent link.
         await repo.ensure_scope(run.id, "call@1", block)
         assert (await repo.get_step_by_path(run.id, "call@1/child")).parent_step_instance_id == caller.id

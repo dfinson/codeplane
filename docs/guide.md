@@ -91,6 +91,14 @@ Click the microphone button to dictate your prompt. Audio is transcribed locally
 
 ---
 
+## Following a factory on the board
+
+**Standard** keeps the usual job columns and adds a phase tag to participating jobs. Choose **Factory** to group the same cards by workflow phase. If several workflows are present, choose one from **Factory workflow**. On mobile, the groups stack vertically.
+
+**Unknown phase** means CodePlane recognizes the workflow but cannot place the job in a phase. **Other jobs** includes ordinary jobs, jobs on other workflows and planned tasks. The same project scope, filters and sort order apply in both views.
+
+The columns are read-only. A job can skip phases or go back for repairs as new evidence arrives. An inferred phase is an estimate, not permission to proceed. Check the card's execution status and respond to pending decisions as usual.
+
 ## Monitoring Execution
 
 Once a job starts, the detail view shows real-time progress with a collapsible header card and tabbed content.
@@ -332,7 +340,13 @@ The Catalog (**Settings > Catalog**) brings plugins, skills, agents and MCP serv
 | Git library | Clones a repository at a ref into an immutable snapshot and scans it for plugins, skills, agents and MCP servers |
 | Local folder | Scans a folder on disk the same way |
 
-Refreshing a source rescans it. Libraries such as CohortEX are ordinary sources: CodePlane has no built-in knowledge of any one library.
+Refreshing a source rescans it. Libraries such as CohortEX use the same import and approval controls as other sources.
+
+### Factory definitions
+
+Sync a local or Git library in **Settings > Catalog** to discover workflows. Sync again after editing the source to refresh its phases. CodePlane reads workflow definitions, agent descriptions and skill guides as data. It can use a tool-disabled completion to interpret prose. Discovery neither runs the workflow nor approves its contents.
+
+Jobs can be linked by their agent or profile, a matching workflow event or a recognized command or skill invocation. Recipes use their saved steps. A matching native run record takes precedence over estimates. Importing a definition alone does not start a job or advance a phase.
 
 ### Approval
 

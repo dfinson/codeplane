@@ -40,6 +40,7 @@ if TYPE_CHECKING:
     from backend.config import CPLConfig
     from backend.models.domain import Project
     from backend.models.events import EventKind, SessionEvent
+    from backend.models.schemas.catalog import FactoryPosition
     from backend.persistence.credential_repo import CredentialRepository
     from backend.persistence.decision_repo import DecisionRepository
     from backend.persistence.event_repo import EventRepository
@@ -74,6 +75,7 @@ class ProgressPreview:
 class BoardAnnotation:
     profile_name: str | None
     open_decision_count: int
+    factory: FactoryPosition | None = None
 
 
 class JobService:
@@ -250,10 +252,16 @@ class JobService:
             raise ServiceInitError("JobService was created without profile and decision repositories")
         names = await self._profile_repo.names([j.profile_id for j in jobs if j.profile_id])
         counts = await self._decision_repo.open_counts([j.id for j in jobs])
+        from backend.models.schemas.catalog import FactoryPosition
+
+        positions = await self._event_repo.factory_positions([j.id for j in jobs]) if self._event_repo else {}
         return {
             j.id: BoardAnnotation(
                 profile_name=names.get(j.profile_id) if j.profile_id else None,
                 open_decision_count=counts.get(j.id, 0),
+                factory=FactoryPosition.model_validate(positions[j.id].payload["factory"])
+                if j.id in positions and positions[j.id].payload.get("factory")
+                else None,
             )
             for j in jobs
         }

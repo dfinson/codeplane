@@ -18,6 +18,7 @@ from backend.models.db import (
     ProjectCatalogItemRow,
 )
 from backend.models.domain import CatalogNotFoundError, StateConflictError
+from backend.models.schemas.catalog import FactoryDefinition
 from backend.persistence.repository import BaseRepository
 
 if TYPE_CHECKING:
@@ -39,6 +40,7 @@ class StoredSource:
     synced_at: datetime | None
     created_at: datetime
     updated_at: datetime
+    factory: FactoryDefinition | None = None
 
 
 @dataclass(frozen=True)
@@ -124,6 +126,12 @@ class CatalogRepository(BaseRepository):
     async def list_sources(self) -> list[StoredSource]:
         rows = await self._session.execute(select(CatalogSourceRow).order_by(CatalogSourceRow.name))
         return [self._source(r) for r in rows.scalars().all()]
+
+    async def has_ready_factory(self) -> bool:
+        stmt = select(CatalogSourceRow.id).where(
+            CatalogSourceRow.factory_json.is_not(None), CatalogSourceRow.status == "ready"
+        )
+        return await self._session.scalar(stmt.limit(1)) is not None
 
     async def get_source(self, source_id: str) -> StoredSource | None:
         row = await self._session.get(CatalogSourceRow, source_id)
@@ -357,6 +365,7 @@ class CatalogRepository(BaseRepository):
     @staticmethod
     def _source(row: CatalogSourceRow) -> StoredSource:
         return StoredSource(
+            factory=FactoryDefinition.model_validate_json(row.factory_json) if row.factory_json else None,
             id=row.id,
             name=row.name,
             kind=row.kind,

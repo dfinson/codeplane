@@ -37,6 +37,7 @@ from backend.models.schemas.base import (
     ResolutionAction,
     WorkspaceEntryType,
 )
+from backend.models.schemas.catalog import FactoryPosition  # noqa: TC001
 from backend.models.schemas.inbox import DecisionLink
 from backend.models.schemas.recipes import (  # noqa: TC001 - Pydantic resolves annotations at runtime.
     RecipeRunResponse,
@@ -347,6 +348,7 @@ class JobResponse(CamelModel):
     pr_review_decision: PullRequestReview | None = None
     profile_name: str | None = None
     open_decision_count: int = 0
+    factory: FactoryPosition | None = None
     operator_paused_at: datetime | None = None
     """Set while an operator pause holds the Job's tools; Resume lifts it in place."""
 
